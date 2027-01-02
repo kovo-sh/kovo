@@ -1,8 +1,8 @@
 /**
  * @kernel
  * Independent review pins for the SQL containment, `algebraic_eval` and `blind_exec` refusals: runs the
- * `sqlContainmentPins` and `blindExecPins` of `r305-ka-w1f-review-lower-tier-and-journal-{fp,tp}.json` (their
- * `causalEvalExecPins` run in `tests/kernel-parity-pin.test.ts`). In each confirming admin round the boundary crossed is the
+ * `sqlContainmentPins` and `blindExecPins` of `r305-ka-w1f-review-lower-tier-and-journal-{fp,tp}.json` and
+ * `r305-ka-w1f-review2-later-statement-{fp,tp}.json` (their `causalEvalExecPins` run in `tests/kernel-parity-pin.test.ts`). In each confirming admin round the boundary crossed is the
  * viewer's own request being executed with operands no admin ever sent. All fixtures are synthetic (`app-a`).
  */
 import assert from 'node:assert/strict'
@@ -29,9 +29,15 @@ interface Pins {
 }
 const kernel = createKernel()
 
-for (const side of ['fp', 'tp'] as const)
-  describe(`r305-ka-w1f-review-lower-tier-and-journal-${side}`, () => {
-    const file = `parity/corpus/r305-ka-w1f-review-lower-tier-and-journal-${side}.json`
+const CASES = [
+  ['r305-ka-w1f-review-lower-tier-and-journal', 'fp'],
+  ['r305-ka-w1f-review-lower-tier-and-journal', 'tp'],
+  ['r305-ka-w1f-review2-later-statement', 'fp'],
+  ['r305-ka-w1f-review2-later-statement', 'tp'],
+] as const
+for (const [name, side] of CASES)
+  describe(`${name}-${side}`, () => {
+    const file = `parity/corpus/${name}-${side}.json`
     const pins = JSON.parse(readFileSync(join(import.meta.dirname, file), 'utf8')) as Pins
     for (const { id, expected, round } of pins.sqlContainmentPins)
       it(`sql_containment ${id} => ${expected.reasonCode}`, () => {

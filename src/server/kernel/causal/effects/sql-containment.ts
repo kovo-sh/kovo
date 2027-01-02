@@ -42,8 +42,8 @@
  * statement carries `V` before the probe was sent. Every whole entry is read before any breakout is credited.
  * Fail closed: a truncated journal, a truncated statement text the probe's span holds before any whole breakout, an
  * unreadable statement, an unstamped exchange or an epoch mismatch never confirms. An entry nobody read after a whole
- * breakout (another engine's unread journal) or outside the span takes nothing back from it. Every failure is a typed
- * miss in the evaluator's `CausalRejectCode`.
+ * breakout (another engine's unread journal) or outside the span takes nothing back from it, nor does a later statement
+ * whose context a client text happens to name (U4). Every failure is a typed miss in the evaluator's `CausalRejectCode`.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import {
@@ -873,7 +873,7 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
   let prev = -1
   let first: Fail | null = null
   let brokeOut = false
-  // Every whole entry is read before a breakout counts: a later one may be out of order or show the client's own SQL.
+  // Every whole entry is read before a breakout counts: a later one may be out of order or show an expression console.
   for (const e of j.entries) {
     if (e.orderEpochId !== epoch) return unwitnessed('sensor_epoch_mismatch')
     if (!isOrder(e.hostOrder) || !(e.hostOrder > prev))
@@ -901,8 +901,9 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
     const { sql } = e.text
     const dialect = dialectOf(e.source)
     const seen = at.map(vAt => judge(sql, dialect, lexed.tokens, vAt))
+    // A later statement's context (a `Referer` naming its column) never explains a breakout already read whole.
     if (
-      seen.includes('client_context') ||
+      (seen.includes('client_context') && !brokeOut) ||
       (seen.includes('projected') && seen.includes('expression_breakout'))
     )
       return uncontrolled('operand_not_host_fresh')
