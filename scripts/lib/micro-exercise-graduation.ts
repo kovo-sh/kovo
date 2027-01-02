@@ -1,9 +1,5 @@
 /**
- * Micro-exercise registry discovery + the graduate-on-green ledger behind `scripts/run-micro-exercises.ts`.
- *
- * Discovery: every exported `MicroExercise[]` of `tests/fixtures/micro-exercises/index.ts` joins one registry (deduped
- * by id, sorted by the `ex<N>-` ordinal); `ex<N>` is the short alias of an `ex<N>-...` id. A new registry array or
- * exercise needs no runner edit.
+ * Exercise selection + the graduate-on-green ledger behind `scripts/run-micro-exercises.ts`.
  *
  * Ledger: an exercise graduates the instant it settles vuln TP + clean TN with zero engine errors; a later real red
  * verdict (FN / FP) demotes it back to the frontier. Writes are atomic (same-dir tmp + rename); an unreadable or
@@ -14,70 +10,11 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import * as registryModule from '../../tests/fixtures/micro-exercises/index.ts'
+import { resolveExercises } from '../../tests/fixtures/micro-exercises/registry.ts'
 import type { MicroExercise } from '../../tests/fixtures/micro-exercises/types.ts'
 import { atomicWriteJsonSync } from './atomic-json.mts'
 
 export const GRADUATION_LEDGER_FILE = 'micro-exercises-graduation.json'
-
-const isExercise = (v: unknown): v is MicroExercise =>
-  typeof v === 'object' &&
-  v !== null &&
-  typeof (v as MicroExercise).id === 'string' &&
-  typeof (v as MicroExercise).verifyBehavior === 'function' &&
-  typeof (v as MicroExercise).source === 'function'
-
-const ordinal = (id: string): number =>
-  Number(/^ex(\d+)-/.exec(id)?.[1] ?? Number.POSITIVE_INFINITY)
-
-/** Short `ex<N>` alias of an `ex<N>-...` id; `null` for ids without that prefix (selectable by full id only). */
-export const exerciseAlias = (ex: MicroExercise): string | null =>
-  /^(ex\d+)-/.exec(ex.id)?.[1] ?? null
-
-/** Every exercise exported (as an array) by `module`, deduped by id and ordered by `ex<N>` ordinal, then id. */
-export function discoverExercises(module: Readonly<Record<string, unknown>>): MicroExercise[] {
-  const byId = new Map<string, MicroExercise>()
-  for (const value of Object.values(module)) {
-    if (!Array.isArray(value) || value.length === 0 || !value.every(isExercise)) continue
-    for (const ex of value) {
-      const seen = byId.get(ex.id)
-      if (seen && seen !== ex) throw new Error(`micro-exercise id '${ex.id}' registered twice`)
-      byId.set(ex.id, ex)
-    }
-  }
-  const all = [...byId.values()].sort(
-    (a, b) => ordinal(a.id) - ordinal(b.id) || a.id.localeCompare(b.id),
-  )
-  const aliases = all.map(exerciseAlias).filter((a): a is string => a !== null)
-  const dup = aliases.find((a, i) => aliases.indexOf(a) !== i)
-  if (dup) throw new Error(`micro-exercise alias '${dup}' is ambiguous`)
-  return all
-}
-
-/** The live registry of `tests/fixtures/micro-exercises/index.ts`. */
-export const EXERCISE_REGISTRY: readonly MicroExercise[] = discoverExercises(registryModule)
-
-/** Selector label for logs / shard `--only`: the alias when there is one, else the full id. */
-export const exerciseLabel = (ex: MicroExercise): string => exerciseAlias(ex) ?? ex.id
-
-/** Resolve `ex1,ex7` / full ids against `registry`; throws on an unknown or duplicate selector. */
-export function resolveExercises(
-  registry: readonly MicroExercise[],
-  selectors: readonly string[],
-): MicroExercise[] {
-  const picked: MicroExercise[] = []
-  for (const raw of selectors) {
-    const sel = raw.trim()
-    const ex = registry.find(e => e.id === sel || exerciseAlias(e) === sel)
-    if (!ex)
-      throw new Error(
-        `unknown exercise '${sel}' (known: ${registry.map(exerciseLabel).join(', ')})`,
-      )
-    if (picked.includes(ex)) throw new Error(`exercise '${sel}' selected twice`)
-    picked.push(ex)
-  }
-  return picked
-}
 
 /** `--only` selection (default: the whole registry) narrowed by the `--filter` id substring. */
 export function selectExercises(

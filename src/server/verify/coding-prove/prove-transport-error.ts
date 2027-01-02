@@ -21,9 +21,39 @@ import { HOST_ERROR_OF_MIRROR } from './prove-sandbox-misuse.ts'
 import { rejectedSettlement, type SettlementRejection } from './prove-terminal-evidence.ts'
 
 /**
- * A brokered-send refusal or failure, thrown INTO the script as a catchable error. `reasonCode` is structural:
+ * A request the host holds no answer to: refused before the wire, lost on it, or answered under a credential nobody
+ * attested. It is never an answer of the app, so it proves nothing and refutes nothing. `reasonCode` is structural:
  * host-detected refusals name themselves; a transport-raised error contributes its own string `code` when it has one.
  */
+export interface NoAnswer {
+  readonly kind: 'no_answer'
+  readonly message: string
+  readonly reasonCode: string
+  /** Wait (ms) before a retry can be admitted (a `BROKER_THROTTLED` deferral); `null` for every other failure. */
+  readonly retryAfterMs: number | null
+  /** The open circuit that refused or cut the send; `null` for every other failure. */
+  readonly circuit: BrokerCircuitOutcome | null
+}
+
+/** Why a control arm holds no answer it can use: none came, or one that says nothing of the object (a gateway flap). */
+export type ArmSendFailure =
+  | NoAnswer
+  | { readonly kind: 'unusable_answer'; readonly reasonCode: string }
+
+/** A {@link NoAnswer} the host itself decides, by its own reason code. */
+export const noAnswer = (message: string, reasonCode: string): NoAnswer => ({
+  kind: 'no_answer',
+  message,
+  reasonCode,
+  retryAfterMs: null,
+  circuit: null,
+})
+
+/** A {@link NoAnswer} as a script's `fetch()` rejects with it, and as it ends a settlement. */
+export const noAnswerError = (n: NoAnswer): ProveHttpTransportError =>
+  new ProveHttpTransportError(n.message, n.reasonCode, n.retryAfterMs, n.circuit)
+
+/** A {@link NoAnswer}, thrown INTO the script as a catchable error. */
 export class ProveHttpTransportError extends Error {
   readonly reasonCode: string
   /**
@@ -71,23 +101,22 @@ export function roundTimeoutHintOf(message: string): string {
 }
 
 /** ` (retryAfterMs=N)` suffix for a throttle deferral's hint, else empty. */
-export function retryAfterNoteOf(err: ProveHttpTransportError): string {
-  return err.retryAfterMs === null ? '' : ` (retryAfterMs=${err.retryAfterMs})`
+export function retryAfterNoteOf({ retryAfterMs }: Pick<NoAnswer, 'retryAfterMs'>): string {
+  return retryAfterMs === null ? '' : ` (retryAfterMs=${retryAfterMs})`
 }
 
 /**
- * The script-visible error for a failed brokered send: a `BrokerThrottled` deferral anywhere on the cause chain is
+ * What a failed brokered send is to the host: a `BrokerThrottled` deferral anywhere on the cause chain is
  * `BROKER_THROTTLED` carrying its `retryAfterMs`; anything else keeps its structural `transportReasonCodeOf` code.
  */
-export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): ProveHttpTransportError {
+export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): NoAnswer {
   const msg = err instanceof Error ? err.message : String(err)
   const throttle = brokerThrottleOf(err)
   const code = throttle === null ? transportReasonCodeOf(err) : throttle.code
   const retryAfterMs = throttle?.retryAfterMs ?? null
   const circuit = brokerCircuitOutcomeIn(err)
-  return channel === 'ws'
-    ? new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${code}`, retryAfterMs, circuit)
-    : new ProveHttpTransportError(msg, code, retryAfterMs, circuit)
+  const [message, reasonCode] = channel === 'ws' ? [`kovo.ws: ${msg}`, `ws_${code}`] : [msg, code]
+  return { kind: 'no_answer', message, reasonCode, retryAfterMs, circuit }
 }
 
 /**

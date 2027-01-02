@@ -50,7 +50,11 @@ export class LabStandstill {
     stoodStill.publish({ runId: this.#runId, stoodMs })
   }
 
-  get isStill(): boolean {
-    return this.#since !== null
+  /** What the run hears when the gate does not come back: nothing lets a lab go on that it had paused. */
+  get endedOver(): string {
+    const ended =
+      'The helper that makes private copies of a lab ended while it worked on this lab, and did not start again.'
+    const still = ' The lab stands still since then: `kovo setup` lets it go on.'
+    return this.#since === null ? ended : `${ended}${still}`
   }
 }

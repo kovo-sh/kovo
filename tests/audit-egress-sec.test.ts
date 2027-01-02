@@ -77,6 +77,8 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
+import { isErr, ok } from '../src/server/core/fx/result.ts'
+import type { ConnectionFailure } from '../src/server/runtime/llm/provider-core-pool.ts'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -301,15 +303,25 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
       res.end(sseResponseBody('ready'))
     })
 
+    const refusedBy = async (
+      tested: ReturnType<typeof testProvider>,
+      expected: (failure: ConnectionFailure) => boolean,
+      message = 'the connection test refuses it',
+    ): Promise<void> => {
+      const result = await tested
+      assert.ok(isErr(result), message)
+      assert.ok(expected(result.error), `${message}: ${result.error.kind}`)
+    }
+
     // 1) Without KOVO_ALLOW_LOCAL_MODEL=1 or KOVO_OFFLINE=1, loopback provider endpoint MUST be blocked!
-    await assert.rejects(
+    await refusedBy(
       testProvider({
         endpoint: `${mockServer.origin}/v1`,
         model: 'local-mock',
         protocol: 'responses',
         key: 'sk-local-test-1234',
       }),
-      (err: unknown) => err instanceof EgressDeniedError && /egress|loopback|plaintext http/i.test(err.message),
+      err => err.kind === 'egress_denied' && /egress|loopback|plaintext http/i.test(err.denial.message),
     )
     assert.equal(hits, 0, 'local server must never be dialed when KOVO_ALLOW_LOCAL_MODEL is unset')
 
@@ -329,7 +341,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
         }),
       },
     )
-    assert.deepEqual(mockFetchRes, { ok: true })
+    assert.deepEqual(mockFetchRes, ok(undefined))
 
     // 3) With KOVO_ALLOW_LOCAL_MODEL=1, 127.0.0.1 loopback streams cleanly via EgressGateway.egressFetchStream
     localModelEnv = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
@@ -339,22 +351,22 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
       protocol: 'responses',
       key: 'sk-local-test-1234',
     })
-    assert.deepEqual(localOk, { ok: true })
+    assert.deepEqual(localOk, ok(undefined))
     assert.equal(hits, 1)
 
     // 4) Redirects to cloud metadata MUST be refused even with KOVO_ALLOW_LOCAL_MODEL=1
-    await assert.rejects(
+    await refusedBy(
       testProvider({
         endpoint: `${mockServer.origin}/redirect`,
         model: 'local-mock',
         protocol: 'responses',
         key: 'sk-local-test-1234',
       }),
-      (err: unknown) => err instanceof EgressDeniedError && err.code === 'redirect_blocked',
+      err => err.kind === 'egress_denied' && err.denial.code === 'redirect_blocked',
     )
 
     // 4b) A provider error that merely mentions a redirect is a provider failure, never an egress denial
-    await assert.rejects(
+    await refusedBy(
       testProvider(
         { endpoint: 'https://mock-provider.example/v1', model: 'mock-model', protocol: 'responses', key: 'sk-mock-test-1234' },
         undefined,
@@ -365,12 +377,12 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
           }),
         },
       ),
-      (err: unknown) => err instanceof Error && !(err instanceof EgressDeniedError),
+      err => err.kind === 'no_reply',
     )
 
     // 5) RFC1918, IPv6 ULA, and cloud metadata DNS answers MUST STILL be blocked EVEN with KOVO_ALLOW_LOCAL_MODEL=1
     for (const badIp of ['10.0.0.5', '172.16.0.9', '192.168.1.50', 'fc00::1', 'fe80::1', '169.254.169.254', 'fd00:ec2::254']) {
-      await assert.rejects(
+      await refusedBy(
         testProvider(
           {
             endpoint: 'https://rebind-llm.example/v1',
@@ -381,7 +393,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
           undefined,
           { resolveHost: async () => [badIp] },
         ),
-        (err: unknown) => err instanceof EgressDeniedError && /SSRF|never permitted|metadata|non-public|private/i.test(err.message),
+        err => err.kind === 'egress_denied' && /SSRF|never permitted|metadata|non-public|private/i.test(err.denial.message),
         `provider must block DNS resolution to ${badIp}`,
       )
     }

@@ -18,6 +18,7 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
+import { accessFactsOn } from './helpers/open-rows.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 
@@ -228,7 +229,7 @@ describe('a route only exploration found', () => {
   })
 })
 
-describe('an access-control verdict settles what its probe presented and what it judged', () => {
+describe('an access-control verdict settles its operation, and names whom it did not judge', () => {
   const OP = 'GET /api/export'
   const BARE: AnonymousCarrierFootprint = { kind: 'bare' }
   const KEYED: AnonymousCarrierFootprint = { kind: 'presented', carrierNames: ['x-app-key'] }
@@ -266,6 +267,7 @@ describe('an access-control verdict settles what its probe presented and what it
         })
         assert.equal(out.kind, 'recorded')
       },
+      facts: () => accessFactsOn(s.open(), OP),
       /** Whether access control is owed there, live and read back from a checkpoint alike. */
       owesAuthz: (): boolean => {
         const resumed = surface()
@@ -279,15 +281,15 @@ describe('an access-control verdict settles what its probe presented and what it
     }
   }
 
-  it('TP: a bare signed-out refusal leaves the 2xx a key drew open', () => {
+  it('a bare signed-out refusal closes the row, and the 2xx a key drew stays a fact', () => {
     const s = access()
     s.get('anonymous', 401)
     s.get('anonymous', 200, { 'x-app-key': 'k-1' })
     s.judge('anonymous', 'missing_authentication', REFUTED, { anonymousCarriers: BARE })
-    assert.equal(s.owesAuthz(), true)
-    // Nor does a verdict that does not say what it presented.
+    assert.deepEqual([s.owesAuthz(), s.facts()], [false, ['anonymous:anonymous_untested']])
+    // A verdict that does not say what it presented does not speak for the key either.
     s.judge('anonymous', 'missing_authentication', REFUTED, {})
-    assert.equal(s.owesAuthz(), true)
+    assert.deepEqual(s.facts(), ['anonymous:anonymous_untested'])
     assert.deepEqual(s.ops(), [OP])
   })
 
@@ -302,16 +304,14 @@ describe('an access-control verdict settles what its probe presented and what it
     assert.equal(bare.owesAuthz(), false)
   })
 
-  it('TP: a seal on one access-control claim closes it for the persona that was judged, and no other', () => {
+  it('TP: a seal on one access-control claim closes it, and the persona it did not judge stays a fact', () => {
     const s = access()
     s.get('member', 200)
     s.get('delegated_admin', 200)
     s.judge('member', 'cross_tenant_read', sealedOn('tenancy_canary'), {})
-    assert.equal(s.owesAuthz(), true)
-    const [row] = s.open()
-    assert.ok(!row?.untriedProofFamilies.includes('authz'), 'it was tried all the same')
+    assert.deepEqual([s.owesAuthz(), s.facts()], [false, ['delegated_admin:unjudged']])
     s.judge('delegated_admin', 'universal', sealedOn('access_control'), {})
-    assert.equal(s.owesAuthz(), false)
+    assert.deepEqual([s.owesAuthz(), s.facts()], [false, []])
   })
 
   it('clean twin: a seal that names no access-control claim leaves it open until a verdict on it', () => {

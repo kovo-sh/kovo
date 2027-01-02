@@ -3,6 +3,8 @@
  * urlencoded form persist as two rows, exactly as the same two proofs do in a JSON body. Every body is written by the
  * production handle resolver, whose form spelling writes a space as `%20`.
  */
+import { noAnswerError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,20 +33,23 @@ type Framing = typeof FORM | typeof JSON_TYPE
 
 /** The body the host puts on the wire for `field=<minted value>` beside an ordinary `page` field. */
 function wireBodyOf(framing: Framing, field: string, plaintext: string): string {
-  const { resolvedBody } = resolveProveWire(
-    ORIGIN,
-    new Map([[HANDLE, { handle: HANDLE, kind: 'chainValue' as const, plaintext }]]),
-    { kind: 'anonymous' },
-    {
-      method: 'POST',
-      url: '/search',
-      headers: asRawCallerHeaders({ 'content-type': framing }),
-      wireBody: undefined,
-      body:
-        framing === FORM
-          ? `${field}=${HANDLE}&page=2`
-          : JSON.stringify({ [field]: HANDLE, page: 2 }),
-    },
+  const { resolvedBody } = unwrapOrThrow(
+    resolveProveWire(
+      ORIGIN,
+      new Map([[HANDLE, { handle: HANDLE, kind: 'chainValue' as const, plaintext }]]),
+      { kind: 'anonymous' },
+      {
+        method: 'POST',
+        url: '/search',
+        headers: asRawCallerHeaders({ 'content-type': framing }),
+        wireBody: undefined,
+        body:
+          framing === FORM
+            ? `${field}=${HANDLE}&page=2`
+            : JSON.stringify({ [field]: HANDLE, page: 2 }),
+      },
+    ),
+    noAnswerError,
   )
   assert.ok(resolvedBody)
   return resolvedBody

@@ -54,7 +54,8 @@ export function recordFrontierConvergence(
   recordCounter: (name: string, delta: number) => void,
 ): void {
   const roster = (personas ?? []).map(p => p.id)
-  recordCounter(SEALED_STILL_OPEN_COUNTER, sealedStillOpenOf(surfaceLedger.snapshot(), roster))
+  const stillOpen = sealedStillOpenOf(surfaceLedger.snapshot(), roster)
+  recordCounter(SEALED_STILL_OPEN_COUNTER, stillOpen)
 }
 
 /** A `finish_scan` disposition argument the tool schema admits. */

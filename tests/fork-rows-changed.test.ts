@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import type { DbRowObservation, DbRowValueClass } from '../src/server/host-db-snapshot-log.ts'
 import type { DbScopeRowsOfPlant } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabCopySnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { LabCopySpool } from '../src/server/runtime/lab/lab-copy-spool.ts'
 import { ForkRowsIndex, rowChangeOf } from '../src/server/verify/coding-prove/prove-fork-rows.ts'
 import { linesOf, readingOf, sqliteLines } from './helpers/lab-copy-lines.ts'
@@ -180,7 +181,8 @@ test('the rows of a copy are in a file without a name until the copy goes, and i
   for (let size = 1; size < 40; size += 1) {
     const spool = await LabCopySpool.in(dir)
     const sent = Buffer.concat([lines, Buffer.from(ANSWER)])
-    for (let at = 0; at < sent.length; at += size) await spool.take(sent.subarray(at, at + size))
+    for (let at = 0; at < sent.length; at += size)
+      assert.deepEqual(await spool.take(sent.subarray(at, at + size)), ok(undefined))
     assert.equal(spool.end(), ANSWER)
     assert.deepEqual(readdirSync(dir), [])
     const read: unknown[] = []
@@ -202,7 +204,9 @@ test('the rows of a copy are in a file without a name until the copy goes, and i
     ['ann@example.com\n', /cannot read/],
   ] as const) {
     const spool = await LabCopySpool.in(dir)
-    await assert.rejects(spool.take(Buffer.from(bad)), why)
+    const taken = await spool.take(Buffer.from(bad))
+    assert.ok(!taken.ok && taken.error.kind === 'unreadable')
+    assert.match(taken.error.reason, why)
     await spool.close()
   }
 })

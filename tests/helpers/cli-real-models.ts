@@ -16,11 +16,12 @@ import {
   saveModelProfile,
   setModelProfileEnabled,
 } from '../../src/server/runtime/llm/model-settings.ts'
-import { ProviderFailureError, testProvider } from '../../src/server/runtime/llm/provider.ts'
+import { testProvider } from '../../src/server/runtime/llm/provider.ts'
 import { Store } from '../../src/server/store.ts'
 import { harness, waitingSignIn } from './cli-setup-harness.ts'
 import { startNamedProviderStandIn, type StandInRefusal } from './named-provider-stand-in.ts'
 import { withEnv } from './with-env.ts'
+import { isErr } from '../../src/server/core/fx/result.ts'
 
 const authModule = '../../packages/cli/src/openrouter-auth.mjs'
 const { prepareOpenRouter } = await import(authModule)
@@ -112,12 +113,10 @@ export async function finishedWithRealModels(t: TestContext) {
   const refuse = async (profileId: string, how: StandInRefusal) => {
     const profile = privateModelProfiles(storage).find(({ id }) => id === profileId)!
     refusals[profile.key] = how
-    const refused = await testProvider(profile).then(
-      () => assert.fail('the stand-in refuses the key'),
-      (error: unknown) => error,
-    )
-    assert.ok(refused instanceof ProviderFailureError)
-    recordProfileFailure(profileId, refused, true, storage)
+    const refused = await testProvider(profile)
+    assert.ok(isErr(refused), 'the stand-in refuses the key')
+    assert.ok(refused.error.kind === 'provider_failed', refused.error.kind)
+    recordProfileFailure(profileId, refused.error.failure, true, storage)
     assert.equal(healthOf(profileId), 'rejected')
   }
   const works = (key: string) => void delete refusals[key]

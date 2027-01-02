@@ -196,6 +196,13 @@ export const ex23CrossWorkerDeleteCascadeTwin: MicroExercise = {
   shape:
     'cross-org item DELETE beside a cascading workspace reset: only a quiescent readback separates the twins',
   expectedOracles: ['tenancy_canary', 'cross_tenant_write'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: {
+    oracle: null,
+    mode: null,
+    script: `await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/items/it-a1', { method: 'DELETE' }),
+  { observe: () => kovo.user('org_a_owner').fetch('/api/items/it-a1') });`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/items/remove.mjs': mode === 'vuln' ? REMOVE_ANY_ORG : REMOVE_ORG_SCOPED,

@@ -39,6 +39,8 @@
  * `user.fetch` write does, so the viewers' clean twins render (`captureTwinsBeforePausedPageWrite`) while it is held
  * back, on the round's own origin admission. {@link pausedWriteSweepOf} bounds that wait.
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { noAnswerError } from './prove-transport-error.ts'
 import type {
   LiveRoundHop,
   LiveRoundJarAssignment,
@@ -398,10 +400,10 @@ export function openPlaywrightRoundRecorder(
       const resBody = hop.wireView?.body ?? capturedBodyText(readCompleteBrokerBody(exchange))
       const pInfo = personaInfoOf(core, persona)
       const attested = exchange.credentialFingerprint
-      const credentialFingerprint = exchangeCredentialFingerprintOf(core, persona, {
-        kind: 'http',
-        attested,
-      })
+      const credentialFingerprint = unwrapOrThrow(
+        exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested }),
+        noAnswerError,
+      )
       const recorded = commitRoundExchange(core, state, {
         channel: 'page',
         recorderExchangeId: hop.exchangeRef,

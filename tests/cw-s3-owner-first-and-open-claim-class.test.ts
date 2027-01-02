@@ -75,7 +75,7 @@ describe('A. a tenant-wide readback reads as the owner, then as a superior', () 
   const superiorRead = hop(2, 'root', 'GET', '/me', 200)
   const names = (text: string, relation: string, reader: string) => {
     assert.ok(text.startsWith(`\nmissing_${relation}_readback: `), text)
-    assert.ok(text.includes(`const reader = kovo.user("${reader}")`), text)
+    assert.ok(text.includes(`{ observe: () => kovo.user("${reader}").fetch(readUrl) }`), text)
   }
 
   it('TP: the owner of a single-tenant record reads it, though a superior was served in the round', () => {
@@ -106,7 +106,8 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/rep_plan', { method:
     })
     assert.equal(out.confirmed, false, why)
     assert.ok(out.hint?.includes('missing_owner_readback'), why)
-    assert.ok(out.hint?.includes('kovo.user("olga"), prober = kovo.user("mia")'), why)
+    assert.ok(out.hint?.includes('no read by anyone but mia shows'), why)
+    assert.ok(out.hint?.includes('{ observe: () => kovo.user("olga").fetch(readUrl) }'), why)
   })
 })
 
@@ -230,7 +231,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     )
   })
 
-  it('TP: a served read is named until each persona served it is judged', async () => {
+  it('TP: a served read names its access claim until the first verdict, then whom none judged', async () => {
     const { ledger, answer, judge, claims } = run()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
@@ -247,8 +248,8 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.match(
       (await claims()) ?? '',
-      /GET \/orders\/:id \(authz,/,
-      'one persona settles nothing for the other',
+      /GET \/orders\/:id \(input_execution,header_contract\) [^;]* accessOpen=bob:unjudged;/,
+      'the other persona stays a fact',
     )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     const LEFT = '(input_execution,header_contract)'

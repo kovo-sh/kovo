@@ -10,11 +10,16 @@ import {
   type ProbedInput,
   type SealedClaims,
   type SurfaceAnswer,
+  type SurfaceOperationRecord,
   type SurfaceProof,
 } from '../../core/coverage/surface-ledger-types.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
+import type { OperationParts } from '../../core/url/lead-operation-key.ts'
 import { type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
+import type { SiblingPersona } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /** What a request presented. `signed_in`: a persona's own session. `unrecorded`: signed out, and no record says. */
@@ -23,7 +28,7 @@ type CarrierFootprint =
   | { readonly kind: 'signed_in' }
   | { readonly kind: 'unrecorded' }
 
-/** Whose access an answer or a verdict speaks of. A settling verdict closes all access control of its subject. */
+/** Whose access an answer or a verdict speaks of. A settling verdict judges its subject alone. */
 export interface AccessSubject {
   readonly persona: string
   readonly carrierFootprint: CarrierFootprint
@@ -149,4 +154,95 @@ export function accessJudgeOf(
         )
         .map(c => c.addressed),
     )
+}
+
+/**
+ * Why a persona the app acted for still has an access question. `unjudged`: no verdict speaks for it. `refusal_recorded`: the
+ * app refused it on the same template, so a request that gets past that refusal is still to prove. `anonymous_untested`: a
+ * signed-out request was acted on with carriers no verdict judged.
+ */
+export type AccessOpenReason = 'unjudged' | 'refusal_recorded' | 'anonymous_untested'
+
+export interface AccessOpenFact {
+  readonly persona: string
+  readonly reason: AccessOpenReason
+}
+
+/** Reads each persona of the run's roster its host-declared rank (`null`: none declared, or not on the roster). */
+export function personaRanksOf(
+  roster: readonly SiblingPersona[],
+): (persona: string) => number | null {
+  const ranks = new Map(
+    roster.map(({ role = null, ...p }) => [p.id, declaredPersonaRank({ ...p, role })]),
+  )
+  return persona => ranks.get(persona) ?? null
+}
+
+/** What settled all of one persona's access on an operation. */
+export type PersonaAccessStanding = 'judged' | 'policy_sealed'
+
+interface AccessReading {
+  /** The signed-in personas the app acted for there. */
+  readonly actedPersonas: readonly string[]
+  /** By persona; one left out has access still to judge. */
+  readonly settledByPersona: ReadonlyMap<string, PersonaAccessStanding>
+  /** Who drew `401` / `403` on the operation's template ({@link accessRefusalsOf}). */
+  readonly refusedPersonas: ReadonlySet<string>
+}
+
+/** Each persona with an access question left on an operation: a fact, never a proof owed. */
+export function accessOpenFactsOf({
+  actedPersonas,
+  settledByPersona,
+  refusedPersonas,
+  anonymousActed,
+  anonymousJudged,
+}: AccessReading & {
+  readonly anonymousActed: boolean
+  readonly anonymousJudged: boolean
+}): readonly AccessOpenFact[] {
+  const signedIn = actedPersonas.flatMap((persona): AccessOpenFact[] => {
+    const standing = settledByPersona.get(persona)
+    if (standing === 'judged') return []
+    if (refusedPersonas.has(persona)) return [{ persona, reason: 'refusal_recorded' }]
+    return standing === undefined ? [{ persona, reason: 'unjudged' }] : []
+  })
+  return anonymousActed && !anonymousJudged
+    ? [...signedIn, { persona: ANONYMOUS_PERSONA, reason: 'anonymous_untested' }]
+    : signedIn
+}
+
+/**
+ * The signed-in personas an operation's answers show refused (`401` / `403`). A signed-out refusal is left out: the host's own
+ * control of every proof draws one on any route that asks for a sign-in.
+ */
+export const refusedPersonasOf = ({
+  answers,
+}: Pick<SurfaceOperationRecord, 'answers'>): readonly string[] =>
+  answers
+    .filter(a => a.status === 401 || a.status === 403)
+    .map(a => canonicalPersonaId(a.persona))
+    .filter(persona => persona !== ANONYMOUS_PERSONA)
+
+/** An operation on its origin. */
+interface PlacedOperation {
+  readonly origin: string
+  readonly operation: Pick<OperationParts, 'method' | 'template' | 'opId'>
+}
+
+/** The operation a router serves for every percent-encoded spelling of its path. */
+const decodedPlaceOf = ({ origin, operation }: PlacedOperation): string =>
+  `${origin} ${operation.method} ${decodeURIComponentSafe(operation.template)} ${operation.opId}`
+
+const NOBODY: ReadonlySet<string> = new Set()
+
+/** Reads the {@link refusedPersonasOf} an operation, under any percent-encoded spelling of its path. */
+export function accessRefusalsOf(
+  operations: readonly SurfaceOperationRecord[],
+): (at: PlacedOperation) => ReadonlySet<string> {
+  const byPlace = Map.groupBy(operations, o => decodedPlaceOf(o.identity))
+  const refused = new Map(
+    [...byPlace].map(([place, spelled]) => [place, new Set(spelled.flatMap(refusedPersonasOf))]),
+  )
+  return at => refused.get(decodedPlaceOf(at)) ?? NOBODY
 }

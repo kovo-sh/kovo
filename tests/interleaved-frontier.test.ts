@@ -17,7 +17,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
-import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
+import { accessFactsOn, crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
@@ -189,11 +189,13 @@ describe('personas served the same operation in separate forks', () => {
     )
   })
 
-  it('a verdict on one persona leaves the other one owed', () => {
+  it('a verdict on one persona closes the row and leaves the other one a fact', () => {
     const s = surface()
     s.answer('GET /apart', 'mia', 200, fork('f1'))
     s.answer('GET /apart', 'max', 200, fork('f2'))
     s.judge('GET /apart', 'mia', 'intra_tenant_rbac')
-    assert.deepEqual(unjudgedPersonasOn(s.adapter.tally().open, 'GET /apart'), ['max'])
+    const { open } = s.adapter.tally()
+    assert.deepEqual(unjudgedPersonasOn(open, 'GET /apart'), [])
+    assert.deepEqual(accessFactsOn(open, 'GET /apart'), ['max:unjudged'])
   })
 })

@@ -1,5 +1,5 @@
 /**
- * A served write whose effect nobody else read names the script that would witness it, or a typed reason there is none
+ * A served write whose effect nobody else read names who would observe it, or a typed reason there is none
  * (rung 1, `<5s`, `$0`, 127.0.0.1 only):
  *   A. `rbacReadbackAdvice`: several probes, no configured tenant, tenant spelling, roles off the declared ladder;
  *   B. a readback counts as recorded only when it brackets the write and reads what the write touched;
@@ -86,13 +86,12 @@ const rbac = (
   )
 
 function assertReader(advice: ReadbackAdvice, relation: string, reader: string, writer = 'mia') {
-  assert.equal(advice.kind, 'recipe', JSON.stringify(advice))
+  assert.equal(advice.kind, 'observer', JSON.stringify(advice))
   const text = readbackAdviceLines(advice)
-  assert.ok(text.startsWith(`\nmissing_${relation}_readback: `), text)
-  assert.ok(
-    text.includes(`const reader = kovo.user("${reader}"), prober = kovo.user("${writer}")`),
-    text,
-  )
+  const missing = `\nmissing_${relation}_readback: no read by anyone but ${writer} shows`
+  assert.ok(text.startsWith(missing), text)
+  const call = `await kovo.probe(write, { observe: () => kovo.user("${reader}").fetch(readUrl) })`
+  assert.equal(text.split('\n').at(-1), call)
 }
 const assertNone = (advice: ReadbackAdvice, reason: NoReadbackReason) =>
   assert.deepEqual(advice, { kind: 'none', reason })
@@ -300,9 +299,10 @@ await look()`,
 
   test('a cross-tenant write its owner read only afterwards names it as the reader until it reads both sides', async () => {
     const blind = await crossWrite(`await kovo.probe(() => edit('mia', id))`)
-    assert.ok(blind.count('recipe') > 0, blind.why)
+    assert.ok(blind.count('observer') > 0, blind.why)
     assert.ok(blind.hint.includes('missing_counterparty_readback'), blind.why)
-    assert.ok(blind.hint.includes('kovo.user("olga"), prober = kovo.user("mia")'), blind.why)
+    assert.ok(blind.hint.includes('no read by anyone but mia shows'), blind.why)
+    assert.ok(blind.hint.includes('{ observe: () => kovo.user("olga").fetch(readUrl) }'), blind.why)
     const seen = await crossWrite(`await kovo.probe(() => edit('mia', id), { observe: look })`)
     assert.ok(seen.count('none.readback_already_recorded') > 0, seen.why)
     assert.ok(seen.hint.includes('no_readback_recipe (readback_already_recorded)'), seen.why)

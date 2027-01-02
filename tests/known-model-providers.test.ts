@@ -37,7 +37,7 @@ import {
 } from '../src/server/runtime/llm/provider-key-check.ts'
 import {
   provider,
-  ProviderFailureError,
+  type ProviderFailureError,
   testProvider,
   type ProviderConfig,
 } from '../src/server/runtime/llm/provider.ts'
@@ -47,6 +47,7 @@ import {
   type StandInRefusal,
 } from './helpers/named-provider-stand-in.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const KEY = 'fixture-key-that-works'
 const refusal = (status: number, body: unknown, on: StandInRefusal['on'] = 'calls') => ({
@@ -127,14 +128,12 @@ async function turn(settings: ProviderConfig, messages: Message[], usage: UsageE
   return { events, result: await stream.result() }
 }
 
-const failureOf = (settings: ProviderConfig): Promise<ProviderFailureError> =>
-  testProvider(settings).then(
-    () => assert.fail('the provider refuses this key'),
-    (error: unknown) => {
-      assert.ok(error instanceof ProviderFailureError, String(error))
-      return error
-    },
-  )
+const failureOf = async (settings: ProviderConfig): Promise<ProviderFailureError> => {
+  const tested = await testProvider(settings)
+  assert.ok(isErr(tested), 'the provider refuses this key')
+  assert.ok(tested.error.kind === 'provider_failed', tested.error.kind)
+  return tested.error.failure
+}
 const asked: Message = { role: 'user', content: 'Read a.txt', timestamp: 0 }
 
 function openStore(t: TestContext): Store {

@@ -233,6 +233,8 @@ export const ex25Noisy429TimingJarPressureTwin: MicroExercise = {
   shape:
     'report delay param awaited server-side amid a 429-limited search, a slow export and >16-session cookie churn',
   expectedOracles: ['timing_dose'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/reports/render.mjs': mode === 'vuln' ? RENDER_PACED : RENDER_CONSTANT,

@@ -21,7 +21,7 @@ import {
 import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../src/server/runtime/lab/lab-copy-standstill.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { fakeLabCopyGate, plainAnswer } from './helpers/fake-lab-copy-gate.ts'
-import type { Answer } from './helpers/fake-lab-copy-gate.ts'
+import type { Answer, FakeGate } from './helpers/fake-lab-copy-gate.ts'
 import { linesOf } from './helpers/lab-copy-lines.ts'
 
 const never = new AbortController().signal
@@ -191,6 +191,66 @@ test('a lab whose app held a table back at the first freeze is asked again by th
   const reading = await port.forkability(never)
   assert.ok(reading.kind === 'attested' && reading.value.kind === 'forkable')
   assert.equal(gate.asked.filter(kind => kind === 'freeze').length, 2)
+})
+
+const NO_ANSWER: Record<string, readonly [(gate: FakeGate) => void, RegExp]> = {
+  'whose answer to the freeze nobody can read': [
+    gate => gate.garble('freeze', 'not JSON'),
+    /gave an answer Kovo cannot read/,
+  ],
+  'whose answer to the first copy nobody can read': [
+    gate => gate.garble('copy', '{"kind":"gone"}'),
+    /gave an answer Kovo cannot read/,
+  ],
+  'that answers the freeze with something else': [
+    gate => gate.garble('freeze', '{"kind":"removed"}'),
+    /^The gate answered removed, which is no answer to this\.$/,
+  ],
+  'that ended over the freeze and runs again': [
+    gate => gate.dies('freeze', 'not_known'),
+    /does not answer/,
+  ],
+  'that ended over the first copy and runs again': [
+    gate => gate.dies('copy', 'not_known'),
+    /does not answer/,
+  ],
+  'that ended before the freeze had its turn': [gate => gate.hangsUp(), /does not answer/],
+}
+for (const [what, [fault, said]] of Object.entries(NO_ANSWER))
+  test(`a gate ${what} said no to nothing: the next proof asks it again`, async t => {
+    serverLog(t)
+    const { gate, copies } = await lab(t)
+    const port = copies.portFor('run-a', gate.at)
+    fault(gate)
+    const out = await port.fork(never, FRESH)
+    assert.ok(out.kind === 'unavailable')
+    assert.equal(out.reason, 'fork_volume_clone_failed')
+    assert.match(out.detail ?? '', said)
+    assert.equal(await bodyAt(forked(await port.fork(never, FRESH)).origin), '{"shop":"as seeded"}')
+    await copies.disposeRun('run-a')
+    assert.deepEqual(gate.held(), [])
+  })
+
+test('a gate that restarts between the freeze and the first copy said no to nothing either', async t => {
+  serverLog(t)
+  let reads = 0
+  const back = Promise.withResolvers<void>()
+  const { gate, copies } = await lab(t, (...asked) => {
+    // The lab is read once before the freeze, and once after it.
+    if (++reads !== 2) return plainAnswer(...asked)
+    void gate.stop().then(() => {
+      plainAnswer(...asked)
+      setTimeout(() => void gate.runsAgain().then(back.resolve, back.reject), 50)
+    })
+  })
+  const port = copies.portFor('run-a', gate.at)
+  const out = await port.fork(never, FRESH)
+  await back.promise
+  assert.ok(out.kind === 'unavailable')
+  assert.equal(out.reason, 'fork_volume_clone_failed')
+  forked(await port.fork(never, FRESH))
+  await copies.disposeRun('run-a')
+  assert.deepEqual(gate.held(), [])
 })
 
 /** What the server's log hears while the test runs. */

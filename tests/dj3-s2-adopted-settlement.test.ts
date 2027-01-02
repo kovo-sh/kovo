@@ -13,6 +13,7 @@
  * - 0 FP twins: a refused probe, an unchanged readback, a planted row in the actor's tenant, a single re-read on a
  *   mint-free write, a seed create by another persona, an unbound run log and an entity filed into the actor's tenant.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
@@ -369,7 +370,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
         PERSONAS,
       )
       exchanges.push(ex)
-      return ex
+      return ok(ex)
     }
     const url = new URL(`${ORIGIN}${ITEM}`)
     const hop: PreProbeHop = {

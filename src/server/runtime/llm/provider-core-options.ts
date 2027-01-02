@@ -18,6 +18,7 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type {
   LlmCallAsk,
   LlmCallHold,
+  LlmCallOverBudget,
   LlmCallRates,
   LlmSpendMeter,
 } from '../../core/ports/llm-spend.ts'
@@ -33,7 +34,7 @@ import type { CallInput } from './counted-input.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
-import { ProviderFailureError, type LlmCallOverBudgetError } from './provider-core-errors.ts'
+import { ProviderFailureError } from './provider-core-errors.ts'
 import type { EventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import type { CallRoute } from './provider-routing.ts'
@@ -469,7 +470,7 @@ export interface ProviderAttemptState {
     readonly input: CallInput
   } | null
   /** The exact request no longer fitted the run's budget, so it was never sent (no provider failure). */
-  overBudget?: LlmCallOverBudgetError
+  overBudget?: LlmCallOverBudget
   /** The gateway's own denial: never a provider failure, so it is carried apart from `failure`. */
   egressDenied?: EgressDeniedError
   /** Proactive cooldown declared by the headers of a 2xx response. */

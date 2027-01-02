@@ -16,12 +16,14 @@ import {
   type ProviderProtocol,
 } from '../../../domain.ts'
 import { MODEL_CATALOG_PROBE_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import type { Store } from '../../store.ts'
 import { catalogAuthHeaders } from './discover-context-window.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
-import { ProviderFailureError } from './provider-core-errors.ts'
+import type { ProviderFailureError } from './provider-core-errors.ts'
 import { knownProviderFailure } from './provider-failure-classifier.ts'
 import {
   recordProviderKeyCheck,
@@ -29,6 +31,7 @@ import {
   saveModelProvider,
   type ProviderSaveResult,
 } from './model-providers.ts'
+import { connectionErrorOf } from './provider-core-pool.ts'
 import { providerEgressGet, testProvider } from './provider.ts'
 
 export interface ProviderKeyTarget {
@@ -69,10 +72,20 @@ const withoutKey = (error: unknown, key: string): string =>
 /** One call of `model`, as the connection test of a model profile makes it. */
 async function callOnce(target: ProviderKeyTarget, model: string): Promise<ProviderKeyCheck> {
   try {
-    await testProvider({ ...target, model })
-    return { kind: 'ok' }
+    const tested = await testProvider({ ...target, model })
+    if (!isErr(tested)) return { kind: 'ok' }
+    const { error } = tested
+    switch (error.kind) {
+      case 'provider_failed':
+        return keyCheckFromFailure(error.failure)
+      case 'egress_denied':
+      case 'no_reply':
+      case 'no_tool_call':
+        return { kind: 'unchecked', reason: withoutKey(connectionErrorOf(error), target.key) }
+      default:
+        return assertNever(error, 'ConnectionFailure')
+    }
   } catch (error) {
-    if (error instanceof ProviderFailureError) return keyCheckFromFailure(error)
     return { kind: 'unchecked', reason: withoutKey(error, target.key) }
   }
 }

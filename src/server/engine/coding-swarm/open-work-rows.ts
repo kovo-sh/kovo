@@ -163,6 +163,14 @@ export const siblingReadOwnerCells = (pairs: readonly ProberOwnerPair[]): string
 export const handlerFileActedCells = (acted: readonly CanonicalOperationKey[]): string[] =>
   acted.length === 0 ? [] : [`handler_file_acted=${acted.join(',')}`]
 
+/** `accessOpen=admin:unjudged,anonymous:anonymous_untested`, as both lists print `accessOpen` (`[]`: left out). */
+export const accessOpenCells = ({
+  accessOpen = [],
+}: Pick<OpenOperationRow, 'accessOpen'>): string[] =>
+  accessOpen.length === 0
+    ? []
+    : [`accessOpen=${accessOpen.map(({ persona, reason }) => `${persona}:${reason}`).join(',')}`]
+
 /** The cells that say whose objects were served on the row's path, as both lists print them (`[]`: the host attests none). */
 export function ownerCellsOf(row: OpenWorkRow): string[] {
   const { servedOwners, siblingReadOwners, siblingWrites } = row

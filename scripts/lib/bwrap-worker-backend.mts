@@ -10,8 +10,9 @@
  * environment: `bwrap` itself starts with a bare one, because its own stays readable inside as `/proc/1/environ`.
  *
  * Limits are cgroup v2. One `systemd-run --user --scope` per process is delegated to us (the shared pool), and every
- * sandbox is a child cgroup of it: a scope of its own per sandbox costs several times the sandbox itself. The pool ends
- * with this process. A host without user namespaces, a user manager or the shell tools is refused with the typed startup
+ * sandbox is a child cgroup of it: a scope of its own per sandbox costs several times the sandbox itself. systemd moves
+ * each sandbox into its cgroup, because the kernel lets a caller outside the user manager (an ssh session) move nothing
+ * there itself. The pool ends with this process. A host without user namespaces, a user manager or the shell tools is refused with the typed startup
  * error, so a caller can choose the Docker backend; nothing ever runs without its limits.
  *
  * Differences from the worker image: `/tmp` is not `noexec` (bwrap cannot), and the tools are the host's `/usr` ones, so
@@ -29,7 +30,7 @@ import {
 } from 'node:fs'
 import { Socket } from 'node:net'
 import { userInfo } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -62,16 +63,23 @@ const CPU_PERIOD_US = 100_000
 /** Host memory guard on a one-shot reply, as the Docker runner has it. */
 const ONE_SHOT_REPLY_BYTES = 16 * 1024 * 1024
 
-/** Moves itself out of the scope's root (a cgroup with processes cannot have limited children), then waits for EOF. */
-const POOL_HOLDER = `set -e
-pool="/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)"
-mkdir "$pool/holder"
-echo $$ > "$pool/holder/cgroup.procs"
-echo '+cpu +memory +pids' > "$pool/cgroup.subtree_control"
-echo "$pool"
-read -r _ || true`
-/** Joins the sandbox's cgroup before anything else runs; a failed join starts nothing. */
-const JOIN_AND_EXEC = 'echo $$ > "$0/cgroup.procs" && exec "$@"'
+/**
+ * Names its cgroup, then waits for EOF. Shell builtins alone: an exited child still occupies the scope's root for a moment,
+ * and the kernel refuses (`EBUSY`) to limit the children of an occupied cgroup.
+ */
+const POOL_HOLDER = 'read -r line < /proc/self/cgroup && echo "$line" && read -r _ || true'
+/**
+ * `$0` bus address, `$1` scope, `$2` child cgroup, then the command. Joins before anything else runs, and reads the
+ * result back; a failed join starts nothing.
+ */
+const JOIN_AND_EXEC = `
+busctl --address="$0" call org.freedesktop.systemd1 /org/freedesktop/systemd1 \\
+  org.freedesktop.systemd1.Manager AttachProcessesToUnit ssau "$1" "/$2" 1 $$ < /dev/null || exit 1
+read -r at < /proc/self/cgroup
+case "$at" in
+  *"/$1/$2") shift 2 && exec "$@" ;;
+  *) echo "the sandbox is in $at, not in $1/$2" >&2; exit 1 ;;
+esac`
 
 interface SandboxSpec {
   readonly name: string
@@ -280,11 +288,31 @@ async function assertHostRunsSandboxes(): Promise<void> {
   })
 }
 
+/** Empty the scope's root of its `holder` (a cgroup with processes cannot have limited children); returns its directory. */
+function delegateLimits(cgroupLine: string, holder: number): string {
+  const pool = `/sys/fs/cgroup${cgroupLine.split(':').slice(2).join(':')}`
+  mkdirSync(join(pool, 'holder'))
+  writeFileSync(join(pool, 'holder', 'cgroup.procs'), `${holder}`)
+  writeFileSync(join(pool, 'cgroup.subtree_control'), '+cpu +memory +pids')
+  return pool
+}
+
+/** A caller with a bare environment (ssh, the test runner) has the same user manager at its standard place. */
+function userManager(): { readonly runtimeDir: string; readonly bus: string } {
+  const env = withSessionBus(process.env)
+  const runtimeDir = env.XDG_RUNTIME_DIR || `/run/user/${userInfo().uid}`
+  return { runtimeDir, bus: env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${runtimeDir}/bus` }
+}
+
+/** The command line that runs `command` in `cgroup`, a child of a delegated scope, from wherever the caller is. */
+export function joinArgv(cgroup: string, command: readonly string[]): [string, ...string[]] {
+  const scope = basename(dirname(cgroup))
+  return ['/bin/sh', '-c', JOIN_AND_EXEC, userManager().bus, scope, basename(cgroup), ...command]
+}
+
 /** Open the delegated scope; resolves with its cgroup directory. `onEnd` runs when it is gone. */
 function openLimitPool(onEnd: () => void): Promise<string> {
-  const { DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR: runtimeDir } = withSessionBus(process.env)
-  // A caller with a bare environment (ssh, the test runner) has the same user manager at its standard place.
-  const XDG_RUNTIME_DIR = runtimeDir || `/run/user/${userInfo().uid}`
+  const { runtimeDir: XDG_RUNTIME_DIR, bus: DBUS_SESSION_BUS_ADDRESS } = userManager()
   const holder = spawn(
     'systemd-run',
     [
@@ -306,11 +334,21 @@ function openLimitPool(onEnd: () => void): Promise<string> {
     holder.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
     holder.once('error', error => refuse(error.message))
     holder.once('close', code => refuse(stderr.trim() || `systemd-run exited ${code}`))
-    createInterface({ input: holder.stdout }).once('line', dir => {
+    const delegate = async (line: string): Promise<void> => {
+      const dir = delegateLimits(line, holder.pid!) // `systemd-run --scope` became the shell: one pid
+      // A host that cannot move a process in is refused here, not by the first sandbox's exit.
+      const [command, ...args] = joinArgv(join(dir, 'holder'), ['true'])
+      await run(command, args, { env: { PATH: HOST_PATH } })
       // The pool never keeps this process alive; its stdin closes with us, which ends it.
       holder.unref()
       for (const pipe of holder.stdio) if (pipe instanceof Socket) pipe.unref()
       resolve(dir)
+    }
+    createInterface({ input: holder.stdout }).once('line', line => {
+      delegate(line).catch((error: unknown) => {
+        holder.stdin.end() // ends the scope
+        refuse(error instanceof Error ? error.message : String(error))
+      })
     })
   })
 }
@@ -381,7 +419,7 @@ export function createBwrapEngine(entrypoint: readonly string[] = WORKER_ENTRYPO
     const sandbox = sandboxes.get(name)
     if (!sandbox) throw new Error(`bwrap engine: no sandbox ${name}`)
     const { cgroup, spec } = sandbox
-    return ['/bin/sh', '-c', JOIN_AND_EXEC, cgroup, 'bwrap', ...bwrapArgs(spec, entrypoint)]
+    return joinArgv(cgroup, ['bwrap', ...bwrapArgs(spec, entrypoint)])
   }
 
   const runOnce = async (name: string, input: string, signal: AbortSignal): Promise<string> => {

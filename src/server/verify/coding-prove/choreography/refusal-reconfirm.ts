@@ -6,9 +6,10 @@
  * Sent only on the round's own fork, for a read, when no later hop already repeats the refusal. It carries the prober's
  * own refused bytes, so it can grant nothing.
  */
+import { isOk } from '../../../core/fx/result.ts'
 import { isAuthRefusal } from '../../../kernel/support/auth-refusal.ts'
 import { sameAddress, sameWire } from '../projector/round-hops.ts'
-import { replayExchange } from '../prove-control-replay.ts'
+import { sendReplay } from '../prove-control-replay.ts'
 import { roundDbUniverseOf } from '../prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { probeSlotOf } from '../prove-probe-tag.ts'
@@ -50,6 +51,6 @@ export async function reconfirmRefusal(core: ProveHostCore, state: RoundState): 
     return
   const refused = pendingRefusalOf(state.exchanges, probe)
   if (refused === null) return
-  const sent = await sendCounted(core, () => replayExchange(core, state, refused, []))
-  if (sent !== null) core.onCounter?.(REFUSAL_RECONFIRMED)
+  const sent = await sendCounted(core, () => sendReplay(core, state, refused, []))
+  if (isOk(sent)) core.onCounter?.(REFUSAL_RECONFIRMED)
 }

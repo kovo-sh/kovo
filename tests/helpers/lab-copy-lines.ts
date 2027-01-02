@@ -10,6 +10,8 @@ import type {
 import { sqliteRows } from '../../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import type { Command, TakePiece } from '../../src/server/runtime/lab-copy-gate/engine.ts'
+import { unwrapOrThrow } from '../../src/server/core/fx/result.ts'
+import { labCopyGateError } from '../../src/server/runtime/lab/lab-copy-gate-client.ts'
 import type { LabCopyReading } from '../../src/server/runtime/lab/lab-copy-rows.ts'
 import { LabCopySpool } from '../../src/server/runtime/lab/lab-copy-spool.ts'
 
@@ -91,7 +93,7 @@ export async function readingOf(
   everyDatabase = true,
 ): Promise<LabCopyReading> {
   const rows = await LabCopySpool.in(dir)
-  await rows.take(lines)
+  unwrapOrThrow(await rows.take(lines), labCopyGateError)
   return { databases: rows.databases, everyDatabase, close: () => rows.close() }
 }
 

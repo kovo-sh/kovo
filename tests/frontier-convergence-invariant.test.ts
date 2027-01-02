@@ -1,6 +1,6 @@
 /**
- * Open work converges (Rung 1, `$0`, no internal mocks): one verdict of the real prover closes access control for whom it
- * judged, and for nobody else. Real prove host, kernel and lab copies over 127.0.0.1, the run's own surface ledger, the
+ * Open work converges (Rung 1, `$0`, no internal mocks): one verdict of the real prover closes access control on its
+ * operation, and whom it did not judge stays a raw fact there. Real prove host, kernel and lab copies over 127.0.0.1, the run's own surface ledger, the
  * list the Root is shown (`unproved_served_claims`) and the run counter `frontier.sealed_still_open`. No verdict is made up.
  */
 import assert from 'node:assert/strict'
@@ -55,7 +55,7 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
         roundId: `w1:p${++proofs}`,
         caller: rootCaller(),
       }),
-    /** Who is still owed an access-control verdict on the operation, and whether its listed claim names `authz`. */
+    /** Who is owed an access-control verdict there, whether its listed claim names `authz`, and whom none judged. */
     owed: (operation = REPORT) => {
       const tally = adapter.tally()
       const row = tally.open.find(r => `${r.method} ${r.pathTemplate}` === operation)
@@ -65,6 +65,7 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
       return {
         personas: [...new Set(row?.servedOwners.map(o => o.prober))].toSorted(),
         authz: isListed,
+        unjudged: (row?.accessOpen ?? []).map(f => f.persona).toSorted(),
       }
     },
     /** What the run records as it ends. */
@@ -106,30 +107,30 @@ async function servePublicReports() {
 }
 
 describe('one real verdict leaves less open work', { concurrency: true }, () => {
-  it('policy_sealed closes its own subject; the other persona stays open until it is judged too', async t => {
+  it('policy_sealed closes the operation; the other persona stays a fact until it is judged too', async t => {
     const s = await scan(t, { guard: 'none' })
     assert.equal((await s.prove('mia')).reasonCode, 'effect_policy_open')
-    assert.deepEqual(s.owed(), { personas: ['olga'], authz: true })
-    assert.deepEqual(s.counters(), CONVERGED, 'an unjudged persona is no sealed one')
+    assert.deepEqual(s.owed(), { personas: [], authz: false, unjudged: ['olga'] })
+    assert.deepEqual(s.counters(), CONVERGED)
     assert.equal((await s.prove('olga')).reasonCode, 'effect_policy_open')
-    assert.deepEqual(s.owed(), { personas: [], authz: false })
+    assert.deepEqual(s.owed(), { personas: [], authz: false, unjudged: [] })
     assert.deepEqual(s.counters(), CONVERGED)
   })
 
-  it('confirmed closes its own subject alone', async t => {
+  it('confirmed closes the operation; the other persona stays a fact', async t => {
     const s = await scan(t, { guard: 'raw_path' })
     const out = await s.prove('mia', crossScript(true))
     assert.equal(out.confirmed, true, out.reasonCode ?? '')
-    assert.deepEqual(s.owed(ENCODED_REPORT), { personas: ['olga'], authz: true })
+    assert.deepEqual(s.owed(ENCODED_REPORT), { personas: [], authz: false, unjudged: ['olga'] })
     assert.deepEqual(s.counters(), CONVERGED)
   })
 
-  it('refuted closes its own subject; the signed-out reader beside it stays open', async t => {
+  it('refuted closes the operation; the signed-out reader beside it stays a fact', async t => {
     const s = await scan(t, { guard: 'none', universe: 'live', serve: servePublicReports })
     assert.equal((await s.prove('mia')).reasonCode, 'public_route_or_anon_canary_leak')
-    assert.deepEqual(s.owed(), { personas: ['anonymous', 'olga'], authz: true })
+    assert.deepEqual(s.owed(), { personas: [], authz: false, unjudged: ['anonymous', 'olga'] })
     await s.prove('olga')
-    assert.deepEqual(s.owed(), { personas: ['anonymous'], authz: true })
+    assert.deepEqual(s.owed(), { personas: [], authz: false, unjudged: ['anonymous'] })
     assert.deepEqual(s.counters(), CONVERGED)
   })
 })

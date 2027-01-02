@@ -20,6 +20,7 @@ import {
   stepThrottleRecovery,
 } from '../src/server/target-load-policy.ts'
 import {
+  noAnswerError,
   ProveHttpTransportError,
   proveSendFailureOf,
   settlementTransportRejection,
@@ -222,7 +223,7 @@ test('(d) BROKER_THROTTLED retryAfterMs surfaces on the script-visible prove err
   assert.equal(plain.reasonCode, 'transport_error')
   assert.equal(plain.retryAfterMs, null, 'only a throttle deferral declares a wait')
 
-  const rejection = settlementTransportRejection(direct, '/api/items', undefined)
+  const rejection = settlementTransportRejection(noAnswerError(direct), '/api/items', undefined)
   assert.match(rejection.hint, /retryAfterMs=1500/)
   assert.ok(new ProveHttpTransportError('off scope', 'off_scope_origin').retryAfterMs === null)
 })

@@ -226,6 +226,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
+      "accessOpen?: [{persona, reason: 'unjudged'|'refusal_recorded'|'anonymous_untested'}], " +
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
@@ -244,8 +245,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unvisitedDirs: the topmost source directories with live code and no verified file:line anywhere below them; one that ' +
       'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
-      'control, sealed for policy review settles it for the persona that sent it, and a signed-out verdict ' +
-      'only requests with the anonymousCarriers it was sent with; a reject that faults only its own attempt settles nothing): the OP ' +
+      'control, sealed for policy review settles it for the row, whoever sent it; a reject that faults only its own ' +
+      'attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
       'protocol_state only where a 2xx or redirect issued a credential, a write set a value a later request was issued one ' +
       'for (credentialBearing), or the host itself signed in (sources auth_custody), cross_site only where a redirect or a write stored a ' +
@@ -265,9 +266,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
       'in it, whatever the verdict; ' +
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
-      'access-control prove as that persona settles (a row with several wireObservedServedIdParams: one for each, with the ' +
-      'other ids unchanged); unattested (? in kovo-board open): the host cannot tell, so find the ' +
-      'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
+      'access-control prove settles there; unattested (? in kovo-board open): the host cannot tell, so find the ' +
+      'owner yourself; accessOpen: once one access verdict settled there, whose access none judged on every served id sent ' +
+      '(unjudged), who also drew 401 / 403 there (refusal_recorded) and a signed-out 2xx nobody judged ' +
+      '(anonymous_untested): facts beside a settled authz, no proof owed; ' +
+      'crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'graphqlRefusedPersonas: every 2xx they drew there held GraphQL errors and none of the fields asked for, so they count ' +

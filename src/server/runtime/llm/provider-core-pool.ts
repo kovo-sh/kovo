@@ -9,8 +9,11 @@ import { obj, str } from '@earendil-works/pi-schema'
 import { providerOptionsFor } from '../../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
+import { assertNever } from '../../run-status.ts'
 import { poolFailureCooldownUntilMs } from './failure-policy.ts'
 import {
   canFailover,
@@ -21,7 +24,11 @@ import {
   type PoolAffinityState,
 } from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
-import { BudgetExceededError, ProviderFailureError } from './provider-core-errors.ts'
+import {
+  type ModelCallFailure,
+  modelCallErrorOf,
+  ProviderFailureError,
+} from './provider-core-errors.ts'
 import {
   createTelemetryEmitter,
   defaultMaxTransportRetries,
@@ -50,8 +57,18 @@ import { resolveSecretSource } from './provider-stream.ts'
 import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
 import { planSiblingCooldownWait } from './retry-backoff.ts'
 
-/** What one logical call throws or attaches, read by `withTypedPoolFailures`. */
-type PoolCallBox = { thrown?: unknown; lastFailure?: ProviderFailureError }
+/** Why one logical call ended without an answer. */
+type PoolCallEnd =
+  | ModelCallFailure
+  /** No failure of the call: an abort, the run's limit, or a bug. It is thrown on as it came. */
+  | { readonly kind: 'threw'; readonly error: unknown }
+
+/** What one logical call left for `withTypedPoolFailures`, past the `pi-ai` stream that flattens it to text. */
+type PoolCallBox = { end?: PoolCallEnd; lastFailure?: ProviderFailureError }
+
+function thrownOf(end: PoolCallEnd): unknown {
+  return end.kind === 'threw' ? end.error : modelCallErrorOf(end)
+}
 type PoolStreamResult = Awaited<ReturnType<OpenProfileStream['stream']['result']>>
 
 type PoolProfiles = readonly ResolvedModelProfile[]
@@ -107,13 +124,15 @@ interface PoolCallContext {
   ) => void
 }
 
-/** Sleep that surfaces the caller's abort reason as the call's thrown error. */
-async function sleepInCall(ctx: PoolCallContext, waitMs: number, box: PoolCallBox): Promise<void> {
+/** Sleep that ends the call with the caller's abort reason. */
+async function sleepInCall(
+  ctx: PoolCallContext,
+  waitMs: number,
+): Promise<Result<void, PoolCallEnd>> {
   try {
-    await ctx.runtime.sleep(waitMs, ctx.signal)
+    return ok(await ctx.runtime.sleep(waitMs, ctx.signal))
   } catch (waitErr) {
-    box.thrown = ctx.options.signal?.reason ?? waitErr
-    throw box.thrown
+    return err({ kind: 'threw', error: ctx.options.signal?.reason ?? waitErr })
   }
 }
 
@@ -128,12 +147,9 @@ async function* runPoolCall(
   call: ProfileStreamCall,
   route: PoolCallRoute,
   box: PoolCallBox,
-): AsyncGenerator<AssistantMessageEvent, void> {
+): AsyncGenerator<AssistantMessageEvent, Result<void, PoolCallEnd>> {
   const { callCounter, runtime } = ctx
-  if (callCounter.count + 1 > callCounter.maxCalls) {
-    box.thrown = new BudgetExceededError('The model call budget for this operation was reached.')
-    throw box.thrown
-  }
+  if (callCounter.count + 1 > callCounter.maxCalls) return err({ kind: 'call_limit' })
   callCounter.count += 1
 
   const state: PoolCallState = {
@@ -146,7 +162,9 @@ async function* runPoolCall(
   let ordered = route.ordered
   for (;;) {
     state.siblingWaitMs = null
-    if (yield* runPoolRound(ctx, call, route, ordered, state, box)) return
+    const round = yield* runPoolRound(ctx, call, route, ordered, state, box)
+    if (isErr(round)) return round
+    if (round.value === 'settled') return ok(undefined)
     if (state.siblingWaitMs === null) break
     // Every routable profile failed transiently while a sibling cools down: wait for the soonest recovery (plus a
     // jittered wake spread so parked calls do not re-hit it in one burst), re-route. Profile cooldowns are wall-clock,
@@ -154,13 +172,14 @@ async function* runPoolCall(
     const waitMs: number = state.siblingWaitMs
     const [wallMs, monotonicMs] = [runtime.wallNow() + waitMs, runtime.monotonicNow() + waitMs]
     for (let leftMs = waitMs; leftMs > 0;) {
-      await sleepInCall(ctx, leftMs, box)
+      const slept = await sleepInCall(ctx, leftMs)
+      if (isErr(slept)) return slept
       leftMs = Math.max(wallMs - runtime.wallNow(), monotonicMs - runtime.monotonicNow())
     }
     state.cooldownWaitedMs += waitMs
     ordered = route.reroute()
   }
-  box.thrown =
+  const failure =
     state.exhaustion.surfaced ??
     new ProviderFailureError('All configured model profiles failed.', {
       kind: 'server',
@@ -168,10 +187,10 @@ async function* runPoolCall(
       retryable: false,
       hard: false,
     })
-  throw box.thrown
+  return err({ kind: 'provider_failed', failure })
 }
 
-/** One failover round over `ordered`: `true` once a profile settled the call, `false` when every profile failed over. */
+/** One failover round over `ordered`: a profile `settled` the call, or every profile `failed_over`. */
 async function* runPoolRound(
   ctx: PoolCallContext,
   call: ProfileStreamCall,
@@ -179,7 +198,7 @@ async function* runPoolRound(
   ordered: PoolProfiles,
   state: PoolCallState,
   box: PoolCallBox,
-): AsyncGenerator<AssistantMessageEvent, boolean> {
+): AsyncGenerator<AssistantMessageEvent, Result<'settled' | 'failed_over', PoolCallEnd>> {
   const { options } = ctx
   const maxTransportRetries =
     options.maxTransportRetries !== undefined
@@ -192,16 +211,15 @@ async function* runPoolRound(
     const candidate = ordered[idx]
     if (!outsizesOverflow(candidate, state.overflowedWindow)) continue
     for (let sameProfileAttempt = 0; ; sameProfileAttempt++) {
-      if (options.signal?.aborted) {
-        box.thrown = options.signal.reason ?? new Error('Aborted')
-        throw box.thrown
-      }
-      const settled = yield* runPoolAttempt(ctx, call, candidate, route.sessionKey, box, typed =>
+      if (options.signal?.aborted)
+        return err({ kind: 'threw', error: options.signal.reason ?? new Error('Aborted') })
+      const ended = yield* runPoolAttempt(ctx, call, candidate, route.sessionKey, box, typed =>
         canFailover(typed, candidate, ordered.slice(idx + 1)),
       )
-      if (settled.kind === 'final') return true
+      if (isErr(ended)) return ended
+      if (ended.value.kind === 'final') return ok('settled')
 
-      const { typed, attempt, startedAtMs } = settled
+      const { typed, attempt, startedAtMs } = ended.value
       // The re-send of an accepted stream only spares a cold failover: a lone profile has none, so its caller decides.
       const retry =
         ctx.loneProfile && attempt.streamAccepted
@@ -236,10 +254,11 @@ async function* runPoolRound(
       )
       if (retryMs === null) break
       state.transientAttempts++
-      if (retryMs > 0) await sleepInCall(ctx, retryMs, box)
+      const slept = retryMs > 0 ? await sleepInCall(ctx, retryMs) : ok(undefined)
+      if (isErr(slept)) return slept
     }
   }
-  return false
+  return ok('failed_over')
 }
 
 type PoolAttemptSettlement =
@@ -267,15 +286,16 @@ async function* runPoolAttempt(
   canFailover: (typed: ProviderFailureError) => boolean,
   /** The call was refused at the prices known before, and is sent once more at those of now. */
   isRepriced = false,
-): AsyncGenerator<AssistantMessageEvent, PoolAttemptSettlement> {
+): AsyncGenerator<AssistantMessageEvent, Result<PoolAttemptSettlement, PoolCallEnd>> {
   const { options } = ctx
-  let opened: OpenProfileStream
+  let opening: Awaited<ReturnType<typeof openProfileStream>>
   try {
-    opened = await openProfileStream(candidate, ctx.scenario, options, ctx.testSeams, call)
+    opening = await openProfileStream(candidate, ctx.scenario, options, ctx.testSeams, call)
   } catch (error) {
-    box.thrown = error // the run limit or an abort while queued for the permit: no request was sent
-    throw error
+    return err({ kind: 'threw', error }) // the run limit or an abort while queued for the permit: no request was sent
   }
+  if (isErr(opening)) return opening
+  const opened = opening.value
   // Stamped once the permit is held: time queued in our own governor is not the provider's latency. Monotonic like the
   // circuit's own clock, which compares it with its last trip and last counted failure: a wall-clock stamp never overlaps.
   const startedAtMs = ctx.runtime.monotonicNow()
@@ -304,7 +324,7 @@ async function* runPoolAttempt(
     }
 
     if (!failed) {
-      if (result?.stopReason === 'aborted') return { kind: 'final' }
+      if (result?.stopReason === 'aborted') return ok({ kind: 'final' })
       // E2-A: closes (or burst-cools) the candidate pool-locally and pins the now-warm profile.
       ctx.noteCandidateSuccess(
         candidate.id,
@@ -312,13 +332,10 @@ async function* runPoolAttempt(
         { startedAtMs, latencyMs: Math.round(ctx.runtime.monotonicNow() - startedAtMs) },
         settleServedAttempt(opened, candidate.id, options),
       )
-      return { kind: 'final' }
+      return ok({ kind: 'final' })
     }
 
-    if (attempt.overBudget) {
-      box.thrown = attempt.overBudget // the run refused it: no provider failure, no failover
-      throw box.thrown
-    }
+    if (attempt.overBudget) return err(attempt.overBudget) // the run refused it: no provider failure, no failover
     const pastSafeWindow = emitted || attempt.outputStarted
     if (!isRepriced && (await pricesRoseSince(candidate, attempt, options, ctx.testSeams))) {
       release()
@@ -330,14 +347,16 @@ async function* runPoolAttempt(
     })
     if (typed) box.lastFailure = typed
     if (!pastSafeWindow && typed && canFailover(typed))
-      return { kind: 'failover', typed, attempt, startedAtMs }
+      return ok({ kind: 'failover', typed, attempt, startedAtMs })
     recordAttemptFailure(ctx.emitTelemetry, candidate, attempt, typed, false, null)
-    if (!result) {
-      box.thrown = typed ?? failed.error
-      throw box.thrown
-    }
+    if (!result)
+      return err(
+        typed
+          ? { kind: 'provider_failed', failure: typed }
+          : { kind: 'threw', error: failed.error },
+      )
     if (!emitted) yield* held
-    return { kind: 'final' }
+    return ok({ kind: 'final' })
   } finally {
     release()
   }
@@ -461,8 +480,13 @@ export function openProviderPool(
         siblingCooldownWaitMs,
       }
       const call: ProfileStreamCall = { method, transcript, streamOptions }
-      const setup = async () => runPoolCall(ctx, call, route, box)
-      return lazyStream(selected, setup, undefined, options.signal)
+      const served = async function* () {
+        const ended = yield* runPoolCall(ctx, call, route, box)
+        if (!isErr(ended)) return
+        box.end = ended.error
+        throw thrownOf(ended.error) // `pi-ai` ends the stream in an error result with its text
+      }
+      return lazyStream(selected, async () => served(), undefined, options.signal)
     }
 
   // The nominal model of the pool; every attempt builds its own candidate's.
@@ -514,14 +538,14 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
     const view = {
       async *[Symbol.asyncIterator]() {
         for await (const event of inner) {
-          if (event.type === 'error' && box.thrown !== undefined) throw box.thrown
+          if (event.type === 'error' && box.end !== undefined) throw thrownOf(box.end)
           yield event
         }
-        if (box.thrown !== undefined) throw box.thrown
+        if (box.end !== undefined) throw thrownOf(box.end)
       },
       async result() {
         const res = await inner.result()
-        if (box.thrown !== undefined) throw box.thrown
+        if (box.end !== undefined) throw thrownOf(box.end)
         if (res.stopReason === 'error' && box.lastFailure) {
           Object.defineProperty(res, 'providerFailure', {
             value: box.lastFailure,
@@ -542,11 +566,39 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
   return { models, model }
 }
 
+/** Why the synthetic call of the connection test does not prove the model usable. */
+export type ConnectionFailure =
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError }
+  /** Kovo's own egress policy did not let the request out. */
+  | { readonly kind: 'egress_denied'; readonly denial: EgressDeniedError }
+  /** The call ended without a reply, and nothing known says why. */
+  | { readonly kind: 'no_reply' }
+  /** The model answered, but not with the tool call it was told to make. */
+  | { readonly kind: 'no_tool_call' }
+
+/** What a signature that throws throws for `failure`. */
+export function connectionErrorOf(failure: ConnectionFailure): Error {
+  switch (failure.kind) {
+    case 'provider_failed':
+      return failure.failure
+    case 'egress_denied':
+      return failure.denial
+    case 'no_reply':
+      return new Error(
+        'The provider connection failed. Check the base URL, model, key, and protocol.',
+      )
+    case 'no_tool_call':
+      return new Error('The model did not return the expected streamed tool call.')
+    default:
+      return assertNever(failure, 'ConnectionFailure')
+  }
+}
+
 export async function testProviderConnection(
   profile: ResolvedModelProfile,
   record: CallRecorder | undefined,
   testSeams: ProviderTestSeams,
-): Promise<{ ok: true }> {
+): Promise<Result<void, ConnectionFailure>> {
   const { models, model, lastFailure, lastEgressDenial } = openProviderPool(
     [profile],
     'connection',
@@ -577,11 +629,10 @@ export async function testProviderConnection(
   const result = await stream.result()
   if (result.stopReason === 'error' || result.stopReason === 'aborted') {
     const denied = lastEgressDenial()
-    if (denied) throw denied
+    if (denied) return err({ kind: 'egress_denied', denial: denied })
     const error = redact(result.errorMessage ?? '')
     const typed = lastFailure() ?? classifyProviderFailure(error, { profileId: profile.id })
-    if (typed) throw typed
-    throw new Error('The provider connection failed. Check the base URL, model, key, and protocol.')
+    return err(typed ? { kind: 'provider_failed', failure: typed } : { kind: 'no_reply' })
   }
   if (
     !toolEvents ||
@@ -592,7 +643,7 @@ export async function testProviderConnection(
         part.arguments.status === 'ready',
     )
   ) {
-    throw new Error('The model did not return the expected streamed tool call.')
+    return err({ kind: 'no_tool_call' })
   }
-  return { ok: true as const }
+  return ok(undefined)
 }

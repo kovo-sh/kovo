@@ -46,8 +46,8 @@ import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operat
 import type { ParamName, SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
-import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import { graphqlOperationSuffix } from '../../discovery/declared-spec-operation.ts'
+import { personaRanksOf } from './access-settlement.ts'
 import { frontierItemsOf, getOnlyWorkOf } from './board-frontier.ts'
 import type { FrontierItem, TracedSink } from './board-frontier.ts'
 import {
@@ -173,8 +173,8 @@ export class RunSurfaceAdapter {
   private landings: readonly SinkLanding[] = []
   private readonly siblings = new MethodSiblingFrontier()
   private readonly personas: readonly string[]
-  /** Declared rank per persona id (`null`: none declared, so it orders no pair). */
-  private readonly ranks: ReadonlyMap<string, number | null>
+  /** A persona's declared rank and attested tenant (`null`: none, so it orders no pair and shares none). */
+  private readonly rankOf: (persona: string) => number | null
   private readonly graphql: DeclaredGraphqlSurface
   /** Asks a path that answered as GraphQL for its schema; sends nothing until {@link bindIntrospection}. */
   private probe: GraphqlIntrospectionProbe
@@ -204,9 +204,7 @@ export class RunSurfaceAdapter {
     })
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.personas = o.personas.map(p => p.id)
-    this.ranks = new Map(
-      o.personas.map(p => [p.id, declaredPersonaRank({ ...p, role: p.role ?? null })]),
-    )
+    this.rankOf = personaRanksOf(o.personas)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
   }
@@ -514,8 +512,7 @@ export class RunSurfaceAdapter {
       personas: this.personas,
       unplaced: this.graphql.unplaced(),
       sourceReads: this.sourceReads,
-      verbsSent: this.verbsSent,
-      tracedSinks: this.tracedSinks(),
+      ...{ verbsSent: this.verbsSent, tracedSinks: this.tracedSinks() },
     })
   }
 
@@ -543,7 +540,7 @@ export class RunSurfaceAdapter {
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       tracedSinks: this.tracedSinks(),
-      rankOf: persona => this.ranks.get(persona) ?? null,
+      rankOf: this.rankOf,
     })
   }
 
@@ -760,7 +757,7 @@ export class RunSurfaceAdapter {
   /** The highest-ranked authenticated persona; `seen` among equals, and when the roster signs nobody in. */
   private signedInPersonaFor(seen: string): string {
     const rankOf = (id: string): number =>
-      this.authenticated.has(id) ? (this.ranks.get(id) ?? -1) : -Infinity
+      this.authenticated.has(id) ? (this.rankOf(id) ?? -1) : -Infinity
     return this.personas.reduce((best, id) => (rankOf(id) > rankOf(best) ? id : best), seen)
   }
 

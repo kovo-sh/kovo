@@ -3,6 +3,7 @@
  * mint substitution on egress, scrubbing on ingress, round recording) and a `kovo.ws` probe's anonymous control (an
  * anonymous upgrade of the probe's own conversation plan). Split from `prove-host-dispatch.ts` (the `kovo.http` hop).
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { graphqlWsAdmissionFrames } from '../../boundary/transport/ws-broker.ts'
 import { encodeWsFramesJson, joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
@@ -56,7 +57,11 @@ import {
   replaceHandlesRaw,
 } from './prove-sandbox-api.ts'
 import { holdsSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
-import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
+import {
+  noAnswerError,
+  ProveHttpTransportError,
+  proveSendFailureOf,
+} from './prove-transport-error.ts'
 import {
   KOVO_WS_USAGE,
   normalizeProveWsCall,
@@ -162,7 +167,7 @@ export async function runProveWebsocket(
     )
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
-    throw proveSendFailureOf(err, 'ws')
+    throw noAnswerError(proveSendFailureOf(err, 'ws'))
   }
   const recorded = recordWebsocketExchange(
     core,
@@ -351,7 +356,10 @@ function recordWebsocketExchange(
       actorPersona: persona,
       actorTenant: pInfo.tenant,
       actorRole: pInfo.role,
-      credentialFingerprint: exchangeCredentialFingerprintOf(core, persona, { kind: 'ws' }),
+      credentialFingerprint: unwrapOrThrow(
+        exchangeCredentialFingerprintOf(core, persona, { kind: 'ws' }),
+        noAnswerError,
+      ),
       ...(input.role ? { roleTag: input.role } : {}),
       usedHandles: [...usedHandles],
     }),
