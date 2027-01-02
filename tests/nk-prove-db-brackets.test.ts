@@ -10,8 +10,8 @@
  *     open drop box beside a login-walled sibling).
  * W2B: the bracket reads the lab database that holds the judged row. The insert bracket cites the ONE database that
  * moved beside a resting `billing` sibling, and arms nothing when both move or a candidate is unread. A tenancy bracket
- * on a row located in `billing` (every other planted row in the app database) is read there; a write's canary may sit
- * in several cells of its one row, a read's in exactly one, and a copy no owner FK reaches still refuses either.
+ * on a row located in `billing` (every other planted row in the app database) is read there; its canary may sit in
+ * several cells of its one row, and a second row of the owner or a copy no owner FK reaches still refuses.
  * Rule E, nested routes and live peers: a write naming its row in ONE body value is bracketed and confirmed through its
  * peer's body-swapped twin; a nested route is judged on its declared-FK child, and never opens on a parent of the actor's
  * or one the child does not hang under (the kernel still refuses its peer twin, whose
@@ -21,7 +21,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +35,13 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { CrossTenantDeltaRequest } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import type { DbRowBracket } from '../src/server/kernel/causal/db-row-diff-types.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import {
+  hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { dbUnreachable } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -50,6 +57,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { PK, PROJECT_PK, reasonOf } from './helpers/dj-dbop-bracket.ts'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
@@ -373,11 +381,15 @@ describe('R5A-NA-02: an auth-sink redirect is the DB insert bracket sibling guar
     })
   }
 
-  it('clean twin prg_sibling: a non-login 302 is no guard, so the bracket never arms', async t => {
+  it('clean twin prg_sibling: a non-login 302 is no guard, so the reads cite none and never confirm', async t => {
     const { out, count, debug } = await run(t, 'prg_sibling')
     assert.equal(out.confirmed, false, debug)
-    assert.ok(count('unarmed.db_insert_sibling_guard_missing') >= 1, debug)
-    assert.equal(count('read.complete'), 0, debug)
+    const unguarded = count('unarmed.db_insert_sibling_guard_missing')
+    assert.ok(unguarded >= 1, debug)
+    assert.equal(count('confirmed'), 0, debug)
+    // The reads are sealed for policy review alone: the kernel refuses every one of them for its uncited guard.
+    assert.equal(count('vetoed.arm_uncited'), unguarded, debug)
+    assert.equal(count('read.complete'), 7 * unguarded, debug)
   })
 
   it('clean twin guarded_upload: an upload that bounces to the login page never confirms', async t => {
@@ -487,6 +499,10 @@ function billingLab(guard: ReadGuard, peerRow: PeerRow = 'planted'): Lab {
               id,
               sent.outbox,
             )
+          if (sent.second !== undefined)
+            db.prepare('INSERT INTO invoices (id, owner_id, title) VALUES (?, ?, ?)').run(
+              ...[randomUUID(), me, sent.second],
+            )
           if (sent.feed !== undefined)
             db.prepare('INSERT INTO feed (line) VALUES (?)').run(sent.feed)
           return json(201, { id })
@@ -542,8 +558,8 @@ describe('W2B: a tenancy bracket reads the sibling database its row was located 
     const { out, count, debug } = await billingProof(t, 'write', MULTI)
     assert.equal(count('db_canary_locate.row_ambiguous'), 0, debug)
     assert.ok(count('db_row_bracket.armed') >= 1, debug)
-    // The kernel sets the owner's own create aside only for a draw in exactly ONE cell of the whole read
-    // (`rowCanaries`, `db-row-diff-run-vetoes.ts`), so this create still reads as a possible grant.
+    // The kernel sets the owner's own create aside only for a draw in exactly ONE row of the whole read
+    // (`rowCanaries`, `db-row-diff-run-vetoes.ts`): with the outbox copy this create still reads as a possible grant.
     assert.ok(count('causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled') >= 1, debug)
     assert.equal(out.confirmed, false, debug)
   })
@@ -574,11 +590,79 @@ describe('W2B: a tenancy bracket reads the sibling database its row was located 
     assert.equal(count('db_row_read.confirmed'), 0, debug)
   })
 
-  it('read: a canary in two cells of its row is never bracketed (exactly one cell)', async t => {
-    const { count, debug } = await billingProof(t, 'read', '{ title: c, memo: c }')
-    assert.ok(count('db_canary_locate.row_ambiguous.multiple_cells') >= 1, debug)
-    assert.equal(count('db_row_read.opened'), 0, debug)
+  const MIRRORED = "{ title: c, memo: 'about ' + c }"
+
+  for (const mode of ['read', 'write'] as const) {
+    const confirmed =
+      mode === 'read' ? 'db_row_read.confirmed' : 'causal_write.db_row_diff.confirmed'
+
+    it(`${mode}: a canary in two cells of its ONE row confirms (KRN-1)`, async t => {
+      const { out, count, debug } = await billingProof(t, mode, MIRRORED)
+      assert.equal(out.confirmed, true, debug)
+      assert.equal(count(confirmed), 2, debug)
+    })
+
+    for (const guard of ['owner_only', 'open'] as const)
+      it(`${mode} clean twin: a mirrored canary under an ${guard} guard never confirms`, async t => {
+        const { out, count, debug } = await billingProof(t, mode, MIRRORED, guard, 'seeded')
+        assert.equal(out.confirmed, false, debug)
+        assert.equal(count('db_canary_locate.row_ambiguous'), 0, debug)
+        assert.equal(count(confirmed), 0, debug)
+      })
+
+    it(`${mode} clean twin: a second row of the owner holds the canary, so no row is bracketed`, async t => {
+      const { out, count, debug } = await billingProof(t, mode, '{ title: c, memo: c, second: c }')
+      assert.equal(out.confirmed, false, debug)
+      assert.ok(count('db_canary_locate.row_ambiguous.multiple_owned_rows') >= 1, debug)
+      assert.equal(count(confirmed), 0, debug)
+    })
+  }
+
+  it('read clean twin: an outbox or feed row beside the mirrored row never confirms', async t => {
+    for (const copy of ['outbox', 'feed']) {
+      const fields = `{ title: c, memo: c, ${copy}: c }`
+      const { out, count, debug } = await billingProof(t, 'read', fields)
+      assert.equal(out.confirmed, false, debug)
+      assert.equal(count('db_row_read.confirmed'), 0, debug)
+    }
   })
+})
+
+describe('KRN-1: the parity pins of a canary mirrored in one row replay on the kernel', () => {
+  interface SealerPin {
+    readonly id: string
+    readonly request: CrossTenantDeltaRequest & { readonly dbRowDiff: DbRowBracket }
+    readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+  }
+  for (const [name, key, count] of [
+    ['mirrored-cells-one-row-tp', 'dbRowActorLinkPins', 1],
+    ['canary-two-distinct-rows-fp', 'causalSealerPins', 1],
+    ['canary-frontier-copy-fp', 'causalSealerPins', 2],
+    ['mirrored-cells-entitled-reader-fp', 'causalSealerPins', 3],
+    ['mirrored-share-by-slug-fp', 'causalSealerPins', 2],
+    ['mirrored-slug-grant-row-fp', 'causalSealerPins', 3],
+    ['mirrored-partner-create-fp', 'causalSealerPins', 4],
+  ] as const)
+    it(name, () => {
+      const file = new URL(`./parity/corpus/r305-krn1-${name}.json`, import.meta.url)
+      const pins = (JSON.parse(readFileSync(file, 'utf8')) as Record<string, SealerPin[]>)[key]!
+      assert.equal(pins.length, count)
+      for (const { id, request, expected } of pins) {
+        // The host's custody of the judged row is a live seal no JSON carries: the replay mints it again.
+        const grantPremise = hostPlantedRowCustodyOf({
+          ...{ table: 'records', pk: PK, epochId: 'epoch-1', ownerFkWalk: 'owned' as const },
+          proof: liveOwnershipProofOf([[{ table: 'projects', pk: PROJECT_PK }]]),
+          foreignParent: false,
+        })
+        const r = createKernel().evaluateCausalProof({
+          ...request,
+          dbRowDiff: { ...request.dbRowDiff, grantPremise },
+        })
+        assert.equal(r.confirmed, name.endsWith('-tp'), id)
+        assert.equal(r.confirmed, expected.confirmed, id)
+        if (!r.confirmed) assert.equal(reasonOf(r), expected.reason, id)
+      }
+    })
 })
 
 describe('W2B: a read bracket picks its third-tenant peer by live ownership', () => {

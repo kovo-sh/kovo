@@ -488,7 +488,6 @@ export class Execution {
       get labGateway(): LabGateway {
         return projectLabGateway(storage, project.id)
       },
-      ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
       // Second-order canary scanning needs both the store and the minting broker; without these
       // the broker/browser silently skip `scanSecondOrderMarkers`.
       storage: this.storage,

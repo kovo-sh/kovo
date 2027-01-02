@@ -463,7 +463,6 @@ export function buildCodingSwarmRuntimeFromSeam(
   const timeline = openTurn0Timeline(seam.storage, run.id, runScratchDir, seam.hostRuntime)
   const surface = createSeamSurface({
     timeline,
-    runtime: seam.hostRuntime,
     repoRoot,
     origins: [allowedOrigins[0]!, ...allowedOrigins.slice(1)],
     listTemplates: vault.listTemplates,

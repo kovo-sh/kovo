@@ -426,3 +426,17 @@ export function crossAccountEnrollmentPinVerdict(c: EnrollmentPinCase): PinCaseV
   })
   return foldPinVariants(c, 'cross-account-enrollment', 'cross_account_enrollment/', variants)
 }
+
+/** A confirming case that replays every `egressExfilPins` variant (`paths.egressExfil`): no receipt rule names the oracle. */
+export const hasEgressExfilTpPins = (c: SelfDescribingPinCase): boolean =>
+  c.paths.egressExfil === true
+
+/** The case verdict over its replayed pins; throws on any per-variant drift. */
+export function egressExfilTpPinVerdict(c: SelfDescribingPinCase): PinCaseVerdict {
+  const variants = variantsOf(c as unknown as RawPin).map(({ id, side, want, got }) => ({
+    ...{ id, side },
+    expected: { confirmed: side === 'tp', rejectedBy: want },
+    got: { confirmed: got.confirmed, rejectedBy: got.code },
+  }))
+  return foldPinVariants(c, 'egress-exfil', 'egress_exfil/', variants)
+}

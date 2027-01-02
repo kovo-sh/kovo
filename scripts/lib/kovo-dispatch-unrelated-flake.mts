@@ -22,7 +22,11 @@
  * (sharded-gate-cross-host-retry.mts), so a GATE_FAILED timeout already had its retry. `gateTimeoutFiles` below is the
  * shared all-timeout classifier of that retry, the pre-enqueue flake recheck and the same-head refusal.
  */
-import { CANCELLED_BY_PARENT_RE } from './flake-ledger-sink.mts'
+import {
+  CANCELLED_BY_PARENT_RE,
+  namesFailCauses,
+  timeoutCausedFiles,
+} from './flake-ledger-sink.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import { gateExcerptLines, readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases, withoutInventoryLines, type GatePhase } from './merge-gate-phases.mts'
@@ -180,10 +184,16 @@ export function gateTimeoutFiles(text: string): ReadonlySet<string> {
  * The files of a gate log whose FAIL rows are all timeouts, one of them thrown by the test itself (`THROWN_TIMEOUT_RE`).
  * The runner types that `failure` like any other throw (`GATE_FILE_FAIL_CAUSE`): only the row says it is a timeout. Pure.
  */
-export function thrownTimeoutFiles(text: string): ReadonlySet<string> {
+function thrownTimeoutFiles(text: string): ReadonlySet<string> {
   const rows = [...failBlocks(gateExcerptLines(text))]
   return new Set(rows.filter(([, b]) => b.allTimeout && b.thrown).map(([f]) => f))
 }
+/**
+ * The files whose typed cause in a gate log is a time limit, or whose test threw its own timeout; null when the log names
+ * no cause. The one answer for the cross-host retry (what it clears) and the host health ledger (what it blames). Pure.
+ */
+export const typedTimeoutFiles = (text: string): ReadonlySet<string> | null =>
+  namesFailCauses(text) ? new Set([...timeoutCausedFiles(text), ...thrownTimeoutFiles(text)]) : null
 /** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG`, never a timeout (see module doc). */
 function fileEvidence(text: string): FileEvidence {
   const flaky = new Set<string>()

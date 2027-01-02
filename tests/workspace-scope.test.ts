@@ -116,7 +116,7 @@ describe('code-routes workspace scope', () => {
     const unscoped = extractDeclaredRouteIR({
       source: { kind: 'root', root },
       signal: null,
-    }).records.filter(r => r.protocol === 'http')
+    }).records
     const delta = codeRoutes(root, [ORIGIN])
     assert.equal(unscoped.length, 3)
     assert.equal(delta.endpoints.length, unscoped.length)

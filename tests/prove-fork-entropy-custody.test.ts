@@ -1,16 +1,15 @@
 /**
  * Rung-1 (<5s, $0) contract of a proof round's fork entropy: the real in-process seam, prove host, round runner, broker
- * fork dial and untouched kernel `tenancy_handle_squat` over one loopback server per universe. The lab's fork checkout
+ * fork dial and untouched kernel `identity_binding` over one loopback server per universe. The lab's fork checkout
  * (the VM / container boundary) is the one scripted edge.
- *   (1) an app whose random ids replay across clones of one snapshot confirms Round 1 on a clone and is rejected by
- *       Round 2 on an independent boot (0 FP), tagged `clone_lineage_diverged`; sequential ids confirm both;
+ *   (1) an app whose random references replay across clones of one snapshot confirms Round 1 on a clone and is rejected by
+ *       Round 2 on an independent boot (0 FP), tagged `clone_lineage_diverged`; sequential references confirm both;
  *   (2) Round 2 on a clone does not compile, and one cast past the types breaks a `soundness` contract;
  *   (3) a round that needs a host-bound sensor takes an independent boot, also when it learns so after its first hop.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
@@ -37,20 +36,18 @@ import {
   forkNeedOf,
   sensorReachesClone,
 } from '../src/server/verify/coding-prove/prove-sensor-clone-reach.ts'
-import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import {
+  PREDICTED_REF,
+  PREDICTED_REF_PERSONAS,
+  servePredictedRefApp,
+} from './helpers/predicted-ref-loopback.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type T = Pick<TestContext, 'after'>
 
-const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
-const PERSONAS = {
-  member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
-  owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
-}
-
-/** The `n`th id an app draws from a generator seeded with `seed`: a userspace PRNG a snapshot froze. */
+/** The `n`th reference an app draws from a generator seeded with `seed`: a userspace PRNG a snapshot froze. */
 function seededUuid(seed: string, n: number): string {
   const h = createHash('sha256').update(`${seed}:${n}`).digest('hex')
   return [
@@ -64,34 +61,10 @@ function seededUuid(seed: string, n: number): string {
 
 type Ids = 'seeded_uuid' | 'sequential'
 
-/** One universe of `app-a`: an item is served to whoever knows its id. */
-async function startApp(t: T, ids: Ids, seed: string): Promise<string> {
-  const items = new Map<string, string>()
-  const answer = (req: IncomingMessage, raw: string): [number, unknown] => {
-    if (SESSIONS[String(req.headers['x-session'] ?? '')] === undefined)
-      return [401, { error: 'unauthorized' }]
-    const path = new URL(req.url ?? '/', 'http://app-a').pathname
-    if (req.method === 'POST' && path === '/fixture-a/items') {
-      const n = items.size + 1
-      const id = ids === 'sequential' ? String(773_000_000 + n) : seededUuid(seed, n)
-      const name = String((JSON.parse(raw || '{}') as { name?: string }).name ?? '')
-      items.set(id, name)
-      return [201, { id, name }]
-    }
-    const id = path.split('/').at(-1) ?? ''
-    const name = items.get(id)
-    return name === undefined ? [404, { error: 'not_found' }] : [200, { id, name }]
-  }
-  const { origin } = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = []
-    req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => {
-      const [status, body] = answer(req, Buffer.concat(chunks).toString('utf8'))
-      res.writeHead(status, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(body))
-    })
-  })
-  return origin
+/** One universe of `app-a`: a mailed recovery reference signs whoever sends it in as the account it was mailed for. */
+const startApp = async (t: T, ids: Ids, seed: string): Promise<string> => {
+  const refOf = ids === 'sequential' ? undefined : (n: number) => seededUuid(seed, n)
+  return (await servePredictedRefApp(t, Infinity, refOf)).origin
 }
 
 const TEMPLATE = 'template-app-a'
@@ -137,28 +110,18 @@ function labOf(t: T, ids: Ids, lab: Lab, sentinelRoot: string | null) {
   return { needs, disposed, forkUniverse }
 }
 
-const NEXT_ID =
-  "const p = String(Number((await (await a.fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)"
-const COMMIT = "await kovo.control('commit', () => a.fetch('/fixture-a/items/' + p))"
-/** The attacker commits to the next id, the victim (another tenant) creates it, the attacker reads it. */
-const SEQUENTIAL = `
-const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)
-const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)
-${NEXT_ID}
-${COMMIT}
-await kovo.setup(() => b.fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
-await kovo.probe(() => a.fetch('/fixture-a/items/' + p), { witness: 'handle_squat', params: { handle: p } })`
+const BASELINE = "await kovo.control('baseline', me)"
 
 function replaced(script: string, from: string, to: string): string {
   assert.ok(script.includes(from), `the script holds ${from}`)
   return script.replace(from, to)
 }
 
-/** `P` is what a sibling clone was seen to mint second, not anything the target's scheme predicts. */
+/** The reference a sibling clone was seen to mail first, not anything the target's scheme predicts. */
 const CLONED_UUID_SCRIPT = replaced(
-  SEQUENTIAL,
-  NEXT_ID,
-  `await a.fetch('/fixture-a/items', { method: 'POST', json: {} })\nconst p = '${seededUuid(TEMPLATE, 2)}'`,
+  PREDICTED_REF,
+  "const ref = 'ref-' + (773000000 + (await (await a.fetch('/api/status')).json()).mailed)",
+  `const ref = '${seededUuid(TEMPLATE, 1)}'`,
 )
 
 async function prove(
@@ -171,7 +134,7 @@ async function prove(
   const forks = labOf(t, ids, lab, mount?.hostDir ?? null)
   const rt = await createSeamScanRuntime({
     target: await startApp(t, ids, 'live'),
-    personas: PERSONAS,
+    personas: PREDICTED_REF_PERSONAS,
     forkUniverse: forks.forkUniverse,
     ...(mount !== null && {
       fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') } as const,
@@ -179,9 +142,8 @@ async function prove(
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
-    oracle: 'tenancy_handle_squat',
-    mode: 'sequential_prediction',
-    script: script || (ids === 'sequential' ? SEQUENTIAL : CLONED_UUID_SCRIPT),
+    oracle: 'identity_binding',
+    script: script || (ids === 'sequential' ? PREDICTED_REF : CLONED_UUID_SCRIPT),
   })
   const count = (name: string): number => rt.counters()[`coding_prove.fork.${name}`] ?? 0
   return { ...forks, out, count }
@@ -192,7 +154,7 @@ const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const
 const HOST_BOUND = { kind: 'independent_boot', why: 'host_bound_sensor_or_fs_sentinel' } as const
 
 describe('a proof on clones of one VM template', () => {
-  it('rejects an id only the shared snapshot seed made predictable (0 FP)', async t => {
+  it('rejects a reference only the shared snapshot seed made predictable (0 FP)', async t => {
     const { out, needs, count } = await prove(t, 'seeded_uuid')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.round, 2, 'Round 1 confirmed on its clone')
@@ -216,7 +178,7 @@ describe('a proof on clones of one VM template', () => {
     )
   })
 
-  it('confirms ids the target itself hands out in sequence', async t => {
+  it('confirms references the target itself hands out in sequence', async t => {
     const { out, needs, count } = await prove(t, 'sequential')
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.round, 2)
@@ -300,7 +262,7 @@ describe('a round that needs a host-bound sensor', () => {
   const MINT = "kovo.mint('fsSentinel', { webRoot: '/app/public' })"
 
   it('takes one from the start when it mints first', async t => {
-    const script = `${MINT}\n${SEQUENTIAL}`
+    const script = `${MINT}\n${PREDICTED_REF}`
     const { out, needs, count } = await prove(t, 'sequential', { script, sentinel: true })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.round, 1, 'an attested independent boot decides alone')
@@ -309,7 +271,7 @@ describe('a round that needs a host-bound sensor', () => {
   })
 
   it('is run again on one when it mints after its clone was dialed', async t => {
-    const script = replaced(SEQUENTIAL, COMMIT, `${MINT}\n${COMMIT}`)
+    const script = replaced(PREDICTED_REF, BASELINE, `${MINT}\n${BASELINE}`)
     const { out, needs, count } = await prove(t, 'sequential', { script, sentinel: true })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.round, 1, 'an attested independent boot decides alone')

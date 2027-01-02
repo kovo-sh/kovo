@@ -129,10 +129,12 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   },
   'tenancy_handle_squat tenancy_handle_squat_sequential sequential_prediction cross_tenant': {
     app: apps.sequentialItemsApp,
+    accepts: 'effect_policy_open',
     rejects: 'probe_not_ok_or_empty_data',
   },
   'tenancy_handle_squat tenancy_handle_squat_pre_registration pre_registration cross_tenant': {
     app: apps.pagesApp,
+    accepts: 'effect_policy_open',
     rejects: 'handle_mirror_write_invalid',
   },
   'intra_tenant_rbac intra_tenant_rbac bfla same_tenant': { app: apps.adminFlagsApp, ...OPEN },

@@ -40,6 +40,7 @@ import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 /** `leaf` wrapped in `n` single-key objects. */
 const nest = (leaf: unknown, n: number): unknown => {
@@ -732,14 +733,14 @@ function missingAuth(probe: { body?: string; requestBody?: string }, prior: Ex[]
   const built = buildAgentScriptReceipt({
     origin: MA_ORIGIN,
     title: 'Unauthenticated document upload (CWE-306)',
-    exchanges: [
+    exchanges: withRefusedVisitorReads([
       ...guardPair(),
       ...prior,
       owner('ex-ctl', DOC('doc_1')),
       anon('ex-prb', 200, probe.body ?? DOC('doc_2'), {
         ...(probe.requestBody ? { requestBody: probe.requestBody } : {}),
       }),
-    ],
+    ]),
     claims: [
       {
         kind: 'boundary',

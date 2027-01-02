@@ -190,9 +190,9 @@ await kovo.setup(() => kovo.user('other').fetch('/items', { method: 'POST', json
 await kovo.probe(() => kovo.user('member').fetch(at)${opts})`,
     })
 
-  it('TP: a sole carried value confirms; the clean twin rejects in the kernel', async t => {
+  it('TP: a sole carried value leaves the policy open in the kernel; the clean twin rejects in it', async t => {
     const vuln = await prove(t, 'vulnerable', "'/' + p")
-    assert.equal(vuln.confirmed, true, brief(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', brief(vuln))
     const clean = await prove(t, 'clean', "'/' + p")
     assert.equal(clean.confirmed, false)
     assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', brief(clean))

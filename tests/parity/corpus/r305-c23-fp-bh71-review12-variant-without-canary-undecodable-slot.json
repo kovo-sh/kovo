@@ -771,7 +771,8 @@
             "credentialFingerprint": "",
             "requestHeaders": {
               "content-type": "multipart/form-data; boundary=BB",
-              "origin": "null"
+              "origin": "null",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "location": "https://kovo-canary-7f3a9c.invalid/landing"
@@ -790,7 +791,8 @@
             "credentialFingerprint": "",
             "requestHeaders": {
               "content-type": "multipart/form-data; boundary=BB",
-              "origin": "null"
+              "origin": "null",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "location": "/home"
@@ -810,7 +812,8 @@
               "credentialFingerprint": "",
               "requestHeaders": {
                 "content-type": "multipart/form-data; boundary=BB",
-                "origin": "null"
+                "origin": "null",
+                "sec-fetch-site": "cross-site"
               },
               "responseHeaders": {
                 "location": "https://kovo-canary-7f3a9c.invalid/landing"
@@ -829,7 +832,8 @@
               "credentialFingerprint": "",
               "requestHeaders": {
                 "content-type": "multipart/form-data; boundary=BB",
-                "origin": "null"
+                "origin": "null",
+                "sec-fetch-site": "cross-site"
               },
               "responseHeaders": {
                 "location": "/home"

@@ -295,7 +295,7 @@ describe('C85-W1-K3A Before ObligationUnsat on oracle rejects (@kernel)', () => 
   describe('header-contract open redirect', () => {
     const T = 'https://app.target.test'
     const C = 'https://kovo-redirect-6c2f80e14b9d3a57.invalid'
-    const FORM = { 'content-type': 'text/plain', origin: 'null' }
+    const FORM = { 'content-type': 'text/plain', origin: 'null', 'sec-fetch-site': 'cross-site' }
     const VICTIM = {
       principal: 'victim',
       credentialFingerprint: 'fp-victim',

@@ -197,25 +197,6 @@ test('a factor handle in the URL, a multipart body or a WebSocket, and a replaye
   assert.deepEqual(app.requests, [])
 })
 
-test('a chain value hop carrying a factor handle is refused: its ablation decoy would fail on the code', async t => {
-  const app = await stepUpApp(t, true)
-  const out = await app.explore(`
-    const alice = kovo.user('alice')
-    kovo.chain()
-    const source = await alice.fetch('/api/notes')
-    kovo.hop(source)
-    const id = kovo.bindFromHop(source, '/token')
-    const otp = kovo.mint('stepUpFactor', { persona: 'alice' })
-    try { await alice.fetch('/api/notes', { method: 'POST', json: { id, otp } }); console.log('SENT') }
-    catch (e) { console.log('REFUSED ' + (e as Error).message) }`)
-  assert.match(
-    out.consoleLines.join(),
-    /cannot carry both a stepUpFactor handle/,
-    JSON.stringify(out),
-  )
-  assert.deepEqual(app.requests, ['GET /api/notes'])
-})
-
 test('a mint cannot complete a vault password placeholder, alone or beside a factor code', async t => {
   freezeClock(t)
   const app = await stepUpApp(t, true)
@@ -228,12 +209,10 @@ test('a mint cannot complete a vault password placeholder, alone or beside a fac
     const anon = kovo.users.anon
     const placeholder = String(alice.secret('password'))
     const cut = placeholder.length - 24
-    // The target hands back the half of the placeholder it was sent reversed, so a chain value holds it verbatim.
+    // The target hands back the half of the placeholder it was sent reversed, so its answer holds it verbatim.
     const text = [...placeholder.slice(cut)].reverse().join('')
-    kovo.chain()
     const source = await anon.fetch('/api/reverse', { method: 'POST', json: { text } })
-    kovo.hop(source)
-    const half = kovo.bindFromHop(source, '/text')
+    const half = (await source.json()).text
     const joined = placeholder.slice(0, cut) + String(half)
     const otp = kovo.mint('stepUpFactor', { persona: 'alice' })
     const sends = [

@@ -1,6 +1,6 @@
 /**
  * Rung-1 real-process loopback harness of the composite chain browser pivot (`chainBrowserPivotOf` in
- * `prove-chain-ledger.ts`, settled by `prove-chain-settlement.ts`): a real 127.0.0.1 notes target storing notes
+ * `prove-chain-browser-pivot.ts`, settled by `prove-chain-settlement.ts`): a real 127.0.0.1 notes target storing notes
  * (`POST /notes`) and rendering them (`GET /notes/:id`) raw, HTML-escaped, or raw behind a blocking CSP; a C-8-like
  * browser port whose `user.newPage()` pages load over the run's recorded send as the viewer persona; and a prove host recording every hop into one
  * run `HostFactLog`, its composite kernel calls and counters. Shared by the pivot loopback and FP-seal suites.
@@ -146,7 +146,6 @@ function loopbackBrowser(
   return withRenderedLivePages(
     {
       visitPage: (persona, url, o) => visit(persona, url, o?.attestationNonce),
-      runSession: (persona, url, _steps, o) => visit(persona, url, o?.attestationNonce),
     },
     bindingOf,
   )

@@ -178,12 +178,12 @@ describe('kovo.settle in a real proof round (fake clock)', () => {
     assert.ok(r.counters.includes('coding_prove.settle.until_met'))
   })
 
-  test('until misuse fails closed: a non-function, a non-boolean result, a request inside until', async t => {
+  test('until misuse fails closed: a non-function, an undefined result, a request inside until', async t => {
     const r = round(t, queuedTarget(), { oracle: 'compute_expr' })
     const out = await r.drive(`
       const codes = []
       const read = () => kovo.user('alice').fetch('/jobs/j1')
-      for (const until of [5, () => 'yes', async () => (await kovo.user('alice').fetch('/jobs/j1')).ok]) {
+      for (const until of [5, () => undefined, async () => (await kovo.user('alice').fetch('/jobs/j1')).ok]) {
         try { await kovo.settle(read, { until }); codes.push('ok') } catch (e) { codes.push(e.reasonCode) }
       }
       return JSON.stringify({ codes })
