@@ -18,8 +18,8 @@ import type { CoordinatorTask, ExecReconPlannerHost } from './exec-recon-planner
 
 type CoordinatorFailure = UnansweredTurn | { readonly kind: 'threw'; readonly error: unknown }
 
-/** What the event of a failed coordinator turn says of its kind. */
-function failureFieldsOf(failed: CoordinatorFailure): Record<string, unknown> {
+/** What the event of an unanswered coordinator turn says of its kind. */
+function failureFieldsOf(failed: UnansweredTurn): Record<string, unknown> {
   switch (failed.kind) {
     case 'provider_failed': {
       const { kind, retryable, status } = failed.failure
@@ -27,10 +27,8 @@ function failureFieldsOf(failed: CoordinatorFailure): Record<string, unknown> {
     }
     case 'over_budget':
       return { failureKind: 'over_budget' }
-    case 'threw':
-      return {}
     default:
-      return assertNever(failed, 'CoordinatorFailure')
+      return assertNever(failed, 'UnansweredTurn')
   }
 }
 
@@ -51,7 +49,7 @@ function coordinatorFailureCause(
   const truncated = detail.length > TURN_ERROR_REASON_MAX_CHARS
   return {
     errorName: err instanceof Error ? err.name : typeof err,
-    ...failureFieldsOf(failed),
+    ...(failed.kind === 'threw' ? {} : failureFieldsOf(failed)),
     detail: truncated ? detail.slice(0, TURN_ERROR_REASON_MAX_CHARS) : detail,
     ...(truncated
       ? { truncated: true, detailChars: detail.length, detailBudget: 'TURN_ERROR_REASON_MAX_CHARS' }
@@ -149,7 +147,7 @@ export function startReconCoordinatorChat(
       const cause = coordinatorFailureCause(failed, profiles)
       const why =
         failed.kind === 'over_budget'
-          ? 'This scan’s budget is used up, so the coordinator cannot answer.'
+          ? 'What is left of this scan’s budget does not pay for an answer.'
           : 'The coordinator could not reach the model.'
       host.storage.transaction(() => {
         if (!settles(OnStep.Fail())) return

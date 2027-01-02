@@ -27,7 +27,7 @@ import {
   REVIEW_UNPAID_END,
   REVIEW_WALL_END,
 } from '../src/server/verify/policy-corroboration/host-review-fault.ts'
-import { billingProvider, profile } from './helpers/billing-provider.ts'
+import { type Answer, billingProvider, profile } from './helpers/billing-provider.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -110,27 +110,42 @@ test('a review reads each reason of an unserved turn as what it is, also once it
   })
 })
 
-test('a call another profile served has no failure left to name', async t => {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
-  t.after(() => env[Symbol.dispose]())
+/** How one call of a pool of `size` profiles ended, and the failure it left to name. */
+async function endedCall(answers: { first: Answer; second: Answer }, size = 2) {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
   const { seams } = billingProvider((_n, url) =>
-    url.includes('first') ? { kind: 'http_error' } : { kind: 'served' },
+    url.includes('first') ? answers.first : answers.second,
   )
-  const pool = ['first', 'second'].map((id, i) =>
-    profile({ id, name: id, endpoint: `https://${id}.example.test/v1`, priority: 100 - i }),
-  )
-  const call = async (profiles: typeof pool) => {
-    const { models, model, lastCallFailure } = providerPool(profiles, 'coordinator', CALL, seams)
-    const messages = [{ role: 'user' as const, content: 'hi', timestamp: 0 }]
-    const ended = await models
-      .stream(model, { messages })
-      .result()
-      .then(
-        ({ stopReason }) => stopReason,
-        () => 'threw',
-      )
-    return [ended, lastCallFailure()?.kind ?? null]
-  }
-  assert.deepEqual(await call(pool), ['stop', null])
-  assert.deepEqual(await call(pool.slice(0, 1)), ['threw', 'provider_failed'])
+  const pool = ['first', 'second']
+    .slice(0, size)
+    .map((id, i) =>
+      profile({ id, name: id, endpoint: `https://${id}.example.test/v1`, priority: 100 - i }),
+    )
+  const { models, model, lastCallFailure } = providerPool(pool, 'coordinator', CALL, seams)
+  const messages = [{ role: 'user' as const, content: 'hi', timestamp: 0 }]
+  const ended = await models
+    .stream(model, { messages })
+    .result()
+    .then(
+      ({ stopReason }) => stopReason,
+      () => 'threw',
+    )
+  const failure = lastCallFailure()
+  return [ended, failure?.kind === 'provider_failed' ? failure.failure.kind : failure]
+}
+
+const OUTAGE: Answer = { kind: 'http_error' }
+
+test('a call another profile served has no failure left to name', async () => {
+  assert.deepEqual(await endedCall({ first: OUTAGE, second: { kind: 'served' } }), ['stop', null])
+  assert.deepEqual(await endedCall({ first: OUTAGE, second: OUTAGE }, 1), ['threw', 'server'])
+})
+
+test('a call is never explained by the failure of a profile that another one took over from', async () => {
+  assert.deepEqual(await endedCall({ first: OUTAGE, second: { kind: 'filtered' } }), [
+    'error',
+    null,
+  ])
+  const cut = await endedCall({ first: OUTAGE, second: { kind: 'cut' } })
+  assert.deepEqual(cut, ['error', 'stream_drop'], 'the last profile broke off midway')
 })

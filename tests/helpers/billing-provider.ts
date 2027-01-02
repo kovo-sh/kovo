@@ -54,6 +54,8 @@ export type Answer =
   | { readonly kind: 'served'; readonly shareOfMost?: number }
   | { readonly kind: 'cut' }
   | { readonly kind: 'http_error' }
+  /** Ended by the provider's content filter before any output. */
+  | { readonly kind: 'filtered' }
   /** Under way until the test ends: a process that died here never learns the charge. */
   | { readonly kind: 'never_ends' }
 
@@ -105,7 +107,15 @@ export function billingProvider(
           response: { id: `r${n}`, status: 'completed', output: [item], usage },
         },
       ]
-      return new Response(sse(answer.kind === 'cut' ? head : [...head, ...tail]), {
+      const filtered = {
+        ...{ id: `r${n}`, status: 'incomplete', output: [], usage },
+        incomplete_details: { reason: 'content_filter' },
+      }
+      const events = {
+        ...{ served: [...head, ...tail], cut: head, never_ends: head },
+        filtered: [head[0], { type: 'response.incomplete', response: filtered }],
+      }[answer.kind]
+      return new Response(sse(events), {
         headers: { 'content-type': 'text/event-stream' },
       })
     } finally {

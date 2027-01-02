@@ -288,6 +288,7 @@ async function* runPoolAttempt(
   isRepriced = false,
 ): AsyncGenerator<AssistantMessageEvent, Result<PoolAttemptSettlement, PoolCallEnd>> {
   const { options } = ctx
+  box.lastFailure = undefined // of a profile this one took over from
   let opening: Awaited<ReturnType<typeof openProfileStream>>
   try {
     opening = await openProfileStream(candidate, ctx.scenario, options, ctx.testSeams, call)
@@ -324,7 +325,6 @@ async function* runPoolAttempt(
     }
 
     if (!failed) {
-      box.lastFailure = undefined // of a profile this one took over from
       if (result?.stopReason === 'aborted') return ok({ kind: 'final' })
       // E2-A: closes (or burst-cools) the candidate pool-locally and pins the now-warm profile.
       ctx.noteCandidateSuccess(

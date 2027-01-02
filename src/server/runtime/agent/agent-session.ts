@@ -11,8 +11,7 @@ import type { ResolvedModelProfile } from "../llm/model-settings.ts"
 import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, providerPool } from "../llm/provider.ts"
 import { err, ok, type Result } from '../../core/fx/result.ts'
 import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
-import { assertNever } from '../../../shared/run-status.ts'
-import { modelCallErrorOf, type ProviderFailureError } from '../llm/provider-core-errors.ts'
+import type { ProviderFailureError } from '../llm/provider-core-errors.ts'
 import type { CallRecorder, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
@@ -223,17 +222,9 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<string, Unans
       const reason = result.status === 'unanswered' ? result.reason : 'unknown'
       const message = `The model did not finish the requested turn (${reason})${detail ? `: ${scrubForDisplay(detail)}` : '.'}`
       const failed = lastCallFailure()
-      if (failed === null) throw new Error(message)
-      switch (failed.kind) {
-        case 'provider_failed':
-          return err({ kind: 'provider_failed', failure: failed.failure, message })
-        case 'over_budget':
-          return err({ kind: 'over_budget', message })
-        case 'call_limit':
-          throw modelCallErrorOf(failed) // this turn sets no `maxCalls`
-        default:
-          return assertNever(failed, 'ModelCallFailure')
-      }
+      // This turn sets no `maxCalls`, so it never ends on `call_limit`.
+      if (failed === null || failed.kind === 'call_limit') throw new Error(message)
+      return err({ ...failed, message })
     }
 
     const view = await conversation.context(context, { at: result.answer })

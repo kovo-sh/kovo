@@ -648,9 +648,10 @@ export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
       const { error } = served
       switch (error.kind) {
         case 'over_budget':
-          return err({ kind: 'over_budget' })
+          return err({ kind: 'over_budget', spendUsd })
         case 'stopped':
-          if (metrics.terminationReason === 'budget_exhausted') return err({ kind: 'over_budget' })
+          if (metrics.terminationReason === 'budget_exhausted')
+            return err({ kind: 'over_budget', spendUsd })
           throw new Error(
             `SEED_SYNTH_TURN_UNSERVED: the live turn driver stopped (${metrics.terminationReason}, $${spendUsd})`,
           )

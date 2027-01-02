@@ -207,7 +207,7 @@ test('a follow-up the budget no longer pays for says so, not that the model is o
   await unavailable
   assert.ok(!asks.some(body => body.includes(HINT)), 'nothing was sent')
   const said = repliesTo(store, runId, step.id)[0]?.content ?? ''
-  assert.match(said, /budget is used up/)
+  assert.match(said, /^What is left of this scan’s budget does not pay for an answer\. /)
   assert.doesNotMatch(said, /could not reach the model/)
   assert.equal(whyUnavailable(store, runId)['failureKind'], 'over_budget')
 })

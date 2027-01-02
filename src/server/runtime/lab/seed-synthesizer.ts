@@ -91,11 +91,13 @@ export interface SeedSynthTurnResult {
 
 /**
  * Turn-driver seam (the engine adapts `createV9TurnDriver`; cassette tests script it). `over_budget`: the operator's budget
- * does not pay for the turn. Any other turn without a reply throws.
+ * does not pay for the turn; `spendUsd` is what its sends before the refusal cost. Any other turn without a reply throws.
  */
 export type SeedSynthTurnDriver = (
   request: SeedSynthTurnRequest,
-) => Promise<Result<SeedSynthTurnResult, { readonly kind: 'over_budget' }>>
+) => Promise<
+  Result<SeedSynthTurnResult, { readonly kind: 'over_budget'; readonly spendUsd: number }>
+>
 
 /** Dirty exploratory stack: resolves a symbolic step's `$ref` slots, runs it, returns raw host facts. */
 export interface SeedExplorePort {
@@ -632,6 +634,7 @@ export async function synthesizeSeedRecipe(
       break
     }
     if (isErr(served)) {
+      spendUsd += served.error.spendUsd
       outcome = limitOutcome() ?? { kind: 'budget_exhausted' }
       break
     }
