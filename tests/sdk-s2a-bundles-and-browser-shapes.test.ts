@@ -1,8 +1,7 @@
 /**
  * SDK DevEx S2a regressions (<5s, no browser, no network):
  *   - `kovo.fetchPageBundles` rejects unknown `opts` keys fail-closed before any wire call;
- *   - the browser grant binder echoes the canonical camelCase step `kind` and surfaces `domHtml`,
- *     `domHtmlTruncated` and `exchangesOmitted` beside the legacy `domText`;
+ *   - the browser grant binder surfaces `domHtml`, `domHtmlTruncated` and `exchangesOmitted` beside the legacy `domText`;
  *   - the settlement-slot and param key tables are the single source of the rendered `.d.ts` slot names and
  *     `KovoBindParamKeys`, and the param errors never point at the nonexistent `kovo.configure`.
  */
@@ -11,10 +10,7 @@ import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import type {
-  BrowserVisitRequest,
-  BrowserVisitResult,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { BrowserVisitResult } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { CONFIGURE_PARAM_KINDS } from '../src/server/verify/coding-prove/prove-bind-param-kinds.ts'
 import {
@@ -78,7 +74,7 @@ describe('browser grant result shape', () => {
       openBrowser: async () => ({
         browser: {
           openLivePage: unexpectedHandleLivePage,
-          visitPage: async (req: BrowserVisitRequest) =>
+          visitPage: async () =>
             ({
               ...QUIESCED_VISIT_OUTCOME,
               status: 200,
@@ -87,7 +83,6 @@ describe('browser grant result shape', () => {
               domSnippet: '<p>hi</p>',
               xhrRequests: [],
               consoleMessages: [],
-              actionResults: (req.actions ?? []).map(a => ({ type: a.type, ok: true })),
               ...result,
             }) as unknown as BrowserVisitResult,
         },
@@ -97,26 +92,6 @@ describe('browser grant result shape', () => {
     const { grant } = realGrant(t, { environment: 'public', origins: [APP] })
     return bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
   }
-
-  test('step kinds echo the canonical camelCase input kinds', async t => {
-    const r = await runtimeFor(t, {}).runSession(
-      'owner',
-      `${APP}/`,
-      [
-        { kind: 'fill', selector: '#q', value: 'v' },
-        { kind: 'selectOption', selector: '#s', value: 'a' },
-        { kind: 'click', selector: '#go' },
-        { kind: 'waitForSelector', selector: '#done' },
-        { kind: 'waitForXhr' },
-        { kind: 'navigate', url: `${APP}/next` },
-      ],
-      { requestGuard: UNGUARDED_REQUESTS, signal: undefined },
-    )
-    assert.deepEqual(
-      r.steps.map(s => s.kind),
-      ['fill', 'selectOption', 'click', 'waitForSelector', 'waitForXhr', 'navigate'],
-    )
-  })
 
   test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async t => {
     const full = await runtimeFor(t, {}).visitPage('owner', `${APP}/`, {

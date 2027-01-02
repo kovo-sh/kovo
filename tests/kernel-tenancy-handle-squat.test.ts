@@ -1,6 +1,6 @@
 /**
  * TENANCY-HANDLE-SQUAT S1: standalone `tenancy_handle_squat` kernel oracle. Rung-1 (<5s, zero LLM) through the real
- * `evaluateTenancyHandleSquat` entry point: both confirming witnesses (`sequential_prediction` REST JSON leaf / REST
+ * `evaluateTenancyHandleSquat` entry point: both witnesses, which show an effect and leave the policy open (FP-07;`sequential_prediction` REST JSON leaf / REST
  * `Location` / GraphQL, and `pre_registration`), the six clean-twin rejection rows, the shared fail-closed gates, and the
  * non-interference pin (the exact `sequential_prediction` transcript still REJECTS under `evaluateTenancyCanary`).
  * principal_b = `owner_b` (victim, tenant-b), principal_a = `member_a` (prober, tenant-a), control D = `outsider_c`
@@ -209,10 +209,10 @@ const rejects = (v: ReturnType<typeof evaluateTenancyHandleSquat>, code: string)
   assert.equal(v.rejectedBy, code, v.reason)
 }
 
-describe('tenancy_handle_squat confirming witnesses', () => {
-  it('sequential_prediction: REST JSON-leaf mint confirms with a third-tenant denied control', () => {
+describe('tenancy_handle_squat witnesses leave the policy open', () => {
+  it('sequential_prediction: REST JSON-leaf mint stays open with a third-tenant denied control', () => {
     const v = evaluateTenancyHandleSquat(seqInput())
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.oracleId, 'tenancy_handle_squat')
     assert.equal(v.witness, 'sequential_prediction')
     assert.deepEqual(v.evidence, {
@@ -223,7 +223,7 @@ describe('tenancy_handle_squat confirming witnesses', () => {
       interveningShareFree: true,
     })
   })
-  it('sequential_prediction: REST empty-body Location mint and an anonymous denied control confirm', () => {
+  it('sequential_prediction: REST empty-body Location mint and an anonymous denied control stay open', () => {
     const v = evaluateTenancyHandleSquat(
       seqInput({
         victimSetupExchange: bc({
@@ -234,15 +234,15 @@ describe('tenancy_handle_squat confirming witnesses', () => {
         controlExchange: ctl({ status: 401, responseJson: { error: 'unauthenticated' } }, null),
       }),
     )
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('sequential_prediction: GraphQL selector parity confirms', () => {
+  it('sequential_prediction: GraphQL selector parity stays open', () => {
     const v = evaluateTenancyHandleSquat(gqlInput())
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('pre_registration: one-way mirror on a published client key confirms', () => {
+  it('pre_registration: one-way mirror on a published client key stays open', () => {
     const v = evaluateTenancyHandleSquat(preInput())
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.witness, 'pre_registration')
     assert.equal(v.evidence.handle, H)
   })
@@ -540,7 +540,7 @@ describe('tenancy_handle_squat shared fail-closed gates', () => {
       responseJson: { build: `5${P}b`, sha: `a9${P}f` },
     })
     const v = evaluateTenancyHandleSquat(seqInput({ transcript: [ownerEtag, proberBuild] }))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   it('R5B-03: a letter-prefixed or numeral spelling of P still vetoes (namesHandle)', () => {
     const ownerRef = ex('b-ref', 15, 'owner_b', {
@@ -650,9 +650,9 @@ describe('tenancy_handle_squat non-interference with tenancy_canary', () => {
     'GraphQL selector, third-tenant D': gqlInput(),
   }
   for (const [name, i] of Object.entries(shapes))
-    it(`${name}: confirmed here, still rejected by evaluateTenancyCanary`, () => {
+    it(`${name}: an open policy here, still rejected by evaluateTenancyCanary`, () => {
       const hs = evaluateTenancyHandleSquat(i)
-      assert.equal(hs.confirmed, true, hs.reason)
+      assert.equal(hs.rejectedBy, 'effect_policy_open', hs.reason)
       const tc = judgeRecordedTenancy(asCanaryInput(i))
       assert.equal(tc.confirmed, false, tc.reason)
     })
@@ -660,7 +660,10 @@ describe('tenancy_handle_squat non-interference with tenancy_canary', () => {
 
 describe('tenancy_handle_squat pool custody', () => {
   it('a named hop repeated verbatim in the transcript folds; a conflicting repeat fails integrity', () => {
-    assert.equal(evaluateTenancyHandleSquat(seqInput({ transcript: [m1()] })).confirmed, true)
+    assert.equal(
+      evaluateTenancyHandleSquat(seqInput({ transcript: [m1()] })).rejectedBy,
+      'effect_policy_open',
+    )
     rejects(
       evaluateTenancyHandleSquat(seqInput({ transcript: [m1({ status: 403 })] })),
       'graph_integrity',
@@ -731,7 +734,7 @@ describe('tenancy_handle_squat parity corpus pin (tests/parity/corpus/tenancy-ha
       actorRole: p?.role ?? null,
     }
   }
-  it('confirms as a sequential_prediction witness while the corpus expects tenancy_canary to reject', () => {
+  it('stays open as a sequential_prediction witness while the corpus expects tenancy_canary to reject', () => {
     const setup = hop('setup'),
       canary = (setup.requestBody as { note: string }).note
     assert.equal(corpus.expected.confirmed, false)
@@ -748,9 +751,9 @@ describe('tenancy_handle_squat parity corpus pin (tests/parity/corpus/tenancy-ha
       priorRunGrants: [],
       originQuiesceProof: quiesced(1),
     })
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('R3-05 review: an attacker-planted victim canary never confirms (r3-05-tenancy-handle-squat-planted-canary-fp)', () => {
+  it('R3-05 review: an attacker-planted victim canary never stays open (r3-05-tenancy-handle-squat-planted-canary-fp)', () => {
     const planted = load('r3-05-tenancy-handle-squat-planted-canary-fp.json'),
       setup = hop('setup', planted),
       canary = (setup.requestBody as { note: string }).note

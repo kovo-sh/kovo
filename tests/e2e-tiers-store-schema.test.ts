@@ -26,7 +26,6 @@ const NEW_TABLES = [
 ]
 const NEW_COLUMNS = {
   model_profiles: ['role_affinity'],
-  projects: ['sandbox_write_allowlist'],
   runs: ['dynamic_step_budget', 'multi_trial_enabled', 'phase0_completed_at'],
   chain_steps: ['specialist_profile', 'trial_group_id', 'trial_index'],
   replay_specs: ['attempt_count', 'verified_inline', 'last_verification_diff'],

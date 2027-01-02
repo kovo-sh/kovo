@@ -192,7 +192,6 @@ const loopbackRuntime: ScopedBrowserRuntime = {
     }
     return result
   },
-  runSession: () => Promise.reject(new Error('sessions are not driven by the stored-sink armer')),
 }
 
 function newState(): RoundState {

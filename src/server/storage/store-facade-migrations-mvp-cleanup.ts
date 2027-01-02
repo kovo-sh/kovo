@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { isLabProject } from '../../domain/project-inputs.ts'
 import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
 import { CITING_COLUMNS } from '../evidence-citations.ts'
+import { keepOpenApprovalRequests } from './store-facade-migrations-parked-approvals.ts'
 import { filesOfRun, isSafePathSegment, removeBlobFiles } from './store-session-files.ts'
 import type { DbSession, MigrationContext, MigrationStep } from './store-session.ts'
 
@@ -175,6 +176,7 @@ export const MVP_CLEANUP_MIGRATION: MigrationStep = {
   up(ctx) {
     // First: `environment` says which projects are public, and the last part drops it.
     deletePublicProjects(ctx)
+    keepOpenApprovalRequests(ctx)
     for (const [table, columns] of LEGACY_COLUMNS) {
       const present = ctx.existingColumns(table)
       for (const column of columns)

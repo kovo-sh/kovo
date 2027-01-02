@@ -17,7 +17,7 @@ import {
   readDeclaredSpecDocument,
   isOpenApiDocument,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { newProject, newRun, type ParamLocation } from '../src/domain.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
@@ -168,7 +168,7 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
       ['filter[author_id]', '$filter', 'ids[]'],
     )
     assert.ok(postsParams.every(p => isUseful(p.name, 'query')))
-    assert.deepEqual(declaredBodySlots(ops.get('PATCH /admin/users/{id}')?.bodies ?? []), [
+    assert.deepEqual(declaredBodyFieldPaths(ops.get('PATCH /admin/users/{id}')?.bodies ?? []), [
       { name: 'user[role]', location: 'form' },
     ])
   })
@@ -291,7 +291,7 @@ test('Phase-0 references: operation servers attach only to origins the grant can
     origins: seeds,
     grant: { canRead: o => seeds.includes(o) },
     reposDir,
-    staticSnapshot: undefined,
+    mountedRepos: [],
     signal: new AbortController().signal,
   })
   const rows = storage.listEndpoints(runId)
