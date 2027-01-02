@@ -63,7 +63,6 @@ const UNREAD_LIVE_PARTS: readonly string[] = [
   'KovoProveDeps.canaries',
   'LedgeredSwarmRuntime.roundLedger',
   'Phase0ReconParams.browser',
-  'ProbeReach.onlyScope',
   'ProbeVisitResultInput.secondOrderStorage',
   'ProveBrowserCustody.exchangeCount',
   'ProveBrowserCustody.remainingRoundMs',

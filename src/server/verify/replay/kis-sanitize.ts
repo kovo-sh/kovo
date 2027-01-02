@@ -766,7 +766,6 @@ export function sanitizeKernelInputSnapshotWith(
       ? {
           causal: sanitizeCausalLeaves(payload.capsule.causal.ledger, arms.causal, {
             text: str,
-            url: v => redactUrlText(v, shield),
             body: v => sanitizeBodyText(v, undefined, shield),
             value: v => sanitizeValue(v, shield),
             slot: shield.sealSlot,
