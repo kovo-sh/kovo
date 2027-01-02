@@ -64,7 +64,7 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 /** What an engine reports of a run that took no turn and found nothing. */
 const nothingFound = (runId: string): Option7RunResult => ({
   ...{ runId, forksCreated: 0, prefixCachePreservedCount: 0, negativeCacheHits: 0 },
-  ...{ raceBurstsExecuted: 0, autoCompiledDrafts: 0, confirmedFindings: [], policyDenials: 0 },
+  ...{ raceBurstsExecuted: 0, autoCompiledDrafts: 0, policyDenials: 0 },
   ...{ toolCounts: initialToolCounts(), authXRaySummary: null },
   ...{ circuitBreakerSnapshot: runProviderCircuitSnapshot(runId), turnsExecuted: 0 },
   ...{ stopReason: 'finished', notes: [] },

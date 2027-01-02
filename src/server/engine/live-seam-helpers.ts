@@ -413,14 +413,21 @@ export function createV9CoverageLedger(
   }
 }
 
-/** Persist one threat-model entry per approved origin (the Report's Threat Model section). */
+/**
+ * Persist one threat-model entry per approved origin (the Report's Threat Model section). A host is critical when the run
+ * stored a confirmed finding on it, in this session or an earlier one.
+ */
 export function persistV9ThreatModel(
-  storage: Store, run: Run, approvedOrigins: readonly string[], confirmedOrigins: ReadonlySet<string>,
+  storage: Store, run: Run, approvedOrigins: readonly string[],
 ): number {
+  const proved = storage.queryFindings(run.id, { verificationClass: 'runtime_confirmed', limit: Number.MAX_SAFE_INTEGER })
+  const confirmedOrigins = new Set(proved.filter(f => f.status === 'confirmed').map(f => f.origin.toLowerCase()))
   const canonical = new Map(approvedOrigins.map(o => [o.toLowerCase(), o] as const))
   const entries = [...canonical].map(([key, origin]) => ({
     origin, riskTier: confirmedOrigins.has(key) ? 'critical' as const : 'low' as const, surfaceTags: [],
-    rationale: 'Approved origin; no crown-jewel asset was triaged here by Option 7 v9.',
+    rationale: confirmedOrigins.has(key)
+      ? 'The scan confirmed a finding on this host.'
+      : 'Approved origin; no crown-jewel asset was triaged here by Option 7 v9.',
   })).sort((a, b) => a.origin.localeCompare(b.origin))
   if (entries.length === 0) return 0
   storage.saveThreatModel(storage.run(run.id), entries, `Option 7 v9 recorded ${entries.length} approved origin(s).`)
