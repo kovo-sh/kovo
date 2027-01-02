@@ -1,7 +1,7 @@
 /**
  * `SwarmBoard` (C43 W0): the regex-free, append-only shared facts board of the Coordinator + Dynamic Workers spine.
  *
- * Three raw event kinds, each frozen and sequence-numbered once appended (never rewritten, reordered or bucketed):
+ * Four raw event kinds, each frozen and sequence-numbered once appended (never rewritten, reordered or bucketed):
  *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience`, kept verbatim
  *                   (outer whitespace trimmed, never cut);
  *   - `lifecycle` — a worker was `spawned` on an area or `stopped` with its raw stop reason;
@@ -10,7 +10,8 @@
  *                   parsing: two confirmations are the same only when the kernel says so. Each NEW confirmation
  *                   writes its scrubbed `/kovo-shared/receipts/<receiptId>.json` capsule + `confirmed-findings.jsonl`
  *                   line through the run receipt plane (`bindReceiptPlane`, `shared-plane-receipts.ts`) and its
- *                   line names the capsule: `[severity cvss · primitive] -> /kovo-shared/receipts/<id>.json`.
+ *                   line names the capsule: `[severity cvss · primitive] -> /kovo-shared/receipts/<id>.json`;
+ *   - `policy_sealed` — a proof sealed an access-control claim for the policy review: never a confirmation.
  *
  * C54 M5: a `fact` note (`postFact`, the `kovo-board fact` verb) is the cross-worker shared fact: exact-value scrubbed of
  * Kovo vault values in memory by the REQUIRED fact plane (`bindFactPlane`, fail closed when unbound), exact-text
@@ -21,15 +22,13 @@
  * delta to its own history and every earlier turn (its KV-cache prefix) stays byte-identical. A cursor outside
  * `[0, head]` is a caller bug and throws (never a silent full replay). `dispose()` drops all run-scoped state.
  *
- * C47-MWPI W0-S5: `readScopedDeltaFor(workerId, cursor)` is the O(N) per-worker view (confirmations, notes addressed
- * to that worker via `postMessage`, and lifecycle events of workers whose area overlaps its own).
- * Areas scope delivery only: any number of workers share one. `claimAttempt` hands out the k slots of a pass@k attempt
- * group; a confirmation by one attempt posts an `attempt_group` host fact to its running siblings.
+ * C47-MWPI W0-S5: `readScopedDeltaFor(workerId, cursor)` is the O(N) per-worker view. Areas scope delivery only: any
+ * number of workers share one. `claimAttempt` hands out the k slots of a pass@k attempt group; a confirmation by one
+ * attempt posts an `attempt_group` host fact to its running siblings.
  *
- * C44 cutover: this is the ONE swarm board of the production engine. Workers, the Coordinator, the deterministic
- * floor and the worker pool all post to it; it owns the attempt-group slots, and `listen()`
- * binds the single append listener (the worker pool's wake signal). `renderSwarmBoardEvent` is the one line format
- * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
+ * C44 cutover: this is the ONE swarm board of the production engine: workers, the Coordinator, the floor and the worker
+ * pool all post to it. `listen()` binds the single append listener (the pool's wake signal). `renderSwarmBoardEvent` is
+ * the one line format every consumer renders.
  */
 import type { Finding } from '../../../domain.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -65,6 +64,7 @@ import {
   type SwarmBoardReceiptPlane,
   type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
+import { policySealedLine, type PolicySealFact } from './policy-seal-facts.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import {
   leadInputOf,
@@ -200,6 +200,7 @@ export type SwarmBoardEvent =
       /** The row's scrubbed receipt capsule (`withheld` names why none was written). */
       readonly capsule: ConfirmedCapsule
     }
+  | ({ readonly seq: number; readonly kind: 'policy_sealed' } & PolicySealFact)
 
 export type SwarmWorkerLifecycle =
   | { readonly phase: 'spawned'; readonly area: string }
@@ -305,6 +306,8 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
       const capsule = e.capsule.kind === 'written' ? ` ${e.capsule.label} -> ${e.capsule.path}` : ''
       return `#${e.seq} confirmed ${e.oracle}${op} by ${e.workerId} (receipt ${e.receiptId})${capsule}`
     }
+    case 'policy_sealed':
+      return `#${e.seq} ${policySealedLine(e)}`
     default:
       return assertNever(e, 'SwarmBoardEvent')
   }
@@ -379,7 +382,10 @@ export class SwarmBoard {
   /** Per-session read cursors: the seq each session's latest served turn had in context. */
   readonly reads = new BoardReadCursors()
   /** Claim / acquittal / settlement state of every lead, folded from each appended event. */
-  readonly leads = new BoardLeadLifecycle(name => this.count(name))
+  readonly leads = new BoardLeadLifecycle(
+    name => this.count(name),
+    seal => this.postPolicySealed(seal),
+  )
   private readonly log: SwarmBoardEvent[] = []
   /** Held attempt slot of each running pass@k worker (a worker holds at most one). */
   private readonly attempts = new Map<string, AttemptLease>()
@@ -708,6 +714,11 @@ export class SwarmBoard {
     })
   }
 
+  /** A proof may settle after the run closed its board: nobody is left to read its seal. */
+  private postPolicySealed(seal: PolicySealFact): void {
+    if (!this.disposed) this.append({ kind: 'policy_sealed', ...seal })
+  }
+
   /** Events with `seq > cursor`, in append order (earlier events are immutable, so deltas compose). */
   readDeltaSince(cursor: number): SwarmBoardDelta {
     this.assertLive()
@@ -720,7 +731,7 @@ export class SwarmBoard {
   }
 
   /**
-   * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
+   * O(N) worker view of the events with `seq > cursor`: every confirmation and policy seal by another worker, notes addressed to
    * `workerId`, every host system alert, every other worker's lead whose target area overlaps the worker's own,
    * lifecycle events of other workers whose (canonical) area overlaps its own, and every sibling's shared `fact`.
    * Untargeted Root-only `board` notes and the worker's own events are skipped (a checkpoint resume re-reads its own
@@ -734,7 +745,7 @@ export class SwarmBoard {
     const relevant = (e: SwarmBoardEvent): boolean => {
       if (e.kind === 'note') return noteReaches(e, workerId, overlapsOwn)
       if (e.workerId === workerId) return false
-      if (e.kind === 'confirmed') return true
+      if (e.kind === 'confirmed' || e.kind === 'policy_sealed') return true
       return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))
     }
     const delivered = events.filter(relevant)

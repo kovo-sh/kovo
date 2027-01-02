@@ -21,7 +21,6 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { anchorRoutesOf, leadRoutesOf } from './board-lead-key.ts'
 import {
-  unroutedLeadHint,
   type AcquittalOffer,
   type BoardLeadHost,
   type BoardLeadRow,
@@ -44,6 +43,7 @@ import {
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
+import { sealedCells } from './policy-seal-facts.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import { renderSwarmBoardEvent, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
@@ -331,7 +331,7 @@ const leadLine = (r: BoardLeadRow): string =>
 /** A lead the caller holds, with what the wire has answered on its route so far. */
 function heldLeadLine(row: BoardLeadRow, board: SwarmBoard, wire: readonly LeadWireRow[]): string {
   const { lead, state } = row
-  const observed = `observed_wire=${observedWireOf(board.leads.rowsOnRoute(wire, lead))}`
+  const observed = heldFactsOf(board, lead, board.leads.rowsOnRoute(wire, lead))
   return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}${besideOf(row)}`
 }
 
@@ -365,6 +365,23 @@ function observedWireOf(rows: readonly LeadWireRow[]): string {
   return [...first.values()].join(', ') || 'unprobed'
 }
 
+/** What the host knows on a held lead's routes: the answers drawn there, and the access-control claims already sealed. */
+const heldFactsOf = (
+  board: SwarmBoard,
+  lead: BoardLeadRow['lead'],
+  wire: readonly LeadWireRow[],
+): string =>
+  [`observed_wire=${observedWireOf(wire)}`, ...sealedCells(board.leads.seals.onLead(lead))].join(
+    ' ',
+  )
+
+/** One row of the open work, then the access-control claims already sealed on that exact operation. */
+function openRowLine(board: SwarmBoard, item: FrontierItem, state: FrontierRowState): string {
+  const claim = claimOf(item)
+  const seals = claim.kind === 'operation' ? board.leads.seals.onOperation(claim) : []
+  return [renderFrontierItem(item, state), ...sealedCells(seals)].join('\t')
+}
+
 /** Who holds a frontier row, as its reader sees it. */
 function frontierStateOf(
   board: SwarmBoard,
@@ -388,7 +405,7 @@ function listOpenWork(
   const frontier = sources.frontier()
   if (frontier.kind === 'refused') return boardUsageError(`kovo-board open: ${frontier.reason}`)
   const lines = frontier.items.map(item =>
-    renderFrontierItem(item, frontierStateOf(board, workerId, item)),
+    openRowLine(board, item, frontierStateOf(board, workerId, item)),
   )
   return { exitCode: 0, text: lines.join('\n') || 'no open work' }
 }
@@ -417,7 +434,7 @@ function claimBoardRow(
     out.released === null ? '' : `\nreleased ${out.released}: you hold one row at a time`
   return {
     exitCode: 0,
-    text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, { kind: 'held_by_you' })}${gaveBack}`,
+    text: `claimed ${claimNameOf(claim)}${observed}\n${openRowLine(board, target.item, { kind: 'held_by_you' })}${gaveBack}`,
   }
 }
 
@@ -437,7 +454,7 @@ function claimBoardLead(
     )
   const claim = board.leads.claim(seq, workerId, host)
   if (claim.kind === 'refused') return boardUsageError(`kovo-board claim: ${claim.reason}`)
-  return claimedLeadOutput(claim, sources, host)
+  return claimedLeadOutput(board, claim, sources)
 }
 
 /** `kovo-board release`: the caller's own lead by its number, else the operation or GraphQL root field it is on. */
@@ -479,15 +496,22 @@ function releaseBoardLead(
     : { exitCode: 0, text: `released #${seq}: it is open again` }
 }
 
+/** What moves a held unrouted lead on (`''`: the lead names its route). */
+const unroutedLeadHint = ({ seq, route }: Pick<BoardLeadRow['lead'], 'seq' | 'route'>): string =>
+  route === null
+    ? `#${seq} names no route yet: read which request reaches that code, then ` +
+      `kovo-board attach ${seq} --route 'METHOD /path'.`
+    : ''
+
 /** A claimed lead, what the wire already answered on its route, and the source lines around each of its anchors. */
 function claimedLeadOutput(
+  board: SwarmBoard,
   claim: Extract<LeadClaimResult, { readonly kind: 'claimed' }>,
   sources: SourceRouteSink,
-  host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const { seq } = claim.row.lead
   const lines = [
-    `claimed #${seq} observed_wire=${observedWireOf(claim.wire)}`,
+    `claimed #${seq} ${heldFactsOf(board, claim.row.lead, claim.wire)}`,
     `${renderSwarmBoardEvent(claim.row.lead)}${besideOf(claim.row)}`,
   ]
   for (const source of sources.leadPackets(seq)) {
