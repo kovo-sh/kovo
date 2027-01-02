@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { collectRecipeRefs } from '../../../domain/seed-recipe.ts'
+import { readRecipeRefs, seedDrift } from '../../../domain/seed-recipe.ts'
 import { COMPOSE_PARSER_LIMITS, synthesizeComposeEnv } from '../../compose-parse.ts'
 import type { ParsedComposeDocument } from '../../compose-parse.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
@@ -34,7 +34,7 @@ import {
   readImageExposedTcpPorts,
 } from './oss-onboarder.ts'
 import type { LabHttpEndpoint } from './oss-onboarder.ts'
-import { seedDrift } from './seed-apply.ts'
+import { SeedApplyDriftError } from './seed-apply-drift.ts'
 
 /** Run event on the lab store; lab callers may hand a container-registry-only store (`LabContainerStore`). */
 export function labRunEvent(
@@ -49,7 +49,7 @@ export function labRunEvent(
 
 /**
  * Boot env with every `$ref(origin:<service>)` slot replaced by its `t=0` origin. Values without a slot pass through
- * byte-identical; an unknown origin or any non-origin `$ref` kind throws typed `REF_UNRESOLVED` drift.
+ * byte-identical; an unknown origin or any non-origin `$ref` kind throws the drift as a {@link SeedApplyDriftError}.
  */
 export function resolveLabBootEnv(
   env: Readonly<Record<string, string>>,
@@ -59,14 +59,18 @@ export function resolveLabBootEnv(
   for (const [key, value] of Object.entries(env)) {
     const path = `$boot.env.${key}`
     let resolved = value
-    for (const { ref } of collectRecipeRefs(value, path)) {
+    const refs = readRecipeRefs(value, path)
+    if (!refs.ok) throw new SeedApplyDriftError(refs.error)
+    for (const { ref } of refs.value) {
       const origin = ref.kind === 'origin' ? origins.get(ref.path) : undefined
       if (origin === undefined)
-        throw seedDrift(
-          'step',
-          'REF_UNRESOLVED',
-          path,
-          `${ref.kind} ref is not resolvable at lab boot (t=0)`,
+        throw new SeedApplyDriftError(
+          seedDrift(
+            'step',
+            'REF_UNRESOLVED',
+            path,
+            `${ref.kind} ref is not resolvable at lab boot (t=0)`,
+          ).error,
         )
       resolved = resolved.split(ref.raw).join(origin)
     }
