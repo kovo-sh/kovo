@@ -57,19 +57,16 @@ test('reach: a script that imports the change, and one that names a test of it, 
     write(root, file, text)
   const suites = ['a', 'b', 'spawner', 'census'].map(name => `tests/${name}.test.ts`)
   const { possible } = changeLinks(buildImportGraph(root, suites), new Map())
-  assert.deepEqual(
-    [...walkLinks(possible, ['src/lib.ts']).keys()].sort(),
-    [
-      'scripts/census.ts',
-      'scripts/runner.ts',
-      'src/lib.ts',
-      'tests/a.test.ts',
-      'tests/b.test.ts',
-      // As `add-parity-pin.mts` runs the code of `kernel-parity-pin.test.ts`, with all it imports.
-      'tests/census.test.ts',
-      'tests/spawner.test.ts',
-    ],
-  )
+  assert.deepEqual([...walkLinks(possible, ['src/lib.ts']).keys()].sort(), [
+    'scripts/census.ts',
+    'scripts/runner.ts',
+    'src/lib.ts',
+    'tests/a.test.ts',
+    'tests/b.test.ts',
+    // As `add-parity-pin.mts` runs the code of `kernel-parity-pin.test.ts`, with all it imports.
+    'tests/census.test.ts',
+    'tests/spawner.test.ts',
+  ])
   const own = walkLinks(possible, ['tests/a.test.ts'])
   assert.ok(own.has('tests/census.test.ts'), 'a changed test text reaches the census reading it')
 })

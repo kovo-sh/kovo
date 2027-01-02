@@ -952,10 +952,7 @@ describe('real repo: one set of links', () => {
       'tests/tier2-wire-corroboration-gate.test.ts',
     ],
     // Product code starts it: with a function that its caller hands over, and through a pool.
-    [
-      'src/server/discovery/code-graph/sql-child.ts',
-      'tests/query-code-graph-sql-ceiling.test.ts',
-    ],
+    ['src/server/discovery/code-graph/sql-child.ts', 'tests/query-code-graph-sql-ceiling.test.ts'],
     [
       'src/server/verify/coding-prove/prove-ts-preflight-worker.ts',
       'tests/prove-ts-strip-and-leaf-preflight.test.ts',

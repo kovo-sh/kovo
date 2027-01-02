@@ -336,14 +336,12 @@ export function buildImportGraph(
       const resolution = dynamicImportResolution(file)
       if (resolution?.kind === 'scope') {
         for (const dir of resolution.dirs)
-          for (const f of scopeOf(dir, file))
-            if (resolution.files.test(f)) addEdge(f, 'import')
+          for (const f of scopeOf(dir, file)) if (resolution.files.test(f)) addEdge(f, 'import')
       } else if (resolution?.kind === 'registry') {
         const reg = registryScripts(root, resolution)
         for (const f of reg.scripts) registryChecks.add(f)
         for (const f of reg.sources) addEdge(f, 'path')
-        for (const f of reg.scripts)
-          if (isCodeFile(f) && kindOf(f) === 'file') addEdge(f, 'import')
+        for (const f of reg.scripts) if (isCodeFile(f) && kindOf(f) === 'file') addEdge(f, 'import')
       } else if (resolution?.kind === 'modules') {
         for (const name of resolution.entries) {
           const f = resolveImport(file, `/${resolution.dir}/${name}`)
