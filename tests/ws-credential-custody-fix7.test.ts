@@ -172,21 +172,25 @@ async function openRun(t: TestContext) {
   }
 }
 
-test('TP twin: a socket that repeats its own credential is attested as its HTTP hops are', OPTS, async t => {
-  const r = await openRun(t)
-  const http = await r.http('alice')
-  const { exchange } = await r.converse('alice', [`{"auth":"${ALICE}"}`])
-  assert.match(String(http.credentialFingerprint), HEX64)
-  assert.equal(exchange.credentialFingerprint, http.credentialFingerprint)
-  const held = factCredentialCustodyOf(r.wsFact())
-  assert.ok(held.kind === 'recorded' && held.snapshot.kind === 'attested')
-  assert.equal(held.snapshot.fingerprint, http.credentialFingerprint)
-  assert.deepEqual(r.wsFact().wireCredentialProvenance?.vaultHeaderNames, ['authorization'])
-  assert.deepEqual(r.priorCustody(), { read: 2, unrecorded: 0 })
+test(
+  'TP twin: a socket that repeats its own credential is attested as its HTTP hops are',
+  OPTS,
+  async t => {
+    const r = await openRun(t)
+    const http = await r.http('alice')
+    const { exchange } = await r.converse('alice', [`{"auth":"${ALICE}"}`])
+    assert.match(String(http.credentialFingerprint), HEX64)
+    assert.equal(exchange.credentialFingerprint, http.credentialFingerprint)
+    const held = factCredentialCustodyOf(r.wsFact())
+    assert.ok(held.kind === 'recorded' && held.snapshot.kind === 'attested')
+    assert.equal(held.snapshot.fingerprint, http.credentialFingerprint)
+    assert.deepEqual(r.wsFact().wireCredentialProvenance?.vaultHeaderNames, ['authorization'])
+    assert.deepEqual(r.priorCustody(), { read: 2, unrecorded: 0 })
 
-  const bob = await r.converse('bob')
-  assert.notEqual(bob.exchange.credentialFingerprint, http.credentialFingerprint)
-})
+    const bob = await r.converse('bob')
+    assert.notEqual(bob.exchange.credentialFingerprint, http.credentialFingerprint)
+  },
+)
 
 test('a persona whose first hop is a socket is attested by it', OPTS, async t => {
   const r = await openRun(t)
