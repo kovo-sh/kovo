@@ -319,7 +319,7 @@ function createRealmMembrane(
           ;(copy as Record<string, unknown>)[key] = toRealm((v as Record<string, unknown>)[key])
           continue
         }
-        // A lazy host accessor (`kovo.users.disposableUser`) copies on first read behind a realm getter (`wrapFn`).
+        // A lazy host accessor copies on first read behind a realm getter (`wrapFn`).
         let read: { readonly value: unknown } | null = null
         Object.defineProperty(copy, key, {
           enumerable: true,

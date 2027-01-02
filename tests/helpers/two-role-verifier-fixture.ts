@@ -83,6 +83,7 @@ import {
 } from './seam-scan-runtime.ts'
 import { evidenceOf } from './lead-witness.ts'
 import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
+import { sourceDirOf } from './source-repo.ts'
 
 export type Twin = 'vulnerable' | 'clean'
 
@@ -641,7 +642,12 @@ export async function openTwoRoleRun(
         },
         storage.run(run.id),
       )
-      const session = openRunSession(graph, storage.run(run.id), createLlmTurnSource())
+      const session = openRunSession(
+        graph,
+        storage.run(run.id),
+        createLlmTurnSource(),
+        sourceDirOf(storage, run.id),
+      )
       const pass = reviewWith(
         reviewer,
         [],

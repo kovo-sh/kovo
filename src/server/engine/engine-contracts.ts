@@ -3,6 +3,7 @@
  * Plane-1 pre-swarm handoff/stream types, and the engine turn/fact/run-result contracts the live seam
  * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
  */
+import type { HostDerivedJws } from '../core/ports/host-derived-jws.ts'
 import { createHash } from 'node:crypto'
 import type {
   ForkHopSession,
@@ -123,6 +124,8 @@ export interface EngineHttpResponse {
   readonly jarLineage?: JarLineage
   /** The broker's opaque handle on the jar entries this persona read presented; absent = not snapshotted. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
+  /** The broker's opaque handle on the JWT it sent for `authMutation`; absent = it changed none. */
+  readonly derivedJws?: HostDerivedJws
   /** The broker's reading of the session a fork-dialed hop rode (`responseForkSessionOf`); absent = a live hop. */
   readonly forkSession?: ForkHopSession
   /** DJ-RCP FIX2 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */

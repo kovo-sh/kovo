@@ -31,6 +31,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const PORT = 18_500 + (process.pid % 1_000)
 
@@ -177,7 +178,10 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
 
   let outcome: { kind: 'resolved'; value: string } | { kind: 'rejected'; error: unknown }
   try {
-    outcome = { kind: 'resolved', value: await runRunSession(graph, storage.run(runId), source) }
+    outcome = {
+      kind: 'resolved',
+      value: await runRunSession(graph, storage.run(runId), source, sourceDirOf(storage, runId)),
+    }
   } catch (error) {
     outcome = { kind: 'rejected', error }
   }

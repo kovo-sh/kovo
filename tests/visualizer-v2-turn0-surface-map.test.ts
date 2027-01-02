@@ -19,6 +19,7 @@ import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -107,8 +108,18 @@ async function plannerFor(
     projectId,
     runId: run.id,
     controller,
-    prepare: () => reconPlanner.prepareRunForV9(storage.run(run.id), task),
-    mapSurface: () => reconPlanner.runPhase0IfNeeded(storage.run(run.id), task),
+    prepare: () =>
+      reconPlanner.prepareRunForV9(
+        storage.run(run.id),
+        task,
+        approvedOriginsSet(storage.run(run.id)),
+      ),
+    mapSurface: () =>
+      reconPlanner.runPhase0IfNeeded(
+        storage.run(run.id),
+        task,
+        approvedOriginsSet(storage.run(run.id)),
+      ),
     step,
     row: (name: string) => step().steps.find(row => row.name === name),
     detail: (name: string) => {

@@ -39,7 +39,7 @@ const create = (store: Store, handle: string) =>
     createPersona.parse({
       ...account(),
       ...{ handle, secret: OLD_SECRET, canaryMarkers: ['planted-a'] },
-      ...{ lifecycle: 'round_owned_disposable', principalIdentifier: 'user-1' },
+      ...{ custody: 'prove_lane', principalIdentifier: 'user-1' },
     }),
     { 'X-Pin': '1234' },
     { 'X-Tenant': 'default' },

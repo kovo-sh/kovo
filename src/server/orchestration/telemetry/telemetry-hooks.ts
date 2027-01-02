@@ -43,7 +43,7 @@ export function recordRunCompletedTelemetry(store: TelemetryStore, runId: string
     const outcome = lifecycle === 'failed' ? 'failed' : lifecycle === 'stopped' ? 'cancelled' : run.budgetStopped ? 'budget_stopped' : 'completed'
     trackTelemetryEvent(store, 'kovo_run_completed', {
       outcome,
-      run_mode: 'whitebox', // no run starts without source (`requireRunSource`)
+      run_mode: 'whitebox', // no run starts without source (`runSourceOf`)
       duration_sec_bucket: bucketDurationSec(Math.max(0, (Date.now() - run.createdAt) / 1000)),
       total_runs_count: bucketRunCount(run.totalRuns),
       findings_critical: run.severityCounts.critical ?? 0,

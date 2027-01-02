@@ -2,6 +2,7 @@
  * The operation of one captured browser request, decoded once from its whole redacted body before the frame's body clip.
  * A clipped GraphQL document no longer parses, so a reader of the frame could only name it as a bare `POST /graphql`.
  */
+import { isGraphqlResult } from '../../protocol/graphql-execution-attestation.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { wireTemplateIdentity } from '../../protocol/operation-key.ts'
@@ -177,12 +178,6 @@ function outlineOf(
     namesNoObject,
   }
 }
-
-/** GraphQL spec §7.1: execution results carry data, errors, or both, plus optional extensions. */
-export const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  isRecord(v) &&
-  Object.keys(v).every(k => k === 'data' || k === 'errors' || k === 'extensions') &&
-  (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
 
 export function graphqlSlotResultsOf(
   body: string,

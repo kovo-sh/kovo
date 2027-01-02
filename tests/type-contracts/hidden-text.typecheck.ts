@@ -1,5 +1,5 @@
 /**
- * An answer of the model is stored in the chat only as `HiddenText`, checked by `tsc` only (never executed, never a
+ * A message of the model, a worker or Kovo is stored only as `HiddenText`, checked by `tsc` only (never executed, never a
  * `node --test` file). If plain text fits again, its `@ts-expect-error` goes unused and `tsc` fails with TS2578. Every
  * refusal sits beside the call that is accepted.
  */
@@ -11,7 +11,8 @@ import type {
 } from '../../src/server/core/redact/hidden-text.ts'
 import type { agentTurn, UnansweredTurn } from '../../src/server/runtime/agent/agent-session.ts'
 import type { DbSession } from '../../src/server/storage/store-session-types.ts'
-import type { Store } from '../../src/server/store.ts'
+import type { Assignment, Run, Store } from '../../src/server/store.ts'
+import type { ExecVerifyHost } from '../../src/server/verify/inline/exec-verify.ts'
 import type { RedactedWireBody } from '../../src/shared/brands.ts'
 
 declare const store: Store
@@ -22,6 +23,10 @@ declare const clip: typeof clipHidden
 declare const plain: string
 declare const wireBody: RedactedWireBody
 declare const hidden: HiddenText
+declare const role: 'operator' | 'kovo'
+declare const verifier: ExecVerifyHost
+declare const worker: Assignment
+declare const run: Run
 
 // --- The store takes an answer of the model only with its secrets hidden ---
 store.message('run', 'thread', 'coordinator', hidden, 'question')
@@ -39,8 +44,25 @@ store.message('run', 'thread', 'coordinator', hidden)
 
 // --- What the operator typed is stored as typed ---
 store.message('run', 'thread', 'operator', plain)
+
+// --- A message of Kovo or of a worker is stored only with its secrets hidden ---
+store.message('run', 'thread', 'kovo', hidden, 'question')
+store.message('run', 'thread', 'worker', hidden, undefined, ['evidence'])
+// @ts-expect-error plain text may hold a secret
 store.message('run', 'thread', 'kovo', plain, 'question')
-store.message('run', 'thread', 'worker', plain, undefined, ['evidence'], [])
+// @ts-expect-error plain text may hold a secret
+store.message('run', 'thread', 'worker', plain, undefined, ['evidence'])
+// @ts-expect-error nor does the session under the store take it
+session.message('run', 'thread', 'kovo', plain)
+// @ts-expect-error the text is hidden before it comes here, not by a list beside it
+store.message('run', 'thread', 'worker', hidden, undefined, ['evidence'], [])
+// @ts-expect-error the role must be known to be the operator's
+store.message('run', 'thread', role, plain)
+
+// --- So is the result of a worker ---
+verifier.completeWorker(worker, run, hidden, ['evidence'])
+// @ts-expect-error plain text may hold a secret
+verifier.completeWorker(worker, run, plain, ['evidence'])
 
 // --- Ways to make one ---
 store.message('run', 'thread', 'coordinator', hide(plain, []), 'question')

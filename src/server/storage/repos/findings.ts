@@ -458,7 +458,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
     replaySpecId: string,
     sourceOrigins: string[],
     options: FindingProvenanceOptions & { originPolicy?: OriginPolicy } = {},
-  ) {
+  ): ReturnType<typeof upsertChainFindingWith> {
     return upsertChainFindingWith(this.host, run, assetId, finding, replaySpecId, sourceOrigins, options)
   }
 

@@ -3,6 +3,7 @@
  * complete-or-truncated view of a captured body, its octet-faithful text, and the header-ceiling truncation signal. `projectExchangeResult` (`broker-exchange-projection.ts`) is the single caller that
  * projects the Wave-0 reader fields (`rawBytes`, `locationCount`, `headerTruncated`) onto `BrokerExchangeResult`.
  */
+import type { HostDerivedJws } from '../../core/ports/host-derived-jws.ts'
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
@@ -116,7 +117,7 @@ export function hopJarLineageOf(res: {
  * credential-less hop's fingerprint attests no principal, so it stays absent = unattested, never synthesized).
  * DJ-RCP S3: the hop's sealed `jarLineage` rides only beside that attested fingerprint; the broker's per-line
  * `Set-Cookie` cut (`responseSetCookieHeaderTruncated`) is forwarded on every hop (telemetry and fact recording). The
- * hop's opaque jar snapshot handle rides beside the attested fingerprint too.
+ * hop's opaque jar snapshot and derived-JWS handles ride beside the attested fingerprint too.
  */
 export function responseCredentialAttestationOf(res: {
   readonly personaHandle: string | null
@@ -124,11 +125,13 @@ export function responseCredentialAttestationOf(res: {
   readonly credentialFingerprint?: string | undefined
   readonly jarLineage?: unknown
   readonly jarSnapshot?: RuntimeJarSnapshotHandle | undefined
+  readonly derivedJws?: HostDerivedJws | undefined
   readonly responseSetCookieHeaderTruncated?: boolean | undefined
 }): {
   readonly credentialFingerprint?: string
   readonly jarLineage?: JarLineage
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
+  readonly derivedJws?: HostDerivedJws
   readonly responseSetCookieHeaderTruncated?: boolean
 } {
   const cut =
@@ -141,6 +144,7 @@ export function responseCredentialAttestationOf(res: {
     credentialFingerprint: fp,
     ...(jarLineage ? { jarLineage } : {}),
     ...(res.jarSnapshot ? { jarSnapshot: res.jarSnapshot } : {}),
+    ...(res.derivedJws ? { derivedJws: res.derivedJws } : {}),
     ...cut,
   }
 }

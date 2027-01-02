@@ -5,6 +5,7 @@
  * never. A script-supplied value that would need script code to read fails closed as `sandbox_api_misuse`; plain
  * strings / headers / JSON bodies / bytes snapshot into host-owned data unchanged.
  */
+import { valueOf } from './helpers/result-arms.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -502,8 +503,8 @@ describe('prove realm membrane snapshot: realm built-ins and Blob / FormData nev
   })
 
   it('Blob / FormData resolve from the host snapshot the realm pushed: no realm reader runs at dispatch', () => {
-    const form = realmBodyCarrierOf({ body: arg['form'] })
-    const blob = realmBodyCarrierOf({ body: arg['blob'] })
+    const form = valueOf(realmBodyCarrierOf({ body: arg['form'] }))
+    const blob = valueOf(realmBodyCarrierOf({ body: arg['blob'] }))
     assert.equal(realm['hits'], 0, 'a realm reader / patched intrinsic ran on the host at dispatch')
     assert.deepEqual(form.raw['multipart'], [
       { name: 'a', value: 'b' },

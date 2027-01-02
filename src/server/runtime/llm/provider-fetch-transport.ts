@@ -212,8 +212,10 @@ export function makeFetch(
       Buffer.byteLength(wire.body, 'utf8'),
       options.estimatedCachedInputTokens,
     )
+    /** Charges that estimate to the run, and returns it for the attempt's telemetry. */
     const emitPreStreamAbortUsage = () => {
       const costUsd = estimateUsageCostUsd(settings, abortUsage)
+      const costSource = 'abort_delta_estimate' as const
       const { inputTokens: tokens, cachedInputTokens } = abortUsage
       const origin = estimatedOrigin(cachedInputTokens)
       hold?.settle({ kind: 'unknown', usd: costUsd, tokens, origin })
@@ -221,9 +223,10 @@ export function makeFetch(
         ...abortUsage,
         costUsd,
         costEstimated: true,
-        costSource: 'abort_delta_estimate',
+        costSource,
         ...ofProfile,
       })
+      return { ...abortUsage, usageProvenance: 'estimated' as const, costUsd, costSource }
     }
     const targetUrl = beta ? endpoint + '?beta=true' : endpoint
 
@@ -739,8 +742,8 @@ export function makeFetch(
       } catch (error) {
         if (error instanceof EgressDeniedError) attempt.egressDenied = error
         // Fetch stalled/aborted before any response: no stream finalize will run, so record the prompt spend once here.
-        if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted))
-          emitPreStreamAbortUsage()
+        const isCutOff = firstEventController.signal.aborted || totalSignal.aborted
+        const spent = awaitingResponse && isCutOff ? emitPreStreamAbortUsage() : { costUsd: 0 }
         const uncharged = answeredError || attempt.overBudget || neverConnected(error)
         hold?.settle(
           uncharged
@@ -758,7 +761,7 @@ export function makeFetch(
             outcome: 'stalled',
             stalled: true,
             stallPhase: 'first_event',
-            costUsd: 0,
+            ...spent,
           })
           throw stallErr
         }
@@ -766,8 +769,8 @@ export function makeFetch(
           const isStall = isStallAbortReason(totalSignal.aborted ? totalSignal.reason : error)
           if (isStall) options.streamTelemetry?.recordStallAbort()
           if (isStall)
-            recordAttempt({ outcome: 'stalled', stalled: true, stallPhase: 'deadline', costUsd: 0 })
-          else if (totalSignal.aborted) recordAttempt({ outcome: 'aborted', costUsd: 0 })
+            recordAttempt({ outcome: 'stalled', stalled: true, stallPhase: 'deadline', ...spent })
+          else if (totalSignal.aborted) recordAttempt({ outcome: 'aborted', ...spent })
         }
         if (!totalSignal.aborted) {
           const classified = classifyProviderFailure(error, { emitted: false, ...ofProfile })

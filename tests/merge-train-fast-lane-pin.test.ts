@@ -54,10 +54,7 @@ function deps(file: string, tip: () => string, over: Partial<FastLaneDeps> = {})
 
 test('the fast lane runs merge-batch pinned to the checked ticket sha', async t => {
   const f = fixture(t)
-  enqueueBranch(
-    { branch: BRANCH, sha: CHECKED, docsOnly: true, gateLane: 'scoped' },
-    { file: f.file },
-  )
+  enqueueBranch({ branch: BRANCH, sha: CHECKED, docsOnly: true }, { file: f.file })
   const lane = deps(f.file, () => CHECKED)
   assert.equal(await runFastLane([BRANCH], lane.d), 0)
   assert.deepEqual(lane.landed, [{ branch: BRANCH, pin: CHECKED }])
@@ -65,10 +62,7 @@ test('the fast lane runs merge-batch pinned to the checked ticket sha', async t 
 
 test('a tip that moved while the fast lane waited for the flock never lands', async t => {
   const f = fixture(t)
-  enqueueBranch(
-    { branch: BRANCH, sha: CHECKED, docsOnly: true, gateLane: 'scoped' },
-    { file: f.file },
-  )
+  enqueueBranch({ branch: BRANCH, sha: CHECKED, docsOnly: true }, { file: f.file })
   let tip = CHECKED
   let probes = 0
   const lane = deps(f.file, () => tip, {
@@ -121,7 +115,7 @@ test('real daemon --fast-lane skips a branch whose tip moved past its ticket sha
   git('commit', '-q', '-am', 'checked docs')
   const checked = git('rev-parse', 'HEAD')
   enqueueBranch(
-    { branch: BRANCH, sha: checked, docsOnly: true, gateLane: 'scoped' },
+    { branch: BRANCH, sha: checked, docsOnly: true },
     { file: join(state, 'merge-train-queue.json'), env },
   )
   writeFileSync(join(repo, 'README.md'), 'moved\n')

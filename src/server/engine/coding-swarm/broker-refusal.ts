@@ -43,6 +43,7 @@ function refusalDetailOf(cause: unknown, detail: string | undefined): string | u
   return cause instanceof CrossTenantSelfGrantBlocked ||
     isCustodyRefusal(cause) ||
     isCallerHeaderRefusal(cause) ||
+    isAuthMutationRefusal(cause) ||
     isSharedReconDestructiveRefusal(cause)
     ? cause.message
     : undefined
@@ -58,6 +59,10 @@ const isCustodyRefusal = (cause: unknown): cause is BrokerDenied =>
  */
 const isCallerHeaderRefusal = (cause: unknown): cause is BrokerDenied =>
   isBrokerDenied(cause) && cause.reasonCode === 'forbidden_header'
+
+/** An `authMutation` the broker could not make: its message names the change and what the JWT or JWKS lacks, never a token. */
+const isAuthMutationRefusal = (cause: unknown): cause is BrokerDenied =>
+  isBrokerDenied(cause) && cause.reasonCode === 'auth_mutation_refused'
 
 /**
  * A local-lab shared explore/recon destructive write denial (`shared_recon_destructive_refused`): its message is

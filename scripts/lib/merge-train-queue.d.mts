@@ -1,5 +1,4 @@
 /** Type surface for `merge-train-queue.mjs` consumed by typed callers (merge-queue-consumer.mts, merge-train-red-fix-forward.mts). */
-import type { ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { CoalesceOpts, CoalesceResult } from './merge-train-coalesce.mts'
 import type { MergeTrainTicket } from './merge-train-queue-store.mts'
@@ -21,8 +20,6 @@ export declare function dequeueReadyBatch(opts?: {
   readonly file?: string
   readonly max?: number
   readonly criticalOnly?: false | CriticalScope
-  /** Head claim (default) or a speculative candidate stacked on a head of a pass-rate lane. */
-  readonly role?: ClaimRole
   /** A red batch's kept claims these tickets re-gate with (merge-batch-top-up.mts); they count against the size. */
   readonly joins?: readonly MergeTrainTicket[]
 }): MergeTrainTicket[]

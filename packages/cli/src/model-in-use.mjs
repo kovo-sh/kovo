@@ -70,7 +70,7 @@ const isGone = ({ state }) => state === 'unreadable'
 const isLost = fault => isGone(fault) || fault.state === 'rejected'
 
 /** `ask`, or null when the server does not say: it does not answer, or one of another version does not know the question. */
-async function orNotSaid(/** @type {() => Promise<any>} */ ask) {
+export async function orNotSaid(/** @type {() => Promise<any>} */ ask) {
   try {
     return await ask()
   } catch (error) {

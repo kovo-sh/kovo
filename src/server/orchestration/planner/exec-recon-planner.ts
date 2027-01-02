@@ -13,13 +13,12 @@ import {
   type PlannerRunState,
 } from './exec-recon-planner-state.ts'
 import { recordSkippedSurfaceMap } from '../../discovery/providers/phase0/surface-map-trace.ts'
+import { hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import {
   claimThreatModelWorker,
   openSurfaceMapTimeline,
   runPhase0InWorker,
-  type Phase0Context,
-  type Phase0Outcome,
 } from './exec-recon-planner-phase0.ts'
 import { startReconCoordinatorChat } from './exec-recon-planner-coordinator.ts'
 import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownership.ts'
@@ -53,9 +52,9 @@ export class ExecReconPlanner {
   /** Pre-v9 hook: Phase-0 for every unmapped live run (white-box included), then the fresh row so v9 bootstraps from the mapped surface.
    *  A revise / scope edit that landed meanwhile supersedes the task: it is aborted and throws, so no session opens on
    *  the successor's revisions. */
-  async prepareRunForV9(run: Run, task: CoordinatorTask): Promise<ReturnType<Store['run']>> {
+  async prepareRunForV9(run: Run, task: CoordinatorTask, approvedOrigins: ReadonlySet<string>): Promise<ReturnType<Store['run']>> {
     const skip = this.phase0SkipReason(run)
-    if (skip === null) await this.runPhase0IfNeeded(run, task)
+    if (skip === null) await this.runPhase0IfNeeded(run, task, approvedOrigins)
     else this.recordPhase0Skipped(run.id, skip)
     const fresh = this.host.storage.run(run.id)
     if (taskHoldsRun(task, fresh)) return fresh
@@ -89,20 +88,13 @@ export class ExecReconPlanner {
     recordSkippedSurfaceMap(openSurfaceMapTimeline(this.host.storage, runId, redact), reason)
   }
 
-  /** Phase-0 surface discovery (`runPhase0InWorker`); without `ctx` it claims its own `threat_model` worker. */
-  async runPhase0IfNeeded(run: Run, task: CoordinatorTask): Promise<void>
-  async runPhase0IfNeeded(run: Run, task: CoordinatorTask, ctx: Phase0Context): Promise<Phase0Outcome>
-  async runPhase0IfNeeded(run: Run, task: CoordinatorTask, ctx?: Phase0Context): Promise<Phase0Outcome | void> {
-    return ctx ? runPhase0InWorker(this.host, this.state, run, task, ctx) : this.runStandalonePhase0(run, task)
-  }
-
-  private async runStandalonePhase0(run: Run, task: CoordinatorTask): Promise<void> {
+  /** Phase-0 surface discovery (`runPhase0InWorker`) in its own `threat_model` worker; it asks only what `runTargetsOf` answered. */
+  async runPhase0IfNeeded(run: Run, task: CoordinatorTask, approvedOrigins: ReadonlySet<string>): Promise<void> {
     const { host } = this
     const freshRun = host.storage.run(run.id)
-    const approvedAssets = freshRun.candidates.filter(c => freshRun.approved.includes(c.id))
-    const approvedOrigins = new Set(approvedAssets.map(a => a.origin))
+    const approvedAssets = freshRun.candidates.filter(c => freshRun.approved.includes(c.id) && approvedOrigins.has(c.origin))
     if (freshRun.phase0CompletedAt) return this.recordPhase0Skipped(run.id, 'already_mapped')
-    if (approvedOrigins.size === 0) return
+    if (approvedAssets.length === 0) return
     using scope = new DisposableStack()
     const { claimed, job } = claimThreatModelWorker(scope, host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
       `Map the deterministic surface (endpoints, JS, forms) of ${approvedAssets.length} approved hosts before planning.`)
@@ -115,9 +107,9 @@ export class ExecReconPlanner {
     if (host.storage.worker(claimed.id).status !== 'running') return
     const latest = host.storage.run(freshRun.id)
     const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
-    host.completeWorker(claimed, latest, latest.phase0CompletedAt
+    host.completeWorker(claimed, latest, hideSecrets(latest.phase0CompletedAt
       ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
-      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
+      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', outcome.secrets), [])
   }
 
   startCoordinator(run: Run, profiles: readonly ResolvedModelProfile[]) {

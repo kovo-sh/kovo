@@ -45,7 +45,6 @@ import {
   refuseWhileLanding,
   takeBackNote,
 } from './merge-train-landing-note.mts'
-import * as gateHint from './merge-train-lane-hint.mts'
 import {
   type LeaseGlobs,
   migrateLegacyDerivedLeases,
@@ -143,7 +142,6 @@ export interface TrainEntry {
   nonKernel?: boolean
   claimedP0s?: readonly string[]
   docsOnly?: boolean
-  gateLane?: gateHint.GateLaneHint | null
   opusReviewSha?: string | null
   lease?: LeaseGlobs | null
   landing?: unknown
@@ -301,9 +299,17 @@ export function readQueue(file: string = queuePath()): TrainQueue {
   }
   migrateLegacyDerivedLeases(data.entries) // pre-0a648f0fa derived `lease` -> `derivedLease` (persisted on next write)
   migrateLegacyOpenP0Admissions(data.entries) // retired critical `open_p0` admission -> `high` (STRICT-CRITICAL)
-  // Retired facts: the batch size that shrank after a failure, and the split of claims by container tests.
-  for (const key of ['batchSize', 'kernelBatchSize']) delete data[key]
-  for (const e of data.entries) delete e.needsDocker
+  // Retired facts: the batch size that shrank after a failure, and the splits of claims by container tests, kernel class
+  // and full / scoped suite.
+  for (const key of [
+    ...['batchSize', 'kernelBatchSize'],
+    ...['consecutiveNonKernelSweeps', 'consecutiveFullSweeps'],
+  ])
+    delete data[key]
+  for (const e of data.entries) {
+    delete e.needsDocker
+    delete e.gateLane
+  }
   for (const e of data.entries.filter(noteOutlivedOwner)) endLandingNote(data, e)
   return data
 }
@@ -386,7 +392,6 @@ export type EnqueueTicket = {
   readonly resliceOf?: string | null
   readonly mainSha?: string | null
   readonly rearm?: RearmRequest
-  readonly gateLane?: unknown
   readonly repairBinding?: RepairBinding | null
   readonly remergeBinding?: RepairBinding | null
   readonly movedHeadBinding?: MovedHeadBinding | null
@@ -471,7 +476,6 @@ export function enqueueBranch(
   const claimedP0s = ticket.claimedP0s ?? [] // absent = the head claims no P0 (branchLaneFacts computes it)
   if (!Array.isArray(claimedP0s) || !claimedP0s.every(id => typeof id === 'string'))
     throw new Error('enqueueBranch: claimedP0s must be a string array')
-  const gateLane = gateHint.ticketGateLane(ticket) // enqueue-time --print-plan hint; null = unclassified
   const rearm = ticket.rearm ?? MAIN_MOVED_REARM
   if (rearm !== MAIN_MOVED_REARM && rearm !== FLAKE_RETRY_REARM)
     throw new Error('enqueueBranch: rearm must be MAIN_MOVED_REARM or FLAKE_RETRY_REARM')
@@ -551,10 +555,9 @@ export function enqueueBranch(
       stream: streamKeyOf(ticket.stream || branch),
       preflightVerified: ticket.preflightVerified === true,
       skipPreflightReview: ticket.skipPreflightReview === true,
-      nonKernel: ticket.nonKernel === true, // isNonKernelBranch at enqueue (fast lane); absent = kernel
+      nonKernel: ticket.nonKernel === true, // isNonKernelBranch at enqueue; absent = kernel
       claimedP0s, // Fixes-post-merge ids of the head's commits (branchLaneFacts)
       docsOnly: ticket.docsOnly === true, // gate classifier at enqueue (merge-batch-docs-lane.mts); absent = code
-      gateLane, // lane-homogeneous claims (merge-train-lane-hint.mts); null = rides either lane
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || ''))
         ? (ticket.opusReviewSha ?? null)
         : null,
@@ -575,7 +578,6 @@ export function enqueueBranch(
       cur.nonKernel = fields.nonKernel
       cur.claimedP0s = fields.claimedP0s
       cur.docsOnly = fields.docsOnly || cur.docsOnly === true // same head: an unclassified re-enqueue keeps it
-      cur.gateLane = fields.gateLane ?? gateHint.ticketGateLane(cur) // same head: an unhinted re-enqueue keeps it
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
       cur.lease = fields.lease
       cur.landing = fields.landing

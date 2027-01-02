@@ -180,6 +180,14 @@ function ledger(s: Repo): Array<Record<string, unknown>> {
   const lines = readFileSync(file, 'utf8').trim().split('\n')
   return lines.map(l => JSON.parse(l) as Record<string, unknown>)
 }
+/** `to`, where a recorded review ends, is the branch tip: a trailer-only `Reviewed-by:` commit right on top of `edit`. */
+function assertOwnReview(s: Repo, to: unknown, edit: string) {
+  assert.equal(to, s.git('rev-parse', BRANCH))
+  assert.equal(s.git('rev-parse', `${BRANCH}^`), edit)
+  assert.equal(s.git('diff', '--name-only', edit, BRANCH), '')
+  const trailer = new RegExp(`^Reviewed-by: claude-opus-5-6 ${CASE_ID}$`, 'm')
+  assert.match(s.git('log', '-1', '--format=%B', BRANCH), trailer)
+}
 /** A hook landing ONE non-reviewer commit on kernel file K2 the first time the chain reaches `at`. */
 function lateCommit(s: Repo, at: Step) {
   const late = { sha: '' }
@@ -271,7 +279,7 @@ function reviewCase(name: string, run: (s: Repo) => void) {
         assert.match(retry.log, /KERNEL_REVIEW_MEMO_MISS/)
         assert.match(retry.log, /KERNEL_REVIEW_START/)
         const last = ledger(s).at(-1)
-        assert.equal(last?.to, late.sha, retry.log)
+        assertOwnReview(s, last?.to, late.sha)
         if (last?.pass === 'delta') assert.deepEqual(last.files, [K2])
       },
     )
@@ -324,7 +332,8 @@ function reviewCase(name: string, run: (s: Repo) => void) {
       const retry = runChain(s)
       assert.equal(retry.r.ok, true, retry.log)
       const last = ledger(s).at(-1)
-      assert.deepEqual([last?.pass, last?.to, last?.files], ['delta', edit, [K2]])
+      assert.deepEqual([last?.pass, last?.files], ['delta', [K2]])
+      assertOwnReview(s, last?.to, edit)
     })
   }
 

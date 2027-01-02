@@ -7,6 +7,8 @@
  *   - `count`: a session kind mapped to a number literal (`child_prover: 2288`).
  * The compiled oracle specs follow the same rule (`tests/fixtures/oracle-specs/`, checked by `checkOracleSpecSnapshots`):
  * in a file that names the oracle registry and hashes, a whole or shortened digest literal is a `spec-digest`.
+ * The least budget of a scan is priced from the session prompts, so in a file that names it a string literal that is a
+ * whole dollar amount in cents (`'$9.73'`) is a `cost`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -17,6 +19,8 @@ const PROMPT_SOURCE =
   /\b(?:buildWorkerSystemPrompt|sessionPromptText|committedSessionPrompt|CODING_SWARM_PROOF_API_PREAMBLE)\b/
 const SPEC_SOURCE = /\b(?:ORACLE_SPEC_REGISTRY|ROUTE_ORACLE_SPECS)\b/
 const HASHES = /\bcreateHash\b/
+const LEAST_BUDGET_SOURCE = /\b(?:budgetWarning|leastBudget|leastBudgetOf|leastScanBudget)\b/
+const USD_CENTS = /^\$\d+\.\d\d$/
 const SHA256_HEX = /^[0-9a-f]{64}$/
 const DIGEST_HEX = /^[0-9a-f]{16,64}$/
 const SESSION_KINDS: ReadonlySet<string> = new Set([
@@ -43,6 +47,11 @@ function promptPinOf(n: ts.Node): string | null {
   return named && SESSION_KINDS.has(n.name.text) ? 'count' : null
 }
 
+const costPinOf = (n: ts.Node): string | null =>
+  ts.isStringLiteralLike(n) && USD_CENTS.test(n.text) ? 'cost' : null
+
+const COST_REMEDY = 'every prompt edit moves it; compute it from the prompts and the prices instead'
+
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   for (const root of ROOTS) {
@@ -52,14 +61,17 @@ function check(ctx: RepoInvariantContext): string[] {
       const text = ctx.read(rel)
       const prompts = PROMPT_SOURCE.test(text)
       const specs = SPEC_SOURCE.test(text) && HASHES.test(text)
-      if (!prompts && !specs) continue
+      const leastBudget = LEAST_BUDGET_SOURCE.test(text)
+      if (!prompts && !specs && !leastBudget) continue
       const sf = ctx.sourceFile(rel)
       const visit = (n: ts.Node): void => {
         const promptPin = prompts ? promptPinOf(n) : null
-        const pin = promptPin ?? (specs ? specPinOf(n) : null)
+        const specPin = specs ? specPinOf(n) : null
+        const pin = promptPin ?? specPin ?? (leastBudget ? costPinOf(n) : null)
         if (pin !== null) {
           const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-          const remedy = promptPin === null ? SPEC_REMEDY : PROMPT_REMEDY
+          const remedy =
+            promptPin !== null ? PROMPT_REMEDY : specPin !== null ? SPEC_REMEDY : COST_REMEDY
           out.push(`${rel}:${line} ${pin} \`${n.getText(sf)}\`: ${remedy}`)
         }
         ts.forEachChild(n, visit)
@@ -75,19 +87,23 @@ const HEX = '01234567'.repeat(8)
 export const invariant: RepoInvariant = {
   id: 'no-prompt-digest-pin',
   description:
-    'tests and scripts pin the session prompts and oracle specs by their committed text, never by a hash or a count of it',
+    'tests and scripts pin the session prompts and oracle specs by their committed text, never by a hash, count or price of it',
   check,
   fixtures: {
     clean: {
       'tests/helpers/heads.ts':
         'assert.equal(buildWorkerSystemPrompt(rt, url, kind), committedSessionPrompt(kind).head)\n',
       'tests/helpers/other.ts': `assert.equal(sha256(image), '${HEX}')\nconst workers = { root: 1 }\n`,
+      'tests/helpers/least.ts':
+        "assert.ok(budgetWarning.includes(aboutOf(prices, 1)))\nconst line = '$0.07 (49%)'\n",
+      'tests/helpers/price.ts': "assert.equal(shown, '$9.73')\n",
       'tests/helpers/specs.ts': `ORACLE_SPEC_REGISTRY.map(run)\nconst csrf = '${HEX.slice(0, 16)}'\n`,
     },
     violating: {
       'tests/helpers/heads.ts': `const head = buildWorkerSystemPrompt(rt, url, kind)\nassert.equal(sha256(head), '${HEX}')\n`,
       'scripts/lib/budget.mts':
         'const PINS = { root: 2437 }\nconst now = count(sessionPromptText(kind))\n',
+      'tests/helpers/least.ts': "const about = '$9.73'\nassert.ok(budgetWarning.includes(about))\n",
       'tests/helpers/specs.ts':
         `const got = createHash('sha256').update(JSON.stringify(ORACLE_SPEC_REGISTRY)).digest('hex')\n` +
         `assert.equal(got.slice(0, 16), '${HEX.slice(0, 16)}')\n`,

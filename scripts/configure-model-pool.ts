@@ -15,7 +15,7 @@
  * `--relace` / `--relace-key-file` similarly upserts the direct Relace 1214 profile for `--profile-filter relace`.
  * Runs that use these tiers must register `scripts/lib/benchmark-provider-hooks.ts`.
  *
- * `--list` and `--profile-id` / `--name` are standalone modes over the profiles already stored: they never upsert a
+ * `--list`, `--list-presets` and `--profile-id` / `--name` are standalone modes over the profiles already stored: they never upsert a
  * preset. A protocol change re-mints the provider's credential and `.pin` sidecar through `saveModelProvider`.
  *
  * Security invariant: NEVER prints, logs, or interpolates any API key value.
@@ -38,7 +38,9 @@ import { parseProviderRouting } from '../src/server/runtime/llm/provider-routing
 import { Store } from '../src/server/store.ts'
 import { hostRegions, isOpenRouterOrigin, modelOnProviderInput, promptRetentions } from '../src/domain.ts'
 import type { HostRegion, PromptRetention, ProviderRouting, PublicModelProfile, ThinkingLevel } from '../src/domain.ts'
-import { assertRegionOffered, pricesSetByHand, regionChoices } from './lib/model-profile-region.ts'
+import { modelPoolUsage } from './lib/model-pool-usage.ts'
+import { describeModelPresets } from './lib/model-presets-listing.mts'
+import { assertRegionOffered, pricesSetByHand } from './lib/model-profile-region.ts'
 
 export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo' | 'relace-1214'
 
@@ -652,6 +654,7 @@ const SELECTOR_FLAGS = ['profile-id', 'name'] as const
 type CliMode =
   | { readonly kind: 'presets' }
   | { readonly kind: 'list' }
+  | { readonly kind: 'list-presets' }
   | { readonly kind: 'update'; readonly selector: ProfileSelector; readonly changes: ProfileChanges }
 
 type CliFlags = ReturnType<typeof parseCliArgs>['values']
@@ -664,11 +667,13 @@ function cliModeFrom(flags: CliFlags): CliMode {
     const present = given(names)
     if (present.length > 0) throw new Error(`${present.join(', ')} ${why}`)
   }
+  const listing = [...SELECTOR_FLAGS, ...CHANGE_FLAGS, ...PRESET_FLAGS, 'force-shared-provider', 'verify'] as const
+  if (flags['list-presets']) {
+    refuse(['list', ...listing], 'cannot be combined with --list-presets.')
+    return { kind: 'list-presets' }
+  }
   if (flags.list) {
-    refuse(
-      [...SELECTOR_FLAGS, ...CHANGE_FLAGS, ...PRESET_FLAGS, 'force-shared-provider', 'verify'],
-      'cannot be combined with --list.',
-    )
+    refuse(listing, 'cannot be combined with --list.')
     return { kind: 'list' }
   }
   const { 'profile-id': id, name } = flags
@@ -697,6 +702,7 @@ function parseCliArgs() {
       'relace-key-file': { type: 'string' },
       verify: { type: 'boolean', default: false },
       list: { type: 'boolean', default: false },
+      'list-presets': { type: 'boolean', default: false },
       'profile-id': { type: 'string' },
       name: { type: 'string' },
       protocol: { type: 'string' },
@@ -716,36 +722,7 @@ function parseCliArgs() {
 async function main() {
   const { values } = parseCliArgs()
   if (values.help) {
-    console.log([
-      'Usage: npx tsx scripts/configure-model-pool.ts [options]',
-      '',
-      'Options:',
-      '  --data-dir <path>          Kovo data directory (default: $KOVO_DATA_DIR or ~/guardian-data)',
-      '  --morph-key-file <path>    Owner-only Morph Ultra key file (default: ~/.config/guardian-fixtures/morph.key)',
-      '  --opencode-key-file <path> Owner-only OpenCode Go key file (default: ~/.config/guardian-fixtures/opencode-go.key)',
-      `  --vercel                   Upsert the Vercel AI Gateway profiles (priority 50), key from ${VERCEL_AI_GATEWAY_KEY_ENV}`,
-      '  --vercel-key-file <path>   Same, keyed by an owner-only key file instead of the environment',
-      '                             (either Vercel flag alone leaves the Morph / OpenCode profiles untouched)',
-      `  --relace                   Upsert the Relace Flash 1214 profile (priority 50), key from ${RELACE_KEY_ENV}`,
-      '  --relace-key-file <path>    Upsert the same profile using a mode 0600 key file',
-      '                             Either flag alone updates only Relace. Select it with --profile-filter relace.',
-      '  --verify                   Run live connection test before saving each profile',
-      '  -h, --help                 Show this help message',
-      '',
-      'Stored profiles (these modes never upsert the presets above):',
-      '  --list                     Print every stored profile and whether its key reads back under its pin',
-      '  --profile-id <id>          Update the profile with this exact id',
-      '  --name <name>              Update the profile with this name (exact, else unique ignoring case)',
-      '  --protocol <p>             responses | chat-completions (re-pins the stored key of its provider)',
-      '  --priority <n>             Integer priority, higher is tried first',
-      '  --enabled <bool>           true | false',
-      '  --thinking-level <level>   none | low | medium | high | max (stored as off ... xhigh)',
-      '  --provider-routing <json>  OpenRouter provider routing object, or none to clear it',
-      '  --retention <r>            none (only OpenRouter hosts that store no prompts) | allowed (any host)',
-      `  --region <r>               ${hostRegions.join(' | ')} (where the hosts must be)`,
-      `                             ${regionChoices()}`,
-      '  --force-shared-provider    Allow --protocol to change a provider that several profiles use',
-    ].join('\n'))
+    console.log(modelPoolUsage(VERCEL_AI_GATEWAY_KEY_ENV, RELACE_KEY_ENV))
     return
   }
 
@@ -753,6 +730,10 @@ async function main() {
   const mode = cliModeFrom(values)
   if (mode.kind === 'list') {
     console.log(formatStoredProfileTable(listStoredProfiles(dataDir)))
+    return
+  }
+  if (mode.kind === 'list-presets') {
+    console.log(await describeModelPresets(expandHome(dataDir)))
     return
   }
   if (mode.kind === 'update') {

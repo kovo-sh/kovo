@@ -4,6 +4,7 @@
  *   - true positive: a standing row exports on every surface; a board lead has no backing row to lose;
  *   - clean twin: a lead a later close retracted, or a Tier 1 finding superseded, takes its reviewed row with it.
  */
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -40,6 +41,7 @@ import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const DIGEST = 'a'.repeat(64)
@@ -104,7 +106,7 @@ async function harness(t: TestContext) {
       runId,
       ORIGIN,
       `GET ${path}`,
-      findingId,
+      storedFindingIdOf({ id: findingId }),
       () => true,
     )
   /** The operations each user-facing surface shows, asserted equal across `leads.json`, the RPC and the counts. */
@@ -209,7 +211,7 @@ test('Tier 3: a row an older build reviewed from an unproved explore lead still 
     runId,
     ORIGIN,
     'GET /proved',
-    'finding-1',
+    storedFindingIdOf({ id: 'finding-1' }),
     () => true,
   )
   assert.equal(storage.reconcileRunLeads(runId, [inputOf('/kept')]).retracted, 1)
@@ -264,7 +266,12 @@ test('the live close: board posts change no stored row, standing or retracted, a
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   const board = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
   for (const name of [
     't2-kept',

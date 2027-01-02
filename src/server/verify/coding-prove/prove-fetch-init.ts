@@ -23,7 +23,8 @@ const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?: { name: value } | [[name, value], ...] | Headers, query?, cookies?, ' +
   'body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "csrf?: 'auto' | 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
+  "csrf?: 'auto' | 'omit' | { from, to }, authMutation?: { kind: 'bad_sig' | ... }, " +
+  "raw429?, redirect?: 'manual' | 'error' | 'follow'"
 
 /** The one signature line every refused `user.fetch` init is answered with. */
 export const KOVO_HTTP_USAGE =
@@ -127,6 +128,7 @@ const KOVO_HTTP_OPTIONS = {
   bodyBase64: true,
   multipart: true,
   csrf: true,
+  authMutation: true,
   raw429: true,
   redirect: true,
 }

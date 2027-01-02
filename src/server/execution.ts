@@ -59,6 +59,7 @@ import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
 import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import type { LabGateway } from '../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
+import type { HiddenText } from './core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
   RunActor,
@@ -112,7 +113,10 @@ import {
   permitted,
   projectReposMount,
   readReposMount,
-  requireRunIntake,
+  refuseRunIntake,
+  runIntakeOf,
+  runSourceOf,
+  type IntakeRefusal,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -125,6 +129,7 @@ import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.t
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
 import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
+import { currentRunSecrets } from './orchestration/run-secrets.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecAdmittedJob
@@ -325,13 +330,14 @@ export class Execution {
     }
     const buildGrant = (job: Active, run: Run, allowed: ReadonlySet<string>) => this.buildGrant(job, run, allowed)
     const reposMount = (projectId: string) => this.projectReposMount(projectId)
-    const completeWorker = (w: Assignment, r: Run, o: string, e: string[], c?: CheckCoverage[], s?: readonly NamedSecret[]) =>
-      this.completeWorker(w, r, o, e, c, s)
+    const completeWorker = (w: Assignment, r: Run, o: HiddenText, e: string[], c?: CheckCoverage[]) =>
+      this.completeWorker(w, r, o, e, c)
 
     this.board = new RunBoardPoster(this.storage)
     this.verifier = new ExecVerifier({
       ...core, approvedOriginsSet, permitted, buildGrant, projectReposMount: reposMount, completeWorker,
       check: job => check(this, job),
+      runSecrets: run => currentRunSecrets(this.storage, run),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
     })
@@ -391,7 +397,7 @@ export class Execution {
     return drainPendingOob(this, runOrId, options, signal)
   }
   scheduleFinalReport(run: Run): void { scheduleFinalReport(this, run) }
-  driveVerification(run: Run): void { driveVerification(this, run) }
+  driveVerification(run: Run, approvedOrigins: ReadonlySet<string>): void { driveVerification(this, run, approvedOrigins) }
   /** Live structured per-run token, prompt-cache, cost, stall, rotation & tool-bloat telemetry snapshot. */
   getRunTokenTelemetry(runId: string): RunTelemetryLookup { return lookupRunTokenTelemetry(runId) }
 
@@ -555,8 +561,14 @@ export class Execution {
         await requireOwnAddresses(this, run.id, signal)
         await recordLostAnswers(this.storage.session, run.id) // what a power cut took is known before anything reads the record
         await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
-        requireRunIntake(this.storage, this.storage.run(run.id)) // the sync above can change the checkout
-        const prepared = await this.reconPlanner.prepareRunForV9(run, task)
+        const refuse = (refusal: IntakeRefusal): void => {
+          if (currentCoordinator(this, run.id, task)) refuseRunIntake(this.storage, run.id, refusal)
+        }
+        const targets = runIntakeOf(this.storage, this.storage.run(run.id)) // the sync above can change the checkout
+        if (!targets.ok) return refuse(targets.error)
+        const prepared = await this.reconPlanner.prepareRunForV9(run, task, targets.value)
+        const repoDir = runSourceOf(this.storage, run.projectId) // Phase 0 took its time
+        if (!repoDir.ok) return refuse(repoDir.error)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,
           // A folder that cannot be read adds no work: the session says so and goes on without source.
@@ -568,7 +580,7 @@ export class Execution {
         const deps = this.runComposeDeps(run, profiles, signal, (hardStop = this.runHardStops.get(run.id)))
         const graph = this.runtime.composeRun(deps, prepared)
         const source = useV9 ? createLlmTurnSource(concurrency, this.engine) : createNullTurnSource(this.engine)
-        await runRunSession(graph, prepared, source)
+        await runRunSession(graph, prepared, source, repoDir.value)
       } catch (error) {
         if (!currentCoordinator(this, run.id, task)) return
         const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
@@ -629,12 +641,11 @@ export class Execution {
   private completeWorker(
     worker: Assignment,
     run: Run,
-    summary: string,
+    outcome: HiddenText,
     artifactIds: string[],
     checks?: CheckCoverage[],
-    secrets: readonly NamedSecret[] = [],
   ) {
-    return this.workerRunner.completeWorker(worker, run, summary, artifactIds, checks, secrets)
+    return this.workerRunner.completeWorker(worker, run, outcome, artifactIds, checks)
   }
 }
 /** Authoritative production `ExecutionOptions.turnTimeouts` (`KOVO_LLM_TURN_TIMEOUT_MS` bounded by run-safety budgets). */

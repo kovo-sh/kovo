@@ -1,6 +1,6 @@
 /**
- * A diff touching a lab fork or VM snapshot file, or a tagged suite, runs every tagged real-engine suite side by side
- * before it lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of
+ * A diff touching a lab fork or VM snapshot file, or a tagged suite, runs every tagged real-engine suite that GitHub does
+ * not run (here all: the repo has no workflow; docker-suite-pick.test.ts has the others) side by side before it lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of
  * the kovo-worker image, hands one to a pool node when this host lacks what it needs (a Docker daemon, an image, KVM;
  * its exit is the verdict, 75 none), and costs an unrelated diff nothing. A suite tagged for KVM always runs with
  * KOVO_REQUIRE_KVM_TESTS=1: without it the guest cases skip, and the suite passes having booted nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
@@ -44,6 +44,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const MS = resolve(import.meta.dirname, '../scripts/merge-stream.sh')
 const SUITE_RUNNER = resolve(import.meta.dirname, '../scripts/lib/merge-docker-suite.mts')
+const PICKER = resolve(import.meta.dirname, '../scripts/lib/docker-suite-pick.mts')
 const RUNNER_STUB = '// run only through the node shim\n'
 const LAB = 'src/server/runtime/lab'
 const WARM_FILES = [
@@ -78,7 +79,9 @@ const WARM_SUITE = 'tests/lab-fork-pg-isolation-docker.test.ts'
 const MYSQL_SUITE = 'tests/lab-fork-mysql-isolation-docker.test.ts'
 const FIDELITY_SUITE = 'tests/docker-boundary-fidelity.test.ts'
 const POOL_SUITE = 'tests/attorney-sandbox-wipe-docker.test.ts'
-/** Each container-pool file, and whether it is a boundary file as well. */
+/** A lab runtime file that the boundary suite imports, and that is no lab fork file. */
+const BOUNDARY_FILE = 'src/server/runtime/sandbox/worker-backend.ts'
+/** Each container-pool file, and whether the boundary suite imports it as well. */
 const POOL_FILES = [
   ['src/server/orchestration/judged-attorney-sandbox.ts', true],
   ['src/server/engine/worker-shell-pool.ts', true],
@@ -102,6 +105,8 @@ function put(path: string, text: string, mode = 0o644): void {
 }
 
 const GIT_ID = ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false']
+/** One date for all: the same change is the same commit in every case. */
+const GIT_ENV = { ...process.env, GIT_AUTHOR_DATE: '@0 +0000', GIT_COMMITTER_DATE: '@0 +0000' }
 /** The base commit every case starts from: copied per case, never changed after the setup below. */
 const baseRepo = join(tmp, 'base-repo')
 function baseGit(...args: string[]): string {
@@ -120,7 +125,12 @@ const podmanGuest = (images: string): string =>
 const tagged = (images: string): string => `/**\n * @landing-docker-images ${images}\n */\n`
 put(join(baseRepo, WARM_SUITE), tagged(PG_IMAGES))
 put(join(baseRepo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
-put(join(baseRepo, FIDELITY_SUITE), '// run only through the node shim\n')
+put(
+  join(baseRepo, FIDELITY_SUITE),
+  [BOUNDARY_FILE, ...POOL_FILES.flatMap(([file, boundary]) => (boundary ? [file] : []))]
+    .map(file => `import '../${file}'\n`)
+    .join(''),
+)
 put(join(baseRepo, POOL_SUITE), '// run only through the node shim\n')
 put(join(baseRepo, 'worker/a.txt'), 'a\n')
 put(
@@ -139,6 +149,7 @@ const workerHash = baseGit('rev-parse', 'HEAD:worker')
 // The PATH holds only the shims and the tools the function needs, so a host docker is never found.
 const tools = join(tmp, 'tools')
 mkdirSync(tools)
+mkdirSync(join(tmp, 'picked'))
 const onPath = (tool: string): string => {
   const found = (process.env.PATH ?? '')
     .split(delimiter)
@@ -148,7 +159,7 @@ const onPath = (tool: string): string => {
   return found
 }
 const TOOLS = ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir', 'ps', 'sort']
-for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'tail', 'timeout'])
+for (const tool of [...TOOLS, 'mktemp', 'mv', 'rm', 'sleep', 'setsid', 'tail', 'timeout'])
   symlinkSync(onPath(tool), join(tools, tool))
 put(
   join(tools, 'node'),
@@ -161,6 +172,16 @@ if [[ "$1" == */docker-owner-sweep.mts ]]; then
 fi
 # No landing stands, and it says no more: it is no suite.
 [[ "$1" != */docker-landing-stand.mts ]] || exit 0
+# The real answer to which suites run: it starts none. Asked once per pair of commits.
+if [[ "$1" == */docker-suite-pick.mts ]]; then
+  said='${join(tmp, 'picked')}'/"$9-\${11}"
+  if [[ ! -f "$said" ]]; then
+    NODE_COMPILE_CACHE='${process.env.NODE_COMPILE_CACHE ?? join(tmp, 'compiled')}' '${process.execPath}' '${PICKER}' "\${@:2}" >"$said.$$" || exit
+    mv "$said.$$" "$said"
+  fi
+  printf '%s' "$(<"$said")"
+  exit
+fi
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
 if [[ -n "\${HANG:-}" ]]; then
   [[ -z "\${IGNORES_TERM:-}" ]] || trap '' TERM
@@ -265,7 +286,7 @@ function newCase(t: TestContext) {
 
   async function git(...args: string[]): Promise<string> {
     prepared = undefined
-    const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], process.env)
+    const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], GIT_ENV)
     assert.equal(r.status, 0, r.stderr)
     return r.stdout.trim()
   }
@@ -345,25 +366,38 @@ echo "whole=$DOCKER_LANE_WHOLE"
 }
 
 describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
-  for (const file of WARM_FILES) {
-    test(`${file} runs both isolation suites, and their exit codes are the verdict`, async t => {
-      const { gate } = newCase(t)
-      const pass = await gate([file])
-      assert.equal(pass.rc, 0, pass.err)
-      assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
-      for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
-        const fail = await gate([file], failing)
-        assert.equal(fail.rc, 1, fail.err)
-        // The other suite may be stopped before it starts.
-        const own = failing.warmRc ? WARM_RUN : MYSQL_RUN
-        assert.ok(fail.suites.includes(own), fail.err)
-        assert.ok(
-          fail.suites.every(run => WARM_RUNS.includes(run)),
-          fail.err,
-        )
-      }
-    })
-  }
+  // Every file that starts them is asked for at once below, each by its name: one is enough for the exit codes.
+  test('a lab fork file runs both isolation suites, and their exit codes are the verdict', async t => {
+    const { gate } = newCase(t)
+    const pass = await gate([WARM_FILES[0]!])
+    assert.equal(pass.rc, 0, pass.err)
+    assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
+    for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
+      const fail = await gate([WARM_FILES[0]!], failing)
+      assert.equal(fail.rc, 1, fail.err)
+      // The other suite may be stopped before it starts.
+      const own = failing.warmRc ? WARM_RUN : MYSQL_RUN
+      assert.ok(fail.suites.includes(own), fail.err)
+      assert.ok(
+        fail.suites.every(run => WARM_RUNS.includes(run)),
+        fail.err,
+      )
+    }
+  })
+
+  test('a landing that moves a file away runs the suite that needs its old name', async t => {
+    const { repo, git, gate } = newCase(t)
+    const text = 'export const backend = 1\n'
+    put(join(repo, BOUNDARY_FILE), text)
+    await git('add', '-A')
+    await git('commit', '-qm', 'the file is there')
+    const from = await git('rev-parse', 'HEAD')
+    const to = 'src/server/runtime/moved.ts'
+    const got = await gate([], { image: 'fresh' }, [BOUNDARY_FILE], { [to]: text }, from)
+    // What git says by itself: one file, under its new name.
+    assert.equal(await git('diff', '--name-only', from, 'HEAD'), to)
+    assert.deepEqual([got.rc, got.suites], [0, [FIDELITY_RUN]], got.err)
+  })
 
   test('one suite failing outranks the other giving no verdict; no verdict alone is 75', async t => {
     const { gate } = newCase(t)
@@ -393,7 +427,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       ] as const
       const boundary = ['kovo-worker:tree', FIDELITY_SUITE] as const
       for (const warmRc of [0, 1, 75]) {
-        const got = await gate(WARM_FILES, { docker, warmRc })
+        const got = await gate([...WARM_FILES, BOUNDARY_FILE], { docker, warmRc })
         assert.equal(got.rc, warmRc, got.err)
         // A failed suite may stop the other before it is handed over.
         const all = warmRc !== 1 || got.suites.length === 2
@@ -402,7 +436,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
         for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
       }
       for (const fidelityRc of [0, 1, 75]) {
-        const got = await gate([`${LAB}/other.ts`], { docker, fidelityRc })
+        const got = await gate([BOUNDARY_FILE], { docker, fidelityRc })
         assert.equal(got.rc, fidelityRc, got.err)
         handed(got.suites, [boundary])
       }
@@ -413,7 +447,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     const { repo, runner, gate } = newCase(t)
     for (const lane of ['landing', 'pre-queue'] as const) {
       // A lab file, a pool file and a boundary file: every way to a pool node.
-      const files = [WARM_FILES[0]!, POOL_SUITE, `${LAB}/other.ts`]
+      const files = [WARM_FILES[0]!, POOL_SUITE, BOUNDARY_FILE]
       const got = await gate(files, { docker: 'down' }, [], {}, base, lane)
       assert.equal(got.rc, 0, got.err)
       assert.equal(got.suites.length, 4, got.suites.join('\n'))
@@ -513,7 +547,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     assert.deepEqual([wipe.rc, wipe.failed], [1, POOL_SUITE], wipe.err)
     for (const [file, rc] of [
       [FIDELITY_SUITE, 1],
-      [`${LAB}/other.ts`, INFRA_FAULT_EXIT],
+      [BOUNDARY_FILE, INFRA_FAULT_EXIT],
     ] as const) {
       const boundary = await gate([file], { docker: 'down', fidelityRc: hung })
       assert.equal(boundary.rc, rc, boundary.err)
@@ -1152,23 +1186,23 @@ kill -s TERM "$run"; wait "$run"`
 
   test('a stale worker image skips only the boundary suite', async t => {
     const { gate } = newCase(t)
-    const got = await gate([WARM_FILES[0]!], { image: 'stale' })
+    const got = await gate([WARM_FILES[0]!, BOUNDARY_FILE], { image: 'stale' })
     assert.equal(got.rc, 0, got.err)
     assert.deepEqual(got.suites.toSorted(), WARM_RUNS)
   })
 
   test('with a fresh worker image the boundary suite runs after the isolation suites, and either failure blocks', async t => {
     const { gate } = newCase(t)
-    const both = await gate([WARM_FILES[0]!], { image: 'fresh' })
+    const both = await gate([WARM_FILES[0]!, BOUNDARY_FILE], { image: 'fresh' })
     assert.equal(both.rc, 0, both.err)
     assert.deepEqual(both.suites.slice(0, 2).toSorted(), WARM_RUNS)
     assert.deepEqual(both.suites.slice(2), [FIDELITY_RUN])
-    const warm = await gate([WARM_FILES[0]!], { image: 'fresh', warmRc: 1 })
+    const warm = await gate([WARM_FILES[0]!, BOUNDARY_FILE], { image: 'fresh', warmRc: 1 })
     assert.equal(warm.rc, 1, warm.err)
     // The MySQL suite may be stopped before it starts; the boundary suite never does.
     assert.ok(warm.suites.includes(WARM_RUN), warm.err)
     assert.ok(!warm.suites.includes(FIDELITY_RUN), warm.err)
-    const fidelity = await gate([WARM_FILES[0]!], { image: 'fresh', fidelityRc: 1 })
+    const fidelity = await gate([WARM_FILES[0]!, BOUNDARY_FILE], { image: 'fresh', fidelityRc: 1 })
     assert.deepEqual([fidelity.rc, fidelity.failed], [1, FIDELITY_SUITE], fidelity.err)
   })
 
@@ -1225,18 +1259,20 @@ kill -s TERM "$run"; wait "$run"`
     }
   })
 
-  test('an unrelated diff calls neither docker nor node', async t => {
+  test('an unrelated diff starts no suite and asks no daemon', async t => {
     const { gate } = newCase(t)
     const got = await gate(['docs/notes.md', `docs/${WARM_FILES[0]}`, `docs/${POOL_FILES[0][0]}`])
     assert.equal(got.rc, 0, got.err)
     assert.deepEqual(got.calls, [])
   })
 
-  test('another lab runtime file runs the boundary suite alone', async t => {
+  test('a runtime file the boundary suite imports runs it alone; one it does not import runs none', async t => {
     const { gate } = newCase(t)
-    const fresh = await gate([`${LAB}/other.ts`], { image: 'fresh' })
-    assert.equal(fresh.rc, 0, fresh.err)
-    assert.deepEqual(fresh.suites, [FIDELITY_RUN])
+    const imported = await gate([BOUNDARY_FILE], { image: 'fresh' })
+    assert.equal(imported.rc, 0, imported.err)
+    assert.deepEqual(imported.suites, [FIDELITY_RUN])
+    const other = await gate([`${LAB}/other.ts`], { image: 'fresh' })
+    assert.deepEqual([other.rc, other.calls], [0, []], other.err)
   })
 
   test('every test file of the real tree that carries the tag is found, by the landing and by the plain-suite list', async t => {

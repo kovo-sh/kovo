@@ -254,13 +254,10 @@ describe('broker CSRF carrier attestation', () => {
 
   it('replay reproduces the attested binding; an unattested bind replays as unattested', () => {
     const at = (csrf: 'host_bound' | 'bind_no_token' | 'not_bound' | 'bind_unattested') =>
-      replayRequestOf(
-        {
-          ...{ method: 'POST', rawRequestUrl: '/items', rawRequestHeaders: {} },
-          wireRequest: { hostAddedHeaders: [], csrf },
-        } as never,
-        [],
-      ).csrf ?? null
+      replayRequestOf({
+        ...{ method: 'POST', rawRequestUrl: '/items', rawRequestHeaders: {} },
+        wireRequest: { hostAddedHeaders: [], csrf },
+      } as never).csrf ?? null
     const modes = [at('host_bound'), at('bind_no_token'), at('not_bound'), at('bind_unattested')]
     assert.deepEqual(modes, ['auto', 'auto', 'omit', null])
   })

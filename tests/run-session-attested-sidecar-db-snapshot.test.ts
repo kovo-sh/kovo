@@ -27,6 +27,7 @@ import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const APP = 'a'.repeat(64)
 const RELAY = 'b'.repeat(64)
@@ -114,10 +115,15 @@ async function scopeRefusal(t: TestContext, peers: ReadonlySet<string> | null): 
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), {
-    kind: 'null',
-    worker: { title: 'snapshot probe', objective: 'read the lab whole' },
-  })
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    {
+      kind: 'null',
+      worker: { title: 'snapshot probe', objective: 'read the lab whole' },
+    },
+    sourceDirOf(storage, runId),
+  )
   t.after(async () => {
     await session.dispose()
     disposeRunScope(runId)

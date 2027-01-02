@@ -71,9 +71,14 @@ export function bindRunLabSensors(
   const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
     graph.storage.event(scope.runId, kind, message, detail)
   }
-  const captures = labRunner?.extPlaneCapturesFor(scope.runId)
+  const planesOf = (forkId: string | null): ProvePlaneCapturePort => {
+    if (labRunner === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
+    const planes = labRunner.extPlaneCapturesFor(scope.runId, forkId)
+    return planes.kind === 'bound' ? planes : { kind: 'unavailable', reason: planes.reason }
+  }
+  const captures = planesOf(null)
   const labScoped = scope.labBooted || isAttachableOrigin(scope.primaryOrigin)
-  if (captures?.kind !== 'bound') {
+  if (captures.kind !== 'bound') {
     const binding: LabSensorBinding = labScoped
       ? { kind: 'unbound_lab', reason: 'no_ext_services_bound' }
       : { kind: 'unavailable_non_lab' }
@@ -81,11 +86,10 @@ export function bindRunLabSensors(
     event('lab.physical_sensor.binding', 'Lab physical sensors not bound for this run.', {
       binding: binding.kind,
     })
-    const reason = labRunner === undefined ? 'run_no_lab_runner' : 'no_ext_services_bound'
     return {
       signingKey,
       binding,
-      planeCaptures: { kind: 'unavailable', reason },
+      planeCaptures: captures,
       admit: () => undefined,
     }
   }
@@ -136,6 +140,7 @@ export function bindRunLabSensors(
         oidc: raw.oidc,
         execObserver: raw.execObserver,
       },
+      ofClone: planesOf,
     },
     admit: factLog => {
       const sensorsAdmitted: { sensor: LabPhysicalSensorKind; status: string; records: number }[] =

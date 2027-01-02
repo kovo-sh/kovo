@@ -11,6 +11,7 @@
  *
  * Every re-attest shares the round's ONE drain window; no arm opens a fresh one.
  */
+import { isErr, mapResult, type Result } from '../../../core/fx/result.ts'
 import { decodeURIComponentSafe } from '../../../core/url/decode-uri-component.ts'
 import {
   attestOobAddressClass,
@@ -25,7 +26,8 @@ import {
 } from '../choreography/stored-sink.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
 import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from '../prove-host-ports.ts'
-import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
+import type { BodyNotBuilt } from '../prove-http-body.ts'
+import { swapRecordedWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { type ProveHttpRequest, ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 import {
@@ -156,21 +158,21 @@ function swappedReplay(
   from: { readonly value: string; readonly handle: string | null },
   to: string,
   role: string,
-): ProveHttpRequest {
+): Result<ProveHttpRequest, BodyNotBuilt> {
   const pairs: [string, string][] = [
     [from.value, to],
     [encodeURIComponent(from.value), encodeURIComponent(to)],
     ...(from.handle ? [[from.handle, to] as [string, string]] : []),
   ]
   const swap = (t: string): string => pairs.reduce((acc, [a, b]) => acc.split(a).join(b), t)
-  return {
+  return mapResult(swapRecordedWireBody(e, swap), wire => ({
     method: e.method,
     url: swap(e.rawRequestUrl),
     headers: Object.fromEntries(Object.entries(e.rawRequestHeaders).map(([k, v]) => [k, swap(v)])),
     body: e.rawRequestBody === undefined ? undefined : swap(e.rawRequestBody),
-    ...replayProveWireBody(e, swap),
+    ...wire,
     role,
-  }
+  }))
 }
 
 /** Who sends a replayed stored-flow trigger hop: its recorded actor, or the stored-sink armer's `principal_b`. */
@@ -179,9 +181,12 @@ type TriggerPersona =
   | { readonly kind: 'override'; readonly persona: string }
 const RECORDED_TRIGGER: TriggerPersona = Object.freeze({ kind: 'recorded' })
 
+/** What replaying a carriage with another mint did; `body_not_built`: a hop of it cannot carry the mint, none was sent. */
+type CarriageReplay = 'carried' | 'not_carried' | 'body_not_built'
+
 /**
  * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike and
- * sent as `trigger` names; true iff the recorded create carries `next` and no longer the probe token. An override
+ * sent as `trigger` names; `carried` iff the recorded create carries `next` and no longer the probe token. An override
  * persona never replays a flow whose script set its own credential header (nothing is sent): the replay would carry
  * the recorded caller's credential under `principal_b`'s name.
  */
@@ -190,22 +195,25 @@ async function replayWith(
   c: CarriedProbe,
   next: ProveOobMint,
   trigger: TriggerPersona,
-): Promise<boolean> {
+): Promise<CarriageReplay> {
   if (trigger.kind === 'override' && [c.exchange, ...c.followUps].some(hasCallerAuthHeaders)) {
     port.onCounter(`${STORED_SINK_COUNTER}.rejected.write_carries_caller_auth_headers`)
-    return false
+    return 'not_carried'
   }
   const from = { value: c.mint.value, handle: port.handleOf(c.mint) }
-  const sent = await port.dispatch(
-    c.exchange.actorPersona,
-    swappedReplay(c.exchange, from, next.value, HOST_ARM_ROLE_TAG),
-  )
-  if (!carries(sent, next.token) || carries(sent, c.mint.token)) return false
+  const create = swappedReplay(c.exchange, from, next.value, HOST_ARM_ROLE_TAG)
+  if (isErr(create)) return 'body_not_built'
+  const triggers: { readonly persona: string; readonly req: ProveHttpRequest }[] = []
   for (const t of c.followUps) {
+    const req = swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG)
+    if (isErr(req)) return 'body_not_built'
     const persona = trigger.kind === 'override' ? trigger.persona : t.actorPersona
-    await port.dispatch(persona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG))
+    triggers.push({ persona, req: req.value })
   }
-  return true
+  const sent = await port.dispatch(c.exchange.actorPersona, create.value)
+  if (!carries(sent, next.token) || carries(sent, c.mint.token)) return 'not_carried'
+  for (const { persona, req } of triggers) await port.dispatch(persona, req)
+  return 'carried'
 }
 
 /** A host arm's mint: the run broker's carrier, or the API-misuse refusal naming the base it lacks. */
@@ -229,7 +237,7 @@ type BrokeredControl =
   | { readonly kind: 'brokered'; readonly mint: ProveOobMint }
   | {
       readonly kind: 'unarmed'
-      readonly reason: 'probe_not_replayable' | 'unminted' | 'not_carried'
+      readonly reason: 'probe_not_replayable' | 'unminted' | Exclude<CarriageReplay, 'carried'>
     }
 
 const unarmedControl = (
@@ -248,18 +256,20 @@ async function brokerInertControl(
   }
   const inert = mintArm(port, 'inert', 'coding_prove.oob.inert_autobroker')
   if (inert.kind === 'refused') return unarmedControl('unminted')
-  if (!(await replayWith(port, c, inert.mint, trigger))) {
-    port.onCounter('coding_prove.oob.inert_autobroker.not_carried')
-    return unarmedControl('not_carried')
+  const control = await replayWith(port, c, inert.mint, trigger)
+  if (control !== 'carried') {
+    port.onCounter(`coding_prove.oob.inert_autobroker.${control}`)
+    return unarmedControl(control)
   }
   // Kernel control-first (K4 and the causal `TWIN_FIRST` order alike, P2-2B-Pre-5k5): the control's single hop, or its
   // create + trigger, must end before the probe's first arm starts, so the probe (flow) re-runs after the control on a
   // fresh live mint of its own carrier (the newest live carrier is the probe).
   const live = mintArm(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
   if (live.kind === 'refused') return unarmedControl('unminted')
-  if (!(await replayWith(port, c, live.mint, trigger))) {
-    port.onCounter('coding_prove.oob.inert_autobroker.probe_rerun_not_carried')
-    return unarmedControl('not_carried')
+  const rerun = await replayWith(port, c, live.mint, trigger)
+  if (rerun !== 'carried') {
+    port.onCounter(`coding_prove.oob.inert_autobroker.probe_rerun_${rerun}`)
+    return unarmedControl(rerun)
   }
   port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_probe_rerun`)
   port.onCounter('coding_prove.oob.inert_control_brokered')
@@ -350,8 +360,8 @@ export interface OobEscalationPort {
   readonly addressClass: () => OobAddressClass
   /** Mint `carrier` on the run broker (the caller counts a refusal). */
   readonly mint: (carrier: ProveOobCarrier) => OobArmMint
-  /** Replay the probe with `mint` swapped in; true iff the recorded arm carries it and no longer the probe token. */
-  readonly replay: (mint: ProveOobMint) => Promise<boolean>
+  /** Replay the probe with `mint` swapped in; `carried` iff the recorded arm carries it and no longer the probe token. */
+  readonly replay: (mint: ProveOobMint) => Promise<CarriageReplay>
   /** Re-settle the round on the rung's own `mint`, inside its ONE drain window (a rung never reopens it). */
   readonly attest: (mint: ProveOobMint) => Promise<ProveOobRoundAttestation>
   readonly onCounter: (name: string) => void
@@ -381,8 +391,9 @@ export async function escalateOobArms(
       continue
     }
     const { mint } = minted
-    if (!(await port.replay(mint))) {
-      port.onCounter(`${counter}.not_carried`)
+    const replayed = await port.replay(mint)
+    if (replayed !== 'carried') {
+      port.onCounter(`${counter}.${replayed}`)
       continue
     }
     port.onCounter('coding_prove.auto_armer.oob_escalation_sent')

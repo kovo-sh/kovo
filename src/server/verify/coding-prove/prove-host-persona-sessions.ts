@@ -21,7 +21,6 @@ import type {
 } from './prove-host-core.ts'
 import type { MintedBearerProvenance } from './prove-auth-jar-bearer.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
 import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
@@ -188,13 +187,11 @@ export function hostPersonaIncarnationAt(
 
 /** The run persona registry as one round sees it: every configured persona plus the round's own host sign-ins. */
 export function roundPersonasOf(
-  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'disposablePool'>,
+  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions'>,
   round: RoundState,
 ): readonly CodingProvePersonaInfo[] {
   return [...core.personaMap.values()].filter(
-    p =>
-      !isForeignRoundPersona(core.hostPersonaSessions, round, p.id) &&
-      disposableUserVisible(core.disposablePool, round, p.id),
+    p => !isForeignRoundPersona(core.hostPersonaSessions, round, p.id),
   )
 }
 
@@ -209,12 +206,12 @@ export type PersonaSendPlane = 'round_dial' | 'canonical_only'
  * The personas one round's own script may send as or list (`kovo.http` / `kovo.ws` / `kovo.browser` / `kovo.personas`):
  * a proof round's whole registry view; an explore round's shared-target view scoped to the recon lane
  * (`exploreReconPersonasOf` over the configured roster; the same lane on forkable
- * and unforkable labs, the one `personas.json` stamps `exploreSendable`) plus the pool user it drew itself. An explore hop is a run-wide fact every later tenancy proof
+ * and unforkable labs, the one `personas.json` stamps `exploreSendable`). An explore hop is a run-wide fact every later tenancy proof
  * reads as `priorRunGrants`, so a prove actor's own exploratory read would veto its own prove window; host-side sweeps
  * settling in proof rounds keep {@link roundPersonasOf}.
  */
 export function sendablePersonasOf(
-  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'disposablePool'>,
+  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions'>,
   round: RoundState,
   plane: PersonaSendPlane,
 ): readonly CodingProvePersonaInfo[] {
@@ -227,10 +224,7 @@ export function sendablePersonasOf(
   // local-lab judge guards a recon persona's canonical page / socket exactly as on an unforkable target.
   const lane = new Set(exploreReconPersonasOf([...core.personaMap.values()]).map(p => p.id))
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
-  // A visible pool user is one this round holds (`disposableUserVisible`): the one round that draws it sends as it.
-  return visible.filter(
-    p => lane.has(p.id) || ownSignIns.has(p.id) || p.lifecycle === 'round_owned_disposable',
-  )
+  return visible.filter(p => lane.has(p.id) || ownSignIns.has(p.id))
 }
 
 /**

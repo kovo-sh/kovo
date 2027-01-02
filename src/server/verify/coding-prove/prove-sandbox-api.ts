@@ -5,12 +5,15 @@
  * Misuse raises `ProveSandboxApiMisuseError` carrying the exact usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
+import { type AuthMutation, authMutationSchema } from '../../../replay-spec.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeCsvWireBody } from '../../core/http/csv-wire-codec.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { type CsrfBinding, parseCsrfBinding } from './prove-csrf-binding.ts'
 import { type FetchRedirectMode, KOVO_HTTP_USAGE, normalizeFetchInit } from './prove-fetch-init.ts'
@@ -22,7 +25,11 @@ import {
   realmBodyCarrierOf,
 } from './prove-form-carriers.ts'
 import { snapshotRealmInput } from './prove-realm-snapshot.ts'
-import { proveWireBodyHandleCarrier, proveWireBodyTranscript } from './prove-recorded-wire-body.ts'
+import {
+  bodyMisuse,
+  proveWireBodyHandleCarrier,
+  proveWireBodyTranscript,
+} from './prove-recorded-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { SdkMintKind } from './oracle-spec-registry.ts'
@@ -56,6 +63,8 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly json?: unknown
   /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
   readonly csrf?: RuntimeCsrfMode | undefined
+  /** How the broker changes the sending user's own JWT on the wire; absent = it is sent as it is. */
+  readonly authMutation?: AuthMutation | undefined
   /** Return a 429 as-is and never wait out a Retry-After before this request (`prove-rate-limit-probe.ts`). */
   readonly raw429?: boolean | undefined
   /** Host-owned settlement tag of a host arm send (never script-supplied: `kovo.http` takes no `role` option). */
@@ -93,19 +102,12 @@ function optionalString(raw: Record<string, unknown>, key: string): string | und
   return val
 }
 
-/** Shared-encoder / byte-body refusals surface as `sandbox_api_misuse` (or the byte refusal's own reason). */
+/** Shared-encoder refusals surface as `sandbox_api_misuse`. */
 export function asMisuse<T>(fn: () => T): T {
   try {
     return fn()
   } catch (err) {
     if (err instanceof RequestCarrierError) throw misuse(err.problem)
-    if (err instanceof ProveHttpBodyError) {
-      throw new ProveSandboxApiMisuseError(
-        `user.fetch: ${err.message}`,
-        KOVO_HTTP_USAGE,
-        err.reasonCode,
-      )
-    }
     throw err
   }
 }
@@ -131,11 +133,11 @@ function normalizeBody(
   headers: Record<string, string>,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
   return asMisuse(() => {
-    const carrier = realmBodyCarrierOf(raw)
+    const carrier = unwrapOrThrow(realmBodyCarrierOf(raw), bodyMisuse)
     if (carrier.kind === 'typed_bytes' && headerKeyOf(headers, 'content-type') === undefined)
       headers['content-type'] = carrier.contentType
     return encodeRequestBody(carrier.raw, headers, {
-      binary: binaryCarrierBodyOf,
+      binary: r => unwrapOrThrow(binaryCarrierBodyOf(r), bodyMisuse),
       searchParams: carrierSearchParamsOf,
       serializeJson: false,
     })
@@ -243,6 +245,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   const { body, wire } = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')
   const csrf = csrfOptionOf(raw['csrf'])
+  const authMutation = authMutationOptionOf(persona, raw['authMutation'])
   const raw429 = raw['raw429']
   if (isSet(raw, 'raw429') && typeof raw429 !== 'boolean')
     throw misuse('"raw429" must be a boolean')
@@ -266,9 +269,24 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
       ...wire,
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
+      ...(authMutation !== undefined ? { authMutation } : {}),
       ...(typeof raw429 === 'boolean' ? { raw429 } : {}),
     },
   }
+}
+
+/** The JWT change a script asked for, checked by the broker's own schema (`undefined`: none). */
+function authMutationOptionOf(persona: string, raw: unknown): AuthMutation | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (isUnauthenticatedPersonaId(persona))
+    throw misuse(
+      '"authMutation" changes the JWT a user is signed in with: send it as that user (owner.fetch), never as anon or a kovo.jar()',
+    )
+  const parsed = authMutationSchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  const [issue] = parsed.error.issues
+  const at = ['authMutation', ...(issue?.path ?? [])].map(String).join('.')
+  throw misuse(`"${at}" is invalid: ${issue?.message ?? 'unknown shape'}`)
 }
 
 function csrfOptionOf(raw: unknown): RuntimeCsrfMode | CsrfBinding | undefined {

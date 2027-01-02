@@ -19,7 +19,6 @@ import {
   carriesCounterpartyMint,
   counterpartyMintsOf,
   readWindowsOf,
-  stateLeavesOf,
   type ReadWindow,
 } from './readback-delta.ts'
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
@@ -30,7 +29,9 @@ import {
   ownDataHandlesOf,
   publicServeRefutes,
   responseLeavesOf,
+  stateLeavesOf,
   statesDataFreeRefusal,
+  type StateReading,
 } from './wire-facts.ts'
 
 export type DisclosureWitness = Extract<SealedEffectWitness, { kind: 'disclosure' }>
@@ -143,9 +144,12 @@ function inducedLeavesOf(
   { befores, before, after, between, precedes }: ReadWindow,
 ): ReadonlyMap<string, string> | null {
   if (between.length > 0 || after.actorPersona !== probe.actorPersona) return null
-  const isWholeText = (f: KisFact): boolean =>
-    outcomeIsOk(foldStatus(f.status)) && f.responseBinary === undefined && stateLeavesOf(f) !== null
-  if (!isWholeText(before) || !isWholeText(after)) return null
+  const wholeTextOf = (f: KisFact): StateReading['kind'] =>
+    outcomeIsOk(foldStatus(f.status)) && f.responseBinary === undefined
+      ? stateLeavesOf(f).kind
+      : 'unread'
+  // Only a state can show that the mint was not there yet; an error that names it after the write still discloses it.
+  if (wholeTextOf(before) !== 'state' || wholeTextOf(after) === 'unread') return null
   const shown = responseLeavesOf(after)
   if (shown.kind !== 'json' && shown.kind !== 'markup') return null
   const own = ownDataHandlesOf(snapshot, probe)
