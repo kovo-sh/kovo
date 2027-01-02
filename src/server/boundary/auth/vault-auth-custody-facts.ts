@@ -29,6 +29,7 @@ import { type GuestEntryPage, staticPageUrlOf } from '../../core/http/guest-entr
 import { sameSessionRoute } from '../../core/http/session-end-wire.ts'
 import { loginTargetsOf } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { deriveObservedAuthCustodyFacts } from './observed-custody-manifest.ts'
 import { basicAuthorizationUserId, bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
 import { staticPersonaFrame } from '../custody/persona-extra-headers.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar-cookies.ts'
@@ -97,6 +98,20 @@ export function mergeAuthCustodyFacts(
     publicRoutes: facts.flatMap(f => f.publicRoutes),
   })
 }
+
+/**
+ * The ONE auth custody of a grant's accounts, for the scan's fact log and every retest's: what the vault holds of each
+ * account, and what its recorded browser sign-in showed.
+ */
+export const authCustodyFactsOfGrant = (
+  personas: ReadonlyMap<string, ResolvedPersona>,
+): ObservedAuthCustodyFacts =>
+  mergeAuthCustodyFacts([
+    deriveVaultAuthCustodyFacts(personas),
+    ...[...personas.values()].map(persona =>
+      deriveObservedAuthCustodyFacts({ manifest: persona.custodyManifest ?? null, exchanges: [] }),
+    ),
+  ])
 
 /** The run's session-lifecycle routes from the vault personas' persisted login-capture custody manifests. */
 export interface VaultSessionLifecycleRoutes {

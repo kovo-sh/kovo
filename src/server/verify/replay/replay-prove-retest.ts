@@ -12,8 +12,13 @@
  */
 import { createHash } from 'node:crypto'
 import { declaredParentTenantOf } from '../../../domain.ts'
+import { isMailSignIn } from '../../../domain/persona.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
-import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import {
+  authCustodyFactsOfGrant,
+  deriveVaultProberIdentities,
+} from '../../boundary/auth/vault-auth-custody-facts.ts'
+import type { ResolvedPersona } from '../../boundary/custody/vault-types.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -57,6 +62,13 @@ export const outcomeText = (text: string): string => text.slice(0, OUTCOME_TEXT_
 export const payloadSha256 = (payload: unknown): string =>
   createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 
+/** The name the account signs in with by password, and where. */
+function passwordSignInOf({ loginConfig }: Pick<ResolvedPersona, 'loginConfig'>) {
+  const name = loginConfig?.email?.trim()
+  if (!loginConfig?.loginUrl || !name || isMailSignIn(loginConfig.signInVia)) return {}
+  return { passwordSignIn: { name, loginUrl: loginConfig.loginUrl } }
+}
+
 /**
  * The run's credentialed prove personas, projected from the grant exactly as the live coding-swarm seam binds them
  * at confirmation (handle id; host tenant ref, else the metadata tenant; privilege, else role label, else tier; the
@@ -90,19 +102,21 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
+      ...passwordSignInOf(p),
     })
   }
   return out.sort((a, b) => a.id.localeCompare(b.id))
 }
 
 /**
- * The retest's fresh fact log with the grant's vault custody bound per persona as its prober identity port, exactly as
- * the live run binds it (`live-adapters.ts`): the ONE channel identity consumers (DB ownership resolution, prober
+ * The retest's fresh fact log with the accounts' sign-in facts, and the grant's vault custody bound per persona as its
+ * prober identity port, exactly as the live run binds them (`live-adapters.ts`): the ONE channel identity consumers (DB ownership resolution, prober
  * identity attestation) read, so a retest resolves the same parties the live round did.
  */
 export function retestFactLogOf(grant: Pick<Grant, 'personas'>): HostFactLog {
-  const factLog = createProveHostFactLog()
-  bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
+  const personas = grant.personas ?? new Map()
+  const factLog = createProveHostFactLog({ authCustodyFacts: authCustodyFactsOfGrant(personas) })
+  bindProberIdentityPort(factLog, deriveVaultProberIdentities(personas))
   return factLog
 }
 

@@ -666,8 +666,8 @@ export type RoundExecutionResult = RoundOutcomeArm & {
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   /** `browser_csrf` rejections only: the cross-site request the round judged (a confirmation's receipt holds its own). */
   readonly navigatedTarget?: ProofNavigatedTarget | undefined
-  /** A `query_differential` `true_arm_error` only: how the target answered the mutated input (`mutatedInputOf`). */
-  readonly mutatedInput?: 'refused' | 'undecided' | undefined
+  /** How the target answered the input a rejected round changed (`mutatedInputOf`, `uploadedInputOf`); absent: not read. */
+  readonly mutatedInput?: 'refused' | 'inert' | 'undecided' | undefined
   readonly errorLine?: number | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined

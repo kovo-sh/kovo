@@ -113,12 +113,37 @@ const ANTI_FORGERY_GAP_TEXT = {
 } as const
 export type AntiForgeryGap = keyof typeof ANTI_FORGERY_GAP_TEXT
 
-const isAntiForgeryGap = (code: string): code is AntiForgeryGap =>
-  Object.hasOwn(ANTI_FORGERY_GAP_TEXT, code)
+/** Why the app's answer, a `429` or the uploaded file as it was sent, does not show a repair. */
+const DOUBT_TEXT = {
+  retest_limit_used_up_before:
+    'The app answered 429 from the first request on, so the limit was used up before this retest. That does not show a fix. ' +
+    'Wait until the limit is over, then retest.',
+  retest_limit_no_second_account:
+    'The app stopped the password guesses with a 429. To see whether that limit belongs to the guessed account, Kovo needs ' +
+    'a second account of the same sign-in in the project. Add one, then retest.',
+  retest_limit_shared:
+    'The app stopped the password guesses with a 429, but it also refused the first guess for another account. So the limit ' +
+    'may count all sign-ins together, as a gateway does, and this does not show a fix.',
+  retest_limit_ends_with_session:
+    'The app stopped the password guesses with a 429, but it took the next guess for the same account from a new session. ' +
+    'Somebody who drops the cookies can go on guessing, so this does not show a fix.',
+  retest_limit_unclear:
+    'The app stopped the password guesses with a 429, and it is not clear whether that limit belongs to the guessed ' +
+    'account. So this does not show a fix. Retest later.',
+  retest_sent_code_undecided:
+    'The app did not show the result of the code that Kovo sent, but its answers do not show that the code no longer runs: ' +
+    'it may run later, or the app failed or did not show what it was sent. So this does not show a fix.',
+} as const
+export type RetestDoubt = keyof typeof DOUBT_TEXT
+
+const REASON_TEXT = { ...ANTI_FORGERY_GAP_TEXT, ...DOUBT_TEXT }
+
+const hasReasonText = (code: string): code is keyof typeof REASON_TEXT =>
+  Object.hasOwn(REASON_TEXT, code)
 
 /** What a person reads for a retest's reason code: a sentence where there is one, else the code. */
 export const retestReasonText = (code: string): string =>
-  isAntiForgeryGap(code) ? ANTI_FORGERY_GAP_TEXT[code] : code
+  hasReasonText(code) ? REASON_TEXT[code] : code
 
 /** HTTP `403 Forbidden`: an owner check and an anti-forgery check both answer with it. */
 const FORBIDDEN_STATUS = 403
