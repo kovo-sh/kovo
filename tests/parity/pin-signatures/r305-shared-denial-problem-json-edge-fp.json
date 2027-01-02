@@ -1,0 +1,4 @@
+{
+  "id": "r305-shared-denial-problem-json-edge-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_not_denied:edge_challenge_not_authz,rbac_core:anon_denial_unbound"
+}

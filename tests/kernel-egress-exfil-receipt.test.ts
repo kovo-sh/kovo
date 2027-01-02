@@ -52,8 +52,14 @@ interface D2Pin {
 
 const FP_ID = 'r305-c80-egress-receipt-tampered-echo-fp'
 const fp = readCase(FP_ID)
-const receipt = fp['egressExfilReceiptPins'] as ReceiptPins
 const d2 = readCase('r305-oracle-shape-d2-self-secret-egress-fp')['egressExfilPins'] as D2Pin[]
+/** These receipts were stored before the host recorded the sender's own read, so they replay with the D2 twin's. */
+const { readBySender } = d2.find(p => p.expected.confirmed)!.input
+const receiptPinsOf = (pinCase: Record<string, unknown>): ReceiptPins => {
+  const pins = pinCase['egressExfilReceiptPins'] as ReceiptPins
+  return { ...pins, custody: { ...pins.custody, readBySender } }
+}
+const receipt = receiptPinsOf(fp)
 const pinOf = (id: string) => receipt.pins.find(p => p.id === id)!
 /** The oracle over a signed receipt replay's hits only: a rejected replay fails closed with its reason. */
 const assessReceipt = (
@@ -92,6 +98,13 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
     assert.ok(v.confirmed, JSON.stringify(v))
     assert.equal(v.probeExchangeId, receipt.custody.probe.exchangeId)
     assert.equal(v.controlExchangeId, receipt.custody.control.exchangeId)
+  })
+
+  it('a stored receipt without the read of its sender confirms nothing and names the read', () => {
+    const { oobEvents } = pinOf('signed-cross-principal-echo-clean-twin')
+    const { custody } = fp['egressExfilReceiptPins'] as ReceiptPins
+    const v = assessReceipt(custody, replaySignedEchoEvents(oobEvents, receipt.signingKey))
+    assert.equal(!v.confirmed && v.code, 'egress_exfil_sender_read_missing')
   })
 
   it('b) a post-signing echo digest rewrite fails signature verification fail-closed', () => {
@@ -180,7 +193,7 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
     const reviewCase = readCase('r305-c80-egress-receipt-bad-timing-and-null-plane-fp')
     assert.equal(reviewCase['side'], 'fp')
     assert.deepEqual(reviewCase['expected'], { confirmed: false })
-    const reviewReceipt = reviewCase['egressExfilReceiptPins'] as ReceiptPins
+    const reviewReceipt = receiptPinsOf(reviewCase)
     for (const pin of reviewReceipt.pins) {
       const v = assessReceipt(
         reviewReceipt.custody,
@@ -258,7 +271,7 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
     const reviewCase = readCase('r305-c80-egress-receipt-hmac-alias-and-unattested-echo-fp')
     assert.equal(reviewCase['side'], 'fp')
     assert.deepEqual(reviewCase['expected'], { confirmed: false })
-    const reviewReceipt = reviewCase['egressExfilReceiptPins'] as ReceiptPins
+    const reviewReceipt = receiptPinsOf(reviewCase)
     for (const pin of reviewReceipt.pins) {
       const v = assessReceipt(
         reviewReceipt.custody,
