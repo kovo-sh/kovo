@@ -12,6 +12,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const O = 'http://127.0.0.1:4010'
 const TENANT = 'org-a'
@@ -40,12 +41,12 @@ const post = (
   status,
   credKey: who,
   tenant: TENANT,
-  requestHeaders: {
+  requestHeaders: sentHeadersOf({
     accept: 'application/json',
     'content-type': 'application/json',
     cookie: COOKIE[who],
     ...(csrf ? { 'x-csrf-token': csrf } : {}),
-  },
+  }),
   requestBody: BODY,
   responseHeaders: JSON_HDR,
   responseBody: status === 200 ? OK : status === 422 ? INVALID : REFUSED,
@@ -133,7 +134,10 @@ test('TP: member missing token 403 is admitted when the owner without the token 
 test('TP: no anti-forgery carriage on either side (bearer API) keeps the plain owner/member differential', () => {
   const bearer = (who: Who, status: number) =>
     post(who, status, null, {
-      requestHeaders: { accept: 'application/json', authorization: `Bearer ${who}-token` },
+      requestHeaders: sentHeadersOf({
+        accept: 'application/json',
+        authorization: `Bearer ${who}-token`,
+      }),
     })
   const ledger = ledgerOf(bearer('owner', 200), bearer('member', 403))
   assert.equal(ledger.pairsRecorded, 1)

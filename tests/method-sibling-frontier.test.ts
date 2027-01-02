@@ -3,6 +3,7 @@
  * method, a `GET` never covers its siblings, and the paths only `GET` tried and the methods an `Allow` header declared
  * reach `route-coverage.json` and the Root's wait summary, all from answers the run already drew.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -84,7 +85,7 @@ function harness(t: TestContext) {
     /** What the Root's `[host facts]` lines and `[worker events]` push hold of the operations no request reached. */
     unsent: () => {
       const f = rootFrontierOf(adapter.tally())
-      const named = rootOpenWorkOf(adapter.tally(), [], [])
+      const named = rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES)
       const [writes, reads] = [named.unsent_mutating_ops, named.unsent_source_reads].map(rows => [
         ...rows.keys(),
       ])

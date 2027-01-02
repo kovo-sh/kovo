@@ -32,6 +32,7 @@ import {
   startJsonFixture,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 /** A two-tenant run that can settle every oracle: only the script itself can be refused. */
 const ORACLES: ProvePreflightOracles = {
@@ -163,7 +164,8 @@ async function ledgerWithSiblingCreate(origin: string, alice: LoopbackPersona) {
   ledger.recordExchange({
     ...{ exchangeId: 'earlier-note', origin, method: 'POST', pathAndQuery, status: res.status },
     ...{ credKey: alice.handle, tenant: alice.tenant, dispatchedAfter },
-    ...{ requestHeaders, requestBody, responseBody: await res.text() },
+    requestHeaders: sentHeadersOf(requestHeaders),
+    ...{ requestBody, responseBody: await res.text() },
     responseHeaders: Object.fromEntries(res.headers),
     ...custodyStamps({ factLogSeq: 1 }),
   })

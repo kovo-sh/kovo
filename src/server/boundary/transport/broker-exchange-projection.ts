@@ -391,7 +391,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: speaker.personaHandle ?? null,
       status: response.status,
       mediaType: obs.mediaType,
-      reqHeaders: brokerHeaderFields(reqPlane.headers),
+      reqHeaders: reqPlane.headers,
       respHeaders: brokerHeaderFields(redactHeaders(rawResponseHeaders, effectiveSecrets)),
       ...brokerTrailerProjection(response.trailers, effectiveSecrets),
       setCookies: parseSetCookies(response.headers),

@@ -185,7 +185,7 @@ describe('browser_sso 3A inconclusive anonymous baseline', () => {
 
   for (const status of [302, 303, 307]) {
     it(`a ${status} anonymous redirect away to a same-site sign-in page is a valid control`, () => {
-      for (const location of ['/signin?next=%2Fapi%2Fme', `${RP}/account/enter`]) {
+      for (const location of ['/signin?next=%2Fapi%2Fme', `${RP}/account/login`]) {
         const v = judge([[status, '', { location }]])
         assert.equal(v?.confirmed, true, `${status} -> ${location}: ${v?.reasonCode}`)
       }
@@ -199,6 +199,9 @@ describe('browser_sso 3A inconclusive anonymous baseline', () => {
       { location: '/en/api/me' },
       { location: '/api/me?view=public' },
       { location: '?view=public' },
+      // Another page of the site that is no sign-in page may serve the same public content.
+      { location: `${RP}/account/enter` },
+      { location: '/cookie-consent' },
       { location: 'https://idp.example.invalid/authorize' },
       { location: 'javascript:alert(1)' },
       {},

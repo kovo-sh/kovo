@@ -12,6 +12,11 @@
  */
 import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
+import {
+  type RawCallerHeaders,
+  type SentRequestHeaders,
+  sentHeaderFields,
+} from '../core/http/header-planes.ts'
 import { RFC_REQUEST_CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { buildPersonaHeader, type ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { WireCredentialProvenance } from '../boundary/transport/broker.ts'
@@ -88,7 +93,7 @@ export function captureV9ExchangeCustody(input: {
   readonly principalId?: string | null
   readonly principalTier?: string | null
   /** Filtered headers actually passed to broker (`brokerReq.headers`, already stripped of persona-owned headers when `usePersona`). */
-  readonly sentRequestHeaders?: Readonly<Record<string, string>>
+  readonly callerRequestHeaders?: RawCallerHeaders
   /** Pre-redaction `brokerReq.pathAndQuery` (D2a). When set, it is recorded on the trace plane with exact named secrets scrubbed. */
   readonly sentPathAndQuery?: string
   /** Exact named secrets to scrub from the trace-plane path and caller-header overlay (never heuristic redaction). */
@@ -106,7 +111,7 @@ export function captureV9ExchangeCustody(input: {
     readonly personaHandle: string | null
     readonly status: number
     readonly mediaType: string
-    readonly reqHeaders: Readonly<Record<string, string>>
+    readonly reqHeaders: SentRequestHeaders
     readonly bodySha256: string
     readonly credentialFingerprint?: string
     readonly wireCredentialProvenance?: WireCredentialProvenance
@@ -116,16 +121,16 @@ export function captureV9ExchangeCustody(input: {
   const { brokerResult: res, usePersona, principalId, principalTier } = input
   const secrets = input.secrets ?? []
   // C1: Modern-SaaS custody keeps STRICTLY broker-observed res.reqHeaders (never overlays model req.headers).
-  const brokerReqHeaders = lowerKeys(res.reqHeaders)
+  const brokerReqHeaders = lowerKeys(sentHeaderFields(res.reqHeaders))
   // D2a trace plane: overlay the caller-sent headers (persona hops included; persona-owned credential headers are never
   // taken from the caller under a persona) so non-secret custom headers are not replayed as heuristic `[redacted]`
   // placeholders. A broker-observed placeholder the caller did NOT send (e.g. a broker-injected CSRF header) is dropped,
   // so a replay lets the broker inject it again instead of sending the literal placeholder (and suppressing injection).
   const vaultHeaderNames = res.wireCredentialProvenance?.vaultHeaderNames ?? []
   let traceReqHeaders: Record<string, string> = brokerReqHeaders
-  if (input.sentRequestHeaders) {
+  if (input.callerRequestHeaders) {
     const sent = Object.fromEntries(
-      Object.entries(lowerKeys(input.sentRequestHeaders))
+      Object.entries(lowerKeys(input.callerRequestHeaders))
         .filter(([k]) => !usePersona || !isPersonaOwnedHeader(k, vaultHeaderNames))
         .map(([k, v]) => [k, stripNamedSecrets(v, secrets)]),
     )

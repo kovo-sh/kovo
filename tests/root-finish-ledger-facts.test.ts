@@ -42,7 +42,7 @@ import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-l
 import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -289,7 +289,7 @@ describe('(c) finish facts name every unproved served write', () => {
   const READ = `GET /orders/:id ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
   const NOTE = `POST /notes ${FAMILIES} ${NOTED} proves=0`
   const claimsOf = (...rows: string[]) =>
-    `\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}${UNSERVED}`
+    `\n${NO_PROVES_LINE}\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}${UNSERVED}`
   const NAMED = claimsOf(`PATCH /orders/:id ${FAMILIES} ${PATCHED} proves=0`, NOTE, READ)
 
   it('on every turn, a held finish_scan or not, until each is judged', async () => {
@@ -309,10 +309,14 @@ describe('(c) finish facts name every unproved served write', () => {
     for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
     assert.equal(linesOf(h.root), claimsOf(READ))
     settle('GET', '/orders/7', 'alice')
-    assert.equal(linesOf(h.root), `${UNSENT}${UNSERVED}`)
+    assert.equal(linesOf(h.root), `\n${NO_PROVES_LINE}${UNSENT}${UNSERVED}`)
     settle('DELETE', '/orders/7', 'bob')
     settle('POST', '/moved', 'alice')
-    assert.equal(linesOf(h.root), UNSENT, 'a verdict closes a refused operation too')
+    assert.equal(
+      linesOf(h.root),
+      `\n${NO_PROVES_LINE}${UNSENT}`,
+      'a verdict closes a refused operation too',
+    )
     assert.match(h.root.hostFacts(), / confirmed=0 /)
   })
 

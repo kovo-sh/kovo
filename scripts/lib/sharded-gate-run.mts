@@ -337,7 +337,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
         case 'host_cleared':
           return resume(s, at.rest, h.retried.to)
         case 'unsettled':
-          pumpFault ??= `no machine was calm enough for the last try of shard ${s.spec}`
+          pumpFault ??= `last try of shard ${s.spec}: ${h.retried.why}`
           return failFast(i)
         case 'fail_stands':
           return failFast(i)

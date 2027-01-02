@@ -105,7 +105,8 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
   await docker(
     [
       ...['run', '-d', '--pull=never', '--name', liveDb, '--network', net, ...labels],
-      ...['--network-alias', 'db', '--user', flavor.user],
+      // A booted lab names every service it runs; its discovery reads no other container.
+      ...['--label', 'dev.kovo.service=db', '--network-alias', 'db', '--user', flavor.user],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--log-driver', 'json-file'],
       ...['--tmpfs', `${flavor.dataDir}:uid=${uid},gid=${gid},mode=0700`],
       ...[...flavor.env, '--', flavor.image],

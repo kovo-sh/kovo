@@ -32,6 +32,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -366,7 +367,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, page: 'record' | 'bleed'
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `f3b:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex))
       recordedIds.add(exchangeId)
       // The broker injected the persona session header: the host attests it as the hop's credential plane.
       const wire =

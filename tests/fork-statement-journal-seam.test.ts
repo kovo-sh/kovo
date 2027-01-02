@@ -65,7 +65,7 @@ test('a copy without a journal says why, and the live journal does not stand in 
 })
 
 test('a copy whose log the engine cannot read leaves the round unconfirmed, and running', async t => {
-  const { out, count } = await prove(t, { logs: 'unreadable' }, SEARCHES)
+  const { out, count } = await prove(t, { logs: 'unreadable', sensorFaults: 'injected' }, SEARCHES)
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'false_arm_not_differs')
   assert.equal(count('sensors.statement_journal.read'), 0)

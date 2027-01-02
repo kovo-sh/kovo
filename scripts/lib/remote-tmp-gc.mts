@@ -24,8 +24,8 @@
  * so is a dir whose record names no boot. A command that fails ends the run before anything is removed.
  *
  * Removal takes the per-repo worktree flock that every pool worktree add / remove / prune holds
- * (pool-remote-run `remoteWorktreeLifecycle`, `<git common dir>/kovo-worktree.lock`) once PER DIR, runs
- * `git worktree remove --force --force` on its `wt`, deletes the dir, and finally `git worktree prune`s each repo it
+ * (pool-remote-run `remoteWorktreeLifecycle`, `<git common dir>/kovo-worktree.lock`) once PER DIR: it deletes the `wt`
+ * before, runs `git worktree remove --force --force` on it under the lock, deletes the dir, and finally `git worktree prune`s each repo it
  * touched under the same lock. It never holds the lock across the scan, so a concurrent job's 60s
  * `remote_worktree add` wait is never starved by a large backlog.
  *
@@ -166,6 +166,7 @@ for (const name of fs.readdirSync(root)) {
     const common = commonDirOf(wt);
     if (common) {
       commons.add(common);
+      try { fs.rmSync(wt, { recursive: true, force: true }); } catch {}
       locked(common, ['worktree', 'remove', '--force', '--force', wt]);
     }
   }

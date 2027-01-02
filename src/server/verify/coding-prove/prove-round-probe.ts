@@ -73,7 +73,11 @@ export const unadjudicated = <E>(exchanges: readonly E[]): RoundProbeSource<E> =
   probeAdjudication: null,
 })
 
-/** Record a tag-free settlement's adjudicated probe + bound slots on its round (the last adjudication wins). */
+/**
+ * Record a tag-free settlement's adjudicated probe + bound slots on its round (the last adjudication wins). A settlement
+ * with no rule on what the script sent after its probe binds the whole transcript (`state.exchanges`): the anchor then only
+ * names the judged operation, and the trailing-write guard finds no unbound write to refuse.
+ */
 export function adjudicateRoundProbe(
   round: {
     probeAdjudication: RoundProbeAdjudication | null

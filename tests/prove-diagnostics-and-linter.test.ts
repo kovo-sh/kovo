@@ -187,6 +187,7 @@ describe('structured rejection facts on settled rejections', () => {
     assert.equal(out.reasonCode, 'script_error')
     assert.equal(out.errorLine, 2)
     assert.deepEqual(out.unsatDiagnostic?.span, { line: 2, col: null })
-    assert.deepEqual(out.rejectionFacts?.contractGaps, [{ slot: 'script_error', line: 2 }])
+    assert.deepEqual(out.rejectionFacts?.witness, { kind: 'round_fault', line: 2 })
+    assert.deepEqual(out.rejectionFacts?.contractGaps, [])
   })
 })

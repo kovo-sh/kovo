@@ -9,6 +9,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -24,7 +25,7 @@ const live = (who: Who, path: string, res: unknown): SequentialDenialExchange =>
   status: 200,
   credKey: who,
   tenant: TENANT,
-  requestHeaders: { cookie: COOKIE[who] },
+  requestHeaders: sentHeadersOf({ cookie: COOKIE[who] }),
   responseHeaders: { 'content-type': 'application/json' },
   responseBody: JSON.stringify(res),
 })

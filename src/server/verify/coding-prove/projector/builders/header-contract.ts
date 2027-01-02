@@ -32,6 +32,7 @@ import {
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { inferPathTemplate, type RoundExecutionResult } from '../../prove-round-state.ts'
 import {
   confirmedSettlement,
@@ -219,6 +220,7 @@ export const settle: ProjectorSettle<HeaderContractEvidence> = ctx => {
   const { arms, witness } = prepared
   const witnessGap = witness.kind === 'none' ? witness.gap : ''
   const { variant, control } = arms
+  adjudicateRoundProbe(ctx.state, variant, ctx.state.exchanges)
   if (arms.mode === 'cors_credentialed_read') {
     const browserExecWitness = witness.kind === 'cors_read' ? witness.witness : null
     const verdict = judge(core, { ...arms.sealed, mode: arms.mode, browserExecWitness })
@@ -251,6 +253,8 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
   const { core, state, input } = ctx
   const pathTemplate = inferPathTemplate(input, state)
   const { mode, canary, slots, scripted } = headerContractArmsOf(ctx)
+  if (slots.kind === 'sole' && slots.arms.variant !== undefined)
+    adjudicateRoundProbe(state, slots.arms.variant, state.exchanges)
   const missingArms = (
     hint: string,
     { single, controls }: ProveSlotMap<RecordedProveExchange | undefined>,
@@ -302,7 +306,9 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
   const pages = openRedirectScriptPageRound(core, state, canary, e =>
     sealRoundExchange(core, state, e),
   )
-  if (pages.kind === 'sealed')
+  if (pages.kind === 'sealed') {
+    const [, variantPage] = pages.exchangeIds
+    adjudicateRoundProbe(state, { exchangeId: variantPage }, state.exchanges)
     return relayHeaderContract(
       judge(core, pages.input),
       pages.variantPath,
@@ -310,6 +316,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
       pages.exchangeIds,
       '',
     )
+  }
   if (pages.kind === 'gap') return rejectedSettlement(pathTemplate, pages.code, pages.detail, STAGE)
   // Read after the script pages: a round judged on them never asks for its `kovo.http` slots.
   if (slots.kind === 'ambiguous')

@@ -11,6 +11,7 @@
  *     the runtime natively and the RPC handlers from the SSR bundle);
  *   - a session the app still accepts is reused; one it no longer accepts is replaced by one new sign-in.
  */
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
@@ -330,7 +331,8 @@ test('a proven vault header is persona-owned: a caller copy never reaches the br
   )
   assert.deepEqual(brokerReq.headers, { 'x-project-id': PROJECT })
   const { recorded } = captureV9ExchangeCustody({
-    ...{ exchangeId: 'x', usePersona: true, sentRequestHeaders: sent, responseBody: '{}' },
+    callerRequestHeaders: asRawCallerHeaders(sent),
+    ...{ exchangeId: 'x', usePersona: true, responseBody: '{}' },
     ...{ responseHeaders: {}, timestampMs: 1, brokerResult: (await lab.send('/api/me')).result },
   })
   assert.notEqual(recorded.requestHeaders?.['x-app-sid'], 'caller-copy')

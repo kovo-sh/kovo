@@ -1,0 +1,4 @@
+{
+  "id": "kernel-audit-w1b-browser-csrf-fp",
+  "signature": "surviving_evaluator/browser_csrf:browser_csrf_mutation_canary_not_persisted+browser_csrf_mutation_canary_unbound+browser_csrf_traffic_interleaved+browser_csrf_traffic_unplaced+browser_csrf_unforgeable_request"
+}

@@ -200,9 +200,9 @@ function packageCopy(t: TestContext): string {
   return root
 }
 
-function verifyCli(root: string) {
+function verifyCli(root: string, suite = SUITE) {
   const output = join(root, 'github-output')
-  const done = spawnSync('bash', [join(root, CLI_VERIFY), '--suite', SUITE, '--rehearse-pack'], {
+  const done = spawnSync('bash', [join(root, CLI_VERIFY), '--suite', suite, '--rehearse-pack'], {
     env: {
       ...ENV,
       RELEASE_TAG: 'v99.0.1-rc.0',
@@ -216,7 +216,7 @@ function verifyCli(root: string) {
   return { code: done.status, text: `${done.stdout}\n${done.stderr}`, output }
 }
 
-test('the CLI rehearsal passes on this package, installs its tarball, and fails on an unexpected file', t => {
+test('the CLI rehearsal passes on this package, stamps its commit, installs its tarball, and fails on an unexpected file or stamp', t => {
   const root = packageCopy(t)
   const good = verifyCli(root)
   assert.equal(good.code, 0, good.text)
@@ -225,6 +225,16 @@ test('the CLI rehearsal passes on this package, installs its tarball, and fails 
     /Installed @kovo-sh\/cli@99\.0\.1-rc\.0 from its tarball; --version, --help and guide work/,
   )
   assert.equal(readFileSync(good.output, 'utf8'), 'version_no_v=99.0.1-rc.0\ndist_tag=next\n')
+  // release.yml holds the version once more before it publishes.
+  const hold = steps(workflow('.github/workflows/release.yml').jobs['publish-cli'])
+    .map(step => step.run ?? '')
+    .find(run => run.startsWith('npm version '))
+  const env = { ...ENV, VERSION_NO_V: '99.0.1-rc.0' }
+  execFileSync('bash', ['-ec', hold!], { cwd: join(root, 'packages/cli'), env, stdio: 'pipe' })
+  const { releaseCommit } = JSON.parse(
+    readFileSync(join(root, 'packages/cli/package.json'), 'utf8'),
+  )
+  assert.equal(releaseCommit, git(root, 'rev-parse', 'HEAD'))
 
   rmSync(good.output)
   writeFileSync(join(root, 'packages/cli/src/debug-notes.txt'), 'stray\n')
@@ -233,6 +243,21 @@ test('the CLI rehearsal passes on this package, installs its tarball, and fails 
   assert.match(bad.text, /::error::@kovo-sh\/cli: src\/debug-notes\.txt would ship/)
   assert.doesNotMatch(bad.text, /== Pack, install/, 'it stops before packing')
   assert.throws(() => readFileSync(bad.output), /ENOENT/, 'a refused package yields no outputs')
+
+  // A stamp that is lost, or names another commit. The suite passed above.
+  writeFileSync(join(root, 'none.test.mjs'), '')
+  const script = readFileSync(join(root, CLI_VERIFY), 'utf8')
+  const stamp = 'releaseCommit:process.argv[1]'
+  assert.equal(script.split(stamp).length, 2)
+  for (const [stamped, why] of [
+    ['releaseCommit:undefined', /::error::package\.json has no releaseCommit/],
+    [`releaseCommit:"${'0'.repeat(40)}"`, /::error::releaseCommit 0{40} is not the checkout/],
+  ] as const) {
+    writeFileSync(join(root, CLI_VERIFY), script.replace(stamp, stamped))
+    const refused = verifyCli(root, 'none.test.mjs')
+    assert.equal(refused.code, 1, refused.text)
+    assert.match(refused.text, why)
+  }
 })
 
 // --- scripts/release-resolve-candidate.sh ---------------------------------------------------------

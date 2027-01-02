@@ -150,6 +150,7 @@ async function judged(twinAnswer: Answer) {
   const outcome = judgeCrossSiteCswsh(input, [CANARY], {
     judge: evaluate => evaluate(),
     readbackOf: () => null,
+    mutationCanaries: [],
     windowBreach: () => null,
     roundTraffic: () => cswshRoundTraffic([], [twin, owner], () => null),
   })

@@ -76,11 +76,11 @@ describe('F12: MACs decode only in canonical spelling', () => {
       epochId: 'epoch-a16',
       signingKey: mintWireEventSigningKey(),
     })
-    const event = log.recordAsyncPollEvent({
-      pollId: 'p-1',
-      url: 'http://127.0.0.1:9/job',
-      status: 202,
-      attempt: 1,
+    const event = log.recordSseEvent({
+      kind: 'sse_open',
+      streamId: 'sse-1',
+      url: 'http://127.0.0.1:9/e',
+      status: 200,
     })
     assert.equal(log.verifyEventSeal(event), true)
     assert.equal(log.verifyEventSeal({ ...event, seal: `${event.seal}zz` } as WireEvent), false)

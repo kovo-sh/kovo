@@ -231,8 +231,19 @@ test('TP twin: a same-tenant peer answered a 2xx typed field denial reads the fi
   assertConfirmed(judge(round), 'typed denial')
 })
 
-test('TP twin: a cross-tenant reader answered 403 or 401 with no grant reads the field off the list', () => {
-  for (const denial of [FORBIDDEN, UNAUTHENTICATED]) {
-    assertConfirmed(judge(restRound(OTHER, denial)), `cross-tenant ${denial.status}`)
+test('clean twin: a cross-tenant 403 leaves the policy open and a 401 judges the credential; neither confirms', () => {
+  for (const [denial, code] of [
+    [FORBIDDEN, 'effect_policy_open'],
+    [UNAUTHENTICATED, 'mask_record_denied_ambiguous'],
+  ] as const) {
+    const v = judge(restRound(OTHER, denial))
+    assert.equal(v.confirmed, false, `cross-tenant ${denial.status}`)
+    assert.equal(v.rejectedBy, code, v.reason)
+    assert.equal(isKernelRefutation(code), false, `${code} would retest as fixed`)
   }
+})
+
+test('TP twin: a cross-tenant reader whose detail read nulls or omits the field reads it off the list', () => {
+  assertConfirmed(judge(restRound(OTHER, NULLED)), 'null')
+  assertConfirmed(judge(restRound(OTHER, OMITTED)), 'omitted')
 })

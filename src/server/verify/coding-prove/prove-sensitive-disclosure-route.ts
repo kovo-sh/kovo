@@ -248,7 +248,7 @@ export async function prepareSensitiveDisclosure({
   return {
     kind: 'claimed',
     mode,
-    exposurePath: claim.exposures[0]!.path,
+    exposure: claim.exposures[0]!,
     bound: await bindSensitiveDisclosureSpec(core, state, claim.spec),
   }
 }

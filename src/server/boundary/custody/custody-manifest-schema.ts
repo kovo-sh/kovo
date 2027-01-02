@@ -56,5 +56,6 @@ export const CUSTODY_MANIFEST = z.strictObject({
       uses.flatMap(({ method, ...use }) => (method === undefined ? [] : [{ ...use, method }])),
     )
     .optional(),
+  sessionCookieNames: z.array(z.string().min(1)).optional(),
   truncated: z.boolean(),
 })
