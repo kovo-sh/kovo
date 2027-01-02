@@ -87,6 +87,7 @@ describe('a page visit through the bound grant', () => {
     const visit = await runtime.visitPage('alice', `${origin}/`, {
       ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, signal: undefined },
       ...{ attestationNonce: NONCE, timeoutMs: 20_000 },
+      onCounter: () => undefined,
     })
     assert.equal(visit.c8Attestation?.verified, true)
     assert.equal(visit.c8Attestation?.callbackCount, 1)
