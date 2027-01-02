@@ -389,6 +389,8 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
     isBlindExecHandle: () => false,
+    readsFsSentinel: () => false,
+    onStagedSentinelRead: () => {},
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

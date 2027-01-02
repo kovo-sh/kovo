@@ -166,6 +166,8 @@ function diffOf(state: RoundState) {
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
     isBlindExecHandle: () => false,
+    readsFsSentinel: () => false,
+    onStagedSentinelRead: () => {},
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
