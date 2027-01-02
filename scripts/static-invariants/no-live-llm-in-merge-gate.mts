@@ -200,7 +200,8 @@ export const invariant: RepoInvariant = {
       ...EVAL_TREE,
       'scripts/lib/pre-enqueue-fixture-ratchet.mts': CLEAN_TS,
       'scripts/lib/pre-enqueue-fixture-loader.mts': loads('fixture-helper.mts'),
-      'scripts/lib/fixture-helper.mts': "import type { open } from './open-live-eval-provider.mts'\nexport type Open = typeof open\n",
+      'scripts/lib/fixture-helper.mts':
+        "import type { open } from './open-live-eval-provider.mts'\nexport type Open = typeof open\n",
       'scripts/worker-gate.sh': CLEAN_SH,
     },
     violating: {

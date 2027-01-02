@@ -637,8 +637,7 @@ async function diffModeOf(flags: Flags): Promise<Phase2ReplayMode> {
 async function runDiffMode(flags: Flags): Promise<number> {
   if (flags['run-dir'] === undefined) throw new Error('--diff needs --run-dir <dir>')
   // Loaded here alone: the whole run-close path, which no shard or gate process needs.
-  const { recordedDbOf, renderPhase2Diff, runPhase2Diff } =
-    await import('./lib/phase2-replay.mts')
+  const { recordedDbOf, renderPhase2Diff, runPhase2Diff } = await import('./lib/phase2-replay.mts')
   const db = recordedDbOf(flags['run-dir'])
   const interrupt = new AbortController()
   for (const name of ['SIGINT', 'SIGTERM'] as const)

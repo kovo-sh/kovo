@@ -291,7 +291,11 @@ test('import-closure fence: every way a gate can load the provider is found, a t
     assert.equal(direct.length, 1, `${name}: ${direct.join('\n')}`)
     assert.match(direct[0]!, /^scripts\/lib\/pre-enqueue-x\.mts:\d+: .*provider\.ts/, name)
     // One hop away, in a module no gate name matches.
-    const far = { ...PROVIDER_TREE, [GATE]: "import './helper.mts'\n", 'scripts/lib/helper.mts': body }
+    const far = {
+      ...PROVIDER_TREE,
+      [GATE]: "import './helper.mts'\n",
+      'scripts/lib/helper.mts': body,
+    }
     assert.match(violations(fence, tree(far)).join(), /^scripts\/lib\/helper\.mts:\d+: /, name)
   }
   const typed = `import type { provider } from '${up}'\nexport type P = typeof provider\n`
@@ -309,7 +313,8 @@ test('import-closure fence: an import(expr) that cannot be bounded fails closed,
     assert.equal(found.length, 1, `${body}${found.join('\n')}`)
     assert.match(found[0]!, /^scripts\/lib\/pre-enqueue-x\.mts:\d+: .*cannot be bounded/)
   }
-  const pkg = "export const p = () => import('node:fs')\nexport const q = (v: string) => import(`./a.mts?v=${v}`)\n"
+  const pkg =
+    "export const p = () => import('node:fs')\nexport const q = (v: string) => import(`./a.mts?v=${v}`)\n"
   const bounded = { [GATE]: pkg, 'scripts/lib/a.mts': 'export const a = 1\n' }
   assert.deepEqual(violations(fence, tree(bounded)), [])
 })
@@ -341,10 +346,11 @@ test('import-closure fence: a script under any name is live by what it loads, an
 
 test('no-cli-eval-cross-imports: each planted import is flagged, the real tree holds none', () => {
   const found = violations(crossImports, tree(crossImports.fixtures.violating))
-  assert.deepEqual(
-    found.map(v => v.split(': imports')[0]).sort(),
-    ['scripts/eval-alpha.mts:3', 'scripts/lib/shared.mts:1', 'scripts/replay-beta.mts:3'],
-  )
+  assert.deepEqual(found.map(v => v.split(': imports')[0]).sort(), [
+    'scripts/eval-alpha.mts:3',
+    'scripts/lib/shared.mts:1',
+    'scripts/replay-beta.mts:3',
+  ])
   assert.deepEqual(violations(crossImports, tree(crossImports.fixtures.clean)), [])
   assert.deepEqual(violations(crossImports, REPO), [])
 })

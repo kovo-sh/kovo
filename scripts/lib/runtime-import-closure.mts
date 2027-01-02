@@ -101,7 +101,9 @@ function nonLiteralEdges(view: ModuleView, rel: string, lines: readonly number[]
           folded.push({ kind: 'module', target: r.target, line })
           break
         case 'scope': // the folder a listing names: the reviewed table may bound it to fewer files
-          listed.push(...view.files(r.dir).map(target => ({ kind: 'module', target, line }) as const))
+          listed.push(
+            ...view.files(r.dir).map(target => ({ kind: 'module', target, line }) as const),
+          )
           break
         case 'external':
           break
@@ -121,10 +123,7 @@ function nonLiteralEdges(view: ModuleView, rel: string, lines: readonly number[]
   const reviewed = reviewedTargets(view, rel)
   if (reviewed === null) return [...folded, ...listed, ...unresolved]
   const { line } = first
-  return [
-    ...folded,
-    ...reviewed.map((target): RuntimeEdge => ({ kind: 'module', target, line })),
-  ]
+  return [...folded, ...reviewed.map((target): RuntimeEdge => ({ kind: 'module', target, line }))]
 }
 
 /** Every module `rel` may load at run time. */
@@ -147,8 +146,18 @@ export function runtimeEdges(view: ModuleView, rel: string): readonly RuntimeEdg
 
 /** One thing a closure reaches: a wanted module, or an import that cannot be bounded. */
 export type ClosureHit =
-  | { readonly kind: 'target'; readonly target: string; readonly importer: string; readonly line: number }
-  | { readonly kind: 'opaque'; readonly importer: string; readonly line: number; readonly reason: string }
+  | {
+      readonly kind: 'target'
+      readonly target: string
+      readonly importer: string
+      readonly line: number
+    }
+  | {
+      readonly kind: 'opaque'
+      readonly importer: string
+      readonly line: number
+      readonly reason: string
+    }
 
 export interface RuntimeClosure {
   /** Every import in the closure of `entries` that loads a wanted module (not walked further) or is opaque, nearest first. */
@@ -165,7 +174,8 @@ export function runtimeClosure(
   const memo = new Map<string, readonly RuntimeEdge[]>()
   const edgesOf = (rel: string): readonly RuntimeEdge[] => {
     let edges = memo.get(rel)
-    if (edges === undefined) memo.set(rel, (edges = CODE_RE.test(rel) ? runtimeEdges(view, rel) : []))
+    if (edges === undefined)
+      memo.set(rel, (edges = CODE_RE.test(rel) ? runtimeEdges(view, rel) : []))
     return edges
   }
   /** Modules whose whole closure loads no wanted one. */

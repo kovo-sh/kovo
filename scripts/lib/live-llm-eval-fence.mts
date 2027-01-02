@@ -58,7 +58,11 @@ function lastValueOf(args: readonly string[], flag: string): string | undefined 
 }
 
 /** Why live-capable script `rel` run with `args` may spend a live call (`null`: it declares them `$0`). */
-function liveInvocationWhy(rel: string, args: readonly string[], tree: LiveEvalTree): string | null {
+function liveInvocationWhy(
+  rel: string,
+  args: readonly string[],
+  tree: LiveEvalTree,
+): string | null {
   const declared = OFFLINE_ARGV_RE.exec(tree.read(rel))?.[1]?.trim()
   if (declared === undefined)
     return `runs live-LLM ${rel} (its header declares no $0 @merge-gate-offline-argv: never in a merge gate)`
