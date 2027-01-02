@@ -6,7 +6,7 @@
 import { isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInFailure } from './sign-in-failure.ts'
-import { signInError } from './sign-in-failure-verdict.ts'
+import { signInError } from './sign-in-failure-outcome.ts'
 import type {
   AuthenticateResult,
   AfterSignIn,

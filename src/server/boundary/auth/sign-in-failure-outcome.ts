@@ -5,7 +5,7 @@ import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-type
 import type { FailedAttempt, SignInFailure } from './sign-in-failure.ts'
 import type { SignInObservation } from './sign-in-seen.ts'
 
-interface FailedSignInVerdict {
+interface CheckedSignIn {
   readonly outcome: PersonaAuthTestOutcome
   readonly authHint: string
   readonly signIn: SignInObservation | null
@@ -13,10 +13,10 @@ interface FailedSignInVerdict {
 }
 
 /** What a sign-in that failed says of the account. */
-export function verdictOfFailure(
+export function checkedSignInOf(
   failure: FailedAttempt,
   scrub: (message: string) => string,
-): FailedSignInVerdict {
+): CheckedSignIn {
   const said = {
     authHint: scrub(failure.message),
     signIn: failure.observation,

@@ -61,7 +61,7 @@ import {
 import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { stillGoodAt } from './persona-role-refusal.ts'
 import type { NoTurn } from './sign-in-failure.ts'
-import { verdictOfFailure } from './sign-in-failure-verdict.ts'
+import { checkedSignInOf } from './sign-in-failure-outcome.ts'
 import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
@@ -442,7 +442,7 @@ async function signInAgain(
       if (signedIn.error.kind === 'no_turn') return signedIn.error
       return {
         kind: 'verdict',
-        result: { ...unopened, ...verdictOfFailure(signedIn.error, scrub) },
+        result: { ...unopened, ...checkedSignInOf(signedIn.error, scrub) },
       }
     }
     const authRes = signedIn.value
