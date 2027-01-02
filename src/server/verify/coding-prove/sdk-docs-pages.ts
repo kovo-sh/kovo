@@ -203,7 +203,7 @@ export const SDK_DOCS_PAGES: readonly ProveSdkDocPage[] = [
     file: '07-browser-playwright.md',
     title: 'Browser (Playwright pages)',
     lines: browserPlaywright,
-    snippets: ['xss_stored/newPage'],
+    snippets: [],
   },
   {
     file: '08-websockets.md',
