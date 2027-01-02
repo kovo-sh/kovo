@@ -18,9 +18,9 @@ import {
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { sweptRecordOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import {
   capturePrewriteTwins,
-  scopedRenderSweepPort,
   type RenderSweepBrowserPort,
   type SweptRender,
 } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'

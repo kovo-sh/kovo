@@ -10,6 +10,8 @@
  * is never two principals (fail closed: not distinct). Pure, synchronous, zero I/O.
  */
 
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+
 /** The persona's host credential identity (`credentialFingerprintOf`); `null` = none attested yet. */
 export type BrowserCredentialOf = (persona: string) => string | null
 
@@ -45,4 +47,21 @@ export function browserPrincipalOf(
 export function distinctPrincipals(a: BrowserPrincipal, b: BrowserPrincipal): boolean {
   if (a.kind !== 'attested' || b.kind !== 'attested') return false
   return !a.credentials.some(c => b.credentials.includes(c))
+}
+
+/** Who sent a planting write: its persona, and the principal its credentials name. */
+export interface WritePrincipal {
+  readonly persona: string
+  readonly principal: BrowserPrincipal
+}
+
+/**
+ * Whether `viewer` is signed in as someone other than the writer. A credential-free anonymous write shares its sender with
+ * no attested principal, so each of those is one; any other writer without an attested credential has none.
+ */
+export function signedInViewerOf(writer: WritePrincipal, viewer: BrowserPrincipal): boolean {
+  const { persona, principal } = writer
+  return principal.kind === 'unattested' && canonicalPersonaId(persona) === ANONYMOUS_PERSONA
+    ? viewer.kind === 'attested'
+    : distinctPrincipals(principal, viewer)
 }
