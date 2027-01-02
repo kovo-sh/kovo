@@ -510,7 +510,9 @@ const rxRun = (p: RxP) => {
   const owned = p.owned.map((a, i) => rxEntry(`rx-o${i}`, 'setup', 1 + i, a))
   const c = rxEntry('rx-ctl', 'control', n + (p.probeFirst ? 2 : 1), p.ctrl)
   const pr = rxEntry('rx-prb', 'probe', n + (p.probeFirst ? 1 : 2), p.probe)
-  const extra = [...p.extra, ...visitorReads(p)].map((a, i) => rxEntry(`rx-x${i}`, 'probe', n + 3 + i, a))
+  const extra = [...p.extra, ...visitorReads(p)].map((a, i) =>
+    rxEntry(`rx-x${i}`, 'probe', n + 3 + i, a),
+  )
   const entries = [...owned, c, pr, ...extra]
   const target = { origin: RX_ORIGIN, method: p.probe.method, pathAndQuery: p.probe.path }
   const exchangeIds = [...owned, c, pr].map(e => e.exchangeId)
