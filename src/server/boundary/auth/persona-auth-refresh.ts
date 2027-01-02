@@ -200,12 +200,17 @@ export async function startPersonaRunRefreshers(
             }
             /** The sign-in whose session the run uses: how it is renewed, and what closes its page. */
             let renewer: AuthenticateResult['refresh']
+            /** The file that sign-in stores its session in. */
+            let signedInFile: string | undefined
+            const accountNow = () =>
+              resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
             let inUse = new AbortController()
             /** One sign-in by the form. Once it worked, its page replaces the one before. */
             const signIn = async (
               requestAsks: RequestAsks,
               watched: { readonly requestLog?: LoginRequestLog } = {},
             ): Promise<Result<AuthenticateResult, SignInFailure>> => {
+              const sessionFile = accountNow()?.sessionPath
               const next = new AbortController()
               const until = next.signal
               runSignal.addEventListener('abort', () => next.abort(runSignal.reason), {
@@ -223,6 +228,7 @@ export async function startPersonaRunRefreshers(
               inUse.abort()
               inUse = next
               renewer = signedIn.value.refresh
+              signedInFile = sessionFile
               return signedIn
             }
             const result = await timeline.trace({
@@ -239,19 +245,12 @@ export async function startPersonaRunRefreshers(
             })
             // A login that ignored abort and resolved after supersession must not register over the successor.
             if (runController.signal.aborted) throw abortError(runController.signal)
-            // Post-refresh reloads surface unexpected errors so PersonaSessionPool reports them through
-            // `onRefreshError` (persona.refresh_failed) instead of a silent `null` failure.
-            const reloadSession = (surfaceErrors = false): MintedPersonaSession | null => {
-              try {
-                return (
-                  resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
-                    ?.session ?? null
-                )
-              } catch (err) {
-                if (surfaceErrors && !isPersonaRefreshCancellation(err, runController.signal))
-                  throw err
-                return null
-              }
+            /** What the renewal stored. No session is a failure, which the pool reports (`persona.refresh_failed`). */
+            const renewedSession = (): MintedPersonaSession => {
+              const session = accountNow()?.session
+              if (session) return session
+              const why = 'was renewed, but the account holds no session: it was changed meanwhile'
+              throw new PersonaAuthError('AUTH_FAILED', `The session of ${persona.handle} ${why}.`)
             }
             /** What was said of an address that cannot be reached: once until the session is renewed, not at each request. */
             let saidUnreachable: string | null = null
@@ -286,7 +285,8 @@ export async function startPersonaRunRefreshers(
             ): Promise<RenewedSession> => {
               host.killSwitch.assertAllowed(tenantId)
               throwIfRefreshAborted(runSignal, 'before it ran')
-              const renew = renewer
+              // An edit that gave the account another file ended the old sign-in: its renewal would write to the old one.
+              const renew = accountNow()?.sessionPath === signedInFile ? renewer : undefined
               let renewed: Result<Renewal, SignInFailure> | null = null
               try {
                 renewed = renew ? await renew(runSignal, trigger) : null
@@ -311,9 +311,9 @@ export async function startPersonaRunRefreshers(
               if (isErr(ended)) return ended
               if (ended.value === 'unchanged') return ok('unchanged')
               saidUnreachable = null
-              return ok(reloadSession(true))
+              return ok(renewedSession())
             }
-            const seeded = reloadSession() ?? result.session ?? null
+            const seeded = accountNow()?.session ?? result.session ?? null
             if (seeded) {
               // H-23: PersonaSessionPool is the SOLE single-flight refresh owner (shared by both
               // periodic timers and on-demand 401/403/login-redirect reauths), keyed by `${runId}:${handle}`.

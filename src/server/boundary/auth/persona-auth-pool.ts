@@ -685,13 +685,8 @@ export class PersonaSessionPool {
         return stale ?? 'failed'
       }
       if (stale) return stale
-      const minted = renewed.value
-      if (minted === 'unchanged') return 'unchanged'
-      if (!minted) {
-        PersonaSessionPool.recordRefreshFailure(entry)
-        return 'failed'
-      }
-      next = minted
+      if (renewed.value === 'unchanged') return 'unchanged'
+      next = renewed.value
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err
       if (isPersonaRefreshCancellation(err)) return 'aborted' // cancellation: no backoff, no warning
