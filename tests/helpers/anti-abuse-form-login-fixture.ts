@@ -16,7 +16,7 @@ import type { WireBindingHmac } from '../../src/server/core/ports/kernel-host-po
 import type {
   AntiAbuseExchange,
   AntiAbuseParityInput,
-} from '../../src/server/kernel/oracles/anti-abuse-parity.ts'
+} from '../../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import type {
   AntiAbuseArmWireCustody,
   AntiAbuseWireParityFacts,

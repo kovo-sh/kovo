@@ -12,6 +12,8 @@
  * (counted `csrf_surface_lease_ridden`) instead of skipping, so the control never falls back to the foreign plane.
  */
 import { attestedCsrfDigestOf } from '../../../boundary/transport/broker-csrf-attestation.ts'
+import type { NoOriginTurn } from '../../../boundary/transport/origin-quiesce-barrier.ts'
+import { isErr, mapResult, ok, type Result } from '../../../core/fx/result.ts'
 import { CSRF_RESPONSE_HEADER_NAMES } from '../../../core/http/csrf-extract.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
@@ -239,7 +241,9 @@ async function warmControlJar(
     for (let hops = 0; ; hops++) {
       let res: { readonly status: CsrfSurfaceStatus; readonly next: URL | null }
       try {
-        const sent = await sendWarmUp(core, state, { url: current, dial, session, headers })
+        const answer = await sendWarmUp(core, state, { url: current, dial, session, headers })
+        if (isErr(answer)) return fallback ?? { kind: 'failed', code: answer.error.code }
+        const sent = answer.value
         res = {
           status: csrfSurfaceStatus({ headers: sent.headers ?? {}, body: sent.body ?? '' }),
           next: attestedRedirectTarget(sent, current),
@@ -264,7 +268,10 @@ async function warmControlJar(
   return fallback ?? { kind: 'unarmed' }
 }
 
-/** One credential-free `GET` on the round's ephemeral jar `session`, never recorded as an exchange of the round. */
+/**
+ * One credential-free `GET` on the round's ephemeral jar `session`, never recorded as an exchange of the round. `Err`: the
+ * round was refused its hold on the origin, so nothing was sent.
+ */
 export async function sendWarmUp(
   core: ProveHostCore,
   state: RoundState,
@@ -274,21 +281,23 @@ export async function sendWarmUp(
     readonly session: string
     readonly headers: RawCallerHeaders
   },
-): ReturnType<ProveHostCore['sendFn']> {
+): Promise<Result<Awaited<ReturnType<ProveHostCore['sendFn']>>, NoOriginTurn>> {
   const { url, dial, session, headers } = hop
   // Re-read per send: the round's own hop may take the origin's lease while an earlier send was in flight.
   const lease = await heldLeaseOf(core, state, new URL(url).origin, dial)
-  return core.sendFn(
+  if (isErr(lease)) return lease
+  const answer = await core.sendFn(
     ANONYMOUS_PERSONA,
     {
       ...{ method: 'GET', url, headers, session, caller: state.caller },
       round: { kind: 'round', session: state.session },
-      ...{ ...lease, ...forkDialWireOf(dial) },
+      ...{ ...lease.value, ...forkDialWireOf(dial) },
       // The warm-up rides its round's custody (an explore round's canonical warm-up is shared recon).
       hopCustody: hopCustodyOf(core, state.explore, dial),
     },
     effectiveRoundSignal(state.signal),
   )
+  return ok(answer)
 }
 
 /** The round's held quiesce lease on `origin` (the warm-up rides it: a held exclusive hold never admits a lease-less send). */
@@ -297,11 +306,11 @@ async function heldLeaseOf(
   state: RoundState,
   origin: string,
   dial: HopDial,
-): Promise<{ readonly leaseToken?: string }> {
+): Promise<Result<{ readonly leaseToken?: string }, NoOriginTurn>> {
   const held = roundHoldOn(core, state.session, origin, dial)
-  if (held === undefined) return {}
+  if (held === undefined) return ok({})
   core.onCounter?.('coding_prove.auto_armer.csrf_surface_lease_ridden')
-  return { leaseToken: await held.pending }
+  return mapResult(await held.pending, leaseToken => ({ leaseToken }))
 }
 
 /** What a browser's page visit accepts: the framing a framework renders its anti-forgery pair (or a login page) under. */

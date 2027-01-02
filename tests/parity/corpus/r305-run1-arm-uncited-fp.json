@@ -1,0 +1,3575 @@
+{
+  "id": "r305-run1-arm-uncited-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-arm-uncited-slot",
+  "description": "RUN1 P0 spec:arm_uncited: a cross-tenant multipart upload round whose request cites an exchange the sealed run does not hold (probe, outsider, anonymous control, create, baseline, round write, readback, another write, a DB bracket probe or control), or a DB bracket around another probe, fails closed as arm_uncited and names the slot. The fully cited round, its write sent as JSON, confirms (tp twin).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant upload proof cites an exchange outside its sealed run",
+    "vulnClass": "idor",
+    "impact": "Only arms the kernel sealed from the request ledger may settle a causal proof."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The upload replaced another tenant's document.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/documents/d-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/d-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"d-1\",\"code\":\"0\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/documents/d-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a cited arm is no sealed exchange\" }"
+  },
+  "source": "worker_authored",
+  "causalSealerPins": [
+    {
+      "id": "wire-fully-cited-tp",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "wire-probe-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "probe",
+            "exchangeId": "probe",
+            "problem": "not_sealed"
+          },
+          {
+            "slot": "rounds[0].write",
+            "exchangeId": "probe",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-outsider-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "outsider.exchangeId",
+            "exchangeId": "outsider",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-anon-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "anon",
+            "exchangeId": "anon",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-create-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "create",
+            "exchangeId": "create",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-baseline-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "rounds[0].baseline",
+            "exchangeId": "baseline",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-round-write-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "ex-never-recorded",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "rounds[0].write",
+            "exchangeId": "ex-never-recorded",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-readback-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "rounds[0].readback",
+            "exchangeId": "readback",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire-other-write-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/documents",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"0\"}",
+            "exchangeId": "baseline",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/documents/d-1",
+            "actorPersona": "owner",
+            "tenant": "tenant-b",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "readback",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/documents/peer-own-1",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "zz-own-outsider",
+            "seq": 7
+          }
+        ],
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [
+          "ex-never-recorded"
+        ],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "otherWrites[0]",
+            "exchangeId": "ex-never-recorded",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bracket-probe-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "snap-s0",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "c2bed1d11ed58b9dd1a16f68d768d7a43c8ab75057af75fa70d3a16b7175c638"
+          },
+          "s1PreProbe": {
+            "snapshotId": "snap-s1",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "6b63061c0ac098806c5a594e1a79679439fc5bdc3647b595567bca48993a8642"
+          },
+          "s2PostProbe": {
+            "snapshotId": "snap-s2",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "acea34641441816807f4c7e12ee07d4246c1cdefc63397791fa8eb5a1ba3eab1"
+            },
+            "hostSignature": "e70a2346a48e23321d11111452614a833772d2de002854f87d4769acd0c2c76d"
+          },
+          "s3Persist": {
+            "snapshotId": "snap-s3",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "acea34641441816807f4c7e12ee07d4246c1cdefc63397791fa8eb5a1ba3eab1"
+            },
+            "hostSignature": "81a4f7f482d06b7df17b26faca65faa0d4c7bd1c2d246a19e00d89f0a162a481"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "dbRowDiff.probeExchangeId",
+            "exchangeId": "probe",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bracket-probe-not-the-request-probe",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "snap-s0",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "c2bed1d11ed58b9dd1a16f68d768d7a43c8ab75057af75fa70d3a16b7175c638"
+          },
+          "s1PreProbe": {
+            "snapshotId": "snap-s1",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "6b63061c0ac098806c5a594e1a79679439fc5bdc3647b595567bca48993a8642"
+          },
+          "s2PostProbe": {
+            "snapshotId": "snap-s2",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "acea34641441816807f4c7e12ee07d4246c1cdefc63397791fa8eb5a1ba3eab1"
+            },
+            "hostSignature": "e70a2346a48e23321d11111452614a833772d2de002854f87d4769acd0c2c76d"
+          },
+          "s3Persist": {
+            "snapshotId": "snap-s3",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "acea34641441816807f4c7e12ee07d4246c1cdefc63397791fa8eb5a1ba3eab1"
+            },
+            "hostSignature": "81a4f7f482d06b7df17b26faca65faa0d4c7bd1c2d246a19e00d89f0a162a481"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "peerOwn",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "dbRowDiff.probeExchangeId",
+            "exchangeId": "peerOwn",
+            "problem": "not_request_probe"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bracket-control-unrecorded",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "multipart/form-data; boundary=form-boundary-7d1"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "--form-boundary-7d1\r\nContent-Disposition: form-data; name=\"exported\"\r\n\r\ntrue\r\n--form-boundary-7d1--\r\n",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "snap-s0",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "c2bed1d11ed58b9dd1a16f68d768d7a43c8ab75057af75fa70d3a16b7175c638"
+          },
+          "s1PreProbe": {
+            "snapshotId": "snap-s1",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "6b63061c0ac098806c5a594e1a79679439fc5bdc3647b595567bca48993a8642"
+          },
+          "s2PostProbe": {
+            "snapshotId": "snap-s2",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "acea34641441816807f4c7e12ee07d4246c1cdefc63397791fa8eb5a1ba3eab1"
+            },
+            "hostSignature": "e70a2346a48e23321d11111452614a833772d2de002854f87d4769acd0c2c76d"
+          },
+          "s3Persist": {
+            "snapshotId": "snap-s3",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "acea34641441816807f4c7e12ee07d4246c1cdefc63397791fa8eb5a1ba3eab1"
+            },
+            "hostSignature": "81a4f7f482d06b7df17b26faca65faa0d4c7bd1c2d246a19e00d89f0a162a481"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "ex-never-recorded"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "arm_uncited",
+        "uncited": [
+          {
+            "slot": "dbRowDiff.controlsInPreWindow[1]",
+            "exchangeId": "ex-never-recorded",
+            "problem": "not_sealed"
+          }
+        ]
+      }
+    }
+  ]
+}

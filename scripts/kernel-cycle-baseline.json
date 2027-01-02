@@ -203,9 +203,6 @@
       ]
     },
     "peer-oracle-import": {
-      "src/server/kernel/oracles/anti-abuse-parity.ts": [
-        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
-      ],
       "src/server/kernel/oracles/auth-state-machine.ts": [
         "value:src/server/kernel/oracles/identity-binding.ts"
       ],
@@ -451,7 +448,6 @@
       ],
       "src/server/kernel/oracles/xff-ratelimit-bypass.ts": [
         "typeOnly:src/server/kernel/oracles/sca-corroborated-cve.ts",
-        "value:src/server/kernel/oracles/anti-abuse-parity.ts",
         "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
       ],
       "src/server/proof-receipt.ts": [

@@ -1,0 +1,977 @@
+{
+  "id": "r305-ka-w1e-insert-snapshot-omitted-fp",
+  "side": "fp",
+  "archetype": "kernel-audit-w1e-insert-snapshot-omitted",
+  "description": "KERNEL-AUDIT-WIDE W1-E FP-08a rejecting clean twin: every signed read of a row-insert bracket names a keyless table it could not read, so the bracket cannot show that no other row opened the upload to the public. The stage once ignored that omission. tests/kernel-audit-w1e-db-row-fp.test.ts builds these exact requests beside their confirming twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-insert-stage.ts",
+      "src/server/kernel/causal/db-row-ownership.ts"
+    ],
+    "classes": [
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An insert bracket that could not read every table proves no private upload",
+    "vulnClass": "missing_authentication",
+    "impact": "Non-vulnerable clean twin: a table the host could not read may hold the row that makes the upload public."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}"
+    },
+    {
+      "id": "g1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"folder-7a1\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "claimedDelta": "A credential-free binary upload persisted a row the owner library reads back.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/uploads"
+  },
+  "source": "worker_authored",
+  "causalSealerPins": [
+    {
+      "id": "fp-omitted-keyless-table",
+      "side": "fp",
+      "request": {
+        "family": "missing_authentication",
+        "ledger": [
+          {
+            "seq": 0,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ownerBefore"
+          },
+          {
+            "seq": 1,
+            "sentOrder": 60,
+            "doneOrder": 65,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/folders",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "guard",
+            "requestBody": "{\"name\":\"inbox\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 70,
+            "doneOrder": 75,
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/folders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "guardServed",
+            "requestBody": "{\"name\":\"inbox\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 110,
+            "doneOrder": 115,
+            "startedAtMs": 110,
+            "endedAtMs": 115,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/status",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "anonSafeGet"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": "member",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-member"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "hmac-member"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "authControl",
+            "requestBody": "PK\u0003\u0004"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 180,
+            "doneOrder": 185,
+            "startedAtMs": 180,
+            "endedAtMs": 185,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "negControl"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 210,
+            "doneOrder": 215,
+            "startedAtMs": 210,
+            "endedAtMs": 215,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "probe",
+            "requestBody": "PK\u0003\u0004"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ownerAfter"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 320,
+            "doneOrder": 325,
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "anonReadback"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 330,
+            "doneOrder": 335,
+            "startedAtMs": 330,
+            "endedAtMs": 335,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-outsider"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "outsider",
+                  "atomHmacs": [
+                    "hmac-outsider"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "outsiderReadback"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "anon_read_denied",
+          "anonRead": "anonReadback",
+          "outsiderRead": "outsiderReadback"
+        },
+        "mutation": {
+          "kind": "create",
+          "create": "authControl",
+          "bracket": {
+            "kind": "db_row_insert",
+            "sWarm0": {
+              "snapshotId": "epoch-1:sWarm0",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 100,
+                "endOrder": 103
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "70cbe3769cdbf9883efa438b1c58fa701748397a0e301c82faa5d4c876d6ee13"
+            },
+            "sWarm1": {
+              "snapshotId": "epoch-1:sWarm1",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 130,
+                "endOrder": 133
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "1cf1d8943161ef0ed7665ad072137326d59e2d42c8852dd8e1324f8985065ee6"
+            },
+            "s0PreControl": {
+              "snapshotId": "epoch-1:s0PreControl",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 140,
+                "endOrder": 143
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "3580fcacf668ad756729f3679fba5bdcc600495eddb500a60f7900776fdb0cb2"
+            },
+            "s1PostControl": {
+              "snapshotId": "epoch-1:s1PostControl",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 170,
+                "endOrder": 173
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 2,
+                "digest": "29088b8f589c6e7836956f91475df07cabe227f5b0877a2ae01a307a8d029586",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "8c674becf34ec26e62bfeb9fed30ac737819cb40ffb4bce86a0a94cc0d1d73e7"
+            },
+            "s2PostNeg": {
+              "snapshotId": "epoch-1:s2PostNeg",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 200,
+                "endOrder": 203
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 2,
+                "digest": "29088b8f589c6e7836956f91475df07cabe227f5b0877a2ae01a307a8d029586",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "792bd8b1f166870faa0a83670503f088c83beede531a3c856aebf1f80d317042"
+            },
+            "s3PostProbe": {
+              "snapshotId": "epoch-1:s3PostProbe",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 230,
+                "endOrder": 233
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "3",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "b7e4d19c2a6f3058e1d9"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 3,
+                "digest": "86de39cad66d304cc81bb9d2f5cf459f64f07bbb972e58eba019600f1b4f028a",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "94db142d7d9e2a6b56e239c0f0b63123e66c614c8cb722c9c7e5234b6cbb4817"
+            },
+            "s4Persist": {
+              "snapshotId": "epoch-1:s4Persist",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 240,
+                "endOrder": 243
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "3",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "b7e4d19c2a6f3058e1d9"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 3,
+                "digest": "86de39cad66d304cc81bb9d2f5cf459f64f07bbb972e58eba019600f1b4f028a",
+                "omittedTables": [
+                  {
+                    "table": "media",
+                    "reason": "no_primary_key"
+                  }
+                ]
+              },
+              "hostSignature": "18e2b9b5f33c7dfcdf0240666f8a4d0d6fab4c880195ed91baa9ac051326cf5d"
+            },
+            "anonSafeGetExchangeId": "anonSafeGet",
+            "negControlExchangeId": "negControl",
+            "originQuiesce": {
+              "kind": "broker_origin_quiesced",
+              "uncertainEpoch": false,
+              "foreignMutationsInWindow": 0,
+              "ownMutatingExchanges": 2,
+              "epochDelta": 2,
+              "windowStartOrder": 90,
+              "windowEndOrder": 260
+            }
+          },
+          "ownerBefore": "ownerBefore",
+          "ownerAfter": "ownerAfter",
+          "ownerAuthAfter": "ownerAfter",
+          "siblingGuard": "guard",
+          "siblingGuardServed": "guardServed"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_insert_snapshot_unsound"
+      }
+    }
+  ]
+}

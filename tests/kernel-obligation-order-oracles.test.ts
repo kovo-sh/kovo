@@ -1,8 +1,10 @@
 // @kernel @fixes C78-W3A-OBLIGATION-IR-ORACLES
 /**
- * C78-W3A-OBLIGATION-IR-ORACLES: `anti-abuse-parity`, `boundary-witness`, `conservation` and `flow-canary` state their
+ * C78-W3A-OBLIGATION-IR-ORACLES: `boundary-witness`, `conservation` and `flow-canary` state their
  * host order through the proof-obligation IR (`need` / `quiet` / `all` + `evaluateObligationTree`), never a direct
  * `view.order` / `view.placeIn` reading or a completion-rank comparison.
+ *
+ * The `anti_abuse_parity` evaluator is deleted since (FP41B-ANTI-ABUSE: a): its rounds here assert that none confirms.
  *
  * The rejecting corpus case `r305-c78-w3a-obligation-order-fp` carries wholly host-stamped `economic_conservation`
  * twins whose completion seq is monotonic (a seq-only reading confirms a lost update). Each FP variant moves exactly
@@ -19,10 +21,7 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { evaluateBoundaryWitness } from '../src/server/kernel/support/boundary-witness.ts'
 import {
   evaluateEconomicConservation,
@@ -45,6 +44,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 
 const CASE_ID = 'r305-c78-w3a-obligation-order-fp'
 const REVIEW_CASE_ID = 'r305-c78-w3a-review-obligation-boundary-fp'
@@ -194,30 +194,33 @@ describe('C78-W3A R3-05 review obligation-boundary pins across all four oracles 
       ...o,
     })
 
-    // Clean twin: strictly disjoint host spans confirm.
-    assert.equal(
-      evaluateAntiAbuseParity({ invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody })
-        .confirmed,
-      true,
+    // FP41B-ANTI-ABUSE: a: no Tier-1 evaluator is left, so the strictly disjoint twin stays open like its FP variants.
+    assertAntiAbuseUnconfirmable(
+      { invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody },
+      'clean twin',
     )
     // FP 1: last guess doneOrder === validControl sentOrder (exact boundary touch, monotonic seq) rejects.
-    const edgeTouch = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i => (i === 14 ? { doneOrder: 31 } : {})),
-      validControl: mkCtrl({ sentOrder: 31, doneOrder: 32 }),
-      authCustody,
-    })
-    assert.equal(edgeTouch.confirmed, false)
-    assert.equal(edgeTouch.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i => (i === 14 ? { doneOrder: 31 } : {})),
+        validControl: mkCtrl({ sentOrder: 31, doneOrder: 32 }),
+        authCustody,
+      },
+      'edgeTouch',
+    )
     // FP 2: one malformed equal-tick stamp (sentOrder === doneOrder) beside wholly unstamped arms never falls back to seq.
-    const malformedBesideUnstamped = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i =>
-        i === 5 ? { sentOrder: 11, doneOrder: 11 } : { sentOrder: undefined, doneOrder: undefined },
-      ),
-      validControl: mkCtrl({ sentOrder: undefined, doneOrder: undefined }),
-      authCustody,
-    })
-    assert.equal(malformedBesideUnstamped.confirmed, false)
-    assert.equal(malformedBesideUnstamped.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i =>
+          i === 5
+            ? { sentOrder: 11, doneOrder: 11 }
+            : { sentOrder: undefined, doneOrder: undefined },
+        ),
+        validControl: mkCtrl({ sentOrder: undefined, doneOrder: undefined }),
+        authCustody,
+      },
+      'malformedBesideUnstamped',
+    )
   })
 
   it('conservation: exact tick-edge touch and mixed stamped/unstamped twins fail closed', () => {
@@ -427,36 +430,38 @@ describe('C78-W3A R3-05 near-miss obligation-IR pins across all four oracles (@k
       ...o,
     })
 
-    // Clean twin confirms.
-    assert.equal(
-      evaluateAntiAbuseParity({ invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody })
-        .confirmed,
-      true,
+    // FP41B-ANTI-ABUSE: a: the clean twin stays open like its FP variants.
+    assertAntiAbuseUnconfirmable(
+      { invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody },
+      'clean twin',
     )
     // FP 1: earlier non-final burst attempt (i = 0) touches validControl.sentOrder while final attempt (i = 14) finishes earlier.
-    const nonFinalTouch = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i => (i === 0 ? { doneOrder: 31 } : {})),
-      validControl: mkCtrl({ sentOrder: 31, doneOrder: 32 }),
-      authCustody,
-    })
-    assert.equal(nonFinalTouch.confirmed, false)
-    assert.equal(nonFinalTouch.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i => (i === 0 ? { doneOrder: 31 } : {})),
+        validControl: mkCtrl({ sentOrder: 31, doneOrder: 32 }),
+        authCustody,
+      },
+      'nonFinalTouch',
+    )
     // FP 2: one-sided stamp (sentOrder only, doneOrder omitted) on validControl beside unstamped burst fails closed.
-    const oneSidedCtrl = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(() => ({ sentOrder: undefined, doneOrder: undefined })),
-      validControl: mkCtrl({ sentOrder: 31, doneOrder: undefined }),
-      authCustody,
-    })
-    assert.equal(oneSidedCtrl.confirmed, false)
-    assert.equal(oneSidedCtrl.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(() => ({ sentOrder: undefined, doneOrder: undefined })),
+        validControl: mkCtrl({ sentOrder: 31, doneOrder: undefined }),
+        authCustody,
+      },
+      'oneSidedCtrl',
+    )
     // FP 3: duplicate burst seq rejected via hostBefore/strictlyOrdered.
-    const dupSeq = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i => (i === 7 ? { seq: 7 } : {})),
-      validControl: mkCtrl(),
-      authCustody,
-    })
-    assert.equal(dupSeq.confirmed, false)
-    assert.equal(dupSeq.rejectedBy, 'anti_abuse_invalid_sequence')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i => (i === 7 ? { seq: 7 } : {})),
+        validControl: mkCtrl(),
+        authCustody,
+      },
+      'dupSeq',
+    )
   })
 
   it('conservation: consecutive serial mutation touch, twin-window boundary touch, and one-sided stamp fail closed', () => {
@@ -662,20 +667,23 @@ describe('C78-W3A R3-05 opus review: seq / host-stamp contradictions fail closed
       responseHeaders: { ...jsonH, 'set-cookie': 'sid=verified-session; HttpOnly' },
       responseBody: '{"ok":true,"sessionId":"sess-sc"}',
     })
-    const clean = evaluateAntiAbuseParity({
-      invalidBurst: burst(null),
-      validControl: ctrl(16),
-      authCustody,
-    })
-    assert.equal(clean.confirmed, true)
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: burst(null),
+        validControl: ctrl(16),
+        authCustody,
+      },
+      'clean',
+    )
     // FP: host stamps place the control after every guess, but its completion seq precedes guess 15.
-    const fp = evaluateAntiAbuseParity({
-      invalidBurst: burst(15),
-      validControl: ctrl(15),
-      authCustody,
-    })
-    assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: burst(15),
+        validControl: ctrl(15),
+        authCustody,
+      },
+      'fp',
+    )
   })
 
   it('boundary-witness: delete-mode anon replay with seq past the probe or an unstamped anchor never places inside', () => {
@@ -819,38 +827,42 @@ describe('C78-W3A R3-05 straddle & custody-swap obligation-IR pins across all fo
       ...o,
     })
 
-    // Clean twin confirms.
-    assert.equal(
-      evaluateAntiAbuseParity({ invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody })
-        .confirmed,
-      true,
+    // FP41B-ANTI-ABUSE: a: the clean twin stays open like its FP variants.
+    assertAntiAbuseUnconfirmable(
+      { invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody },
+      'clean twin',
     )
     // FP 1: inverted host stamp (sentOrder > doneOrder) on one burst arm beside unstamped arms never falls back to seq.
-    const invertedBesideUnstamped = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i =>
-        i === 3 ? { sentOrder: 20, doneOrder: 10 } : { sentOrder: undefined, doneOrder: undefined },
-      ),
-      validControl: mkCtrl({ sentOrder: undefined, doneOrder: undefined }),
-      authCustody,
-    })
-    assert.equal(invertedBesideUnstamped.confirmed, false)
-    assert.equal(invertedBesideUnstamped.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i =>
+          i === 3
+            ? { sentOrder: 20, doneOrder: 10 }
+            : { sentOrder: undefined, doneOrder: undefined },
+        ),
+        validControl: mkCtrl({ sentOrder: undefined, doneOrder: undefined }),
+        authCustody,
+      },
+      'invertedBesideUnstamped',
+    )
     // FP 2: non-positive seq === 0 ties ORIGIN_ARM -> hostBefore(view, ORIGIN_ARM, ex) fails closed.
-    const originTie = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i => (i === 0 ? { seq: 0 } : {})),
-      validControl: mkCtrl(),
-      authCustody,
-    })
-    assert.equal(originTie.confirmed, false)
-    assert.equal(originTie.rejectedBy, 'anti_abuse_invalid_sequence')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i => (i === 0 ? { seq: 0 } : {})),
+        validControl: mkCtrl(),
+        authCustody,
+      },
+      'originTie',
+    )
     // FP 3: control seq precedes final burst arm seq -> hostBefore(view, b, ctrl) fails closed.
-    const ctrlBeforeBurstSeq = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(i => (i === 14 ? { seq: 17 } : {})),
-      validControl: mkCtrl({ seq: 16 }),
-      authCustody,
-    })
-    assert.equal(ctrlBeforeBurstSeq.confirmed, false)
-    assert.equal(ctrlBeforeBurstSeq.rejectedBy, 'anti_abuse_control_not_after_burst')
+    assertAntiAbuseUnconfirmable(
+      {
+        invalidBurst: mkBurst(i => (i === 14 ? { seq: 17 } : {})),
+        validControl: mkCtrl({ seq: 16 }),
+        authCustody,
+      },
+      'ctrlBeforeBurstSeq',
+    )
   })
 
   it('conservation: burst-before-serial window touch, burst-before edge touch, and inverted serial stamp fail closed', () => {

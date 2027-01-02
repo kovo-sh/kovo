@@ -38,6 +38,7 @@ import {
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { err, ok } from '../src/server/core/fx/result.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ROTATION = 'broker.persona_auth.pool_rotation_synced'
 const DEGRADED = 'broker.persona_auth.degraded'
@@ -411,7 +412,7 @@ for (const lease of ['held', 'released'] as const)
     })
     const scope = { runId: lab.runId, assignmentId: 'a1', origin: LAB_ORIGIN }
     // A burst hold parks every read that does not enter with its token.
-    const leaseToken = await lab.broker.acquireQuiesceHold(scope, null, 'exclusive_burst')
+    const leaseToken = valueOf(await lab.broker.acquireQuiesceHold(scope, null, 'exclusive_burst'))
     const egress = { plane: 'script_http', roundId: 'r1' } as const
     await lab.send('alice', 'GET', '/api/board', { leaseToken, egress })
     if (lease === 'released') lab.broker.yieldQuiesceLease(lab.runId, leaseToken)

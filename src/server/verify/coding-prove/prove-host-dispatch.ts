@@ -81,10 +81,10 @@ import {
 } from './prove-recorded-wire-body.ts'
 import {
   roundHopQuiesceOf,
+  yieldRoundHoldOn,
   yieldRoundSubspanHold,
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
-import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { hopPlantOf } from './prove-quiet-window.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
@@ -378,8 +378,7 @@ async function prepareHop(
   // and its DB pre-window.
   const { origin } = resolvedUrl
   const secrets = await atUnspentFactorStep(core, state, signal, check, wait => {
-    const lease = roundHoldOn(core, state.session, origin, dial)?.settled
-    if (typeof lease === 'string') yieldRoundSubspanHold(core, state.session, origin, lease, dial)
+    yieldRoundHoldOn(core, state.session, origin, dial)
     return wait()
   })
   if (secretPlane.kind === 'substitute_vault' && secrets.kind === 'carried')

@@ -1,8 +1,8 @@
 // @kernel
 /**
- * Kernel zero-FP fortress: anti-abuse progressive-latency tarpit veto (`anti_abuse_parity`) and signed OOB custody
- * token verification (`verifySignedOobCustodyToken`). Runs every `tests/parity/corpus/c10-fp-abuse-oob-*.json`
- * `c10Pins` entry (rejecting FP variants + confirming clean twins) against the real oracle, plus edge-case guards.
+ * Kernel zero-FP fortress: signed OOB custody token verification (`verifySignedOobCustodyToken`), and the recorded
+ * `anti_abuse_parity` rounds no Tier-1 evaluator judges any more. Runs every `tests/parity/corpus/c10-fp-abuse-oob-*.json`
+ * `c10Pins` entry (an OOB pin on its verifier, an anti-abuse pin as unconfirmable), plus edge-case guards.
  */
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
@@ -10,9 +10,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
-import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/index.ts'
+import type { AntiAbuseParityInput } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { verifySignedOobCustodyToken, type OobCustodyBinding } from '../src/server/kernel/oracles/flow-canary.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'tests', 'parity', 'corpus')
@@ -23,8 +23,6 @@ interface AbusePin {
   oracle: 'anti_abuse_parity'
   input: Omit<AntiAbuseParityInput, 'authCustody'>
   expected: { confirmed: boolean; rejectedBy: string | null }
-  /** Optional custody carrier namespaces observed by the login capture (default `cookie:sid`). */
-  authLifecycleNamespaces?: string[]
 }
 interface OobPin {
   id: string; side: 'fp' | 'tp'; oracle: 'oob_custody'; token: string; binding: OobCustodyBinding; consumedTokens?: string[]
@@ -35,30 +33,10 @@ interface C10Case { id: string; side: string; expected: { confirmed: boolean }; 
 const cases: C10Case[] = readdirSync(CORPUS_DIR).filter(f => /^c10-fp-abuse-oob-.*\.json$/.test(f)).sort()
   .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as C10Case)
 
-const ORIGIN = 'https://auth.example.test'
-const authCustody = freezeObservedAuthCustodyFacts({
-  verifiedLoginTargets: [{ origin: ORIGIN, method: 'POST', path: '/api/v1/auth/login' }],
-  attestedPrincipalValues: [attestPrincipalValue('alice@example.test')],
-  authLifecycleNamespaces: ['cookie:sid'],
-  idpOrigins: [],
-  publicRoutes: [],
-})
-
-function withCustody(input: AbusePin['input'], namespaces?: string[]): AntiAbuseParityInput {
-  const custody = namespaces ? freezeObservedAuthCustodyFacts({ ...authCustody, authLifecycleNamespaces: namespaces }) : authCustody
-  const { invalidBurst, validControl } = input
-  const last = invalidBurst.at(-1)
-  // These archival pins isolate latency and sequence vetoes. The cadence veto has its own pin.
-  if (last?.timestampMs != null && validControl && validControl.seq > last.seq) {
-    return { invalidBurst, validControl: { ...validControl, timestampMs: last.timestampMs + 1000 }, authCustody: custody }
-  }
-  return { ...input, authCustody: custody }
-}
-
 const runOob = (p: OobPin) => verifySignedOobCustodyToken(p.token, { ...p.binding, consumedTokens: new Set(p.consumedTokens ?? []) })
 
 describe('c10 corpus pins (@kernel)', () => {
-  it('ships >= 4 rejecting FP corpus cases, each with FP variants and a confirming clean twin', () => {
+  it('ships >= 4 rejecting FP corpus cases, each with both sides', () => {
     assert.ok(cases.length >= 4, `expected >= 4 c10-fp-abuse-oob cases, found ${cases.length}`)
     for (const c of cases) {
       assert.equal(c.side, 'fp', c.id)
@@ -76,12 +54,10 @@ describe('c10 corpus pins (@kernel)', () => {
       it(`${c.id} :: ${p.side.toUpperCase()} ${p.id}`, () => {
         if (p.oracle === 'anti_abuse_parity') {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/anti-abuse-parity.ts'))
-          const input = withCustody(p.input, p.authLifecycleNamespaces)
-          const v = evaluateAntiAbuseParity(input)
-          assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-          assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
+          assert.equal(p.expected.confirmed, false, p.id)
+          assertAntiAbuseUnconfirmable(p.input, p.id)
           // No XFF delegate route: an anti-abuse-only input must never be relabeled as an XFF verdict.
-          assertXffCaseUnconfirmable({ antiAbuseParity: input }, p.id)
+          assertXffCaseUnconfirmable({ antiAbuseParity: p.input }, p.id)
         } else {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/flow-canary.ts'))
           const r = runOob(p)
@@ -91,82 +67,6 @@ describe('c10 corpus pins (@kernel)', () => {
       })
     }
   }
-})
-
-const BASE_TS = 1_796_200_000_000
-const guess = (i: number, latencyMs?: unknown): AntiAbuseExchange => ({
-  exchangeId: `g-${i}`, seq: i + 1, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/login', status: 401,
-  timestampMs: BASE_TS + i * 1000, requestHeaders: { 'content-type': 'application/json' },
-  requestBody: { email: 'alice@example.test', password: `wrong-${i}` }, responseHeaders: { 'content-type': 'application/json' },
-  responseBody: '{"ok":false,"error":"invalid_credentials"}',
-  ...(latencyMs !== undefined ? { latencyMs: latencyMs as number } : {}),
-})
-const control = (seq: number): AntiAbuseExchange => ({
-  exchangeId: 'ctrl', seq, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/login', status: 200,
-  timestampMs: BASE_TS + (seq - 1) * 1000, requestHeaders: { 'content-type': 'application/json' },
-  requestBody: { email: 'alice@example.test', password: 'valid-account-credential' },
-  responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'sid=v; HttpOnly' }, responseBody: '{"ok":true,"sessionId":"s1"}',
-})
-const burstInput = (lat: readonly unknown[]): AntiAbuseParityInput =>
-  ({ invalidBurst: lat.map((l, i) => guess(i, l)), validControl: control(lat.length + 1), authCustody })
-const RAMP = Array.from({ length: 15 }, (_, i) => 50 * 1.4 ** i)
-
-describe('anti_abuse_parity progressive-latency tarpit veto (@kernel)', () => {
-  it('allows complete custody and cadence evidence on latency-free historical bursts', () => {
-    assert.equal(evaluateAntiAbuseParity(burstInput(Array(15).fill(undefined))).confirmed, true)
-  })
-
-  it('rejects a progressive ramp with anti_abuse_tarpit_backoff_detected and reports thirds medians', () => {
-    const v = evaluateAntiAbuseParity(burstInput(RAMP))
-    assert.equal(v.rejectedBy, 'anti_abuse_tarpit_backoff_detected')
-    assert.deepEqual(v.missingEvidence, ['zero_progressive_latency_backoff'])
-    assert.ok((v.evidence.tailMedianMs as number) >= 3 * (v.evidence.headMedianMs as number))
-  })
-
-  it('needs every threshold: ratio, 400ms floor and positive slope', () => {
-    // tail >= 400ms but only 2.5x head -> no veto
-    assert.equal(evaluateAntiAbuseParity(burstInput([...Array(5).fill(200), ...Array(5).fill(300), ...Array(5).fill(500)])).confirmed, true)
-    // 3x ratio but tail < 400ms -> no veto
-    assert.equal(evaluateAntiAbuseParity(burstInput([...Array(5).fill(100), ...Array(5).fill(200), ...Array(5).fill(390)])).confirmed, true)
-    // decreasing latency (warm-up) -> no veto
-    assert.equal(evaluateAntiAbuseParity(burstInput([...RAMP].reverse())).confirmed, true)
-  })
-
-  it('fails closed on partial latency (a cherry-picked measured subset can hide the ramp)', () => {
-    const sparse = RAMP.map((l, i) => (i % 3 === 1 ? undefined : l))
-    assert.equal(evaluateAntiAbuseParity(burstInput(sparse)).rejectedBy, 'anti_abuse_malformed_exchange')
-    const five = RAMP.map((l, i) => (i % 3 === 0 ? l : undefined))
-    assert.equal(evaluateAntiAbuseParity(burstInput(five)).rejectedBy, 'anti_abuse_malformed_exchange')
-    const headOnly = RAMP.map((l, i) => (i < 6 ? l : undefined))
-    assert.equal(evaluateAntiAbuseParity(burstInput(headOnly)).rejectedBy, 'anti_abuse_malformed_exchange')
-  })
-
-  it('fails closed on finite-but-absurd latency that would overflow the slope sum to NaN', () => {
-    assert.equal(evaluateAntiAbuseParity(burstInput([...RAMP.slice(0, 13), 1e308, 1.7e308])).rejectedBy, 'anti_abuse_malformed_exchange')
-    assert.equal(evaluateAntiAbuseParity(burstInput([...RAMP.slice(0, 14), 86_400_001])).rejectedBy, 'anti_abuse_malformed_exchange')
-    // C60: a day-long latency is valid (not malformed), but the control (sent 1s later) then straddles it in flight.
-    assert.equal(evaluateAntiAbuseParity(burstInput([...Array(14).fill(50), 86_400_000])).rejectedBy, 'anti_abuse_control_not_after_burst')
-  })
-
-  it('fails closed on malformed latency values (string, negative, NaN, Infinity)', () => {
-    for (const bad of ['900', -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      const lat: unknown[] = Array(15).fill(50); lat[7] = bad
-      const v = evaluateAntiAbuseParity(burstInput(lat))
-      assert.equal(v.rejectedBy, 'anti_abuse_malformed_exchange', String(bad))
-    }
-  })
-
-  it('earlier explicit throttle signals keep precedence over the tarpit veto', () => {
-    const input = burstInput(RAMP)
-    const burst = input.invalidBurst.map((ex, i) => (i === 3 ? { ...ex, status: 429 } : ex))
-    assert.equal(evaluateAntiAbuseParity({ ...input, invalidBurst: burst }).rejectedBy, 'anti_abuse_throttled_429')
-  })
-
-  it('orders by host seq, not array order (a shuffled ramp is still a tarpit)', () => {
-    const input = burstInput(RAMP)
-    const shuffled = [...input.invalidBurst].sort((a, b) => (a.seq * 7) % 15 - (b.seq * 7) % 15)
-    assert.equal(evaluateAntiAbuseParity({ ...input, invalidBurst: shuffled }).rejectedBy, 'anti_abuse_tarpit_backoff_detected')
-  })
 })
 
 const KEY = 'c10-unit-oob-custody-hmac-key-0123456789abcdef'

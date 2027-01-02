@@ -1,6 +1,6 @@
 /**
- * P2-2A3 (`P0-01`, `P0-02`, `P0-05`, `P0-06`): `FrameStable(F(o))` (`kernel/causal/frame-stable.ts`) end to end through
- * the production sealer over host-signed brackets, and the parameterized `judgeDbRowBoundary<D>` over the judged row's
+ * P2-2A3 (`P0-01`, `P0-02`, `P0-05`): `FrameStable(F(o))` (`kernel/causal/frame-stable.ts`) end to end through
+ * the production sealer over host-signed brackets, and `victimOwner` over the judged row's
  * reads. Each family pins confirming / accepted shapes beside rejecting clean twins with their exact reason:
  *  1. the live `ownershipDigest === undefined` fail-open: a bracket whose reads name NO digest once passed as "one
  *     identical digest"; an empty, non-hex, upper-case or short digest is no pin either;
@@ -9,23 +9,14 @@
  *     the frame; an unmoved stamp still confirms;
  *     a move after `s3` costs the bracket its peer window alone;
  *  4. a stable frame never excuses a served pre-`s0` write that may grant: the run veto still rejects it;
- *  5. `judgeDbRowBoundary`: cross-tenant (the live `victimOwner` arm), authn, `intra_tenant_role` under `principal_only`
- *     (owner-row mutation vs `self_role_grant_db` with its `SelfGrantAuthorityPremise` and exact `SelfGrantDelta`),
- *     field-mask differential and secondary-FK attach.
+ *  5. `victimOwner`: one host persona of another tenant owns the row in every read.
  * Synthetic names only (`records`, `project_members`, `owner`, `attacker`, `admin`).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { DbLinkCatalogFact, DbRowObservation } from '../src/server/host-db-snapshot-log.ts'
-import {
-  judgeDbRowBoundary,
-  victimOwner,
-  type DbRowBoundary,
-  type SelfGrantDelta,
-} from '../src/server/kernel/causal/db-row-ownership.ts'
+import { victimOwner } from '../src/server/kernel/causal/db-row-ownership.ts'
 import { frameStable } from '../src/server/kernel/causal/frame-stable.ts'
-import type { SelfGrantAuthorityPremise } from '../src/server/kernel/oracles/self-role-grant.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
   ACTOR,
   assertConfirmed,
@@ -259,137 +250,26 @@ describe('FrameStable never excuses a pre-s0 write that may grant (P0-01, run ve
   })
 })
 
-// ---- judgeDbRowBoundary<D> (P0-05, P0-06) ----
+// ---- victimOwner (P0-05) ----
 
 const party = (w: Who) => ({ principal: w.persona, tenant: w.tenant })
 const ADMIN: Who = { persona: 'admin', tenant: ACTOR.tenant }
 const record = (w: Who): DbRowObservation =>
   row('records', PK, owned(w), { title: ['text', 'plan'], updated_at: ['temporal', '2026-01-01'] })
-const roleRow = (w: Who, role: string, seen = '2026-01-01'): DbRowObservation =>
-  row('memberships', 'm-1', owned(w), { role: ['enum', role], seen_at: ['temporal', seen] })
-const PREMISE: SelfGrantAuthorityPremise = {
-  kind: 'schema_positive_readonly_or_closed',
-  requestFieldPath: ['role'],
-  schemaField: 'read_only',
-  skeletonControlId: 'tw-ctl',
-  skeletonCommit: { kind: 'acknowledged' },
-  twin: {
-    principal: 'twin',
-    hostMintedFresh: hostVerifiedPremiseForTest(),
-    deniedBeforeGId: 'tw-denied',
-    mutationId: 'tw-m',
-    grantedAfterGId: 'tw-granted',
-  },
-  hostVerified: hostVerifiedPremiseForTest(),
-}
-const DELTA: SelfGrantDelta = {
-  column: 'role',
-  before: { kind: 'text', spelling: 'member' },
-  after: { kind: 'text', spelling: 'admin' },
-}
-const selfGrant = (premise: SelfGrantAuthorityPremise, delta: SelfGrantDelta = DELTA) =>
-  ({
-    kind: 'intra_tenant_role',
-    scope: 'principal_only',
-    actor: party(ACTOR),
-    mutation: { kind: 'self_role_grant_db', premise, delta },
-  }) as const
-const ownerRow = {
-  kind: 'intra_tenant_role',
-  scope: 'principal_only',
-  actor: party(ACTOR),
-  mutation: { kind: 'owner_row' },
-} as const
 
-describe('judgeDbRowBoundary: cross-tenant (the live victimOwner arm), authn, field mask, secondary FK', () => {
-  test('cross_tenant: another principal of another tenant is the victim; victimOwner is this arm', () => {
-    const rows = [record(OWNER), record(OWNER)]
-    const v = judgeDbRowBoundary({ kind: 'cross_tenant', actor: party(ACTOR) }, rows)
-    assert.deepEqual(v, { kind: 'victim', owner: party(OWNER) })
-    assert.deepEqual(victimOwner(rows, party(ACTOR)), party(OWNER))
+describe('victimOwner: the judged row belongs to another principal of another tenant (P0-05)', () => {
+  test('another principal of another tenant is the victim', () => {
+    assert.deepEqual(victimOwner([record(OWNER), record(OWNER)], party(ACTOR)), party(OWNER))
   })
 
-  test('rejecting clean twins: a co-tenant row, or custody moved between reads', () => {
-    const cross: DbRowBoundary = { kind: 'cross_tenant', actor: party(ACTOR) }
-    assert.equal(judgeDbRowBoundary(cross, [record(ADMIN)]), 'db_row_diff_row_owned_by_actor')
-    assert.equal(
-      judgeDbRowBoundary(cross, [record(OWNER), record(ADMIN)]),
-      'db_row_diff_row_owner_unattested',
-    )
+  test('rejecting clean twins: the actor own row, or a co-tenant row', () => {
+    for (const w of [ACTOR, ADMIN])
+      assert.equal(victimOwner([record(w)], party(ACTOR)), 'db_row_diff_row_owned_by_actor')
+  })
+
+  test('rejecting clean twins: custody moved between reads, no host persona owns the row, or no read', () => {
     const shared = row('records', PK, { kind: 'no_owner_fk' }, { title: ['text', 'plan'] })
-    assert.equal(
-      judgeDbRowBoundary({ kind: 'authn' }, [shared]),
-      'db_row_diff_row_owner_unattested',
-    )
-  })
-
-  test('authn: any host persona row; field mask: another principal; secondary FK attach: another tenant', () => {
-    assert.deepEqual(judgeDbRowBoundary({ kind: 'authn' }, [record(OWNER)]), {
-      kind: 'victim',
-      owner: party(OWNER),
-    })
-    const mask = { kind: 'field_mask_differential', actor: party(ACTOR) } as const
-    assert.deepEqual(judgeDbRowBoundary(mask, [record(ADMIN)]), {
-      kind: 'victim',
-      owner: party(ADMIN),
-    })
-    assert.equal(judgeDbRowBoundary(mask, [record(ACTOR)]), 'db_row_diff_row_owned_by_actor')
-    const attach = { kind: 'secondary_fk_attach', actor: party(ACTOR) } as const
-    assert.equal(judgeDbRowBoundary(attach, [record(ADMIN)]), 'db_row_diff_row_owned_by_actor')
-    assert.deepEqual(judgeDbRowBoundary(attach, [record(OWNER)]), {
-      kind: 'victim',
-      owner: party(OWNER),
-    })
-  })
-})
-
-describe('judgeDbRowBoundary: intra_tenant_role under principal_only (P0-05, P0-06)', () => {
-  test('owner_row: a co-tenant principal is the victim (principal_only never collapses the shared tenant)', () => {
-    assert.deepEqual(judgeDbRowBoundary(ownerRow, [record(ADMIN), record(ADMIN)]), {
-      kind: 'victim',
-      owner: party(ADMIN),
-    })
-  })
-
-  test('rejecting clean twins: owner_row on the actor own row, or on another tenant row', () => {
-    assert.equal(judgeDbRowBoundary(ownerRow, [record(ACTOR)]), 'db_row_diff_row_owned_by_actor')
-    assert.equal(judgeDbRowBoundary(ownerRow, [record(OWNER)]), 'db_row_diff_scope_mismatch')
-  })
-
-  test('self_role_grant_db: the actor own row moved exactly by the typed delta under a host-verified premise', () => {
-    const v = judgeDbRowBoundary(selfGrant(PREMISE), [
-      roleRow(ACTOR, 'member'),
-      roleRow(ACTOR, 'admin'),
-    ])
-    assert.deepEqual(v, { kind: 'self_grant', holder: party(ACTOR), delta: DELTA })
-  })
-
-  test('rejecting clean twin: a self-grant without a SelfGrantAuthorityPremise, or an unverified one', () => {
-    const rows = [roleRow(ACTOR, 'member'), roleRow(ACTOR, 'admin')]
-    const missing = undefined as unknown as SelfGrantAuthorityPremise
-    assert.equal(judgeDbRowBoundary(selfGrant(missing), rows), 'db_row_diff_unattributed_change')
-    const unverified = { ...PREMISE, hostVerified: false } as unknown as SelfGrantAuthorityPremise
-    assert.equal(judgeDbRowBoundary(selfGrant(unverified), rows), 'db_row_diff_unattributed_change')
-  })
-
-  test('rejecting clean twins: the delta is not exact (a second cell moved, no change, a temporal cell)', () => {
-    const g = selfGrant(PREMISE)
-    const code = 'db_row_diff_no_creditable_change'
-    const second = [roleRow(ACTOR, 'member'), roleRow(ACTOR, 'admin', '2026-02-02')]
-    assert.equal(judgeDbRowBoundary(g, second), code)
-    assert.equal(judgeDbRowBoundary(g, [roleRow(ACTOR, 'member'), roleRow(ACTOR, 'member')]), code)
-    assert.equal(judgeDbRowBoundary(g, [roleRow(ACTOR, 'member')]), code)
-    const stamp: SelfGrantDelta = {
-      column: 'seen_at',
-      before: { kind: 'text', spelling: '2026-01-01' },
-      after: { kind: 'text', spelling: '2026-02-02' },
-    }
-    const moved = [roleRow(ACTOR, 'member'), roleRow(ACTOR, 'member', '2026-02-02')]
-    assert.equal(judgeDbRowBoundary(selfGrant(PREMISE, stamp), moved), code)
-  })
-
-  test('rejecting clean twin: an owner-row mutation never passes as a self-grant', () => {
-    const rows = [roleRow(ADMIN, 'member'), roleRow(ADMIN, 'admin')]
-    assert.equal(judgeDbRowBoundary(selfGrant(PREMISE), rows), 'db_row_diff_row_owner_unattested')
+    for (const rows of [[record(OWNER), record(ADMIN)], [shared], [record(OWNER), shared], []])
+      assert.equal(victimOwner(rows, party(ACTOR)), 'db_row_diff_row_owner_unattested')
   })
 })

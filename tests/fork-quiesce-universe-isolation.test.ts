@@ -177,7 +177,9 @@ async function harness(t: TestContext) {
     )
   }
   const hold = () =>
-    broker.acquireQuiesceHold({ runId, assignmentId: 'holder', origin }, null, 'exclusive_burst')
+    broker
+      .acquireQuiesceHold({ runId, assignmentId: 'holder', origin }, null, 'exclusive_burst')
+      .then(valueOf)
   return {
     ...{ live, a, b, origin, forkA, forkB, runId, broker, grant, factLog, ledger, trace },
     ...{ http, page, hold, persistedForks, recorder },

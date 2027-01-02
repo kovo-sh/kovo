@@ -2,8 +2,8 @@
  * `check-kis-flips.mts --db-link-census`: over recorded DB brackets, how many the kernel's `actorLinked` guard links and
  * how many each schema-typing rule would unlink. Offline and read-only; it gives no verdict.
  *
- * The census restates `actorLinked` (`db-row-ownership.ts`) with switchable typing rules. With every rule off it must
- * agree with the kernel's own `actorLinked` on each bracket recorded without a signed link catalog, else the run fails: a
+ * The census restates `evaluateActorLink` (`db-row-actor-link.ts`) with switchable typing rules. With every rule off it
+ * must agree with the kernel's own on each bracket recorded without a signed link catalog, else the run fails: a
  * drifted restatement counts nothing. The kernel types a bracket that signs one itself, so there `linked` is what the
  * untyped walk would say and `kernelLinked` what the kernel does.
  *  - `scalar`: a boolean, temporal or fractional-numeric cell names no row and no party;
@@ -31,7 +31,11 @@ import {
   mergeRunLedger,
   sealLedger,
 } from '../../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { mayNameKey } from '../../src/server/kernel/causal/db-row-actor-link.ts'
+import {
+  evaluateActorLink,
+  mayNameKey,
+  refersToKey,
+} from '../../src/server/kernel/causal/db-row-actor-link.ts'
 import {
   foldedId,
   holds,
@@ -43,7 +47,6 @@ import {
 } from '../../src/server/kernel/causal/db-row-diff-parties.ts'
 import type { DbRowBracket } from '../../src/server/kernel/causal/db-row-diff-types.ts'
 import {
-  actorLinked,
   locateByCanary,
   rowKey,
   verifyDbRowOwnership,
@@ -211,6 +214,11 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
   }
   const carries = (c: TypedCell, key: RowId): boolean =>
     speaksFor(c, key.table) && mayNameKey(c.value, key.pk)
+  /** `c` names the row `key`; a bracket row only by a cell that refers to it, as the kernel reads one. */
+  const meets = (c: TypedCell, key: RowId): boolean =>
+    s0.rows.has(rowKey(key.table, key.pk))
+      ? speaksFor(c, key.table) && refersToKey(c.value, key.pk)
+      : carries(c, key)
   const pointers = (r: IndexedRow): TypedCell[] =>
     read(r).filter(c => rules.selfPk === 'off' || !enginePk(c))
 
@@ -229,22 +237,25 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
         })),
     )
   const pending = new Set(s0.links.values())
+  // A bracket row is walked only as a container a reached row names; one that names a reached row is a sibling (below).
+  const unnamed = new Set([...s0.rows.values()].filter(r => !pre.includes(r)))
   for (let grew = true; grew;) {
     grew = false
-    for (const r of pending) {
+    for (const r of [...pending, ...unnamed]) {
       const outbound = [...pre, ...reached].flatMap(x =>
         read(x)
-          .filter(c => carries(c, r.row))
+          .filter(c => meets(c, r.row))
           .map(c => ({
             from: pre.includes(x) ? targetKey : keyOf(x),
             hit: { via: 'outbound', at: nameCell(c), names: nameRow(r.row) } as const,
           })),
       )
-      const found = [...inboundEdges(r, 'inbound'), ...outbound]
+      const found = [...(unnamed.has(r) ? [] : inboundEdges(r, 'inbound')), ...outbound]
       if (found.length === 0) continue
       edges.set(keyOf(r), found)
       reached.push(r)
       pending.delete(r)
+      unnamed.delete(r)
       grew = true
     }
   }
@@ -274,7 +285,9 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     const [ta, tb] = [keyTableOf(a), keyTableOf(b)]
     return (ta === undefined || speaksFor(b, ta)) && (tb === undefined || speaksFor(a, tb))
   }
-  const bracketKeys = [...s0.rows.values()].flatMap(r => (holds(r.row, who.actor) ? [r.row] : []))
+  const actorKeys = [...s0.rows.values(), ...links].flatMap(r =>
+    holds(r.row, who.actor) ? [r.row] : [],
+  )
   const actorHits = (r: IndexedRow): OpenCollision[] => {
     // The actor's own row is a link as a whole: no typing rule on its cells changes that.
     if (holds(r.row, who.actor))
@@ -282,14 +295,10 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     const hits: OpenCollision[] = []
     for (const c of read(r)) {
       const at = nameCell(c)
-      const folded = foldedId(c.value)
       if (identifies(actorIds, c.value)) hits.push({ via: 'actor_identity', at, names: 'actor' })
       if (domainHit(c.value)) hits.push({ via: 'actor_mail_domain', at, names: 'actor' })
-      for (const key of bracketKeys)
-        if (folded !== '' && foldedId(norm(key.pk)) === folded && speaksFor(c, key.table))
-          hits.push({ via: 'actor_key', at, names: nameRow(key) })
-      for (const { row } of actorRows)
-        if (carries(c, row)) hits.push({ via: 'actor_key', at, names: nameRow(row) })
+      for (const key of actorKeys)
+        if (meets(c, key)) hits.push({ via: 'actor_key', at, names: nameRow(key) })
     }
     for (const c of joins(r))
       for (const j of actorJoins)
@@ -306,8 +315,7 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     out.push(...hits)
     if (hits.length > 0) trail.push(keyOf(r))
   }
-  for (const r of s0.rows.values()) {
-    if (pre.includes(r)) continue
+  for (const r of unnamed) {
     const [shared, hits] = [inboundEdges(r, 'sibling'), actorHits(r)]
     if (shared.length === 0 || hits.length === 0) continue
     out.push(...shared.map(e => e.hit), ...hits)
@@ -406,9 +414,13 @@ function censusBracket(source: string, req: DbLinkRequest) {
   const k = linkCaseOf(req)
   if (typeof k === 'string') return { ...shared, state: 'refused_before_link', by: k } as const
   const linked = linkCollisions(k, NO_RULES).length > 0
-  const kernelLinked = actorLinked(k.s0, k.pre, k.who, k.target.pk)
+  // Readings of any other row are no reading of the judged one: linked (fail closed).
+  const kernelLinked =
+    k.pre.length === 0 ||
+    k.pre.some(r => r.row.pk !== k.target.pk) ||
+    evaluateActorLink(k.s0, k.pre, k.who).kind === 'linked'
   if (k.s0.fact.linkCatalog === undefined && linked !== kernelLinked)
-    throw new Error(`the census disagrees with the kernel's actorLinked on ${source}`)
+    throw new Error(`the census disagrees with the kernel's evaluateActorLink on ${source}`)
   return {
     ...shared,
     state: linked ? 'linked' : 'not_linked',

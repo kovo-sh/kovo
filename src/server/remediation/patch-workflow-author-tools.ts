@@ -22,8 +22,8 @@ export const authorToolRequestSchema = z.discriminatedUnion('tool', [
   z.object({
     tool: z.literal('read'),
     file: z.string().min(1),
-    startLine: z.number().int().positive().optional(),
-    endLine: z.number().int().positive().optional(),
+    startLine: z.number().int().positive().exactOptional(),
+    endLine: z.number().int().positive().exactOptional(),
   }),
   z.object({
     tool: z.literal('rg'),

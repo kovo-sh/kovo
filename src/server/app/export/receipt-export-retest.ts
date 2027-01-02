@@ -81,9 +81,9 @@ const storedCompositeEnvelopeSchema = z.object({
   compositeReceipt: compositeProofReceiptSchema,
   compositeVerification: z
     .object({
-      confirmed: z.boolean().optional(),
-      modeBVerified: z.boolean().optional(),
-      reason: z.string().optional(),
+      confirmed: z.boolean().exactOptional(),
+      modeBVerified: z.boolean().exactOptional(),
+      reason: z.string().exactOptional(),
       verifiedEdges: z
         .array(
           z.object({
@@ -93,10 +93,10 @@ const storedCompositeEnvelopeSchema = z.object({
             toHopId: z.string(),
             verified: z.boolean(),
             reason: z.string(),
-            evidence: z.record(z.string(), z.unknown()).optional(),
+            evidence: z.record(z.string(), z.unknown()).exactOptional(),
           }),
         )
-        .optional(),
+        .exactOptional(),
     })
     .nullish(),
   hopActors: z.record(z.string(), z.string().nullable()).nullish(),

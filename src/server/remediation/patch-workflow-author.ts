@@ -169,8 +169,8 @@ async function finalizeAuthoredPatch(
     fixBefore: draft.fixBefore,
     fixAfter: draft.fixAfter,
     codeLocations: draft.codeLocations,
-    backend: params.backend,
-    signal: params.signal,
+    ...(params.backend !== undefined ? { backend: params.backend } : {}),
+    ...(params.signal !== undefined ? { signal: params.signal } : {}),
     ...(draft.testCommand ? { testCommand: draft.testCommand } : {}),
     registryPolicy: params.registryPolicy,
     ...(params.onCounter ? { onCounter: params.onCounter } : {}),
@@ -343,8 +343,8 @@ export function createPatchAuthorSession(params: PatchWorkflowParams): PatchAuth
     (params.modelProfiles?.length
       ? makeFreshProviderCall(params.modelProfiles, 'patch-author', {
           runId: params.runId,
-          signal: params.signal,
-          secrets: params.secrets,
+          ...(params.signal !== undefined ? { signal: params.signal } : {}),
+          ...(params.secrets !== undefined ? { secrets: params.secrets } : {}),
           spend: params.spend,
         })
       : undefined)

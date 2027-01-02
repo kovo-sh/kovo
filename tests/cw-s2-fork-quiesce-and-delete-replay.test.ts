@@ -34,6 +34,7 @@ import { roundQuiesceWindowOf } from '../src/server/verify/coding-prove/prove-qu
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listSignIns } from '../src/server/verify/scan-sign-in-marks.ts'
 import { barrierQuiescePort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const LANE_OF_FORK = 'http://127.0.0.1:4101'
@@ -104,8 +105,9 @@ function runOf(t: TestContext) {
     })
     if (holds) {
       const lane = { origin: LANE_OF_FORK, workerId: session, signal: null }
-      const pending = barrier.acquireExclusiveLease(lane)
-      const hold = { pending, settled: await pending, forkId: holds }
+      const pending = barrier.acquireHoldLease({ ...lane, hold: 'exclusive_prove' })
+      const state = { kind: 'held', leaseToken: valueOf(await pending) } as const
+      const hold = { pending, state, forkId: holds }
       core.roundLeases.set(session, new Map([[LANE_OF_FORK, hold]]))
     }
     const w = roundQuiesceWindowOf(

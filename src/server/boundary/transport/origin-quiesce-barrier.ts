@@ -301,24 +301,25 @@ class OriginQuiesceBarrier {
   }
 
   /** {@link acquireHoldLease} of a standard `exclusive_prove` hold (foreign reads still pass). */
-  acquireExclusiveLease(input: {
+  async acquireExclusiveLease(input: {
     readonly origin: string
     readonly workerId: string
     readonly signal: AbortSignal | null
   }): Promise<string> {
-    return this.acquireHoldLease({ ...input, hold: 'exclusive_prove' })
+    const answer = await this.acquireHoldLease({ ...input, hold: 'exclusive_prove' })
+    return unwrapOrThrow(answer, why => new OriginQuiesceError(why))
   }
 
   /**
    * Open a lease and wait (bounded by the wait ceiling and `signal`) for its exclusive `hold` on `origin`; returns the
-   * token its hops re-enter with. A refused drain releases the half-open lease and throws {@link OriginQuiesceError}.
+   * token its hops re-enter with. A refused wait gives the half-open lease back first.
    */
   async acquireHoldLease(input: {
     readonly origin: string
     readonly workerId: string
     readonly signal: AbortSignal | null
     readonly hold: QuiesceHoldKind
-  }): Promise<string> {
+  }): Promise<Result<string, NoOriginTurn>> {
     const leaseToken = this.openLease({ origin: input.origin, workerId: input.workerId })
     const entered = await this.#enter(
       {
@@ -327,9 +328,12 @@ class OriginQuiesceBarrier {
       },
       input.hold,
     )
-    if (isErr(entered)) releaseHopLease(this, leaseToken)
-    unwrapOrThrow(entered, why => new OriginQuiesceError(why)).release()
-    return leaseToken
+    if (isErr(entered)) {
+      releaseHopLease(this, leaseToken)
+      return entered
+    }
+    entered.value.release()
+    return ok(leaseToken)
   }
 
   /**

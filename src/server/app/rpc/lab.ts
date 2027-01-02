@@ -8,6 +8,7 @@ import { readLabMail as readMail } from '../../runtime/lab/lab-mail.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../../runtime/lab/oss-onboarder.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { LabTargetHandle } from '../../lab-runner.ts'
+import { labConfigOfProject } from './lab-config-of-project.ts'
 import { resolvePrimaryLabRepoDir } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
 
@@ -65,6 +66,7 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
   if (!project.labConfig?.enabled) {
     throw new Error('Enable local lab in Project settings before starting LabRunner.')
   }
+  const labConfig = labConfigOfProject(project.labConfig)
   const repoDir = resolvePrimaryLabRepoDir(db.directory, project.id, project.labConfig.repo)
   if (inflightBootSentinelsByRun.has(run.id)) {
     throw new Error('LabRunner is already starting for this run; wait for the in-flight boot to finish.')
@@ -77,11 +79,11 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
       runId: run.id,
       environment: 'local-lab',
       repoDir,
-      labConfig: project.labConfig,
+      labConfig,
       storage: db,
       projectId: project.id,
       fsSentinelMount,
-      signal: AbortSignal.timeout(labBootTimeoutMs(project.labConfig)),
+      signal: AbortSignal.timeout(labBootTimeoutMs(labConfig)),
     })
     if (inflightBootSentinelsByRun.get(run.id) !== fsSentinelMount) {
       // Run state was disposed mid-boot: the disposer already removed this sentinel; never re-own it.
