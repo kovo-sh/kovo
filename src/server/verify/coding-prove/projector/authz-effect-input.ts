@@ -22,6 +22,9 @@ import { typedEnvelopeDenial } from '../../../kernel/support/anti-abuse-envelope
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
 import { carriesToken } from '../../../kernel/support/carries-token.ts'
 import { extractRequestAddressSurface } from '../../../kernel/support/object-address.ts'
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import { firstCreateMint, firstSight } from '../../../kernel/support/first-sight.ts'
+import type { AddressSlot } from '../../../kernel/support/object-address-planes.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
 import {
   around,
@@ -61,21 +64,53 @@ function plantsOf(
 }
 
 /** The values a request addresses with, every plane of it (empty: a request the kernel cannot read). */
-const slotsOf = ({ at }: SealedSighting): readonly string[] => {
+const addressOf = ({ at }: SealedSighting): readonly AddressSlot[] => {
   const surface = extractRequestAddressSurface(at.request)
-  return surface.kind === 'decoded' ? surface.slots.map(s => s.exact) : []
+  return surface.kind === 'decoded' ? surface.slots : []
 }
-/** Of the prober's requests `serves` picks, the one that differs from the probe in the fewest values, then in spelling. */
-function nearestOwn({ hops, probe }: AttestedRound, serves: (h: SealedSighting) => boolean) {
-  const wanted = slotsOf(probe)
+const slotsOf = (h: SealedSighting): readonly string[] => addressOf(h).map(s => s.exact)
+
+/** Whether the target handed `value` out before the probe, so it is an object's id and no literal of a route. */
+function wasHandedOut({ view, hops, probe }: AttestedRound, value: string): boolean {
+  const before = hops.slice(0, hops.indexOf(probe)).map(h => h.at)
+  const prober = probe.at.principal!
+  const sights = [
+    firstCreateMint(view, value, before, prober, 'credited'),
+    firstSight(view, value, before, prober),
+  ]
+  return sights.some(({ kind }) => kind === 'server_minted' || kind === 'observer_owns_mint')
+}
+
+/**
+ * Whether two slots of one place leave two writes on one route. Another GraphQL document is another operation. Another
+ * path segment is a value only if both are ids in the shared route template, or the target handed either one out; else it
+ * is a literal of another endpoint, and the two writes have nothing to compare.
+ */
+function keepsRoute(round: AttestedRound, own: AddressSlot, wanted: AddressSlot): boolean {
+  if (own.exact === wanted.exact) return true
+  if (wanted.valueType === 'graphql_document') return false
+  if (wanted.carrier.plane !== 'path') return true
+  const [a, b] = [own, wanted].map(s => normalizePathTemplate(`/${encodeURIComponent(s.exact)}`))
+  return a === b || wasHandedOut(round, wanted.exact) || wasHandedOut(round, own.exact)
+}
+
+/**
+ * Of the prober's requests `serves` picks, the one that differs from the probe in the fewest values, then in spelling. A
+ * write is compared with a write of its own route alone. A read keeps any: such a request may be the very link that let
+ * the prober in, and the core refuses the round on it.
+ */
+function nearestOwn(round: AttestedRound, serves: (h: SealedSighting) => boolean) {
+  const { hops, probe, isRead } = round
+  const wanted = addressOf(probe)
   const swapped = hops.flatMap(own => {
-    const slots = slotsOf(own)
+    const slots = addressOf(own)
     const alike =
       sameActor(own, probe) &&
       own.ex.method === probe.ex.method &&
       slots.length === wanted.length &&
-      serves(own)
-    const atoms = alike ? wanted.filter((v, i) => v !== slots[i]) : []
+      serves(own) &&
+      (isRead(probe) || wanted.every((slot, i) => keepsRoute(round, slots[i]!, slot)))
+    const atoms = alike ? wanted.map(s => s.exact).filter((v, i) => v !== slots[i]!.exact) : []
     return atoms.length > 0 ? [{ own, atoms }] : []
   })
   const spelled = (c: (typeof swapped)[number]): number => sharedSpelling(c.own, probe)

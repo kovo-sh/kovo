@@ -14,7 +14,6 @@ import {
   kisFactOf,
   type OracleExchange,
 } from '../replay/kernel-input-snapshot.ts'
-import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
@@ -43,7 +42,7 @@ import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { probeHeaderMintOf, type ProbeMint } from './prove-probe-header-mint.ts'
 import { type ClaimIntake, rejectionCustodyOf } from './prove-rejection-fold.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
+import { createsOfProbedObject } from './prove-created-object.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
 import type { SettledClaim } from './prove-confirmed-claims.ts'
 import {
@@ -58,7 +57,6 @@ import {
   isHttp2xx,
   isReadOperationRequest,
   protocolOpOf,
-  requestTargetsOf,
 } from './prove-request-targets.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
@@ -359,22 +357,7 @@ function createdProbedObject({ exchanges }: RoundState, probeId: string): boolea
   const at = exchanges.findIndex(e => e.exchangeId === probeId)
   const probe = exchanges[at]
   if (probe === undefined) return false
-  const addressed = new Set(requestTargetsOf(probe).filter(v => v !== ''))
-  return exchanges.slice(0, at).some(e => {
-    if (isReadOperationRequest(e)) return false
-    if (mintedLocationSegmentsOf(e).some(({ value }) => addressed.has(value))) return true
-    if (!isHttp2xx(e.status)) return false
-    const sent = new Set(requestTargetsOf(e))
-    let isNamed = false
-    // A walk past its ceiling before the value is seen keeps the settlement's own words.
-    walkJsonBounded(
-      e.responseJson,
-      leafVisitor(leaf => {
-        isNamed ||= addressed.has(String(leaf)) && !sent.has(String(leaf))
-      }),
-    )
-    return isNamed
-  })
+  return createsOfProbedObject(exchanges.slice(0, at), probe).length > 0
 }
 
 /** What the review still misses of the round (`null`: it admits the round, or read no capsule of it). */
