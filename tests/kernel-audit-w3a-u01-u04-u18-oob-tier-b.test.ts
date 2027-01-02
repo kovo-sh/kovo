@@ -6,8 +6,8 @@
  *    a URL whose host is anything else never counts as inert.
  *  - U-04: a direct trigger's internal-service hit is the probe's own when the control provably ran first, no other
  *    exchange carried either token and the control stayed watched for the full grace.
- *  - U-18: a 0 ms loopback control orders by sealed host order, and a drop inside the probe's own request needs no
- *    extra watch after it.
+ *  - U-18: a 0 ms loopback control orders by sealed host order; a drop inside the probe's own request still needs the
+ *    watch one probe latency past it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -436,7 +436,7 @@ function execRound(o: Exec = {}) {
       drop(EVALUATED, o.observedAtMs ?? 208),
       ...(o.literalFiredAtMs === undefined ? [] : [drop(LITERAL, o.literalFiredAtMs)]),
     ],
-    observedUntilMs: o.observedUntilMs ?? 210,
+    observedUntilMs: o.observedUntilMs ?? 220,
     actorBoundary: { actor: 'low' },
   }
   return { ledger: [ctrl, probe].map(row), exec }
@@ -460,7 +460,7 @@ function moduleVerdict(o: Exec = {}): string {
 const UNORDERED = 'blind_exec_literal_control_unordered'
 const TOO_SHORT = 'blind_exec_control_window_too_short'
 
-describe('U-18: blind execution on a 0 ms loopback and inside the probe request', () => {
+describe('U-18: blind execution on a 0 ms loopback', () => {
   test('TP: a same-ms control ordered by sealed host order and a synchronous drop confirm', () => {
     assert.equal(execVerdict(), 'confirmed')
     assert.equal(moduleVerdict(), 'confirmed')
@@ -485,8 +485,12 @@ describe('U-18: blind execution on a 0 ms loopback and inside the probe request'
     assert.equal(execVerdict({ observedAtMs: 230, observedUntilMs: 260 }), 'confirmed')
   })
 
-  test('FP: a synchronous drop still needs a silent literal control and a watch through the probe', () => {
+  test('FP: a drop inside the probe request still needs a silent literal and the watch one latency past it', () => {
     assert.equal(execVerdict({ literalFiredAtMs: 205 }), 'blind_exec_literal_control_fired')
-    assert.equal(execVerdict({ observedUntilMs: 209 }), TOO_SHORT)
+    // Dropped at 208, due at 216: a newest-first batch renderer writes the control's literal at 212.
+    assert.equal(execVerdict({ literalFiredAtMs: 212 }), 'blind_exec_literal_control_fired')
+    assert.equal(execVerdict({ observedUntilMs: 210 }), TOO_SHORT)
+    assert.equal(execVerdict({ observedUntilMs: 215 }), TOO_SHORT)
+    assert.equal(execVerdict({ observedUntilMs: 216 }), 'confirmed')
   })
 })

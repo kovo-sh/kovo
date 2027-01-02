@@ -22,9 +22,9 @@
  * `evaluateBlindExecEffect`: a host-minted challenge whose evaluated value (>= 128 bits, disjoint from every sent
  * fragment) is absent from every recorded request plane reached the attested channel strictly after the probe was
  * sent, while a literal control (the control literal sent verbatim in the slot, control-first on sealed host order, so a
- * 0 ms loopback pair orders too) never reached it over a watch covering the probe latency (and, for a drop after the
- * probe was answered, one more latency past it), nor did the evaluated value before the probe (quiet window). An echo (the value or a
- * fragment-free form of it on the wire), a truncated plane or observation, or a fired literal control fails closed.
+ * 0 ms loopback pair orders too) never reached it over a watch covering the probe latency and one more latency past the
+ * drop, nor did the evaluated value before the probe (quiet window). An echo (the value or a fragment-free form of it on
+ * the wire), a truncated plane or observation, or a fired literal control fails closed.
  * Lab-only `host_exec_observer` channel (A5#2): the lab's eBPF `execve` records (digest-only, `lab-ebpf-sensor-
  * collector.ts`) on the one shared host order clock. It credits only an exec record whose filename carried exactly
  * the evaluated value's watched digest (`canaryDigest`, unique per exec) inside the probe's own causal bracket
@@ -564,13 +564,10 @@ function evaluateBlindExecRound(i: BlindExecRoundInput): BlindExecEffectResult {
     return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_unordered')
   if (whole.some(o => mayHold(o, literal)))
     return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_fired')
-  // A drop inside the probe's own request needs the channel watched through that request; a later (async) drop could
-  // as well be a periodic pass over what the control left, so the watch runs one more probe latency past it.
-  const asyncDrop = instantBefore(probe.endedAtMs, observedAt)
-  const watchDue = asyncDrop ? observedAt + (observedAt - probe.startedAtMs) : probe.endedAtMs
+  // Any drop, one inside the probe's own request too, could be a batch pass that reaches what the control left next.
   const covered =
     latencyCovered(control, probe, observedAt, i.observedUntilMs) &&
-    !instantBefore(i.observedUntilMs, watchDue)
+    !instantBefore(i.observedUntilMs, observedAt + (observedAt - probe.startedAtMs))
   if (!covered) return m('causal_boundary_uncontrolled', 'blind_exec_control_window_too_short')
   return Object.freeze({
     ok: true,
