@@ -273,8 +273,8 @@ async function hasNoScan(ctx, config, seen) {
 export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
   const { bind, port } = readState(config.home)
   // The new server can get another address than the one that runs.
-  const running = port ? { ...config, ...stackConnection({ bind, port }) } : config
-  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way', await containerSession(ctx, config))
+  const running = port ? { ...config, bind, port, ...stackConnection({ bind, port }) } : config
+  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way', await containerSession(ctx, running))
   const line = lineFor(ctx, flags)
   const isFree = scans.checked ? scans.active.length === 0 : await hasNoScan(ctx, config, scans)
   if (isFree || flags.force) return keptNews(kept, line)

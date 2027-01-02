@@ -1,13 +1,14 @@
 /**
  * `kovo setup` after an update, while Kovo's VM on Linux runs with a healthy server and nothing forwards the port of the dashboard from
- * this computer: another program had it when the VM started again. Setup looks first without changing anything, then it has to forward
- * the port before it can say whether a scan is at work. The real CLI runs on the stand-in VM of `kovo-machines.mjs`.
+ * this computer: another program had it when the VM started again. The call only looks, and leaves the question to its background job,
+ * which forwards the port first. The real CLI runs on the stand-in VM of `kovo-machines.mjs`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
+import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { writeState } from '../packages/cli/src/stack.mjs'
 import { DEFAULT_KOVO_IMAGE } from '../packages/cli/src/version.mjs'
 import { ok, SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -18,7 +19,7 @@ const URL_ = 'http://127.0.0.1:8000'
 const startedAt = '2027-01-01T00:00:00Z'
 
 /** An updated CLI; the older server runs in the VM, and answers on this computer only while QEMU forwards its port. */
-async function updatedVm(t) {
+async function updatedVm(t, runJob = async () => {}) {
   const pc = make(t)
   const { world, home, homedir } = pc
   await world.ready()
@@ -79,8 +80,9 @@ async function updatedVm(t) {
 
   const spawned = []
   world.setup = {
-    spawnJob: () => async (_home, name) => {
+    spawnJob: (ctx, deps) => async (home, name, task, startedAt) => {
       spawned.push(name)
+      await runJob(ctx, home, name, task, deps, startedAt)
       const { now } = Date
       t.mock.method(Date, 'now', () => now() + 60_000)
       return process.pid
@@ -91,16 +93,20 @@ async function updatedVm(t) {
 
 test('no scan is open: kovo setup goes on with the update', { skip }, async t => {
   const pc = await updatedVm(t)
-  const first = await pc.cli('setup', '--json')
-  // What the answer itself tells the agent to run next.
-  const second = pc.spawned.length > 0 ? first : await pc.cli('setup', '--json')
-  assert.deepEqual(pc.spawned, ['start'], `${first.said}\n--- again:\n${second.said}`)
+  const { said } = await pc.cli('setup', '--json')
+  assert.deepEqual(pc.spawned, ['start'], said)
 })
 
-test('a scan is at work: kovo setup names it', { skip }, async t => {
-  const pc = await updatedVm(t)
-  pc.world.runs = [{ id: 'run-7', status: 'running', sendsRequests: true }]
-  const { said } = await pc.cli('setup', '--json')
-  assert.deepEqual(pc.spawned, [], said)
-  assert.match(said, /a scan is at work on it \(run-7\)/)
-})
+for (const env of [{}, { KOVO_PORT: '8001' }])
+  test(
+    `a scan is at work: kovo setup names it, and its server stays as it is (${JSON.stringify(env)})`,
+    { skip },
+    async t => {
+      const pc = await updatedVm(t, runJobTask)
+      pc.world.runs = [{ id: 'run-7', status: 'running', sendsRequests: true }]
+      const { said } = await pc.cliIn(env, 'setup', '--json')
+      assert.match(said, /a scan is at work on it \(run-7\)/)
+      assert.deepEqual(pc.spawned, ['start'])
+      assert.ok(!pc.world.did.some(what => /server|started/.test(what)), pc.world.did.join(', '))
+    },
+  )

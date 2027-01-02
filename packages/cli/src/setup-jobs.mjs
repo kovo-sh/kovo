@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import {
   awaitJob, detachedSpawner, JOB_SCHEMA, JOB_STARTING, peekJob, publishJob, readJob, startJob, takeJob,
 } from './background-job.mjs'
+import { askBeforeNewServer } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
@@ -636,6 +637,10 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
       const repaired = await repairState(local, home)
+      // Before a lab stops, which a scan can be at work on, and before a download. The start of the server looks again.
+      if (serverOutdated(local, home)) {
+        await askBeforeNewServer(local, resolveStackConfig(local, home), { json: true, force: task.force === true }, SETUP_LINES)
+      }
       // Before anything else of Kovo starts, also when Docker was on.
       await holdAndTell(local, () => deps.labEngine(local, home), home)
       const where = { engine: runtime.engine, host: runtime.dockerHost }
