@@ -102,7 +102,7 @@ function parseCommits(log: Buffer): PublicCommit[] {
     commits.at(-1)!.files.push({ path, created, added, lines })
     file = null
   }
-  for (let from = 0; from < log.length; ) {
+  for (let from = 0; from < log.length;) {
     if (log[from] === NUL) {
       close()
       const shaEnd = log.indexOf(NUL, from + 1)

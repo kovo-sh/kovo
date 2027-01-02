@@ -13,7 +13,7 @@
  *   - `label` is printed with a finding ("model key file 3"), so it must not say anything private;
  *   - `names`: one name per line, `common: <name>` for a plain English word (private-names.mts `readNameList`);
  *   - `runWords` / `rareWords` (optional): how many consecutive words make a run, and how many of them must be rarely
- *     used ones (public-push-guard.mts; the defaults are argued in tests/public-push-guard-report-text.test.ts).
+ *     used ones (public-push-guard.mts; the defaults are argued in tests/public-push-guard.test.ts).
  *
  * Everything is read again for every check and compared in memory; nothing derived from it is written to disk. A source
  * that cannot be read, or gives nothing, makes the whole file unusable: no check ever runs with a part of it. A reason
@@ -49,8 +49,7 @@ const SCHEMA = 'kovo.private-sources/v1'
  * 4,000 unrelated package files, 12 words with 3 rarely used ones matched nothing but lists of numbers, which no longer
  * count; a pasted sentence or two still holds such a run.
  */
-const DEFAULT_RUN_WORDS = 12
-const DEFAULT_RARE_WORDS = 3
+const DEFAULT_RUN = { words: 12, rare: 3 }
 
 /** A reason that is safe to print. */
 class Unusable extends Error {}
@@ -114,8 +113,8 @@ function decode(raw: string): SourcesFile {
   })
   const r = fields(doc.reports, '"reports"', ['dirs'], ['runWords', 'rareWords'])
   const dirs = list(r.dirs, 'reports.dirs').map((d, i) => text(d, `reports.dirs[${i}]`))
-  const runWords = count(r.runWords, 'reports.runWords', DEFAULT_RUN_WORDS)
-  const rareWords = count(r.rareWords, 'reports.rareWords', Math.min(DEFAULT_RARE_WORDS, runWords))
+  const runWords = count(r.runWords, 'reports.runWords', DEFAULT_RUN.words)
+  const rareWords = count(r.rareWords, 'reports.rareWords', Math.min(DEFAULT_RUN.rare, runWords))
   if (rareWords > runWords) throw new Unusable('reports.rareWords is larger than reports.runWords')
   return { keys, names: text(doc.names, '"names"'), reports: { dirs, runWords, rareWords } }
 }
@@ -168,7 +167,10 @@ function loadKeys(file: SourcesFile, pathOf: (p: string) => string) {
   })
   if (values.size === 0) throw new Unusable('the credential files hold no key')
   const empty = without ? ` (${without} without a key)` : ''
-  return { index: new KeyIndex(values), told: `${values.size} key values of ${files} files${empty}` }
+  return {
+    index: new KeyIndex(values),
+    told: `${values.size} key values of ${files} files${empty}`,
+  }
 }
 
 function loadReports(file: SourcesFile, pathOf: (p: string) => string) {

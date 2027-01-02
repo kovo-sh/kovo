@@ -88,8 +88,7 @@ export class KeyIndex {
       const index = i - TOKEN_MIN + 1
       if (index < 0 || this.filter[h & 0xffff] === 0) continue
       for (const { value, label } of this.byHash.get(h) ?? [])
-        if (value.equals(text.subarray(index, index + value.length)))
-          out.push({ index, label })
+        if (value.equals(text.subarray(index, index + value.length))) out.push({ index, label })
     }
     return out
   }

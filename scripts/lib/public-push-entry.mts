@@ -49,7 +49,11 @@ export function runPublicPushEntry(
   const host = pushHost(env)
   if (host === 'invalid') {
     const why = `${PUSH_HOST_ENV} must be 1 on the host that pushes and unset elsewhere`
-    return { kind: 'refused', retryable: true, line: `ENQUEUE_REFUSED_PRIVATE_UNCHECKED ${at} ${why}` }
+    return {
+      kind: 'refused',
+      retryable: true,
+      line: `ENQUEUE_REFUSED_PRIVATE_UNCHECKED ${at} ${why}`,
+    }
   }
   if (host === 'no') {
     const line = `PUBLIC_PUSH_GUARD ${at} only the public checks ran (${PUSH_HOST_ENV} is not set: this host does not push)`

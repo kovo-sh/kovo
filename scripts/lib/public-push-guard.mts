@@ -134,7 +134,9 @@ export function findPrivateContent({
     found.filter(f => f.kind === 'report' && f.line === 0).map(f => f.path),
   )
   const shown = new Map<string, PrivateFinding>()
-  for (const { order: _order, ...f } of found.sort((a, b) => a.order - b.order || a.line - b.line)) {
+  for (const { order: _order, ...f } of found.sort(
+    (a, b) => a.order - b.order || a.line - b.line,
+  )) {
     const path = publicPath(f.path, p => isPrivate(p) || reportPaths.has(p))
     shown.set(JSON.stringify([f.commit, path, f.line, f.label]), { ...f, path })
   }

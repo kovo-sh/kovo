@@ -60,7 +60,7 @@ export function wordsOf(b: Uint8Array): Words {
   const { hash, at } = shared
   let count = 0
   const n = b.length
-  for (let i = 0; i < n; ) {
+  for (let i = 0; i < n;) {
     const start = i
     let h = 0
     for (; i < n; i++) {
