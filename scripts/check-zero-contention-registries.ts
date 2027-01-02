@@ -138,7 +138,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: LIVE_PARTS,
     kind: 'array_literal_elements',
     anchor: 'UNREAD_LIVE_PARTS',
-    ceiling: 36,
+    ceiling: 33,
     remediation: 'read the live part in product code or delete it instead of adding an exception',
   },
   {
@@ -146,7 +146,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: LIVE_PARTS,
     kind: 'array_literal_elements',
     anchor: 'UNFILLED_LIVE_PARTS',
-    ceiling: 69,
+    ceiling: 68,
     remediation: 'fill the live part in product code or delete it instead of adding an exception',
   },
   // NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed).

@@ -62,7 +62,6 @@ const UNREAD_LIVE_PARTS: readonly string[] = [
   'Gate6BaselineCallerParams.storage',
   'KovoProveDeps.canaries',
   'LedgeredSwarmRuntime.roundLedger',
-  'Phase0ReconParams.browser',
   'ProbeVisitResultInput.secondOrderStorage',
   'ProveBrowserCustody.exchangeCount',
   'ProveBrowserCustody.remainingRoundMs',
@@ -73,7 +72,6 @@ const UNREAD_LIVE_PARTS: readonly string[] = [
   'RunBrowserPort.browser',
   'RunProjectionQueryDeps.inArray',
   'RunSession.digest',
-  'SeamSurfaceDeps.runtime',
   'SessionQuery.diff',
   'SessionQuery.exchange',
   'SessionQuery.toolCall',
@@ -83,7 +81,6 @@ const UNREAD_LIVE_PARTS: readonly string[] = [
   'WorkerHost.dockerEnv',
 ]
 const UNFILLED_LIVE_PARTS: readonly string[] = [
-  'AgentTurnJob.beforeCall',
   'AgentTurnJob.onUsage',
   'AgentTurnJob.record',
   'AgentTurnJob.secrets',
