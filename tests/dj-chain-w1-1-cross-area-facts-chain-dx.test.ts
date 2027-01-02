@@ -3,7 +3,7 @@
  * sink, surface ledger, receipt plane, prove host, broker and kernel; only the target's answers are synthetic.
  *
  *   - `kovo-board leads` keeps the reason a lead was acquitted for, and the Root's lines keep a route's guard note;
- *   - the Root's footer names every confirmation not graded Critical beside the policy-sealed proofs, and mixes neither up;
+ *   - the Root's footer names every confirmation, Critical ones too, beside the policy-sealed proofs, and mixes neither up;
  *   - text a worker or target wrote cannot end a line, close a list or start a host fact in any of them;
  *   - the chain the Script API teaches confirms on a leaked token, and its clean twin confirms nothing.
  */
@@ -138,7 +138,7 @@ describe('an acquitted lead keeps the reason it was closed for', () => {
 describe('an unsent write keeps the guard note of its source route', () => {
   const OP = 'POST /api/keys/:id/rotate'
   const linesOf = (a: RunSurfaceAdapter) =>
-    renderRootOpenWork(rootOpenWorkOf(a.tally(), []), FRESH_OPEN_WORK)
+    renderRootOpenWork(rootOpenWorkOf(a.tally(), [], []), FRESH_OPEN_WORK)
 
   it('names it on the Root line, also after a resume, and only on the noted route', async t => {
     const h = await harness(t)
@@ -245,13 +245,13 @@ describe('the confirmations a next step may build on', () => {
     return { board, confirm }
   }
 
-  it('lists each one below Critical with its worker, operation and receipt', t => {
+  it('lists each one, Critical or not, with its worker, operation and receipt', t => {
     const { board, confirm } = boardWith(t)
     confirm('rc1', 'file_boundary', 'GET /files/:name', 'high')
     confirm('rc2', 'oob_custody', 'POST /hooks', 'critical')
     assert.equal(
       formatConfirmedFootholdsLine(board.leads.confirmations),
-      'confirmed_footholds=1 [rc1 w3 GET /files/:name (file_boundary)]',
+      'confirmed_footholds=2 [rc1 w3 GET /files/:name (file_boundary); rc2 w3 POST /hooks (oob_custody)]',
     )
     assert.equal(formatPolicySealedFootholdsLine(board.leads.sealedFootholds), null)
     assert.equal(board.confirmedCount, 2, 'the line counts nothing of its own')

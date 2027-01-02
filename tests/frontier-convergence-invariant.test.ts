@@ -59,7 +59,7 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
     owed: (operation = REPORT) => {
       const tally = adapter.tally()
       const row = tally.open.find(r => `${r.method} ${r.pathTemplate}` === operation)
-      const claim = rootOpenWorkOf(tally, []).unproved_served_claims.get(operation) ?? ''
+      const claim = rootOpenWorkOf(tally, [], []).unproved_served_claims.get(operation) ?? ''
       const isListed = /^\([^)]*\bauthz\b/.test(claim)
       assert.equal(row?.outstandingProofFamilies.includes('authz') === true, isListed, claim)
       return {

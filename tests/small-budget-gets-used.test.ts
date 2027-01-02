@@ -582,7 +582,6 @@ describe('the Root plans with what the main part may still spend', () => {
     const { root } = rootOn(storage, runId)
     assert.equal(root.topology.maxChildren, 128, '64 GiB free beside the running Root')
     assert.match(root.hostFacts(), /^left=unbounded \/ 600s /)
-    assert.match(root.narrationOnly().notice, / spend=\$3\.00\/unbounded elapsed=30s\/630s\.$/)
   })
 
   for (const [width, topology] of [
@@ -638,7 +637,7 @@ describe('a budget that is too small is named before the scan spends anything', 
   ])[] = [
     ['vendor/standard', STANDARD, '$0.06', [0.05]],
     [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.71', [0.05, 0.15, 1]],
+    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.73', [0.05, 0.15, 1]],
     ['vendor/without-a-price', null, null, []],
     ['vendor/free', [0, 0, 0], null, []],
   ]

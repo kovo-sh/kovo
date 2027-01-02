@@ -95,7 +95,7 @@ function surface(t: TestContext) {
       assert.ok(row !== undefined, op)
       return row.filter(c => /^(?:servedOwners|siblingReadOwners|siblingWrites)=/.test(c))
     },
-    root: () => rootOpenWorkOf(adapter.tally(), []),
+    root: () => rootOpenWorkOf(adapter.tally(), [], []),
   }
 }
 

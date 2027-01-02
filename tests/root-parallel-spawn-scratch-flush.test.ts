@@ -106,7 +106,7 @@ test('a multi-tool turn ending in finish_scan commits its whole fan-out before t
   assert.deepEqual(turn.order, ['c0', 'c1', 'c2', 'c3'])
 })
 
-test('Root prompts own the full loop over the shared plane pointers, with a condition-gated spawn opening', () => {
+test('Root prompts delegate while workers run and own the full loop without any, over the shared plane pointers, with a condition-gated spawn opening', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
     maxChildren: 14,
@@ -138,17 +138,18 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     'no child probe-first workflow line in the Root head',
   )
   assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
-  assert.match(root, /you own the full loop/)
+  assert.match(root, /With max_children=0 you own the full loop/)
   // Fan-out comes before solo work, conditional on the raw host facts and with no worker count.
   assert.match(
     root,
     /spawn deep auditors across every disjoint unvisited area in parallel with spawn_worker/,
   )
-  assert.match(root, /one cohesive module or directory each, before you deep-dive an area alone/)
+  assert.match(root, /one cohesive module or directory each/)
   assert.match(
     brief,
-    /Fan-out over disjoint unvisited areas comes before your own deep-dives: spawn_worker/,
+    /While max_children > 0, delegate source reading and live probing: spawn_worker delegates/,
   )
+  assert.match(root, /With every slot taken, send a graver lead to the warm worker closest to it/)
   assert.match(
     SESSION_OPENING_TAIL.root,
     /^If the target has multiple disjoint areas, fan out with parallel spawn_worker calls/,

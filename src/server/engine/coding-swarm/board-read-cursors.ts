@@ -9,6 +9,8 @@ import type { SwarmBoard } from './swarm-board.ts'
 /** One board's per-session read cursors (run-scoped: cleared with the board). */
 export class BoardReadCursors {
   private readonly cursors = new Map<string, number>()
+  /** How many of the run's policy-sealed footholds (`BoardLeadLifecycle.sealedFootholds`) each conversation was shown. */
+  private readonly footholds = new Map<string, number>()
 
   /** `sessionId`'s provider just served a turn whose context held every event it may see up to `seq`. */
   acknowledge(sessionId: string, seq: number): void {
@@ -20,8 +22,23 @@ export class BoardReadCursors {
     return this.cursors.get(sessionId) ?? 0
   }
 
+  /** `sessionId`'s conversation holds the line that names the run's first `count` sealed footholds: no board event does. */
+  showFootholds(sessionId: string, count: number): void {
+    this.footholds.set(sessionId, count)
+  }
+
+  footholdsShownTo(sessionId: string): number {
+    return this.footholds.get(sessionId) ?? 0
+  }
+
+  /** `sessionId` continues in a fresh conversation, which holds no such line yet. */
+  forgetFootholds(sessionId: string): void {
+    this.footholds.delete(sessionId)
+  }
+
   clear(): void {
     this.cursors.clear()
+    this.footholds.clear()
   }
 }
 

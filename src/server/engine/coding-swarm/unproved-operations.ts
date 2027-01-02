@@ -164,6 +164,10 @@ export interface OpenOperationRow {
    * there. A fact, never a proof owed (left out: no such verdict, or nobody is left).
    */
   readonly accessOpen?: readonly AccessOpenFact[]
+  /** Every `path:line` a route of it was registered at, by any spelling (`[]`: none), first-seen order. */
+  readonly handlers: readonly string[]
+  /** What workers wrote on the route's guards at those registrations (`[]`: nothing). */
+  readonly guardNotes: readonly string[]
   /** Whether anything declares its parameters, and how far this run got on the declared ones. */
   readonly params: ParamKnowledge
 }
@@ -478,7 +482,7 @@ function openRowOf(
   { key, template }: SurfaceOperation,
   { key: variant, answers, proofs, settled }: JudgedVariant,
   params: ParamKnowledge,
-  observedMounts: readonly string[],
+  { declaredBy, observedMounts }: Pick<ListedVariant, 'declaredBy' | 'observedMounts'>,
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
   if (outstandingProofFamilies.length === 0) return null
@@ -509,6 +513,8 @@ function openRowOf(
     outstandingProofFamilies,
     untriedProofFamilies: settled.untried,
     ...(settled.accessOpen.length > 0 ? { accessOpen: settled.accessOpen } : {}),
+    handlers: [...new Set(declaredBy.flatMap(o => o.handlers))],
+    guardNotes: [...new Set(declaredBy.flatMap(o => o.guardNotes))],
     params,
   }
 }
@@ -596,10 +602,10 @@ export function openOperationsOf(
   // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
   const open = new Map<string, OpenOperationRow>()
   for (const listed of listedVariantsOf(operations, mounts, roster)) {
-    const { origin, at, variant, declaredBy, observedMounts } = listed
+    const { origin, at, variant, declaredBy } = listed
     const { provedParams } = variant.settled
     const knowledge = params.coverageOn(declaredBy, origin, at.key, provedParams)
-    const row = openRowOf(origin, at, variant, knowledge, observedMounts)
+    const row = openRowOf(origin, at, variant, knowledge, listed)
     if (row !== null) open.set(rowKeyOf({ op: openOpOf(row), ...row }), row)
   }
   return [...open.values()]

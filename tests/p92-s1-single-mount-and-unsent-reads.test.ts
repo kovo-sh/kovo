@@ -29,7 +29,7 @@ function app() {
     onAnomaly: () => {},
   })
   let sent = 0
-  const openWork = () => rootOpenWorkOf(adapter.tally(), [])
+  const openWork = () => rootOpenWorkOf(adapter.tally(), [], [])
   return {
     ledger,
     source: (op: string, handler: string) => {
