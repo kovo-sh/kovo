@@ -21,7 +21,7 @@ export function recordSeamEvent(
 }
 
 /**
- * The run log's record of each page a proof could not judge, because the host's read of it with made-up credentials got no
+ * The run log's record of each page a proof could not judge, because the host's request of it without an account got no
  * usable answer: `coding_prove.page_not_judged`, then `coding_prove.page_judged` once a later proof of the same claim there
  * could be judged. The report's coverage gaps read both (`coverage-gaps-not-judged.ts`).
  */

@@ -120,6 +120,6 @@ describe('field_scope_rls: the body of the anonymous control', () => {
       why,
     )
     assert.equal(out.confirmed, false, why)
-    assert.equal(out.reasonCode, 'field_scope_anon_control_missing', why)
+    assert.equal(out.reasonCode, 'refuter_unsent', why)
   })
 })

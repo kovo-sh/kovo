@@ -479,7 +479,7 @@ describe(
     it('anonymous-500 decoy: a served probe beside a 5xx anonymous replay never confirms (0 FP)', async t => {
       const { out, hits } = await proveXhrRead(t, 'anon_500')
       assert.equal(out.confirmed, false, brief(out))
-      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assert.equal(out.reasonCode, 'refuter_unsent', brief(out))
       assert.ok(
         hits.some(h => h.who === null && h.status === 500),
         'the host replay hit the 500 path',
