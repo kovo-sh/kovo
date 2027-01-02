@@ -74,13 +74,16 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
  *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
+ *   begunAnew?:true,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
- *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
- *   step has run again; `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
+ *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, or what the server
+ *   says of a key that setup had no record of (`setup-kept-key.mjs`), until the key step has run again;
+ *   `begunAnew`: a `--reset` has deleted that record, so the key step asks for a key whatever the server has, until it has passed;
+ *   `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
  *   `usedModels` are the profile ids of the models that were in use at the providers Kovo has left, for the way back;
  *   `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
  *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
@@ -244,6 +247,7 @@ export function validateSetupState(value) {
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
+  if (value.begunAnew !== undefined && value.begunAnew !== true) return 'invalid begunAnew'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
   if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
@@ -339,6 +343,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   const base = settled || signInFailure === undefined ? { ...kept } : { ...kept, signInFailure }
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   if (settled) delete base.keptKey
+  if (settled) delete base.begunAnew
   if (settled && record.status === 'skipped') delete base.passedKeys
   if (settled && record.status === 'done') delete base.askedKey
   // After a "later" it is still the one the user wants.

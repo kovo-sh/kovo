@@ -407,7 +407,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     // What jobs have reported is about the setup before.
-    saveSetupState(home, withNewId(reset(home, ctx.now())))
+    saveSetupState(home, withNewId({ ...reset(home, ctx.now()), begunAnew: true }))
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
     if (left !== null) hasLeft(home)

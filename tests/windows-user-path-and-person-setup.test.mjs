@@ -463,7 +463,15 @@ const { kind: _, ...profile } = {
   ...{ kind: 'ready', source: 'oauth', profileId: 'profile', profileName: 'OpenRouter' },
   ...{ model: 'deepseek/deepseek-v4.1-flash-1017', credit: { kind: 'ok', balanceUsd: 2 } },
 }
-const signedIn = () => ({ kind: 'saved', sink: 'save', profile })
+/** The server has the key from then on, and not before. */
+const signedIn = h => {
+  const server = { setup: { listSavedModels: async () => [] } }
+  h.setup.listSavedModels = () => server.setup.listSavedModels()
+  return () => {
+    serverHasKeyOf(server, profile)
+    return { kind: 'saved', sink: 'save', profile }
+  }
+}
 const linkEnded = () => ({
   ...{ kind: 'needs_human', sink: 'save', stage: 'link_ended', at: '2026-12-29T10:00:00.000Z' },
   ...{ reason: 'The sign-in link ended before it was used.', action: 'x', url: null },
@@ -471,8 +479,7 @@ const linkEnded = () => ({
 
 test('setup waits for the browser sign-in of a person and goes on by itself', async t => {
   const h = harness(t)
-  const { sleep, links } = signIn(h, signedIn)
-  serverHasKeyOf(h, profile)
+  const { sleep, links } = signIn(h, signedIn(h))
   h.setup.ask = async () => '1'
   const out = await h.cli(['setup'], { sleep })
   assert.equal(out.code, 0, out.stderr)
@@ -517,8 +524,7 @@ test('after the restart the window waits for a person too, and says what they do
   h.state.rebooted = true
   h.toasts.length = 0
   h.setup.labBoot = async () => ({ kind: 'lab_file_missing', path: 'lab.compose.yml' })
-  const { sleep } = signIn(h, signedIn)
-  serverHasKeyOf(h, profile)
+  const { sleep } = signIn(h, signedIn(h))
   const out = await h.cli(['setup', '--resume'], { ...WINDOW, sleep })
   assert.equal(out.code, 0, out.stderr)
   assert.match(

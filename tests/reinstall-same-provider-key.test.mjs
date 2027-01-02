@@ -1,12 +1,15 @@
 // A plain uninstall keeps the data of the Kovo server, with every AI model in it. After the reinstall, a new key for the provider that was
-// in use takes the place of the key before, and the models the user has added stay on. Hermetic: the setup harness with temp homes, and one
-// stand-in for the providers and the Kovo server; every key is made up.
+// in use takes the place of the key before, and the models the user has added stay on. Without any record of setup (an older Kovo, plain
+// Docker Compose, `kovo up`) the server says which model it has. Hermetic: the setup harness with temp homes, and a stand-in for the
+// providers; the server is a stand-in too, or its real model functions (`cli-model-server.ts`). Every key is made up.
 import assert from 'node:assert/strict'
+import { rmSync } from 'node:fs'
 import test from 'node:test'
 import { MODEL_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
 import { prepareOpenRouter } from '../packages/cli/src/openrouter-auth.mjs'
 import { loadSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
+import { limitsOf, withModelServer } from './helpers/cli-model-server.ts'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const FIRST = 'made-up-model-key-0123456789-first'
@@ -101,4 +104,112 @@ test('after a reinstall, a key of another provider the user names still switches
   const out = await h.pipe(SECOND, '--model-provider', 'together')
   assert.ok(h.saved(), out.stdout)
   assert.deepEqual(h.on(), ['model-4'], out.data.message)
+})
+
+const V1017 = 'deepseek/deepseek-v4.1-flash-1017'
+
+/** The server of a Kovo in use, with the one model `own` (1017), and nothing on record of a setup. */
+async function withoutRecord(t, first = []) {
+  const h = await withModelServer(t, first)
+  if (first.length === 0) await h.edit(h.own, { model: V1017 })
+  rmSync(h.stateFile)
+  h.events.length = 0
+  const ids = () => h.on().map(({ id }) => id)
+  const asked = name => h.events.filter(event => event === name).length
+  return { ...h, ids, asked }
+}
+/** Setup went on without a question about a key. */
+const goesOn = out => assert.equal(out.data.next.step, 'app', out.stdout)
+const asksForKey = out => {
+  assert.equal(out.envelope.status, 'needs_human', out.stdout)
+  assert.equal(out.data.next.step, 'model_key', out.stdout)
+}
+
+test('without a record of setup, the model the server has already is used as it is, and setup says which one', async t => {
+  const h = await withoutRecord(t)
+  await h.edit(h.own, { region: 'eu', retention: 'none', providerRouting: { only: ['deepinfra'] } })
+  const before = h.find(h.own)
+  const out = await h.run([])
+  goesOn(out)
+  const said =
+    'Kovo uses the OpenRouter key of the AI model "OpenRouter DeepSeek V4.1 Flash", which its server has already. ' +
+    'To sign in for another key: `kovo setup --json --found-key no`.'
+  assert.ok(out.data.message.startsWith(said), out.data.message)
+  assert.equal(h.asked('saveModel') + h.asked('toggleModelProfile'), 0)
+  assert.deepEqual([h.all().length, h.find(h.own).model, h.find(h.own).enabled], [1, V1017, true])
+  assert.deepEqual(limitsOf(h.find(h.own)), limitsOf(before))
+  assert.equal(h.state().steps.model_key.details.profileId, h.own)
+  goesOn(await h.run([]))
+})
+
+test('a model of another provider, and a "later" for the key, count the same way', async t => {
+  const h = await withoutRecord(t, ['--model-provider', 'fireworks'])
+  const out = await h.run(['--skip-model-key'])
+  goesOn(out)
+  assert.match(out.data.message, /^Kovo uses the Fireworks key of the AI model "Fireworks /)
+  assert.equal(h.state().steps.model_key.details.provider, 'fireworks')
+})
+
+test('of several models that are switched on, the first in use decides, and all stay on', async t => {
+  const h = await withoutRecord(t)
+  const first = await h.add(h.own, { name: 'Mine', model: 'moonshotai/kimi-k2', priority: 200 })
+  const on = h.ids()
+  const out = await h.run([])
+  goesOn(out)
+  assert.match(out.data.message, /^Kovo uses the OpenRouter key of the AI model "Mine"/)
+  assert.doesNotMatch(out.data.message, /is not limited to/)
+  assert.equal(h.state().steps.model_key.details.profileId, first)
+  assert.deepEqual(h.ids(), on)
+})
+
+test('a refused key, a model that is off, and a server that does not say all of it: setup asks as before', async t => {
+  const silent = () => assert.fail('Busy.')
+  for (const spoil of [
+    h => h.loseKey(h.own),
+    h => h.toggle(h.own, false),
+    h => (h.answers.listModels = silent),
+    h => (h.answers.listProviders = silent),
+  ]) {
+    const h = await withoutRecord(t)
+    await spoil(h)
+    asksForKey(await h.run([]))
+    assert.equal(h.state().keptKey, undefined)
+  }
+})
+
+test('after --reset setup asks for a key, in every call until there is one', async t => {
+  const h = await withoutRecord(t)
+  asksForKey(await h.run(['--reset']))
+  asksForKey(await h.run([]))
+  goesOn(await h.pipe(SECOND))
+  assert.equal(h.state().begunAnew, undefined)
+})
+
+test('a key given in this call, or a no, comes before the model the server has', async t => {
+  const given = await withoutRecord(t)
+  goesOn(await given.pipe(SECOND))
+  assert.equal(given.all().length, 2)
+  assert.ok(!given.ids().includes(given.own))
+
+  const other = await withoutRecord(t)
+  asksForKey(await other.run(['--model-key']))
+
+  const no = await withoutRecord(t)
+  asksForKey(await no.run(['--found-key', 'no']))
+  asksForKey(await no.run([]))
+  assert.deepEqual(no.ids(), [no.own], 'it is used until there is another')
+})
+
+test('a first setup from nothing asks the server once, and not before it runs', async t => {
+  const h = harness(t)
+  const asked = []
+  h.setup.browserSignIn = waitingSignIn
+  h.setup.listSavedModels = async () => (asked.push('models'), [])
+  h.setup.listSavedKeys = async () => (asked.push('keys'), [])
+  h.setup.startStack = async () => {
+    assert.deepEqual(asked, [])
+    return { config: { url: h.localUrl, origin: h.localUrl } }
+  }
+  asksForKey(await h.cli(['setup', '--json']))
+  assert.deepEqual(asked, ['keys', 'models'])
 })

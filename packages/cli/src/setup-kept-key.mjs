@@ -3,6 +3,8 @@
 // - The key the user just typed or piped is kept at once, before the server that saves it runs.
 // - After a reinstall: a plain uninstall keeps the data of the Kovo server, and the model key is in it, so setup asks the
 //   server that runs on that data before it asks the user. The server never gives the key itself back.
+// - In a server that runs while setup has no record of a key (an older Kovo, plain Docker Compose, `kovo up`): `withServerKey` makes
+//   that record from what the server says, and from there on it is a kept key.
 // - One that is on this computer (`found-model-key.mjs`): in the environment, or saved by another tool.
 // - After a change of provider: the one before stays in the server, switched off, so going back to it needs no key (`model-in-use.mjs`).
 import { WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
@@ -117,30 +119,74 @@ async function sayLimitOfOlder(ctx, home, state, profileId, deps, say) {
 }
 
 /**
- * The key step's outcome when the server still has the key an earlier install saved; null when it is gone (the data was deleted, the
- * user removed the key, or a power cut took it) or its provider refuses it.
+ * The models of the server, and those with a key that setup can go on with.
+ * @param {object} ctx @param {string} home @param {import('./model-in-use.mjs').ModelPorts} deps
+ */
+async function usableModels(ctx, home, deps) {
+  // One at an address the user named in the dashboard is not setup's to judge.
+  const lost = await lostKeysOfAll(ctx, home, deps)
+  const models = await savedModels(ctx, home, deps)
+  return { models, usable: models.filter(model => model.enabled && placeOfModel(model) !== null && !hasLostKey(lost, model)) }
+}
+
+/** What setup records of a model that it did not save itself: nothing is known about its credit. @param {SavedModel} model */
+const recordOf = model => ({
+  ...{ profileId: model.id, profileName: model.name, model: model.model, credit: { kind: 'ok', balanceUsd: null } },
+  ...placeRecord(placeOfModel(model) ?? OPENROUTER_PLACE),
+})
+
+/** The `source` of a kept key that {@link withServerKey} has found. */
+const IN_SERVER = 'in_server'
+
+/**
+ * `state` with the key of the first model in use as its kept one, when setup has no record of a key and the server that runs has one that
+ * works. Not after a no or a `--reset`: the user wants another key. Nothing is decided unless the server says all of it.
+ * @param {any} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {import('./model-in-use.mjs').ModelPorts & { checkHealth: Function }} deps
+ * @param {import('./openrouter-signin.mjs').SignInSink} sink
+ * @returns {Promise<import('./setup-state.mjs').SetupState>}
+ */
+async function withServerKey(ctx, home, state, deps, sink) {
+  const isKnown = isPassed(state.steps.model_key) || state.keptKey !== undefined || state.declinedKeyPlace !== undefined
+  if (isKnown || state.begunAnew) return state
+  try {
+    const conn = localConnection(ctx, home)
+    // Before the start step has passed, only a server of before can answer: one that this Kovo has a session for.
+    if (sink === 'stage' && (conn.token === undefined || !(await deps.checkHealth(ctx, conn)).ok)) return state
+    const keys = await deps.listSavedKeys(ctx, conn)
+    if (!Array.isArray(keys)) return state
+    const { usable: [first] } = await usableModels(ctx, home, { ...deps, listSavedKeys: async () => keys })
+    if (first === undefined) return state
+    const keptKey = { ...recordOf(first), source: IN_SERVER }
+    saveSetupState(home, { ...loadSetupState(home, ctx.now()), keptKey })
+    return { ...state, keptKey }
+  } catch (error) {
+    if (error instanceof CliError) return state
+    throw error
+  }
+}
+
+/**
+ * The key step's outcome when the server still has the key an earlier install saved, or has one that setup did not know of; null when it
+ * is gone (the data was deleted, the user removed the key, or a power cut took it) or its provider refuses it.
  * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {import('./model-in-use.mjs').ModelPorts} deps @param {(text: string) => void} say
  */
 export async function keptKeyOutcome(ctx, home, state, deps, say) {
-  if (state.keptKey === undefined) return null
-  // One at an address the user named in the dashboard is not setup's to judge.
-  const lost = await lostKeysOfAll(ctx, home, deps)
-  const models = await savedModels(ctx, home, deps)
-  const usable = models
-    .filter(model => model.enabled && placeOfModel(model) !== null && !hasLostKey(lost, model))
-  const same = usable.some(({ id }) => id === state.keptKey?.profileId)
-  const wanted = recordedPlace(state.keptKey).provider
+  const { keptKey } = await withServerKey(ctx, home, state, deps, 'save')
+  if (keptKey === undefined) return null
+  const { models, usable } = await usableModels(ctx, home, deps)
+  const same = usable.some(({ id }) => id === keptKey.profileId)
+  const wanted = recordedPlace(keptKey).provider
   const other = usable.find(model => placeOfModel(model)?.provider === wanted) ?? usable[0]
   if (other === undefined) return null
-  // Another one was added in the dashboard since: nothing is known about its credit.
-  const added = {
-    ...{ profileId: other.id, profileName: other.name, model: other.model, credit: { kind: 'ok', balanceUsd: null } },
-    ...placeRecord(placeOfModel(other) ?? OPENROUTER_PLACE),
-  }
-  const details = same ? state.keptKey : added
+  // Another one was added in the dashboard since.
+  const details = same ? keptKey : recordOf(other)
   if (!same) sayLostLimit(models, other, state, say)
-  say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
+  const which = keptKey.source === IN_SERVER
+    ? `of the AI model "${details.profileName}", which its server has already`
+    : 'that an earlier install saved'
+  say(usesKey(recordedPlace(details), which, details.credit))
   return completed({ ...details, source: 'kept' })
 }
 
@@ -364,6 +410,9 @@ const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ma
  *   final message says besides, and nothing before it
  */
 export async function modelKeyStep(ctx, home, state, flags, deps, how) {
+  // A key that this call or a sign-in brings is newer than what the server has.
+  if (!flags['model-key'] && !keyReceived(home) && !(await savedBySignIn(ctx, home, state, deps, how.sink)))
+    state = await withServerKey(ctx, home, state, deps, how.sink)
   // Only a server with data of before can have lost a key, and one that waits to be saved is newer.
   const asks = how.sink === 'save' && state.steps.model_key.status === 'done' && !keyReceived(home)
   const keys = asks ? await keyStanding(ctx, localConnection(ctx, home), state, deps) : { kind: /** @type {const} */ ('fine') }

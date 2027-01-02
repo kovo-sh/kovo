@@ -24,12 +24,14 @@ import {
   stageModel,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
+import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import {
   harness,
   parkedWindows,
   serverHasKeyOf,
+  sessionToken,
   waitingSignIn,
 } from './helpers/cli-setup-harness.ts'
 
@@ -347,6 +349,18 @@ test('a key of an earlier install, which only the server can tell, is not asked 
   const h = watched(t, harness(t))
   const user = realSignIn(h)
   saveSetupState(h.home, { ...loadSetupState(h.home, 0), keptKey: { profileId: 'profile' } })
+  hold(h, 'start')
+  const out = await h.agent()
+  assert.equal(out.envelope.status, 'ok', out.stdout)
+  assert.equal(kind(out), 'earlier_install')
+  assert.equal(user.links(), 0)
+})
+
+test('while an update starts Kovo again, the server of before is asked for its key, and the user for none', async t => {
+  const h = watched(t, harness(t))
+  const user = realSignIn(h)
+  serverHasKeyOf(h, h.model)
+  writeSession(h.home, { url: h.localUrl, origin: h.localUrl, token: sessionToken })
   hold(h, 'start')
   const out = await h.agent()
   assert.equal(out.envelope.status, 'ok', out.stdout)

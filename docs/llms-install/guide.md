@@ -104,7 +104,7 @@ case not listed here.
 - **OpenRouter sign-in.** As soon as an answer has `data.signInUrl`, also while Kovo still downloads or starts, relay
   `data.message` word for word: what goes on, what the link is for, the full link. Leave out a last paragraph that starts with
   "Agent:". Never open the link for the user unless they ask. Then wait. Write a fresh link out in full again.
-- **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY` or an earlier install without a
+- **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY`, or that its server has already, without a
   question: tell the user the sentence in `data.message` that says which one, with its command for another key. When Kovo
   asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
   that fits their answer; never answer for them. It asks the same way about a key of another provider in the environment.
