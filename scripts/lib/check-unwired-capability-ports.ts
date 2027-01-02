@@ -21,29 +21,35 @@ import {
 
 type MissingHalf = 'unread' | 'unfilled'
 
-export type LivePartFinding =
-  | {
-      readonly kind: MissingHalf
-      /** `TypeName.field`. */
-      readonly part: string
-      /** `file:line` of the field. */
-      readonly declared: string
-      /** `file:line` of the half that is there; `null` when it lies outside our types. */
-      readonly other: string | null
-    }
-  | { readonly kind: 'stale_exception'; readonly half: MissingHalf; readonly part: string }
+export interface LivePartFinding {
+  readonly kind: MissingHalf
+  /** `TypeName.field`. */
+  readonly part: string
+  /** `file:line` of the field. */
+  readonly declared: string
+  /** `file:line` of the half that is there; `null` when it lies outside our types. */
+  readonly other: string | null
+}
+
+/** An entry below whose part is connected or gone. A note, never a failure: another landing may have connected it. */
+export interface OutdatedException {
+  readonly half: MissingHalf
+  readonly part: string
+}
 
 export interface LivePartReport {
   readonly partsChecked: number
   readonly findings: readonly LivePartFinding[]
+  readonly outdated: readonly OutdatedException[]
 }
 
 /** Parts that miss a half today. One entry excuses one part of that name. */
 export type LivePartExceptions = Readonly<Record<MissingHalf, readonly string[]>>
 
 /**
- * What main had when the check landed. Removal-only: connect or delete the part, then delete its entry in the same
- * change. Nobody adds to these lists (`scripts/check-zero-contention-registries.ts` holds their length).
+ * What main had when the check landed. Removal-only: nobody adds to these lists
+ * (`scripts/check-zero-contention-registries.ts` holds their length). An entry whose part is connected or gone is a note,
+ * so a landing that connects one need not edit this file.
  */
 const UNREAD_LIVE_PARTS: readonly string[] = [
   'AttorneyBurstPacer.target',
@@ -270,9 +276,10 @@ export function checkLiveParts(input: {
       other: at ? placeOf(at) : null,
     })
   }
-  for (const half of ['unread', 'unfilled'] as const)
-    for (const part of excused[half]) findings.push({ kind: 'stale_exception', half, part })
-  return { partsChecked: parts.length, findings }
+  const outdated = (['unread', 'unfilled'] as const).flatMap(half =>
+    [...excused[half]].map(part => ({ half, part })),
+  )
+  return { partsChecked: parts.length, findings, outdated }
 }
 
 /** The repo's live parts over `files`, on the runner's shared per-tree program when it has one. */
@@ -289,7 +296,7 @@ export function checkRepoLiveParts(input: {
   const exceptions = input.isOwnCheckout
     ? { unread: UNREAD_LIVE_PARTS, unfilled: UNFILLED_LIVE_PARTS }
     : { unread: [], unfilled: [] }
-  if (!files.some(declaresLiveParts)) return { partsChecked: 0, findings: [] }
+  if (!files.some(declaresLiveParts)) return { partsChecked: 0, findings: [], outdated: [] }
   let program: ts.Program
   if (ctx && resolve(ctx.tree.root) === resolve(rootDir))
     program = ctx.programs.program(ctx.tree, files, TYPED_OPTIONS)
@@ -325,11 +332,10 @@ export function renderLivePartFinding(finding: LivePartFinding): string {
         `FAIL [unfilled-live-part]: live part ${finding.part} (${finding.declared}) is read at ` +
         `${finding.other ?? 'a place outside our types'} and no product code fills it: connect it or delete it`
       )
-    case 'stale_exception':
-      return (
-        `FAIL [stale-live-part-exception]: ${finding.part} is no longer ${finding.half}: delete its entry in ` +
-        `${finding.half === 'unread' ? 'UNREAD_LIVE_PARTS' : 'UNFILLED_LIVE_PARTS'} ` +
-        '(scripts/lib/check-unwired-capability-ports.ts)'
-      )
   }
 }
+
+export const renderOutdatedException = ({ half, part }: OutdatedException): string =>
+  `NOTE [outdated-live-part-exception]: ${part} is no longer ${half}: its entry in ` +
+  `${half === 'unread' ? 'UNREAD_LIVE_PARTS' : 'UNFILLED_LIVE_PARTS'} ` +
+  '(scripts/lib/check-unwired-capability-ports.ts) can go'

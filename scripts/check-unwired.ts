@@ -73,6 +73,7 @@ import {
   checkRepoLiveParts,
   type LivePartReport,
   renderLivePartFinding,
+  renderOutdatedException,
 } from './lib/check-unwired-capability-ports.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
@@ -547,6 +548,11 @@ function liveParts(rootDir: string, ctx: StaticCheckContext | undefined): LivePa
   })
 }
 
+function printLiveParts(parts: LivePartReport): void {
+  for (const finding of parts.findings) console.error(renderLivePartFinding(finding))
+  for (const entry of parts.outdated) console.error(renderOutdatedException(entry))
+}
+
 function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean, parts: LivePartReport): number {
   const report = runProdOnlyReport({ rootDir })
   const found = report.testOnlyExports.length + report.testOnlyFiles.length
@@ -609,7 +615,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
       return 2
     }
     const parts = liveParts(rootDir, ctx)
-    for (const finding of parts.findings) console.error(renderLivePartFinding(finding))
+    printLiveParts(parts)
     return mainProdOnly(rootDir, json, failOnTestOnly, parts)
   }
 
@@ -658,7 +664,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   // Before the import scan, so the typed program and the parsed files are never both in memory.
   const parts = liveParts(rootDir, ctx)
   const res = runUnwiredCheck({ rootDir, baselinePath: resolvedBaselinePath, now: nowDate, moveLedger: ledger })
-  for (const finding of parts.findings) console.error(renderLivePartFinding(finding))
+  printLiveParts(parts)
   const ok = res.ok && parts.findings.length === 0
   if (json) {
     console.log(JSON.stringify({ ...res, ok, liveParts: parts }, null, 2))

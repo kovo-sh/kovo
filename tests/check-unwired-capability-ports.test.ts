@@ -16,7 +16,9 @@ import {
   checkLiveParts,
   type LivePartExceptions,
   type LivePartFinding,
+  type LivePartReport,
   renderLivePartFinding,
+  renderOutdatedException,
 } from '../scripts/lib/check-unwired-capability-ports.ts'
 import { createPerTreeProgramCache } from '../scripts/lib/static-program-cache.mts'
 
@@ -32,11 +34,11 @@ function tree(t: TestContext, files: Files): string {
   return root
 }
 
-function check(
+function reportOf(
   t: TestContext,
   files: Files,
   exceptions: LivePartExceptions = { unread: [], unfilled: [] },
-): readonly LivePartFinding[] {
+): LivePartReport {
   const rootDir = tree(t, files)
   const product = Object.keys(files).filter(f => !f.startsWith('tests/') && !f.endsWith('.d.ts'))
   const programs = createPerTreeProgramCache({
@@ -58,8 +60,9 @@ function check(
       strict: true,
     },
   )
-  return checkLiveParts({ program, rootDir, files: product, exceptions }).findings
+  return checkLiveParts({ program, rootDir, files: product, exceptions })
 }
+const check = (...args: Parameters<typeof reportOf>) => reportOf(...args).findings
 
 /** `unread Fork.journal` per finding. */
 const named = (findings: readonly LivePartFinding[]): readonly string[] =>
@@ -299,12 +302,13 @@ export const make = (): List<number> => ({ map: f => ({ map: null as never, firs
   assert.deepEqual(check(t, { 'src/server/list.ts': list }), [])
 })
 
-test('an exception excuses one part, and fails once the part is connected or gone', t => {
+test('an exception excuses one part, and is only noted once the part is connected or gone', t => {
   const exceptions = { unread: ['Fork.journal'], unfilled: [] }
   assert.deepEqual(check(t, BASE, exceptions), [])
-  const connected = check(t, reader(READS['member access']!), exceptions)
-  assert.deepEqual(connected, [{ kind: 'stale_exception', half: 'unread', part: 'Fork.journal' }])
-  assert.match(renderLivePartFinding(connected[0]!), /delete its entry in UNREAD_LIVE_PARTS/)
+  const connected = reportOf(t, reader(READS['member access']!), exceptions)
+  assert.deepEqual(connected.findings, [])
+  assert.deepEqual(connected.outdated, [{ half: 'unread', part: 'Fork.journal' }])
+  assert.match(renderOutdatedException(connected.outdated[0]!), /^NOTE .*UNREAD_LIVE_PARTS/)
   const second: Files = { ...BASE, 'src/server/second.ts': FORK }
   assert.deepEqual(named(check(t, second, exceptions)).includes('unread Fork.journal'), true)
 })
