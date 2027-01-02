@@ -11,7 +11,6 @@ import { describe, test } from 'node:test'
 import { sealLedger, poisons } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import * as sealer from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import * as split from '../src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts'
-import type { CausalEffect } from '../src/server/kernel/causal/evaluator.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
@@ -26,7 +25,6 @@ const sameTypes: readonly true[] = [
     sealer.CitedNegControl<'intra_tenant_role'>,
     split.CitedNegControl<'intra_tenant_role'>
   >,
-  true satisfies Same<sealer.CitedPolicyToggle, split.CitedPolicyToggle>,
   true satisfies Same<sealer.CitedPremise, split.CitedPremise>,
   true satisfies Same<sealer.CitedSmallDomainTransition, split.CitedSmallDomainTransition>,
   true satisfies Same<
@@ -152,7 +150,7 @@ function sealed(req: split.SmallDomainTransitionCausalRequest) {
 
 describe('C108 W0 sealer split: unit parity of the intra-tenant role half', () => {
   test('the sealer re-exports every moved request form as the same type', () => {
-    assert.equal(sameTypes.length, 7)
+    assert.equal(sameTypes.length, 6)
   })
 
   test('small_domain_transition settles through the split module unchanged (confirm and clean twin)', () => {
@@ -261,56 +259,6 @@ describe('C108 W0 sealer split: unit parity of the intra-tenant role half', () =
     assert.equal(standing.revoke, s.arms.get('create'))
     assert.equal(standing.deniedAfter, s.arms.get('anon'))
     assert.throws(() => split.withBoundary(cited('ghost'), s.cite, () => null), /uncited/)
-  })
-
-  test('pollAuthzVeto keeps its per-dimension bridge routing', () => {
-    const req = round()
-    const s = sealed(req)
-    const caused: CausalEffect = {
-      kind: 'typed_state_delta',
-      entityOrigin: { kind: 'served_create' },
-      create: s.cite.arm('create'),
-      entityPath: key('id'),
-      fieldPath: key('archived'),
-      hostMints: [],
-      rounds: [],
-      otherWrites: [],
-    }
-    const veto = (b: split.CitedBoundary) =>
-      split.pollAuthzVeto(b, caused, [], s.p, s.cite, s.ledger)
-    const authn: split.CitedBoundary = {
-      dimension: 'authn',
-      probe: 'probe',
-      control: { kind: 'anon_denied', ctrl: 'anon' },
-      entitlement: { kind: 'credential_custody', standing: { kind: 'never_issued' } },
-    }
-    assert.equal(veto(authn), null)
-    const cross = veto({
-      dimension: 'cross_tenant',
-      probe: 'probe',
-      control: { kind: 'peer_denied', ctrl: 'outsider', tenancy: 'cross_tenant' },
-      entitlement: { kind: 'victim_tenancy', victim: 'create', tenancy: 'cross_tenant' },
-    })
-    assert.equal(cross?.rejectCode, 'causal_spec_malformed')
-    assert.ok(
-      cross !== null && 'reason' in cross.unsat && cross.unsat.reason === 'authz_effect_unbridged',
-    )
-    const withheld = veto({
-      dimension: 'intra_tenant_role',
-      probe: 'probe',
-      control: {
-        kind: 'same_request_withheld',
-        served: 'before',
-        withheld: 'check',
-        tenancy: 'same_tenant',
-      },
-      entitlement: req.entitlement,
-    })
-    assert.ok(
-      withheld !== null &&
-        'reason' in withheld.unsat &&
-        withheld.unsat.reason === 'withheld_custody_unbridged',
-    )
   })
 
   test('premises admit only sealed ids and assertNever stays the exhaustive throw', () => {

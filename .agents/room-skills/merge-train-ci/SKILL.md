@@ -50,9 +50,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
   `merge-queue-daemon.mjs --status` reports every open P0's age, owner stream, claim state, and `last_error`. Landing a
   fix-forward commit with the `Fixes-post-merge: <id>` trailer auto-closes the P0 (`POST_MERGE_P0_CLOSED`); The consumer
   retries unowned, dead and stalled claims with backoff (`P0_RETRY id=… next_in=…`). Merge Ops steps in when a P0
-  shows `next_in=never` or `claim=needs_owner`, or approaches `60 min` open age. Exception: after a repeat-patch refusal (a
-  kernel file with 2 or more bugfixes in 72 h) the backlog row `fix-repeat-patch-*` names the owner room, which starts a
-  deletion or redesign job; check that the room has it, and never dispatch another patch.
+  shows `next_in=never` or `claim=needs_owner`, or approaches `60 min` open age.
 
 ## 2. Operate loop (every tick)
 
@@ -62,7 +60,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
    `POST_MERGE_P0` → §1 auto-ownership (triage only `next_in=never`, `claim=needs_owner` or age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
-   decision card (after a repeat-patch refusal, follow the §1 exception instead). The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
+   decision card. The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
    hand-edits it (a hand-written pause makes the dispatcher and queue supersede the fix stream it names). To stop a fix
    loop, dispatch a wider fix or post a decision card. Route per routing ladder (Codex `sol` (local or a `codexAttested` node) for mechanical
    non-kernel; Opus for kernel / repeats). **Counts before blame:** call a worker host or test unhealthy only with

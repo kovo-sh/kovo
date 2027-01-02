@@ -5,6 +5,7 @@
  *   - a name only the wire showed may be data, so it is never printed as a parameter;
  *   - each write whose marker a later read showed is named on the Root's `[host facts]` lines, and an API echo is not.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -94,7 +95,7 @@ function surface() {
       ),
     /** The `traced_sinks` line of the Root's next turn (`''`: nothing changed). */
     turn(): string {
-      const now = rootOpenWorkOf(adapter.tally(), [], [])
+      const now = rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES)
       const lines = renderRootOpenWork(now, shown).split('\n')
       shown = now
       return lines.find(l => l.startsWith('[host facts] traced_sinks')) ?? ''

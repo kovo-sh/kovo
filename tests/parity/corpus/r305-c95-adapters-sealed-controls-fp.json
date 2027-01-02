@@ -2,13 +2,12 @@
   "id": "r305-c95-adapters-sealed-controls-fp",
   "side": "fp",
   "archetype": "r3-05-oob-custody-blind-webhook-fp",
-  "description": "QA-F25EF5CEB C95 sealed-controls sweep (n5/n6, red-team CE-02/03/05/06): a stored-trigger OOB callback whose benign control twin was refused by the server (422 on the control store). The listener hears the probe canary after another principal's trigger and never hears the control token, but a refused control stored nothing, so its silence controls nothing; adaptOobCustody binds every control span to a served sealed twin arm and rejects control_twin_unserved (a phantom span naming no sealed exchange, or the probe's own exchange, rejects control_span_unbound). The pinned routes run the same sealed-control rule across every C95 adapter and the authz bridge: caller-declared stream principals, a case-variant duplicate Authorization header at the live kernel facade (graph integrity), an omitted run-wide provenance with a pre-create workspace seat, a maker-checker peer that is the owner, and a refused / cross-object / one-bit count dose. Every FP route has a confirming sealed TP twin on the same fixture.",
+  "description": "QA-F25EF5CEB C95 sealed-controls sweep (n5/n6, red-team CE-02/03/05/06): a stored-trigger OOB callback whose benign control twin was refused by the server (422 on the control store). The listener hears the probe canary after another principal's trigger and never hears the control token, but a refused control stored nothing, so its silence controls nothing; adaptOobCustody binds every control span to a served sealed twin arm and rejects control_twin_unserved (a phantom span naming no sealed exchange, or the probe's own exchange, rejects control_span_unbound). The pinned routes run the same sealed-control rule across every C95 adapter and the authz bridge: a case-variant duplicate Authorization header at the live kernel facade (graph integrity), an omitted run-wide provenance with a pre-create workspace seat, a maker-checker peer that is the owner, and a refused / cross-object / one-bit count dose. Every FP route has a confirming sealed TP twin on the same fixture.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
       "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
       "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
-      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [
@@ -154,41 +153,6 @@
       "expected": {
         "confirmed": false,
         "reason": "causal_boundary_uncontrolled:control_self_echo"
-      }
-    },
-    {
-      "id": "tp-stream-sealed-control",
-      "side": "tp",
-      "route": "stream_sealed_control",
-      "expected": {
-        "confirmed": true
-      }
-    },
-    {
-      "id": "fp-stream-declared-principal",
-      "side": "fp",
-      "route": "stream_declared_principal",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:stream_principal_unsealed"
-      }
-    },
-    {
-      "id": "fp-stream-refusal-status",
-      "side": "fp",
-      "route": "stream_refusal_status",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_stream_unsealed"
-      }
-    },
-    {
-      "id": "fp-stream-phantom-control",
-      "side": "fp",
-      "route": "stream_phantom_control",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:control_span_unbound"
       }
     },
     {

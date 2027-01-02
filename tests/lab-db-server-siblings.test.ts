@@ -56,7 +56,7 @@ function lab(c: Container): { exec: DbPlantExecutor; calls: string[][] } {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       calls.push([...argv])
-      if (argv[0] === 'ps') return `${CTR}\n`
+      if (argv[0] === 'ps') return argv.includes('-q') ? `${CTR}\n` : `${CTR} db \n`
       if (argv[0] === 'inspect') return JSON.stringify([`/${CTR}`, c.env, '/', c.mounts ?? [], {}])
       let at = 1
       while (argv[at] === '--env') at += 2

@@ -39,6 +39,9 @@
  * it passed: the rest try again on a calm node. A node's load is unknown, or the try's own: the timeout stands.
  * The wait ends with the gate. Nothing else ends a landing gate's, so it also ends at the wall ceiling of the remote gate
  * it waits to start (`remoteGateWallMs`): `unsettled`, and the gate is inconclusive, neither failed nor passed.
+ * A try whose node was lost (exit 75: it never got there, or its checkout failed) says nothing of the files: a lost first
+ * retry goes on to the last try with all of them, a lost last try is `unsettled`. Recorded 2027-01-02: a worker that did
+ * not answer ssh made two timeouts the failure of a group of three branches.
  * A shard spec gets one last try per gate, however often it repeats. A shard whose log leaves something unexplained gets
  * none: no pass elsewhere could make its gate PASS.
  *
@@ -231,8 +234,8 @@ export type CrossHostRetryOutcome =
       readonly lastTry: ShardNode | null
       readonly section: string
     }
-  /** No node ever became calm for its last try: no verdict. */
-  | { readonly kind: 'unsettled'; readonly section: string }
+  /** No node ever became calm for its last try, or that node was lost: no verdict. */
+  | { readonly kind: 'unsettled'; readonly why: string; readonly section: string }
 
 /** What a shard that failed on timeouts alone settled of the files it was handed (a disjoint cover of them). */
 export interface TimedOutShard {
@@ -265,6 +268,8 @@ interface TryRun {
   readonly passed: readonly string[]
   readonly verdict: 'pass' | 'fail' | 'none'
   readonly lost: string | null
+  /** Its node was lost before it said anything of a file. */
+  readonly unreached: boolean
 }
 
 /** Run `shard` (a failed shard's files) to its end. It pulls no tail: every WANT is answered END. */
@@ -292,7 +297,8 @@ async function runTry(run: Pick<ShardRun, 'deps' | 'spawn'>, shard: Shard): Prom
   }
   const code = await done
   const out = readLog(shard.logPath)
-  const again = new Set(readGateFailures(out, 'log').named)
+  const failures = readGateFailures(out, 'log')
+  const again = new Set(failures.named)
   const ran = harvestGateFileMs(out)
   const label = `cross-host retry ${shard.spec} @ ${node.name}`
   const own = () =>
@@ -315,6 +321,10 @@ async function runTry(run: Pick<ShardRun, 'deps' | 'spawn'>, shard: Shard): Prom
     passed: files.filter(f => ran.has(f) && !again.has(f)),
     verdict: v.kind === 'conclusive' ? v.value : 'none',
     lost: pumpFault ?? (loss && shardLossText(loss)),
+    unreached:
+      v.kind === 'inconclusive' &&
+      v.fault === 'setup' &&
+      ran.size + failures.named.length + failures.unattributed.length === 0,
   }
 }
 
@@ -354,8 +364,9 @@ export async function retryFailedShardCrossHost(
     count(t, t.passed)
     return { kind: 'host_cleared', files, to: t.node, runs, section }
   }
-  /** What a run that only timed out leaves to run, the files it passed counted; null: it failed otherwise. */
+  /** What a run that only timed out, or never ran, leaves to run, the files it passed counted; null: it failed otherwise. */
   const leftBy = (t: TryRun): readonly string[] | null => {
+    if (t.unreached) return t.handed
     if (t.verdict !== 'fail' || t.lost !== null || !onlyTypedTimeouts(t.out)) return null
     const settled = timedOutShard(t.out, t.handed)
     if (settled === null) return null
@@ -410,7 +421,8 @@ export async function retryFailedShardCrossHost(
     }
     if (at.kind === 'none') {
       section += skipped(`${at.reason} try=last`)
-      return at.reason === 'gate_over' ? stands(section) : { kind: 'unsettled', section }
+      if (at.reason === 'gate_over') return stands(section)
+      return { kind: 'unsettled', why: 'no machine was calm enough', section }
     }
     const t = await runTry(run, {
       node: at.node,
@@ -423,6 +435,10 @@ export async function retryFailedShardCrossHost(
     })
     const from = at.node.name === node.name ? failed.node : node
     if (clears(t)) return cleared(t, section + report(t, from, 'host_cleared try=last'))
+    if (t.unreached) {
+      section += report(t, from, 'unsettled try=last')
+      return { kind: 'unsettled', why: `${at.node.name} was lost`, section }
+    }
     left = leftBy(t)
     const others = left && (await deps.othersLoad(at.node, req.dropped))
     const seen = others

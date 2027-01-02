@@ -7,6 +7,7 @@
  *   - text a worker or target wrote cannot end a line, close a list or start a host fact in any of them;
  *   - the chain the Script API teaches confirms on a leaked token, and its clean twin confirms nothing.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -138,7 +139,7 @@ describe('an acquitted lead keeps the reason it was closed for', () => {
 describe('an unsent write keeps the guard note of its source route', () => {
   const OP = 'POST /api/keys/:id/rotate'
   const linesOf = (a: RunSurfaceAdapter) =>
-    renderRootOpenWork(rootOpenWorkOf(a.tally(), [], []), FRESH_OPEN_WORK)
+    renderRootOpenWork(rootOpenWorkOf(a.tally(), [], [], NO_PROVES), FRESH_OPEN_WORK)
 
   it('names it on the Root line, also after a resume, and only on the noted route', async t => {
     const h = await harness(t)

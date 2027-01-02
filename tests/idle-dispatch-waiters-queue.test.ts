@@ -6,6 +6,7 @@
  *  - a SIGKILLed holder of the shared fetch lock never blocks the next fetch;
  *  - a landing verdict is judged again exactly when one of its refs names another sha.
  */
+// @watches-folder: a landing wakes its waiter through a watched folder, long before the next poll
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {

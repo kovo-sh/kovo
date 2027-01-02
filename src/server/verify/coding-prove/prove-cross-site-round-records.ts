@@ -12,6 +12,8 @@ import type {
 import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
 import type { CrossSiteHostSpan, CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import type { PriorTargetTokens } from '../../kernel/oracles/browser-csrf.ts'
+import type { CanaryReadback } from '../../kernel/support/browser-stack-custody.ts'
 import type { CrossSiteClickjackingRecord } from './prove-cross-site-clickjacking.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
@@ -25,7 +27,8 @@ import type { RoundState } from './prove-round-state.ts'
  */
 export type CrossSiteKernelJudge = <V>(evaluate: () => V) => V
 
-export interface CrossSiteStateReadback {
+/** One `observe` exchange as the kernel reads it, scanned for one host-minted canary (the plaintext body stays host-side). */
+export interface CrossSiteStateReadback extends CanaryReadback {
   readonly lossless: boolean
   readonly stateDigest: string
   readonly hostSpan: CrossSiteHostSpan
@@ -34,9 +37,16 @@ export interface CrossSiteStateReadback {
 export interface CrossSiteCsrfArm {
   readonly browserContextId: string
   readonly authenticated: boolean
-  readonly beforeReadback: CrossSiteStateReadback
   readonly crossSiteRequest: CrossSiteWireExchange
-  readonly afterReadback: CrossSiteStateReadback
+}
+
+/** Both arms' readbacks, scanned for one host-minted canary of the round (`null`: it minted none). */
+export interface CrossSiteMutationScan {
+  readonly canary: string | null
+  readonly twinBefore: CrossSiteStateReadback
+  readonly twinAfter: CrossSiteStateReadback
+  readonly victimBefore: CrossSiteStateReadback
+  readonly victimAfter: CrossSiteStateReadback
 }
 
 export interface CrossSiteCsrfRecord {
@@ -45,6 +55,9 @@ export interface CrossSiteCsrfRecord {
   readonly sessionCookies: readonly CrossSiteSessionCookie[]
   readonly victim: CrossSiteCsrfArm
   readonly twin: CrossSiteCsrfArm
+  /** One scan per host-minted canary of the round, those the probe request carries first; never empty. */
+  readonly scans: readonly CrossSiteMutationScan[]
+  readonly priorTargetTokens: PriorTargetTokens
 }
 
 /** One cross-site page opened in the round via `xs.newPage(...)`. */

@@ -19,6 +19,7 @@ import {
   buildHermeticTestEnv,
   parseTapOutput,
   prepareHermeticTestDir,
+  testSandboxRoot,
 } from '../runtime-profile.ts'
 import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
 import { spawnTestChild } from './fast-test-spawn.mts'
@@ -99,7 +100,7 @@ const FILE_OUTPUT_BYTES = 8 * 1024 * 1024
 
 /** Run `file` in `copy` as the fast-test runner would: one process with a sandbox of its own. */
 async function runIn(copy: string, file: string): Promise<Outcome> {
-  const sandbox = prepareHermeticTestDir()
+  const sandbox = prepareHermeticTestDir(testSandboxRoot(join(copy, file)))
   const clean = process.cwd()
   try {
     const tap = join(sandbox, 'r.tap')

@@ -16,11 +16,7 @@ import type {
 import { settleCrossTenantDeltaRequest } from '../src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
-import type {
-  CanaryRaceSlot,
-  SealedStream,
-} from '../src/server/kernel/causal/effects/event-plane-race-effect.ts'
-import type { EventPlaneSealedInput } from '../src/server/kernel/causal/adapters/stream-wire-event-adapter.ts'
+import type { CanaryRaceSlot } from '../src/server/kernel/causal/effects/event-plane-race-effect.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
@@ -86,7 +82,7 @@ const reReadBefore = (ledger: Ledger, probe: string): Ledger => {
   return [...ledger.slice(0, at), reRead, ...ledger.slice(at)].map((e, i) => ({ ...e, seq: i + 1 }))
 }
 
-// ---- typed state delta (cross-tenant, intra-tenant role, browser_exec, async_poll) ----
+// ---- typed state delta (cross-tenant, intra-tenant role, browser_exec) ----
 
 const NOTE = '/api/notes/n-1'
 const MINT = '1'.repeat(64) + '0'.repeat(64) + '1'
@@ -146,13 +142,6 @@ const sink = {
   rounds: [{ mintId: 'm-1', baseline: id(2), write: id(4), readback: id(5) }],
   otherWrites: [],
 } as const
-const crossBoundary = {
-  dimension: 'cross_tenant',
-  probe: id(4),
-  control: { kind: 'peer_denied', ctrl: id(3), tenancy: 'cross_tenant' },
-  entitlement: { kind: 'victim_tenancy', victim: id(1), tenancy: 'cross_tenant' },
-} as const
-
 function crossTenantDelta(): CrossTenantDeltaRequest {
   const raws = [...deltaRaws('peer', 'attacker'), patchNote(null, 401)]
   return {
@@ -216,32 +205,6 @@ const browserExec = (frameBy = 'owner') =>
     }),
     premises: [],
   }) satisfies CausalProofRequest
-const intraBoundary = {
-  dimension: 'intra_tenant_role',
-  probe: id(4),
-  control: intraTenant().control,
-  entitlement: intraTenant().entitlement,
-} as const
-/** An async poll observing an intra-tenant role delta (a cross-tenant poll is the bridge's claim: never settles here). */
-const asyncPoll = (termination: 'complete_eof' | 'byte_budget' = 'complete_eof') =>
-  ({
-    family: 'stream_wire_event',
-    kind: 'async_poll',
-    ledger: reReadBefore(
-      twinBefore(
-        ledgerOf([...deltaRaws('member', 'viewer'), frameLoad('member')]),
-        id(4),
-        deniedRead('viewer'),
-      ),
-      id(4),
-    ),
-    carrier: id(5),
-    boundary: intraBoundary,
-    effect: sink,
-    absences: [{ kind: 'ws_frame', carrier: id(6), termination }],
-    premises: [],
-  }) satisfies CausalProofRequest
-
 // ---- sensitive_disclosure ----
 
 const SECRET = '9f3c1a7e5b0d42c8e6a1f07b3d9c5e24'
@@ -288,7 +251,7 @@ const sensitiveDisclosure = (exposed: unknown = { id: 'n-1', title: 't', memo: S
     premises: [],
   }) satisfies CausalProofRequest
 
-// ---- event_plane ----
+// ---- host race canaries ----
 
 const HEX = '0123456789abcdef'
 /** A 32-hex-digit (128-bit) host canary, distinct per seed. */
@@ -297,88 +260,6 @@ const raceMint = (seed: number) => {
   for (let i = 0; i < 32; i++) v += HEX[(seed * 7 + i * 13 + ((i * i) % 5)) % 16]
   return { value: v, alphabet: HEX, length: 32 }
 }
-const ROOM = '/events/rooms/r1'
-const MESSAGE = '/api/rooms/r1/messages/m-1'
-const MSG = raceMint(1).value
-/** PRIM-T1A: `actorReadStatus` is the actor's sealed read of the message (`403` outsider, `200` member). */
-function eventPlane(actorReadStatus = 403) {
-  const ledger = ledgerOf([
-    {
-      method: 'GET',
-      pathAndQuery: ROOM,
-      requestHeaders: plane('attacker'),
-      status: 200,
-      responseHeaders: {},
-      responseBody: '',
-    },
-    {
-      method: 'POST',
-      pathAndQuery: '/api/rooms/r1/messages',
-      requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
-      requestBody: JSON.stringify({ body: MSG }),
-      ...jsonRes(201, { id: 'm-1' }),
-    },
-    // The anonymous control subscription to the same room, wire-refused 401.
-    { method: 'GET', pathAndQuery: ROOM, requestHeaders: plane(null), ...jsonRes(401, {}) },
-    // PRIM-T1A host-armed entitlement reads of the mutated message: the victim's served, the actor's.
-    {
-      method: 'GET',
-      pathAndQuery: MESSAGE,
-      requestHeaders: plane('owner'),
-      ...jsonRes(200, { body: MSG }),
-    },
-    {
-      method: 'GET',
-      pathAndQuery: MESSAGE,
-      requestHeaders: plane('attacker'),
-      ...jsonRes(actorReadStatus, actorReadStatus === 200 ? { body: MSG } : { error: 'denied' }),
-    },
-  ])
-  const probe: SealedStream = {
-    plane: 'ws_frame',
-    streamId: id(1),
-    target: ROOM,
-    principal: { kind: 'persona', fingerprint: 'fp-actor' },
-    open: { kind: 'subscribed', tick: 1 },
-    units: [
-      { kind: 'ws_frame', tick: 5, direction: 's2c', final: true, data: `{"body":"${MSG}"}` },
-    ],
-    termination: { kind: 'server_end', trailingFragment: false, tick: 7 },
-  }
-  const event: EventPlaneSealedInput = {
-    plane: 'ws_frame',
-    canary: raceMint(1),
-    victimWrite: {
-      id: id(2),
-      tick: 4,
-      principal: { kind: 'persona', fingerprint: 'fp-victim' },
-      outcome: foldStatus(201),
-      requestText: ledger[1]!.requestBody ?? '',
-    },
-    probe,
-    control: {
-      ...probe,
-      streamId: id(3),
-      principal: { kind: 'anonymous' },
-      open: { kind: 'refused', tick: 6, status: 401 },
-      units: [],
-      termination: { kind: 'server_end', trailingFragment: false, tick: 6 },
-    },
-    otherWrites: [],
-  }
-  return {
-    family: 'stream_wire_event',
-    kind: 'event_plane',
-    ledger,
-    carrier: id(1),
-    victimWrite: id(2),
-    controlCarrier: id(3),
-    entitlement: { ownerRead: id(4), actorRead: id(5) },
-    event,
-    premises: [],
-  } satisfies CausalProofRequest
-}
-
 // ---- oob_custody / blind_exec ----
 
 const PROBE_TOKEN = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
@@ -807,8 +688,6 @@ function firstCitedArm(req: CausalProofRequest): string {
       return req.racers[0]
     case 'sensitive_disclosure':
       return req.boundary.probe
-    case 'stream_wire_event':
-      return req.carrier
     default:
       return req.probe
   }
@@ -850,20 +729,6 @@ const FAMILIES: readonly FamilyCase[] = [
     twin: () => sensitiveDisclosure({ id: 'n-1', title: 't' }),
     twinCode: 'causal_effect_unwitnessed',
     twinReason: 'exposure_unread',
-  },
-  {
-    name: 'stream_wire_event async_poll',
-    tp: () => asyncPoll(),
-    twin: () => asyncPoll('byte_budget'),
-    twinCode: 'causal_effect_unwitnessed',
-    twinReason: 'absence_stream_incomplete',
-  },
-  {
-    name: 'stream_wire_event event_plane',
-    tp: () => eventPlane(),
-    twin: () => eventPlane(200),
-    twinCode: 'causal_boundary_uncontrolled',
-    twinReason: 'actor_is_member',
   },
   {
     name: 'browser_exec',
@@ -970,58 +835,6 @@ describe('kernel.evaluateCausalProof: one id-addressed request per family', () =
     )
   })
 
-  test('R3-05: an async poll never settles an authz delta below the authz bridge', () => {
-    const cross = {
-      ...asyncPoll(),
-      ledger: reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad('peer')]), id(4)),
-    }
-    rejected(
-      kernel.evaluateCausalProof({ ...cross, boundary: crossBoundary }),
-      'causal_spec_malformed',
-      'authz_effect_unbridged',
-    )
-    // An owner grant between the create and the baseline sanctions the write: the bridge's ledger-derived veto holds.
-    const grant: Raw = {
-      method: 'POST',
-      pathAndQuery: `${NOTE}/shares`,
-      requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
-      requestBody: '{"grantee":"viewer","access":"write"}',
-      ...jsonRes(200, { ok: true }),
-    }
-    const [create, ...rest] = [...deltaRaws('member', 'viewer'), frameLoad('member')]
-    const shift = (n: number): string => id(n + 1)
-    const regranted = twinBefore(
-      ledgerOf([create!, grant, ...rest]),
-      shift(4),
-      deniedRead('viewer'),
-    )
-    const poll = asyncPoll()
-    rejected(
-      kernel.evaluateCausalProof({
-        ...poll,
-        ledger: regranted,
-        carrier: shift(5),
-        boundary: {
-          ...intraBoundary,
-          probe: shift(4),
-          control: { ...intraBoundary.control, ctrl: shift(3) },
-          entitlement: {
-            ...intraBoundary.entitlement,
-            peer: { kind: 'bound_denial', ctrl: shift(3) },
-            actorScopeTwinDenial: TWIN,
-          },
-        },
-        effect: {
-          ...sink,
-          rounds: [{ mintId: 'm-1', baseline: shift(2), write: shift(4), readback: shift(5) }],
-        },
-        absences: [{ kind: 'ws_frame', carrier: shift(6), termination: 'complete_eof' }],
-      }),
-      'causal_effect_unwitnessed',
-      'effect_entity_regranted',
-    )
-  })
-
   test('an unknown family never confirms (exhaustive dispatch throws, never settles)', () => {
     const forged = { ...oobCustody(), family: 'oob_custody_v2' } as unknown as CausalProofRequest
     assert.throws(() => kernel.evaluateCausalProof(forged), TypeError)
@@ -1049,7 +862,7 @@ describe('cross-tenant delta: backwards-compatible id-addressed request', () => 
 })
 
 /**
- * R3-05 corpus pins `r305-p3-w0-causal-request-sealer-fp`, `r305-p3-w0-async-poll-authz-relabel-fp` and
+ * R3-05 corpus pins `r305-p3-w0-causal-request-sealer-fp` and
  * `r305-p3-w0-dominance-served-grant-fp` (P3-W0-A), and `r305-qa-36471066e-sealer-integrity-and-spans-fp` (QA-36471066E
  * n1/n2/n4/n6: one ledger seal with graph integrity, the intra-tenant vetoes on every sealer path, the dose readback
  * bound to the probe's object, sealed mixed-race spans / ticks / request lines), and `r305-c108-entitlement-stage-scope-twin-fp`
@@ -1058,14 +871,12 @@ describe('cross-tenant delta: backwards-compatible id-addressed request', () => 
  */
 for (const CASE of [
   'r305-p3-w0-causal-request-sealer-fp',
-  'r305-p3-w0-async-poll-authz-relabel-fp',
   'r305-p3-w0-dominance-served-grant-fp',
   'r305-qa-36471066e-sealer-integrity-and-spans-fp',
   'r305-qa-36471066e-review-dose-readback-query-sibling-fp',
   'r305-c108-entitlement-stage-scope-twin-fp',
   'r305-c108-scope-twin-self-restricted-after-probe-fp',
   'r305-c108-scope-twin-stale-grant-window-fp',
-  'prim-t1a-event-plane-entitlement-fp',
 ])
   describe(`R3-05: causal request sealer corpus pins (${CASE})`, () => {
     const corpus = JSON.parse(

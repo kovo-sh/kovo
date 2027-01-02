@@ -117,7 +117,7 @@ import {
 } from './unsat-callsite-table.ts'
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import { roundMintApi } from './prove-host-mints.ts'
-import { createProveLogsApi } from './prove-logs.ts'
+import { createProveLogsApi, logsOfRound } from './prove-logs.ts'
 import { bindDiffPageResponse, inDiffProbePhase, type KovoDiffDeps } from './prove-diff.ts'
 import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
 import { settlesSentinelRead } from './prove-fs-sentinel-read-probe.ts'
@@ -424,9 +424,8 @@ export function openRoundSandbox(
     })
   }
   const mint = roundMintApi(core, state, usedPlaintexts, input.mode)
-  io.onTargetLogs(core.targetLogs.kind)
   const targetLogs = createProveLogsApi({
-    port: core.targetLogs,
+    logsOf: () => logsOfRound(state.fork, core.targetLogs),
     phase: round === 0 ? { kind: 'explore', startedAtMs: openedAtMs } : { kind: 'proof' },
     exchangeSpanOf: id => {
       const ex = state.exchanges.find(e => e.exchangeId === id)

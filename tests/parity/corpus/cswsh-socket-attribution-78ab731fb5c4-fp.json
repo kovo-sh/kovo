@@ -322,7 +322,7 @@
                 "opcode": "text",
                 "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                 "canary": {
-                  "kind": "absent"
+                  "kind": "carries"
                 },
                 "hostSpan": {
                   "sent": 26,
@@ -353,6 +353,10 @@
               "hostSpan": {
                 "sent": 21,
                 "done": 22
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -361,6 +365,10 @@
               "hostSpan": {
                 "sent": 28,
                 "done": 29
+              },
+              "status": 200,
+              "canary": {
+                "kind": "carries"
               }
             }
           },
@@ -409,7 +417,7 @@
                     "opcode": "text",
                     "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                     "canary": {
-                      "kind": "absent"
+                      "kind": "carries"
                     },
                     "hostSpan": {
                       "sent": 6,
@@ -437,6 +445,10 @@
               "hostSpan": {
                 "sent": 1,
                 "done": 2
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -445,9 +457,14 @@
               "hostSpan": {
                 "sent": 8,
                 "done": 9
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             }
-          }
+          },
+          "mutationCanary": "mc-7f3a9c2eb86d05e1"
         },
         "roundTraffic": {
           "kind": "lossless",
@@ -1110,6 +1127,10 @@
               "hostSpan": {
                 "sent": 21,
                 "done": 22
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1118,6 +1139,10 @@
               "hostSpan": {
                 "sent": 28,
                 "done": 29
+              },
+              "status": 200,
+              "canary": {
+                "kind": "carries"
               }
             }
           },
@@ -1169,6 +1194,10 @@
               "hostSpan": {
                 "sent": 1,
                 "done": 2
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1177,9 +1206,14 @@
               "hostSpan": {
                 "sent": 8,
                 "done": 9
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             }
-          }
+          },
+          "mutationCanary": "mc-7f3a9c2eb86d05e1"
         },
         "roundTraffic": {
           "kind": "lossless",
@@ -1304,7 +1338,7 @@
                 "opcode": "text",
                 "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                 "canary": {
-                  "kind": "absent"
+                  "kind": "carries"
                 },
                 "hostSpan": {
                   "sent": 26,
@@ -1335,6 +1369,10 @@
               "hostSpan": {
                 "sent": 21,
                 "done": 22
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1343,6 +1381,10 @@
               "hostSpan": {
                 "sent": 28,
                 "done": 29
+              },
+              "status": 200,
+              "canary": {
+                "kind": "carries"
               }
             }
           },
@@ -1391,7 +1433,7 @@
                     "opcode": "text",
                     "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                     "canary": {
-                      "kind": "absent"
+                      "kind": "carries"
                     },
                     "hostSpan": {
                       "sent": 6,
@@ -1419,6 +1461,10 @@
               "hostSpan": {
                 "sent": 1,
                 "done": 2
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1427,9 +1473,14 @@
               "hostSpan": {
                 "sent": 8,
                 "done": 9
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             }
-          }
+          },
+          "mutationCanary": "mc-7f3a9c2eb86d05e1"
         },
         "roundTraffic": {
           "kind": "lossless",
@@ -1554,7 +1605,7 @@
                 "opcode": "text",
                 "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                 "canary": {
-                  "kind": "absent"
+                  "kind": "carries"
                 },
                 "hostSpan": {
                   "sent": 26,
@@ -1585,6 +1636,10 @@
               "hostSpan": {
                 "sent": 21,
                 "done": 22
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1593,6 +1648,10 @@
               "hostSpan": {
                 "sent": 28,
                 "done": 29
+              },
+              "status": 200,
+              "canary": {
+                "kind": "carries"
               }
             }
           },
@@ -1641,7 +1700,7 @@
                     "opcode": "text",
                     "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                     "canary": {
-                      "kind": "absent"
+                      "kind": "carries"
                     },
                     "hostSpan": {
                       "sent": 6,
@@ -1669,6 +1728,10 @@
               "hostSpan": {
                 "sent": 1,
                 "done": 2
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1677,9 +1740,14 @@
               "hostSpan": {
                 "sent": 8,
                 "done": 9
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             }
-          }
+          },
+          "mutationCanary": "mc-7f3a9c2eb86d05e1"
         },
         "roundTraffic": {
           "kind": "lossless",
@@ -1804,7 +1872,7 @@
                 "opcode": "text",
                 "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                 "canary": {
-                  "kind": "absent"
+                  "kind": "carries"
                 },
                 "hostSpan": {
                   "sent": 26,
@@ -1835,6 +1903,10 @@
               "hostSpan": {
                 "sent": 21,
                 "done": 22
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1843,6 +1915,10 @@
               "hostSpan": {
                 "sent": 28,
                 "done": 29
+              },
+              "status": 200,
+              "canary": {
+                "kind": "carries"
               }
             }
           },
@@ -1891,7 +1967,7 @@
                     "opcode": "text",
                     "digest": "0000000000000000000000000000000000000000000000000000000000000005",
                     "canary": {
-                      "kind": "absent"
+                      "kind": "carries"
                     },
                     "hostSpan": {
                       "sent": 6,
@@ -1919,6 +1995,10 @@
               "hostSpan": {
                 "sent": 1,
                 "done": 2
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             },
             "after": {
@@ -1927,9 +2007,14 @@
               "hostSpan": {
                 "sent": 8,
                 "done": 9
+              },
+              "status": 200,
+              "canary": {
+                "kind": "absent"
               }
             }
-          }
+          },
+          "mutationCanary": "mc-7f3a9c2eb86d05e1"
         },
         "roundTraffic": {
           "kind": "unplaced",
