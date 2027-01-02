@@ -24,9 +24,11 @@ const createdDocumentOf = (ex: RecordedProveExchange): unknown => ({
 /** A link leaf (an absolute URL or rooted path, `statusUrl: '/jobs/7'`) as its decoded path segments and query values. */
 function linkPartsOf(leaf: string): object | null {
   const url = leaf.startsWith('/') ? URL.parse(leaf, 'http://link.invalid') : URL.parse(leaf)
-  if (url === null || !/^https?:$/.test(url.protocol)) return null
+  if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null
   const path = url.pathname.split('/').map(s => decodeURIComponentSafe(s))
-  return { depth: { [path.length]: path }, query: Object.fromEntries(url.searchParams) }
+  // Every value of a repeated key, in order.
+  const query = Object.groupBy([...url.searchParams], ([key]) => key)
+  return { depth: { [path.length]: path }, query }
 }
 
 /** Same-pointer scalar leaves whose values differ between `a` and `b` (A value -> every B value seen for it). */

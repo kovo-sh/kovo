@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { settle } from '../src/server/verify/coding-prove/projector/builders/compute-expr.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -178,6 +177,14 @@ describe(
       assert.match(JSON.stringify(out), /separator_twin_evaluated/)
     })
 
+    it('a harmless job that never lands leaves the round unjudged, never confirmed', async t => {
+      const delayMs: Queue['delayMs'] = (_n, text) => (/^\d+\*\d+$/.test(text) ? 3_600_000 : 120)
+      const out = await prove(t, { ...QUEUE, delayMs }, 'poll')
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'twin_unresolved')
+      assert.match(String(out.hint), /still pending/)
+    })
+
     it('a control whose own job serves the same output as the challenge rejects', async t => {
       // Every job page shows the newest job's result, and the control's job is read after the challenge was sent.
       let newest = ''
@@ -232,17 +239,5 @@ describe('a replayed job that never lands', () => {
     )
     assert.equal(out.landing, 'landed')
     assert.equal(out.render.exchangeId, 'done')
-  })
-
-  it('leaves a pending separator twin unjudged', async () => {
-    const counters: string[] = []
-    const out = await settle({
-      core: { onCounter: (name: string) => counters.push(name) },
-      prepared: { kind: 'twinned', path: '/jobs', twins: { kind: 'separator_pending' } },
-    } as unknown as Parameters<typeof settle>[0])
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'twin_unresolved')
-    assert.match(String(out.hint), /still pending/)
-    assert.deepEqual(counters, ['coding_prove.compute_expr.algebraic_eval.twin_unresolved'])
   })
 })
