@@ -273,8 +273,7 @@ const NEED_OF_MINT = {
 const isMintKind = (kind: string): kind is RoundMintKind => Object.hasOwn(NEED_OF_MINT, kind)
 
 describe('a round that needs a host-bound sensor', () => {
-  const mints = (kind: RoundMintKind) =>
-    new Map([['h', { handle: 'h', kind, plaintext: 'p' }]])
+  const mints = (kind: RoundMintKind) => new Map([['h', { handle: 'h', kind, plaintext: 'p' }]])
 
   it('needs an independent boot, as Round 2 always does', () => {
     const fork = { boot: 'by_need' } as const
