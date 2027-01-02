@@ -29,7 +29,9 @@ async function scan(t: TestContext) {
   /** The reviewer's answer, and its price on the run. */
   const charged: Argue = async () => {
     s.storage.client
-      .prepare('UPDATE runs SET spent_usd = spent_usd + ?, judging_usd = judging_usd + ? WHERE id = ?')
+      .prepare(
+        'UPDATE runs SET spent_usd = spent_usd + ?, judging_usd = judging_usd + ? WHERE id = ?',
+      )
       .run(REVIEW_USD, REVIEW_USD, s.runId)
     return CONVICTS
   }
@@ -58,7 +60,10 @@ for (const runStatus of [null, 'complete', 'failed'] satisfies RunStatus[])
     assert.equal(others.length, 0)
     assert.equal(early.body.coverageSummary, undefined)
     assert.ok(final.body.coverageSummary, 'it has the coverage summary')
-    assert.deepEqual([early.body.metrics?.judgingUsd, final.body.metrics?.judgingUsd], [0, REVIEW_USD])
+    assert.deepEqual(
+      [early.body.metrics?.judgingUsd, final.body.metrics?.judgingUsd],
+      [0, REVIEW_USD],
+    )
     assert.equal(final.body.metrics?.spentUsd, s.spent())
     assert.deepEqual([early.version, final.version, final.partial], [1, 2, true])
     assert.deepEqual(s.recorded(), [['written', final.id]])

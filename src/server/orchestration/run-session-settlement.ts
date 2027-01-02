@@ -89,10 +89,7 @@ export function settleRun(
   const coverage =
     standing === null
       ? null
-      : summarizeRunCoverage(
-          session,
-          facts.terminationReason ?? session.metrics.terminationReason,
-        )
+      : summarizeRunCoverage(session, facts.terminationReason ?? session.metrics.terminationReason)
   const summary = coverage?.kind === 'built' ? coverage.summary : null
   const reportId = results.settling(
     facts,
