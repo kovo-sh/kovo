@@ -19,9 +19,10 @@ import {
   validateDeclaredContentDisposition,
 } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { toReadbackJsonUrl } from '../../../boundary/transport/canary-broker-listeners.ts'
-import type {
-  ReadbackReplyBody,
-  ReadbackSecretHandle,
+import {
+  type ReadbackReplyBody,
+  type ReadbackSecretHandle,
+  readbackSecretHandleOf,
 } from '../../../boundary/transport/canary-broker-types.ts'
 import type { OobAddressClassAttestation } from '../../../kernel/support/oob-custody-trigger.ts'
 import { err, isErr, ok, type Result } from '../../../core/fx/result.ts'
@@ -359,7 +360,7 @@ function replyBodyText(text: string, placeholder: unknown): ReplyBodyText {
       'secretPlaceholder must be plain text of its own, never a mint handle or part of one',
     )
   if (!text.includes(mark)) return refuse('body does not contain its secretPlaceholder')
-  const secretHandle = mintHandle(READBACK_SECRET_SHAPE) as ReadbackSecretHandle
+  const secretHandle = readbackSecretHandleOf(mintHandle(READBACK_SECRET_SHAPE))
   return { kind: 'declared_with_secret', text: text.replaceAll(mark, secretHandle), secretHandle }
 }
 

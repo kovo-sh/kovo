@@ -79,6 +79,10 @@ export type PlannedCopy =
 
 export type PlannedSource = PlannedCopy | Extract<FrozenSource, { readonly kind: 'writer_free_ro' }>
 
+/** Every planned source but one that nobody writes. */
+export const isPlannedCopy = (source: PlannedSource): source is PlannedCopy =>
+  source.kind !== 'writer_free_ro'
+
 /** Why a stack's mounts have no copy its clones could own. */
 export interface StackMountRefusal {
   readonly kind: 'refused'

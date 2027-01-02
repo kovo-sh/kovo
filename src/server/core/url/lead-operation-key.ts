@@ -63,6 +63,18 @@ export type LeadOperationKey = string & { readonly [LEAD_OPERATION_KEY]: true }
 const leadKeyOf = (key: CanonicalOperationKey): LeadOperationKey =>
   key as string as LeadOperationKey
 
+/** Splits `<origin> <key>`, the name of an operation on its origin. */
+export function splitPlacedOperation(placed: string): {
+  readonly origin: string
+  readonly operationKey: LeadOperationKey
+} {
+  const space = placed.indexOf(' ')
+  return {
+    origin: placed.slice(0, space),
+    operationKey: placed.slice(space + 1) as LeadOperationKey,
+  }
+}
+
 /** What is known about the operation behind one `METHOD path`; every {@link canonicalRouteKeyOf} caller states it. */
 export type OperationDiscriminator =
   /** The path alone names the operation. */

@@ -11,10 +11,7 @@ import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.
 import { leadRows } from '../src/server/observability/post-loop-passes.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { sealAcquittal } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
-import type {
-  CommittedSpanCoord,
-  SymmetricSiblingSpanPool,
-} from '../src/server/verify/policy-corroboration/blindness.ts'
+import type { CommittedSpanCoord } from '../src/server/verify/policy-corroboration/blindness.ts'
 import { namesSameResource } from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
 import {
   secondAnswerOf,
@@ -22,6 +19,7 @@ import {
   settleWaveTwo,
   siblingSpanLines,
   symmetricSiblingSpanPoolOf,
+  type SymmetricSiblingSpanPool,
   type AssessedReview,
   type SecondAnswer,
   type WaveOneReviewOutcome,

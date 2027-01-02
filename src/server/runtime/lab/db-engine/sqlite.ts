@@ -13,8 +13,8 @@ import type {
   DbEngineSql,
   DbSequenceCatalog,
   ResolvedClient,
-  SqlOperand,
 } from './driver.ts'
+import { operand, type SqlOperand } from './sql-operand.ts'
 import {
   anyTuple,
   assertNever,
@@ -28,8 +28,6 @@ import {
   textOf,
   utf8Hex,
 } from './stream.ts'
-
-const operand = (sql: string, form: DbCellForm): SqlOperand => ({ sql, form }) as SqlOperand
 
 const literal = (value: string): string => `CAST(X'${utf8Hex(value)}' AS TEXT)`
 

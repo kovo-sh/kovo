@@ -48,13 +48,12 @@ import {
   type ReviewerFacts,
   type ReviewerIdentityRead,
   type ReviewerPersona,
-  type SymmetricSiblingSpanPool,
   type WithholdsPriorJudgment,
 } from './blindness.ts'
 import type { CaseAccessFacts } from './case-access-facts.ts'
 import { gatedCredentialOf, type GatedCredentialRefs } from './gated-credential.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
-import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
+import { NO_SIBLING_SPANS, type SymmetricSiblingSpanPool } from './sibling-policy-reopen.ts'
 import { redactedBodyOf, redactedUrlOf, requestTargetOf } from './case-redaction.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'

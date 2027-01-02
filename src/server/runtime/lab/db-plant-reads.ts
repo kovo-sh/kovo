@@ -11,7 +11,8 @@ import {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { type DbEngineSql, DRIVERS, type SqlOperand } from './db-engine/driver.ts'
+import { type DbEngineSql, DRIVERS } from './db-engine/driver.ts'
+import type { SqlOperand } from './db-engine/sql-operand.ts'
 import {
   DbPlantProtocolError,
   integerOf,

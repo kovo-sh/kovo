@@ -48,10 +48,3 @@ export interface OracleRejectCodes {
 
 /** The three lattice tables every registry contributes to. */
 export type RejectCodeTable = 'kernel' | 'host' | 'refuted'
-
-declare const registeredRejectCodeTag: unique symbol
-/**
- * c85 W0: a reason code registered in exactly one table of the closed reject registry (`ORACLE_REJECT_CODE_REGISTRIES`).
- * Nominal so a raw string can never pass for a registered code; minted only by `readRejectCode` (`reject-lattice.ts`).
- */
-export type RegisteredRejectCode = string & { readonly [registeredRejectCodeTag]: true }

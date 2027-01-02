@@ -33,10 +33,10 @@ import {
 import type { ReceiptBrowserTrace, ReceiptOobEvent } from './core/receipts/receipt-records.ts'
 import type { ProofReceipt } from './core/receipts/receipt-schemas.ts'
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from './proof-receipt.ts'
-import type { HostMinted } from './core/receipts/host-minted-seal.ts'
 export { type HostMinted, sealHostMintedMacStamp } from './core/receipts/host-minted-seal.ts'
 
 declare const HOST_OBSERVED_BRAND: unique symbol
+declare const HOST_SUPPLIED_BRAND: unique symbol
 declare const WORKER_SELECTED_BRAND: unique symbol
 declare const WORKER_ASSERTED_BRAND: unique symbol
 declare const HOST_EVIDENCE_BRAND: unique symbol
@@ -65,6 +65,12 @@ class HostEvidenceStamp extends StampTarget {
 
 /** Immutable evidence recorded directly by the host broker/transport/store. */
 export type HostObserved<T> = Readonly<T> & { readonly [HOST_OBSERVED_BRAND]: 'host_observed' }
+
+/**
+ * A run id or signing key that the host's own caller handed in. Nothing here checks a seal, so it is no `HostMinted`:
+ * that type is only for a stamp `sealHostMintedMacStamp` has checked.
+ */
+export type HostSupplied<T> = Readonly<T> & { readonly [HOST_SUPPLIED_BRAND]: 'host_supplied' }
 
 /** Untrusted selector/pointer chosen by the worker (must be bound to host facts). */
 export type WorkerSelected<T> = Readonly<T> & {
@@ -104,8 +110,9 @@ function asHostObserved<T>(value: T): HostObserved<T> {
   return value as HostObserved<T>
 }
 
-function asHostMinted<T>(value: T): HostMinted<T> {
-  return value as HostMinted<T>
+/** Takes a run id or key from the host's transcript or policy, never from the receipt a worker wrote. */
+function asHostMinted<T>(value: T): HostSupplied<T> {
+  return value as HostSupplied<T>
 }
 
 function asWorkerSelected<T>(value: T): WorkerSelected<T> {
@@ -179,8 +186,8 @@ export interface HostEvidence {
   readonly entries: HostObserved<readonly ReceiptTranscriptEntry[]>
   readonly oobEvents: HostObserved<readonly ReceiptOobEvent[]>
   readonly browserTraces: HostObserved<readonly ReceiptBrowserTrace[]>
-  readonly oobSigningKey?: HostMinted<string>
-  readonly runId?: HostMinted<string>
+  readonly oobSigningKey?: HostSupplied<string>
+  readonly runId?: HostSupplied<string>
 }
 
 /**

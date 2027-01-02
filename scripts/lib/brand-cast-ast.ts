@@ -2,10 +2,11 @@
  * Per-file AST visitor for `scripts/check-brand-casts.ts` (Council #31 nominal-brand anti-cast gate).
  *
  * Given one parsed source file and the repo-wide `ScanContext`, reports every brand-forging escape outside the
- * brand's registered `ownerFile` (7 vectors, see the CLI header) and counts `as any` / `as unknown as` escape
+ * brand's owner file (7 vectors, see the CLI header) and counts `as any` / `as unknown as` escape
  * casts for the down-only ratchet. Parser-only: no type checker, no I/O.
  */
 import ts from 'typescript-v6'
+import type { SealedImportResolver, SealedType } from './sealed-types.ts'
 import { unwrapExpressionUntil } from './ts-unwrap-expression.mts'
 
 export type BrandCastVector =
@@ -33,9 +34,14 @@ export interface BrandRegistry {
   readonly brandsFile: string
   readonly brands: Readonly<Record<string, BrandEntry>>
 }
-/** Repo-wide facts every per-file scan needs (registry, brand tag symbols, kernel-minter allowlist). */
+/** Repo-wide facts every per-file scan needs (sealed types, brand tag symbols, kernel-minter allowlist). */
 export interface ScanContext {
-  readonly registry: BrandRegistry
+  readonly brandsFile: string
+  /** The exported brands of the brands file. Each name is reserved: it means the brand in every file. */
+  readonly brands: ReadonlyMap<string, SealedType>
+  /** Every other sealed type, by the file that declares it. */
+  readonly sealedByFile: ReadonlyMap<string, readonly SealedType[]>
+  readonly importedSeal: SealedImportResolver
   readonly tagNames: ReadonlySet<string>
   readonly minterAllowed: ReadonlyMap<string, ReadonlySet<string>>
   readonly legacyRedeclarations: ReadonlySet<string>
@@ -56,19 +62,38 @@ export const isExported = (n: ts.Node): boolean =>
   ts.canHaveModifiers(n) &&
   (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
-/** Brands referenced anywhere inside a type node (identifiers, `ns.Brand`, `Readonly<Brand[]>`, ...). */
-function brandsIn(type: ts.Node | undefined, tainted: ReadonlyMap<string, string>): Set<string> {
-  const out = new Set<string>()
+/** What each name of one file stands for: a sealed type, or an alias that holds some. */
+interface SealedNames {
+  readonly local: ReadonlyMap<string, ReadonlySet<SealedType>>
+  /** `import('./x.ts').Name`, or `ns.Name` after `import * as ns`. */
+  readonly member: (specifier: string | undefined, name: string) => SealedType | undefined
+  readonly namespaces: ReadonlyMap<string, string>
+}
+
+/** Sealed types referenced anywhere inside a type node (identifiers, `ns.Brand`, `Readonly<Brand[]>`, ...). */
+function sealedIn(type: ts.Node | undefined, names: SealedNames): Set<SealedType> {
+  const out = new Set<SealedType>()
+  const addMember = (specifier: string | undefined, name: string): void => {
+    const hit = names.member(specifier, name)
+    if (hit !== undefined) out.add(hit)
+  }
   const walk = (node: ts.Node): void => {
     if (ts.isTypeReferenceNode(node) || ts.isExpressionWithTypeArguments(node)) {
       const name = ts.isTypeReferenceNode(node) ? node.typeName : node.expression
-      const tail = ts.isQualifiedName(name)
-        ? name.right
+      if (ts.isIdentifier(name)) for (const t of names.local.get(name.text) ?? []) out.add(t)
+      const [scope, tail] = ts.isQualifiedName(name)
+        ? [name.left, name.right]
         : ts.isPropertyAccessExpression(name)
-          ? name.name
-          : name
-      const brand = ts.isIdentifier(tail) ? tainted.get(tail.text) : undefined
-      if (brand !== undefined) out.add(brand)
+          ? [name.expression, name.name]
+          : []
+      if (scope !== undefined && tail !== undefined)
+        addMember(ts.isIdentifier(scope) ? names.namespaces.get(scope.text) : undefined, tail.text)
+    } else if (ts.isImportTypeNode(node) && node.qualifier !== undefined) {
+      const { argument: arg, qualifier } = node
+      const tail = ts.isIdentifier(qualifier) ? qualifier : qualifier.right
+      const from =
+        ts.isLiteralTypeNode(arg) && ts.isStringLiteral(arg.literal) ? arg.literal.text : undefined
+      addMember(from, tail.text)
     }
     ts.forEachChild(node, walk)
   }
@@ -76,33 +101,54 @@ function brandsIn(type: ts.Node | undefined, tainted: ReadonlyMap<string, string
   return out
 }
 
-/** Local name -> brand: registered names, renamed imports, and (to a fixpoint) local type aliases. */
-function taintedNames(sf: ts.SourceFile, registry: BrandRegistry): Map<string, string> {
-  const tainted = new Map(Object.keys(registry.brands).map(name => [name, name] as const))
+/** The names of `sf` that mean a sealed type: declared, imported (renamed too) and, to a fixpoint, type aliases. */
+function sealedNamesOf(rel: string, sf: ts.SourceFile, ctx: ScanContext): SealedNames {
+  const local = new Map<string, Set<SealedType>>()
+  const namespaces = new Map<string, string>()
   const aliases: ts.TypeAliasDeclaration[] = []
+  for (const [name, type] of ctx.brands) local.set(name, new Set([type]))
+  for (const type of ctx.sealedByFile.get(rel) ?? []) local.set(type.name, new Set([type]))
   for (const st of sf.statements) {
     if (ts.isTypeAliasDeclaration(st)) aliases.push(st)
-    const named = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined
-    if (named === undefined || !ts.isNamedImports(named)) continue
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue
+    const named = st.importClause?.namedBindings
+    if (named === undefined) continue
+    if (ts.isNamespaceImport(named)) {
+      namespaces.set(named.name.text, st.moduleSpecifier.text)
+      continue
+    }
     for (const el of named.elements) {
       const imported = (el.propertyName ?? el.name).text
-      if (registry.brands[imported]) tainted.set(el.name.text, imported)
+      const hit =
+        ctx.brands.get(imported) ?? ctx.importedSeal(imported, st.moduleSpecifier.text, rel)
+      if (hit !== undefined) local.set(el.name.text, new Set([hit]))
     }
   }
+  const names: SealedNames = {
+    local,
+    namespaces,
+    member: (specifier, name) =>
+      ctx.brands.get(name) ??
+      (specifier === undefined ? undefined : ctx.importedSeal(name, specifier, rel)),
+  }
+  // A sealed type stands for itself alone, also when it is built on another one.
+  const open = aliases.filter(alias => !local.has(alias.name.text))
   for (let grew = true; grew;) {
     grew = false
-    for (const alias of aliases) {
-      const hit = tainted.has(alias.name.text) ? undefined : [...brandsIn(alias.type, tainted)][0]
-      if (hit === undefined) continue
-      tainted.set(alias.name.text, hit)
+    for (const alias of open) {
+      const known = local.get(alias.name.text) ?? new Set<SealedType>()
+      const before = known.size
+      for (const type of sealedIn(alias.type, names)) known.add(type)
+      if (known.size === before) continue
+      local.set(alias.name.text, known)
       grew = true
     }
   }
-  return tainted
+  return names
 }
 
-/** Exported minter whose whole body is `return <param> as Brand` (or an arrow expression body of that shape). */
-function isBareCastMinter(fn: ts.FunctionLikeDeclaration, tainted: Map<string, string>): boolean {
+/** What an exported minter makes whose whole body is `return <param> as Brand` (or an arrow expression body of that shape). */
+function bareCastOf(fn: ts.FunctionLikeDeclaration, names: SealedNames): SealedType | undefined {
   const params = new Set(fn.parameters.flatMap(p => (ts.isIdentifier(p.name) ? [p.name.text] : [])))
   const body = fn.body
   const only = body !== undefined && ts.isBlock(body) ? body.statements : undefined
@@ -113,9 +159,10 @@ function isBareCastMinter(fn: ts.FunctionLikeDeclaration, tainted: Map<string, s
         ? only[0].expression
         : undefined
   let cast = expr === undefined ? undefined : unwrap(expr)
-  if (cast === undefined || !isCast(cast) || brandsIn(cast.type, tainted).size === 0) return false
+  if (cast === undefined || !isCast(cast)) return undefined
+  const [made] = sealedIn(cast.type, names)
   while (isCast(cast)) cast = unwrap(cast.expression)
-  return ts.isIdentifier(cast) && params.has(cast.text)
+  return ts.isIdentifier(cast) && params.has(cast.text) ? made : undefined
 }
 
 function exportedFunctions(node: ts.Node): ts.FunctionLikeDeclaration[] {
@@ -138,10 +185,11 @@ function isEscapeCast(node: Cast): boolean {
 
 /** Scans one parsed file for all 7 vectors; `rel` is the repo-relative POSIX path. */
 export function scanSourceFile(rel: string, sf: ts.SourceFile, ctx: ScanContext): FileScan {
-  const { registry } = ctx
-  const tainted = taintedNames(sf, registry)
+  const names = sealedNamesOf(rel, sf, ctx)
   const violations: BrandCastViolation[] = []
   const comments = new Map<number, ts.CommentRange>()
+  // Comments are read for directives only, and reading them costs more than the rest of the scan.
+  const hasDirective = sf.text.includes('@ts-')
   const collectComments = (ranges: ts.CommentRange[] | undefined): void => {
     for (const range of ranges ?? []) comments.set(range.pos, range)
   }
@@ -151,16 +199,25 @@ export function scanSourceFile(rel: string, sf: ts.SourceFile, ctx: ScanContext)
     violations.push({ file: rel, line, vector, detail })
   }
   const checkType = (node: ts.Node, type: ts.Node | undefined, vector: BrandCastVector): void => {
-    for (const brand of brandsIn(type, tainted)) {
-      if (registry.brands[brand]?.ownerFile !== rel)
-        report(node, vector, `produces ${brand} outside its owner`)
-    }
+    for (const { name, ownerFile } of sealedIn(type, names))
+      if (ownerFile !== rel) report(node, vector, `produces ${name} outside its owner ${ownerFile}`)
   }
-  const outsideBrandsFile = rel !== registry.brandsFile
+  const outsideBrandsFile = rel !== ctx.brandsFile
   const visit = (node: ts.Node): void => {
-    collectComments(ts.getLeadingCommentRanges(sf.text, node.pos))
-    collectComments(ts.getLeadingCommentRanges(sf.text, node.end))
-    collectComments(ts.getTrailingCommentRanges(sf.text, node.end))
+    if (hasDirective) {
+      collectComments(ts.getLeadingCommentRanges(sf.text, node.pos))
+      collectComments(ts.getLeadingCommentRanges(sf.text, node.end))
+      collectComments(ts.getTrailingCommentRanges(sf.text, node.end))
+    }
+    if (ts.isIdentifier(node)) {
+      if (ctx.minterAllowed.get(node.text)?.has(rel) === false)
+        report(
+          node,
+          'kernel-minter-ref',
+          `${node.text} referenced outside its allowed-callers manifest`,
+        )
+      return
+    }
     if (isCast(node)) {
       if (isEscapeCast(node)) escapeCasts += 1
       checkType(node, node.type, ts.isAsExpression(node) ? 'as-cast' : 'angle-cast')
@@ -176,14 +233,14 @@ export function scanSourceFile(rel: string, sf: ts.SourceFile, ctx: ScanContext)
       const name = node.name?.text
       if (
         name !== undefined &&
-        registry.brands[name] &&
+        ctx.brands.has(name) &&
         outsideBrandsFile &&
         !ctx.legacyRedeclarations.has(`${rel}::${name}`)
       ) {
         report(
           node,
           'redeclaration',
-          `re-declares registered brand ${name} outside ${registry.brandsFile}`,
+          `re-declares registered brand ${name} outside ${ctx.brandsFile}`,
         )
       }
     } else if (
@@ -198,17 +255,12 @@ export function scanSourceFile(rel: string, sf: ts.SourceFile, ctx: ScanContext)
         type.operator === ts.SyntaxKind.UniqueKeyword
       if (unique && outsideBrandsFile)
         report(node, 'redeclaration', `duplicates brand tag ${node.name.text}`)
-    } else if (ts.isIdentifier(node) && ctx.minterAllowed.get(node.text)?.has(rel) === false) {
-      report(
-        node,
-        'kernel-minter-ref',
-        `${node.text} referenced outside its allowed-callers manifest`,
-      )
     }
     for (const fn of exportedFunctions(node)) {
-      if (isBareCastMinter(fn, tainted)) {
-        report(fn, 'bare-cast-minter', 'exported minter returns a bare brand cast of its parameter')
-      }
+      const made = bareCastOf(fn, names)
+      if (made === undefined || !ctx.brands.has(made.name)) continue
+      const detail = `exported minter returns a bare brand cast of its parameter (${made.name})`
+      report(fn, 'bare-cast-minter', detail)
     }
     ts.forEachChild(node, visit)
   }

@@ -17,6 +17,7 @@ import {
   epochMs,
   LAST_COOKIE_DATE_MS,
   normalizeOriginIndexedDb,
+  nowEpochMs,
   type OriginState,
   type PersonaSessionSnapshot,
   type SessionPrimary,
@@ -370,7 +371,7 @@ export function decodeCapture(
     v: 3,
     scope: 'capture_full',
     targetOrigin,
-    capturedAt: epochMs(rec.capturedAt) ?? (Date.now() as EpochMs),
+    capturedAt: epochMs(rec.capturedAt) ?? nowEpochMs(),
     cookies: state.cookies.map(({ issuedSameSite, ...cookie }) =>
       custodyCookieOfPlaywright({
         ...cookie,
@@ -485,13 +486,13 @@ export const storageByOriginOf = (
 /** The stored form of a minted session. */
 export function snapshotOfSession(
   session: MintedPersonaSession,
-  nowMs = Date.now(),
+  nowMs: EpochMs = nowEpochMs(),
 ): ScopedSnapshot {
   const bundle = normalizePersonaBundle(session.bundle)
   return {
     v: 3,
     scope: 'allowlist_scoped',
-    capturedAt: nowMs as EpochMs,
+    capturedAt: nowMs,
     adapterUsed: session.adapterUsed,
     primary: primaryOf(session),
     expiresAt: epochMs(session.expiresAt),

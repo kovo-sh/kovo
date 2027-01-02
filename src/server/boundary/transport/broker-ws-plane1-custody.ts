@@ -30,6 +30,7 @@ import type {
 import {
   wireDigest,
   type HostWireEventLog,
+  type WireLogTick,
   type RunWireEventLogs,
 } from '../../host-wire-event-log.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -363,7 +364,7 @@ class LiveWsConversation {
   readonly #connectionId = randomUUID()
   readonly #recordedSeqs = new Set<number>()
   #plane1: WsPlane1Custody | null = null
-  #openTick: number | null = null
+  #openTick: WireLogTick | null = null
 
   constructor(
     wireAuth: BrokerWireAuthCustody,

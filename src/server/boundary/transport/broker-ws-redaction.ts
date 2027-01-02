@@ -25,7 +25,8 @@ export function wsRedactionSecrets(
 declare const redactedWsHeadersBrand: unique symbol
 
 /**
- * A recorded upgrade header section: lower-cased, ceiling-bounded and redacted. Minted only by {@link redactWsHeaders},
+ * A recorded upgrade header section: lower-cased, ceiling-bounded and redacted. Minted only by {@link redactWsHeaders} and
+ * {@link maskWsHeaders},
  * so the pre-redaction wire section (or a caller's planned headers) cannot be recorded as a WebSocket result.
  */
 export type RedactedWsHeaders = NonNullable<HeaderBag> & {
@@ -36,3 +37,10 @@ export const redactWsHeaders = (
   headers: Readonly<LowerCaseHeaders>,
   secrets: readonly NamedSecret[],
 ): RedactedWsHeaders => redactHeaders(headers, secrets) as RedactedWsHeaders
+
+/** The same section with `mask` over every value: what was redacted stays so. */
+export const maskWsHeaders = (
+  headers: RedactedWsHeaders,
+  mask: (value: string) => string,
+): RedactedWsHeaders =>
+  Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, mask(v)])) as RedactedWsHeaders

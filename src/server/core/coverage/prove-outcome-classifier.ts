@@ -21,7 +21,6 @@ import {
   EFFECT_POLICY_OPEN,
   isRejectReasonCode,
   type HostRolePremiseGapKind,
-  type KernelReasonToken,
   type RejectReasonCode,
   type RolePremiseGap,
 } from '../ports/reject-reason-codes.ts'
@@ -542,14 +541,14 @@ type HostStageCode =
   | 'BROKER_THROTTLED'
   | 'run_aborted'
 
-/** Only a judged code or a forwarded token has no cause: a new unjudged code fails to compile until it is listed. */
-const noCause = (_code: Exclude<RejectReasonCode, UnjudgedReasonCode> | KernelReasonToken): null =>
-  null
+/** Only a judged code has no cause: a new unjudged code fails to compile until it is listed. */
+const noCause = (_code: Exclude<RejectReasonCode, UnjudgedReasonCode>): null => null
 
 /** The cause an exact machine code names (a `ws_` send code reads as its HTTP twin), else `null`. */
 function codeCauseOf(raw: string | undefined): AttemptCause | null {
   if (typeof raw !== 'string') return null
-  const code = sendCodeOf(raw) as RejectReasonCode | HostStageCode | KernelReasonToken
+  // Any other text, such as a kernel token, matches no case and names no cause.
+  const code = sendCodeOf(raw) as RejectReasonCode | HostStageCode
   switch (code) {
     case 'same_tenant_non_peer_probe':
     case 'setup_rejected_non2xx':

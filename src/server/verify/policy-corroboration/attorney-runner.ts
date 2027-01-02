@@ -50,11 +50,7 @@ import {
   type VerdictOffer,
 } from './submit-verdict.ts'
 import type { ConfidenceOrder, SurfacedConfidence, VerdictConfidence } from './reviewer-reply.ts'
-import type {
-  CommittedSpanCoord,
-  SymmetricSiblingSpanPool,
-  WithholdsPriorJudgment,
-} from './blindness.ts'
+import type { CommittedSpanCoord, WithholdsPriorJudgment } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
 import { convictionKeyOf, type ConvictionKey, type ReviewedCase } from './conviction-cache.ts'
 import {
@@ -75,6 +71,7 @@ import {
   settleWaveTwo,
   type CaseRoute,
   type SettledTier2Outcome,
+  type SymmetricSiblingSpanPool,
   type WaveOneReviewOutcome,
 } from './sibling-policy-reopen.ts'
 import type { ReviewQuestion } from './verdict-facts-shared.ts'

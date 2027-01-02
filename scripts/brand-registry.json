@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Council #31 brand owner registry: each brand is produced only inside its ownerFile (scripts/check-brand-casts.ts). Top-level `files` is the allowed-callers manifest of test-only minters: empty, so no src/** or scripts/** file but the owner may reference them (tests/** is unscanned).",
+  "description": "Only what the code cannot say about a sealed type (scripts/check-brand-casts.ts). The check finds sealed types itself and takes the file of the tag as the owner, so an entry names an owner in another file than the tag (every brand of brandsFile), or a minter and who may call it. Top-level `files` is the allowed-callers manifest of test-only minters: empty, so no src/** or scripts/** file but the owner may reference them (tests/** is unscanned).",
   "brandsFile": "src/shared/brands.ts",
   "files": [],
   "brands": {
@@ -134,6 +134,33 @@
     },
     "AdmittedJob": {
       "ownerFile": "src/server/orchestration/active-jobs.ts"
+    },
+    "WsConnectPermit": {
+      "ownerFile": "src/server/boundary/browser/ws-connect-permits.ts"
+    },
+    "EgressForwardJudge": {
+      "ownerFile": "src/server/boundary/transport/live-egress-judge.ts"
+    },
+    "RuntimeJarSnapshotHandle": {
+      "ownerFile": "src/server/boundary/transport/broker-jar-snapshot.ts"
+    },
+    "DeclaredTransportTemplate": {
+      "ownerFile": "src/server/discovery/route-ir/declared-spec-routes.ts"
+    },
+    "TargetForkability": {
+      "ownerFile": "src/server/runtime/lab/lab-s0-forkability.ts"
+    },
+    "StagedReposDir": {
+      "ownerFile": "src/server/runtime/sandbox/worker-backend-mounts.ts"
+    },
+    "HostCanary": {
+      "ownerFile": "src/server/verify/coding-prove/prove-db-bracket-scope.ts"
+    },
+    "SealedWsHandle": {
+      "ownerFile": "src/server/verify/coding-prove/prove-cross-site-cswsh.ts"
+    },
+    "HostTick": {
+      "ownerFile": "src/server/boundary/egress/gateway-sse.ts"
     }
   }
 }

@@ -5,7 +5,11 @@
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
-import { whenCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  toCanonicalOrigin,
+  whenCanonicalOrigin,
+  type CanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isRedirectStatus } from '../egress/gateway-headers.ts'
 import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
@@ -124,7 +128,7 @@ export class PassiveSubresourceGate {
   }
   readonly #owns: (origin: string) => boolean
   /** Origins a document-referenced script of this page was served from. */
-  readonly #scriptOrigins = new Set<string>()
+  readonly #scriptOrigins = new Set<CanonicalOrigin>()
   /** Targets (on the same origin) of the redirects admitted subresources of this page were answered with. */
   readonly #redirectTargets = new Map<string, Admitted>()
   /** Asset origin of the admitted hop whose WireTap site is resolving right now (set only synchronously around it). */
@@ -196,8 +200,9 @@ export class PassiveSubresourceGate {
     const redirected = this.#redirectTargets.get(url.href)
     if (redirected !== undefined && resourceType === resourceTypeOf(redirected)) return redirected
     if (resourceType !== 'script') return { kind: 'refused', reason: 'disallowed_resource_type' }
-    return this.#scriptOrigins.has(url.origin)
-      ? { kind: 'imported_by_pinned_origin', origin: url.origin as CanonicalOrigin, resourceType }
+    const origin = toCanonicalOrigin(url.origin)
+    return origin !== null && this.#scriptOrigins.has(origin)
+      ? { kind: 'imported_by_pinned_origin', origin, resourceType }
       : { kind: 'refused', reason: 'unpinned_origin' }
   }
 
@@ -233,8 +238,13 @@ export class PassiveSubresourceGate {
       // Reported by the URL the document names, wherever its redirects ended.
       const declared = admission.kind === 'document_referenced' ? admission.ref.href : href
       this.#deps.ledger.recordPinned(declared, pin.sha256)
-      if (admission.kind === 'document_referenced' && admission.ref.kind === 'script')
-        this.#scriptOrigins.add(new URL(href).origin)
+      const origin = toCanonicalOrigin(new URL(href).origin)
+      if (
+        origin !== null &&
+        admission.kind === 'document_referenced' &&
+        admission.ref.kind === 'script'
+      )
+        this.#scriptOrigins.add(origin)
     }
     await route
       .fulfill({

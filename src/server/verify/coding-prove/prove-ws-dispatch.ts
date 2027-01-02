@@ -22,7 +22,12 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { recordNonceRelease, settleNonceReleases, type NonceRelease } from './prove-handle-subst.ts'
+import {
+  blankedJsonText,
+  recordNonceRelease,
+  settleNonceReleases,
+  type NonceRelease,
+} from './prove-handle-subst.ts'
 import { recordedTargetOf } from './prove-host-dispatch.ts'
 import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { nextHostTick } from './prove-host-order.ts'
@@ -51,7 +56,6 @@ import {
 import {
   extractHandles,
   jsonStringSpelling,
-  type JsonText,
   ProveSandboxApiMisuseError,
   replaceHandlesJson,
   replaceHandlesRaw,
@@ -526,7 +530,11 @@ export async function sendWsAnonReplay(
   const blank: WsHandleResolver = {
     text: t => outbound(blankSecretsExcept(resolver.text(t), state, plan.keepSecrets) ?? ''),
     jsonText: t =>
-      outbound(blankSecretsExcept(resolver.jsonText(t), spelled, spelledKeep) as JsonText),
+      outbound(
+        blankedJsonText(resolver.jsonText(t), text =>
+          blankSecretsExcept(text, spelled, spelledKeep),
+        ),
+      ),
   }
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')
   const failed = (cause: 'transport' | 'error', code: string | null) =>

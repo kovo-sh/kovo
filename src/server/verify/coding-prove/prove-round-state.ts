@@ -79,7 +79,7 @@ import { newRoundForgedSessions, type RoundForgedSessions } from './prove-forge-
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
-import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
+import type { RegisteredRejectCode } from '../leads/reject-lattice.ts'
 import type {
   RejectedTacticLoop,
   RolePremiseGapFacts,

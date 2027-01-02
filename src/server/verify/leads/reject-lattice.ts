@@ -36,7 +36,6 @@ import type {
   IntegrityReading,
   NonRefutedRejectClass,
   RefutedReading,
-  RegisteredRejectCode,
 } from './reject-codes/types.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
@@ -280,6 +279,13 @@ const classOfReading = (reading: NonRefutedRejectClass): LeadRejectClass =>
 
 /** The fail-safe class of every unregistered / unknown / empty code: never a lead, never a refutation. */
 const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
+
+declare const registeredRejectCodeTag: unique symbol
+/**
+ * c85 W0: a reason code registered in exactly one table of the closed reject registry (`ORACLE_REJECT_CODE_REGISTRIES`).
+ * Nominal so a raw string can never pass for a registered code; minted only by `readRejectCode`.
+ */
+export type RegisteredRejectCode = string & { readonly [registeredRejectCodeTag]: true }
 
 /** A reject code read against the closed registry: a registered code and its class, or the raw token nobody registered. */
 export type RejectCodeReading =

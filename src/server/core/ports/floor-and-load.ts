@@ -123,6 +123,10 @@ export function toCanonicalOrigin(raw: string): CanonicalOrigin | null {
   return url.origin.toLowerCase() as CanonicalOrigin
 }
 
+/** Whether `value` is already spelled as {@link toCanonicalOrigin} spells it. */
+export const isCanonicalOrigin = (value: unknown): value is CanonicalOrigin =>
+  typeof value === 'string' && toCanonicalOrigin(value) === value
+
 /** Canonicalize an origin the host already parsed and admitted; throws (fail closed) when it has no canonical form. */
 export function requireCanonicalOrigin(raw: string): CanonicalOrigin {
   const origin = toCanonicalOrigin(raw)
