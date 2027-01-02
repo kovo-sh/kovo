@@ -247,7 +247,7 @@ describe('a scan reads the records of the lab it scans', () => {
     await sendMail(smtp, 'seeded')
     const { graph, run } = await linkedRun(t, lab)
     const release = await borrowRunLabExt(graph, run)
-    const captures = getSharedLabRunner().extPlaneCapturesFor(run.id)
+    const captures = getSharedLabRunner().extPlaneCapturesFor(run.id, null)
     if (captures.kind !== 'bound') return assert.fail('the run has no records')
     assert.deepEqual(
       captures.port.smtp.list({}).map(m => m.subject),
@@ -259,7 +259,7 @@ describe('a scan reads the records of the lab it scans', () => {
       'the run reaches the issuer by its lab name',
     )
     await release()
-    assert.equal(getSharedLabRunner().extPlaneCapturesFor(run.id).kind, 'unbound')
+    assert.equal(getSharedLabRunner().extPlaneCapturesFor(run.id, null).kind, 'unbound')
     await sendMail(smtp, 'after the run')
   })
 
@@ -275,7 +275,7 @@ describe('a scan reads the records of the lab it scans', () => {
       }
     }
     const handedBack = async () => {
-      assert.equal(getSharedLabRunner().extPlaneCapturesFor(run.id).kind, 'unbound')
+      assert.equal(getSharedLabRunner().extPlaneCapturesFor(run.id, null).kind, 'unbound')
       await (await leased(t, lab.dataDir)).binding.close()
     }
 

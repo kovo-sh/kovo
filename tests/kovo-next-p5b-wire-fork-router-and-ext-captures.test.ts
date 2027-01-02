@@ -747,7 +747,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
     stateDir: join(scratchDir(t, 'kfx-'), 'state'),
   })
   t.after(() => runner.stopAll())
-  assert.deepEqual(runner.extPlaneCapturesFor('run-ext-planes'), {
+  assert.deepEqual(runner.extPlaneCapturesFor('run-ext-planes', null), {
     kind: 'unbound',
     reason: 'no_ext_services_bound',
   })
@@ -769,7 +769,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
     { kind: 'lab' },
     new AbortController().signal,
   )
-  const bound = runner.extPlaneCapturesFor('run-ext-planes')
+  const bound = runner.extPlaneCapturesFor('run-ext-planes', null)
   assert.equal(bound.kind, 'bound')
   if (bound.kind === 'bound') {
     const { execObserver, ...hostPlanes } = bound.port
@@ -782,9 +782,15 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
       'the run registry adds the exec observer fence',
     )
   }
+  // A copy nobody bound, and a text that is no copy's id, never get the lab's own planes.
+  for (const forkId of ['f1', '../f1', ''])
+    assert.deepEqual(runner.extPlaneCapturesFor('run-ext-planes', forkId), {
+      kind: 'unbound',
+      reason: 'vm_clone_not_bound',
+    })
   await runner.stopLabTarget('run-ext-planes')
   assert.equal(closes, 1)
-  assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
+  assert.equal(runner.extPlaneCapturesFor('run-ext-planes', null).kind, 'unbound')
   assert.deepEqual(
     bareRefusal(
       await runner

@@ -22,7 +22,7 @@ export async function borrowRunLabExt(
 ): Promise<ReleaseRunLabExt> {
   const { storage, signal, runtime } = graph
   if (!isLabProject(storage.project(run.projectId))) return NOTHING_BORROWED
-  if (peekSharedLabRunner()?.extPlaneCapturesFor(run.id).kind === 'bound') return NOTHING_BORROWED
+  if (peekSharedLabRunner()?.extPlaneCapturesFor(run.id, null).kind === 'bound') return NOTHING_BORROWED
   const event = (message: string, detail: Record<string, unknown>): void => {
     storage.event(run.id, 'lab.ext_services.lease', message, detail)
   }

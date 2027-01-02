@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
 import { vmCloneListener } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
@@ -71,6 +72,9 @@ async function smtp(socketPath: string, from: string, text: string): Promise<str
   return String(Buffer.concat(await socket.toArray()))
 }
 
+const listenerOf = (forkId: string) =>
+  vmCloneListener({ runId: 'run-a', vm: { kind: 'copy', forkId: labForkIds.of(forkId) } })
+
 async function open(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kci-'))
   const statePath = join(dir, 'ext-host-state.json')
@@ -89,7 +93,7 @@ async function open(t: TestContext) {
     const at = (service: string): string => join(dir, `${forkId}-${service}.sock`)
     const sockets = { oidc: at('oidc'), smtp: at('smtp'), http: at('http') }
     return host
-      .openCloneScope(vmCloneListener('run-a', forkId), sockets)
+      .openCloneScope(listenerOf(forkId), sockets)
       .then(scope => ({ scope, sockets }))
   }
   return { host, hosts, dir, statePath, endpoints, clone }
@@ -203,7 +207,7 @@ test('a clone ends a renewal token of a vendor whose users no app can change: th
   const lab = (await again.start()).oidc.socketPath
   const ledger = again.oidc.snapshotIssuanceLedger()
   const sockets = { oidc: join(dir, 'c-o'), smtp: join(dir, 'c-s'), http: join(dir, 'c-h') }
-  await again.openCloneScope(vmCloneListener('run-a', 'f1'), sockets)
+  await again.openCloneScope(listenerOf('f1'), sockets)
   const renew = (at: string) => {
     const form = { ...CLIENT, grant_type: 'refresh_token', refresh_token: 'rt-1' }
     return ask(at, '/oauth/token', { host: TENANT, form }).then(({ status }) => status)

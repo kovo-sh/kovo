@@ -1,8 +1,11 @@
 /** The external services of a run: what one failed close leaves, and who owns them until all of them are closed. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { LabExtCloneScope } from '../src/server/runtime/lab/lab-external-host.ts'
+import { LaunchedCopy } from '../src/server/runtime/lab/lab-launched-copy.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const RUN = 'run-services-a'
@@ -72,3 +75,35 @@ test('services that are being closed stay owned: a second release waits, and a n
   await all.bind(RUN, { ...binding, close: async () => {} }, targets)
   await all.releaseAll()
 })
+
+test(
+  'the sensors of a run watch the containers of its copy, the app by its full id, and none of another run',
+  { skip: process.platform === 'linux' ? false : 'cgroup v2 is Linux only' },
+  async t => {
+    const daemon = await loopbackSensorDaemon(t)
+    const { all, binding } = services(async () => {})
+    t.after(() => all.releaseAll())
+    const asked: string[] = []
+    const docker = async (argv: readonly string[]) => {
+      asked.push(argv.at(-1) ?? '')
+      return `${process.pid}\n`
+    }
+    const sensorJournal = testRunSensorJournal(undefined, daemon.socketPath)
+    await all.bind(RUN, { ...binding, sensorJournal }, { ...targets, containers: ['app-a'], docker })
+    asked.length = 0
+    const appId = 'a'.repeat(64)
+    const copyOf = async (runId: string) => {
+      const engine = async () => JSON.stringify([appId, '2026-01-01T00:00:00Z'])
+      const launched = { runId, forkId: labForkIds.of('f1'), containerName: 'app-a-copy' }
+      const started = { ...launched, siblings: ['worker-a-copy'] }
+      const pod = { endpoint: { kind: 'host' } as const, docker: engine }
+      return (await LaunchedCopy.read(pod, started, t.signal)).copy
+    }
+    assert.equal((await all.watchFork(await copyOf('run-services-b'), t.signal)).kind, 'refused')
+    assert.deepEqual(asked, [])
+    const watch = await all.watchFork(await copyOf(RUN), t.signal)
+    assert.equal(watch.kind, 'watched')
+    assert.deepEqual(asked, [appId, 'worker-a-copy'])
+    await watch.release()
+  },
+)

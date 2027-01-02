@@ -6,11 +6,17 @@ import { test, type TestContext } from 'node:test'
 import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { entropyServes, independentBootOf } from '../src/server/core/ports/fork-entropy.ts'
 import { InstalledLabCopies } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
-import { bindForkColdRestart } from '../src/server/runtime/lab/lab-fork-cold-restart.ts'
+import { CopyWatch, bindForkColdRestart } from '../src/server/runtime/lab/lab-fork-cold-restart.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { LaunchedCopy } from '../src/server/runtime/lab/lab-launched-copy.ts'
 import { writeLabForkTarget } from '../src/server/runtime/lab/lab-proxy-relay.ts'
+import {
+  LabPhysicalSensorJournal,
+  processHostOrderClock,
+} from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import type { SiblingNetnsOwner } from '../src/server/runtime/lab/lab-fork-netns-peers.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { bootedForkLab } from './helpers/booted-fork-lab.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 
@@ -123,6 +129,18 @@ async function fixture(
     return { kind: 'gone', faults: [] }
   })
   t.after(() => lifetime.close())
+  const pod = { endpoint: { kind: 'host' } as const, docker: async () => JSON.stringify([APP_ID, BEFORE]) }
+  const launched = { runId: 'run-a', forkId: labForkIds.of(FORK), containerName: 'app' }
+  const { copy } = await LaunchedCopy.read(pod, { ...launched, siblings: [] }, SIGNAL)
+  let process = 'old'
+  const watchForkSensors = async (watched: LaunchedCopy) => {
+    assert.equal(watched, copy)
+    const pid = `${process} PID`
+    if (process === 'new') events.push(`watch ${pid}`)
+    process = 'new'
+    return { kind: 'watched', release: async () => void events.push(`unwatch ${pid}`) } as const
+  }
+  const watch = await CopyWatch.start(watchForkSensors, copy, SIGNAL)
   const coldRestart = bindForkColdRestart(
     {
       docker,
@@ -139,15 +157,7 @@ async function fixture(
       },
     },
     lifetime,
-    async () => {
-      events.push('watch new PID')
-      return async () => {
-        events.push('unwatch new PID')
-      }
-    },
-    async () => {
-      events.push('unwatch old PID')
-    },
+    watch,
   )
   return {
     coldRestart,
@@ -240,6 +250,40 @@ test('closing the fork cancels and drains the restart before reaping, with no ov
     active.calls.map(([verb]) => verb),
     ['inspect', 'stop', 'start'],
   )
+})
+
+test('a fork whose new watch fails after a restart says that nobody watches it, and ends each watch once', async t => {
+  const ended: number[] = []
+  let broken = false
+  const { port, router } = await bootedForkLab(t, {
+    sensors: {
+      watchForkSensors: async () => {
+        if (broken) throw new Error('the collector is gone')
+        const at = ended.push(0) - 1
+        const release = async () => void (ended[at]! += 1)
+        return { kind: 'watched', release }
+      },
+      journal: new LabPhysicalSensorJournal(1 << 20, Date.now, processHostOrderClock()),
+      execObserver: {
+        status: () => assert.fail('no round asks for it'),
+        fence: async () => ({ kind: 'drained' }),
+      },
+    },
+  })
+  const out = await port.fork(SIGNAL, COLD_RESTART)
+  assert.ok(out.kind === 'forked', JSON.stringify(out))
+  const { fork } = out
+  assert.equal(fork.sensorWatch(), 'watched')
+  broken = true
+  const restart = await fork.coldRestart(SIGNAL)
+  assert.ok(restart.kind === 'failed', JSON.stringify(restart))
+  assert.equal(restart.stage, 'sensors')
+  assert.match(restart.detail, /the collector is gone/)
+  assert.equal(fork.sensorWatch(), 'refused')
+  await fork.dispose()
+  await router.disposeAll()
+  assert.ok(ended.length > 0)
+  assert.deepEqual(new Set(ended), new Set([1]), 'each watch is ended exactly once')
 })
 
 test('cold restart checkout excludes canonical, snapshot and installed targets', async t => {
