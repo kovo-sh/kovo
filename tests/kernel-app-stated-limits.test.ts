@@ -444,6 +444,7 @@ const PIN_IDS = [
   'r305-app-stated-limits-out-of-host-order-fp',
   'r305-app-stated-limits-review-attested-custody-header-fp',
   'r305-app-stated-limits-varied-fallback-scope-content-fp',
+  'r305-app-stated-limits-trusted-cdn-chain-rotation-fp',
 ] as const
 
 describe('app_stated_limits: R3-05 parity corpus pins', () => {
