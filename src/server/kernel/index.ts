@@ -190,7 +190,6 @@ export type {
   MixedOpRaceCausalRequest,
   OobCustodyCausalRequest,
   SensitiveDisclosureCausalRequest,
-  StreamWireEventCausalRequest,
   TemporalRevocationCausalRequest,
 } from './causal/adapters/causal-request-sealer.ts'
 export type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapter.ts'

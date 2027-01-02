@@ -6,7 +6,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { deriveObservedAuthCustodyFacts } from '../src/server/boundary/auth/observed-custody-manifest.ts'
+import {
+  captureCustodyManifest,
+  deriveObservedAuthCustodyFacts,
+} from '../src/server/boundary/auth/observed-custody-manifest.ts'
+import { CUSTODY_MANIFEST } from '../src/server/boundary/custody/custody-manifest-schema.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {
   AuthCustodyFactsError,
@@ -294,6 +298,52 @@ describe('deriveObservedAuthCustodyFacts', () => {
     const facts = deriveObservedAuthCustodyFacts({ manifest, exchanges: [] })
     assert.deepEqual(facts.verifiedLoginTargets, manifest.refreshTuples)
     assert.deepEqual(facts.idpOrigins, [])
+  })
+
+  /** The names a run knows after the manifest of `captured` was saved and read back. */
+  const savedNames = (captured: readonly CapturedExchange[]) => {
+    const saved = JSON.stringify(captureCustodyManifest({ exchanges: captured, onEvent: () => {} }))
+    const manifest = CUSTODY_MANIFEST.parse(JSON.parse(saved))
+    return { saved, facts: deriveObservedAuthCustodyFacts({ manifest, exchanges: [] }) }
+  }
+
+  it('a saved manifest keeps the name of the session cookie, never its value', () => {
+    const { saved, facts } = savedNames(exchanges)
+    assert.deepEqual(facts.authLifecycleNamespaces, ['cookie:sid'])
+    assert.ok(!saved.includes(jwt))
+  })
+
+  it('a cookie that a guest got is no session, also when the sign-in sets the same value again', () => {
+    const visitor = 'visitor=v1s1t0rA9b8C7d6E5f4G3h2J1k0'
+    const [, page, signIn, me] = exchanges as [unknown, ...CapturedExchange[]]
+    const { facts } = savedNames([
+      { ...page!, responseHeaders: { 'set-cookie': [visitor, 'lang=de-DE'] } },
+      {
+        ...signIn!,
+        requestHeaders: { cookie: `${visitor}; lang=de-DE` },
+        responseHeaders: { 'set-cookie': [visitor, `sid=${jwt}; Path=/; HttpOnly`, 'lang=de-DE'] },
+      },
+      { ...me!, requestHeaders: { cookie: `${visitor}; lang=de-DE; sid=${jwt}` } },
+    ])
+    assert.deepEqual(facts.authLifecycleNamespaces, ['cookie:sid'])
+  })
+
+  it('an anonymous session renewed by the sign-in under its old name counts', () => {
+    const before = 'sid=an0nym0usA9b8C7d6E5f4G3h2J1k0'
+    const [, page, signIn, me] = exchanges as [unknown, ...CapturedExchange[]]
+    const { facts } = savedNames([
+      { ...page!, responseHeaders: { 'set-cookie': before } },
+      { ...signIn!, requestHeaders: { cookie: before } },
+      me!,
+    ])
+    assert.deepEqual(facts.authLifecycleNamespaces, ['cookie:sid'])
+  })
+
+  it('a manifest saved before the names were kept gives none', () => {
+    const old = { v: 1, capturedAt: 0, refreshTuples: [], truncated: false }
+    const manifest = CUSTODY_MANIFEST.parse(old)
+    const facts = deriveObservedAuthCustodyFacts({ manifest, exchanges: [] })
+    assert.deepEqual(facts.authLifecycleNamespaces, [])
   })
 
   const FORM = 'application/x-www-form-urlencoded; charset=utf-8'

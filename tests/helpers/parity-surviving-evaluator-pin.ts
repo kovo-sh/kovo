@@ -49,6 +49,11 @@ import { evaluateSameTenantRefusedThenDone } from '../../src/server/kernel/oracl
 import { evaluateSelfRoleGrant } from '../../src/server/kernel/oracles/self-role-grant.ts'
 import { evaluateTimingDose } from '../../src/server/kernel/oracles/timing-dose.ts'
 import { evaluateUniversalImpact } from '../../src/server/kernel/oracles/universal-impact.ts'
+import {
+  verifyReceipt,
+  type ProofReceipt,
+  type ReceiptTranscriptEntry,
+} from '../../src/server/proof-receipt.ts'
 import { aflCustody } from './anti-abuse-form-login-fixture.ts'
 import { withLivenessReplay } from './anti-abuse-negative-control.ts'
 import { judgeLegacyBrowserPin } from './browser-exec-legacy-pin.ts'
@@ -194,6 +199,15 @@ function wireRbac(pin: RawPin): Settled {
     : { confirmed: false, code: outcome }
 }
 
+/** A recorded missing-authentication receipt over whole host entries, the carrier text included. */
+function missingAuthReceipt(pin: RawPin): Settled {
+  const v = verifyReceipt(pin.receipt as ProofReceipt, {
+    entries: pin.entries as ReceiptTranscriptEntry[],
+  })
+  // The receipt states the oracle's own code only inside its reason.
+  return { confirmed: v.confirmed, code: /rejected \(([a-z_]+)\)/.exec(v.reason)?.[1] ?? null }
+}
+
 const BMC_FAMILIES = await loadBmcFamilies()
 /** A bounded-model-checker trace on its family's real-kernel `evaluate`. */
 function boundedTrace(pin: RawPin): Settled {
@@ -277,6 +291,7 @@ const SETTLERS: readonly Settler[] = [
   live('c59Pins', null, 'rbac_core', rbacCoreOf),
   live('c59Pins', 'self_role_grant', 'rbac_core', rbacCoreOf),
   live('c59Pins', 'resource_scoped_rbac', 'rbac_core', rbacCoreOf),
+  live('missingAuthReceiptPins', null, 'missing_authentication', missingAuthReceipt),
   live('fileBoundaryPins', null, 'file_boundary', p =>
     byRejecter(fileBoundaryPinSettlement(p.input as RawPin)),
   ),

@@ -29,7 +29,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const APP = 'http://app-a.test'
@@ -179,12 +179,13 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     const s = soloRoot(t)
     seed(s)
     assert.deepEqual(s.turn(), [
+      NO_PROVES_LINE,
       '[host facts] unsent_mutating_ops=1 [POST /servers/new]',
       `[host facts] unvisited_source_dirs=10 [${['proxy/', ...SERVICES.map(d => `${d}/`)].join('; ')}]`,
       '[host facts] unsent_source_reads=2 [GET /messages/hook; GET /reports]',
       '[host facts] unplaced_graphql_ops=1 (rows: .unplaced_graphql_operations in route-coverage.json)',
     ])
-    assert.deepEqual(s.turn(), [], 'nothing changed')
+    assert.deepEqual(s.turn(), [NO_PROVES_LINE], 'no list changed')
     const { unsent_source_reads: reads, unplaced_graphql_operations: fields } = await s.coverage()
     assert.deepEqual(
       reads.map((r: { op: string }) => r.op),
@@ -204,6 +205,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.send('GET /messages/hook', 403)
     s.anchored.push('proxy/')
     assert.deepEqual(s.turn(), [
+      NO_PROVES_LINE,
       '[host facts] unsent_mutating_ops=none',
       '[host facts] probed_unserved_ops=2 [POST /servers/new answered=mia:403 untested=anonymous; ' +
         'GET /messages/hook answered=mia:403 untested=anonymous]',
@@ -220,6 +222,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.send('GET /reports', 403)
     s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/exports' }])
     assert.deepEqual(s.turn(), [
+      NO_PROVES_LINE,
       '[host facts] probed_unserved_ops=1 [GET /reports answered=mia:403 untested=anonymous]',
       '[host facts] unsent_source_reads=2 +[GET /exports] -[GET /reports]',
     ])
@@ -229,7 +232,8 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     const s = soloRoot(t)
     s.send('GET /notes', 200)
     s.adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes' }])
-    assert.deepEqual(s.turn().slice(0, 2), [
+    assert.deepEqual(s.turn().slice(0, 3), [
+      NO_PROVES_LINE,
       '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
         'coverage=single_persona_2xx served=mia untested=anonymous proves=0]',
       '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_acted=mia)]',

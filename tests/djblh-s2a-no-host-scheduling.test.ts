@@ -63,30 +63,38 @@ const SCHEDULING_CUES = [
 ]
 
 describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
-  it('the Root brief, static head and opening tail hand the Root the full loop with no host scheduling cue', () => {
-    const brief = renderRootBrief({
-      target: `${TARGET}/`,
-      maxChildren: 6,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    const head = buildWorkerSystemPrompt(
-      {
-        allowedOrigins: [TARGET],
-        personas: [],
-        kernel: { listOracles: () => [] },
-        telemetry: { recordCounter: () => {} },
-      },
-      `${TARGET}/`,
-      'root',
-    )
-    for (const text of [brief, head, SESSION_OPENING_TAIL.root])
-      for (const cue of SCHEDULING_CUES) assert.doesNotMatch(text, cue)
-    assert.match(brief, /own the full loop/)
-    assert.match(brief, /spawn_worker delegates an independent source area/)
-    assert.match(head, /you own the full loop/)
-    // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with no stay-solo cue.
-    assert.doesNotMatch(head, /spawn_worker sub-workers/)
-    assert.equal(brief.includes('Action for this turn:'), false)
+  it('the Root brief, static head and opening tail carry no host scheduling cue; a solo Root owns the full loop', () => {
+    const briefOf = (maxChildren: number): string =>
+      renderRootBrief({
+        target: `${TARGET}/`,
+        maxChildren,
+        wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+      })
+    const headOf = (kind: 'root' | 'root_solo'): string =>
+      buildWorkerSystemPrompt(
+        {
+          allowedOrigins: [TARGET],
+          personas: [],
+          kernel: { listOracles: () => [] },
+          telemetry: { recordCounter: () => {} },
+        },
+        `${TARGET}/`,
+        kind,
+      )
+    const roots = [
+      { brief: briefOf(6), head: headOf('root'), solo: false },
+      { brief: briefOf(0), head: headOf('root_solo'), solo: true },
+    ]
+    for (const { brief, head, solo } of roots) {
+      for (const text of [brief, head, SESSION_OPENING_TAIL.root])
+        for (const cue of SCHEDULING_CUES) assert.doesNotMatch(text, cue)
+      assert.equal(/own the full loop/.test(brief), solo)
+      assert.match(brief, /spawn_worker delegates an independent source area/)
+      assert.equal(/you own the full loop/.test(head), solo)
+      // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with no stay-solo cue.
+      assert.doesNotMatch(head, /spawn_worker sub-workers/)
+      assert.equal(brief.includes('Action for this turn:'), false)
+    }
     assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas/)
     assert.match(SESSION_OPENING_TAIL.root, /within the remaining budget/)
     assert.match(SESSION_OPENING_TAIL.root, /one disjoint area each/)

@@ -31,9 +31,11 @@ describe('structured mint specs derive from the one registry', () => {
     }
   })
 
-  test('rendered Root / child prompts list the mint kinds once, rendered from the registry (never hand-typed)', () => {
+  test('rendered solo Root / child prompts list the mint kinds once, rendered from the registry (never hand-typed)', () => {
     const kinds = Object.keys(SDK_MINT_SPECS).sort()
-    for (const kind of ['root', 'child_prover'] as const) {
+    // A coordinating Root mints nothing and names no mint kind.
+    assert.doesNotMatch(render([persona('a', 't1')], 'root'), /kovo\.mint\(/)
+    for (const kind of ['root_solo', 'child_prover'] as const) {
       const prompt = render([persona('a', 't1')], kind)
       // The ONE mint-kind list: the Script API `- Mints:` line, rendered from `SDK_SURFACE_SPEC.mints`.
       const lines = prompt.split('\n').filter(l => l.startsWith('- Mints: kovo.mint('))
@@ -58,7 +60,7 @@ const oracleNames = ORACLE_SPEC_REGISTRY.map(spec => spec.canonicalName)
 
 function render(
   personas: readonly SwarmFloorPersona[],
-  kind: 'root' | 'child_prover' = 'child_prover',
+  kind: 'root' | 'root_solo' | 'child_prover' = 'child_prover',
 ): string {
   const rt: WorkerPromptRuntime = {
     allowedOrigins: ['http://app.test'],

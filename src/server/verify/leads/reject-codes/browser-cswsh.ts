@@ -28,6 +28,9 @@ const KERNEL = {
   cswsh_traffic_interleaved: 'flash_suppliable',
   cswsh_idle_socket: 'flash_suppliable',
   cswsh_traffic_unplaced: 'script_defect',
+  // The script can mint the value its socket writes; an unmoved canary is no refutation (`observe` may not show it).
+  cswsh_mutation_canary_unbound: 'flash_suppliable',
+  cswsh_mutation_canary_not_persisted: 'inconclusive',
 } as const satisfies Record<
   Exclude<BrowserCswshRejectCode, keyof typeof REFUTED>,
   NonRefutedRejectClass

@@ -74,7 +74,7 @@ describe('WorkerTurnShape: thinking-only turns report thought_only_streak', () =
 
 describe('child static heads', () => {
   it('carry no per-worker activity-tail legend', () => {
-    for (const kind of ['root', 'child_prover'] as const)
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const)
       assert.ok(!promptOf(kind).includes('raw activity facts'), kind)
   })
 })

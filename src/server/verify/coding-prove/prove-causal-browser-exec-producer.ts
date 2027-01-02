@@ -367,6 +367,23 @@ export type SealedBrowserExecRound =
       readonly nonceReflection: NonceReflection
     }
 
+/**
+ * Who supplied the page a round was judged on. `script_page`: the script opened it (a manual `probe` visit or a live
+ * `user.newPage()` page) and the host render sweep never ran. `host_sweep`: the sweep ran, so rendering the same pages
+ * again adds nothing. `none`: no page, or a page outside the stored sweep (a cross-site message delivery).
+ */
+export type BrowserProbeSource = 'script_page' | 'host_sweep' | 'none'
+
+/** A sealed round and the {@link BrowserProbeSource} of its judged page. */
+export type SourcedBrowserExecRound = SealedBrowserExecRound & {
+  readonly probeSource: BrowserProbeSource
+}
+
+export const sourced = (
+  probeSource: BrowserProbeSource,
+  round: SealedBrowserExecRound,
+): SourcedBrowserExecRound => ({ ...round, probeSource })
+
 /** The typed fact beside a `binding_not_invoked` reject (`null`: another verdict, or the host never read the markup). */
 function probeSilenceOf(
   result: RoundExecutionResult,

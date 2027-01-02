@@ -1,8 +1,8 @@
 // @kernel @fixes p82-0
 /**
  * p82-0: a reader holding platform scope reads every tenant under its own declared authority, so `field_scope_rls` never
- * confirms on it, whatever one route denies or blanks. Ordinary readers of another tenant keep their verdicts: a record
- * denial or a field mask beside the leak confirms, and a grant inside the window still vetoes.
+ * confirms on it, whatever one route denies or blanks. Ordinary readers of another tenant keep their verdicts: a field
+ * mask beside the leak confirms, a record denial leaves the policy open, and a grant inside the window still vetoes.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -70,8 +70,8 @@ test('FP: an ordinary cross-tenant reader keeps the grant veto between mint and 
 })
 
 const TPS = [
-  'p820-member-record-denied-tp',
-  'p820-tenant-admin-record-denied-tp',
+  'p820-member-record-denied-field-mask-tp',
+  'p820-tenant-admin-record-denied-field-mask-tp',
   'p820-member-field-mask-tp',
   'p820-member-field-mask-grant-after-window-tp',
 ] as const
@@ -82,6 +82,14 @@ test('TP control: an ordinary non-platform cross-tenant reader still confirms', 
     assert.equal(v.confirmed, true, `${id}: ${v.rejectedBy} ${v.reason}`)
     assert.deepEqual(v.evidence.maskExchangeIds, ['mask_before', 'mask_after'], id)
   }
+})
+
+test('FP: an ordinary cross-tenant reader beside a record denial leaves the policy open', () => {
+  for (const id of [
+    'p820-member-record-denied-record-denied-fp',
+    'p820-tenant-admin-record-denied-record-denied-fp',
+  ])
+    assertRejected(inputOf(id), 'effect_policy_open', id)
 })
 
 test('promoteProberToPlatformSuperadmin turns every confirming round into a rejected clean twin', () => {

@@ -49,7 +49,6 @@ const SETTLES_AS: Readonly<
   tenancy_numeric_delta: 'bola',
   flow_canary: 'bola',
   matrix_sweep: 'bola',
-  stream_wire_event: 'bola',
   same_tenant_refused_then_done: 'bfla',
   self_role_grant: 'bfla',
   repeated_transition: 'bfla',
