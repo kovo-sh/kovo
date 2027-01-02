@@ -482,8 +482,11 @@ function bodyLeaves(m: WitnessedWireExchange): readonly (readonly [string, strin
  * nothing was lost. Equal replies alone never show that: two writes that read the same stale state answer the same
  * balance, running total, row version or second. It takes one minted id ({@link isMintedId}) that every serial commit
  * drew anew, that no serial reply and no settled read carries, and distinct whole replies worth exactly what the leaf moved.
+ * One commit answers one request and creates one resource: equal replies to different requests (a transfer to each of two
+ * payees), or that name different `Location`s, are separate commits.
  */
 function coalesced(
+  c: Pick<ConservationCustody, 'identity'>,
   serial: readonly WitnessedWireExchange[],
   burst: readonly WitnessedWireExchange[],
   settledRead: WitnessedWireExchange,
@@ -496,8 +499,16 @@ function coalesced(
     bodyLeaves(settledRead),
   ]
   if (serial.length < 2 || state === null || [...drawn, ...answered].includes(null)) return false
-  const replies = answered.map(leaves => JSON.stringify(leaves))
-  const named = moved.reduce((a, d, i) => (replies.indexOf(replies[i]!) === i ? a + d : a), 0)
+  const replies = burst.map((m, i) => ({
+    text: JSON.stringify([c.identity(m), answered[i]]),
+    created: wireHeaderValues(m.responseHeaders).values.get('location')?.join(),
+  }))
+  const repeats = (i: number) =>
+    replies.slice(0, i).some(({ text, created }) => {
+      const [own, at] = [replies[i]!.text, replies[i]!.created]
+      return text === own && (created === undefined || at === undefined || created === at)
+    })
+  const named = moved.reduce((a, d, i) => (repeats(i) ? a : a + d), 0)
   if (!near(named, effect)) return false
   const seen = new Set(state.map(([, value]) => value))
   const valuesAt = (rs: typeof drawn, path: string) => rs.map(leaves => new Map(leaves).get(path))
@@ -594,7 +605,7 @@ function reconcileCommitted(
     )
   }
   const moved = amtB.map(a => sign * (a as number))
-  if (coalesced(okS, okB, closeOf(b), moved, dB)) return coalescedReject(full)
+  if (coalesced(c, okS, okB, closeOf(b), moved, dB)) return coalescedReject(full)
   return verdict(
     true,
     'lost_update',
@@ -868,7 +879,7 @@ export function evaluateEconomicConservation(
     )
   const [okS, okB] = [s.mutations.filter(c.settled), b.mutations.filter(c.settled)]
   const moved = okB.map(() => unit)
-  if (subRule === 'lost_update' && coalesced(okS, okB, closeOf(b), moved, ba - bb))
+  if (subRule === 'lost_update' && coalesced(c, okS, okB, closeOf(b), moved, ba - bb))
     return coalescedReject(evidence)
   return verdict(
     true,
