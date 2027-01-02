@@ -38,7 +38,9 @@ function runner(t: TestContext, names: readonly (keyof typeof SUITES)[], ...args
   mkdirSync(tests)
   for (const name of names) writeFileSync(join(tests, name), SUITES[name])
   return (value: string | undefined) => {
-    const env = { ...process.env, KOVO_FAST_TEST_TIMINGS: '0', [SWITCH]: value }
+    // Under the gate's own runner this process has the hidden path; the run started here decides for itself.
+    const own = { PLAYWRIGHT_BROWSERS_PATH: undefined, KOVO_FAST_TEST_TIMINGS: '0' }
+    const env = { ...process.env, ...own, [SWITCH]: value }
     const script = join(ROOT, 'scripts/run-fast-tests.sh')
     const all = [script, '--suites-only', '--jobs', '2', '--tests-dir', tests, ...args]
     const done = spawnSync('bash', all, { cwd: ROOT, encoding: 'utf8', env })
