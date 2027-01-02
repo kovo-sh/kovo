@@ -35,18 +35,11 @@ import {
   toCanonicalOrigin,
   type CanonicalOrigin,
 } from '../../core/ports/floor-and-load.ts'
-import type {
-  ExploreForeignCanaryHit,
-  ExploreScriptExchange,
-} from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import type { ParamName, SentParams } from '../../protocol/sent-params.ts'
-import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
-import { graphqlOperationSuffix } from '../../discovery/declared-spec-operation.ts'
 import { personaRanksOf } from './access-settlement.ts'
 import { frontierItemsOf, getOnlyWorkOf } from './board-frontier.ts'
 import type { FrontierItem, TracedSink } from './board-frontier.ts'
@@ -74,6 +67,15 @@ import {
   type WireAnomaly,
 } from './seam-surface-anomaly.ts'
 import {
+  authTagOf,
+  canaryOwnersOf,
+  exchangeAnomaliesOf,
+  isTransportSent,
+  routeLedgerLineOf,
+  sentOperationsOf,
+  signedInPersonaOf,
+} from './seam-surface-helpers.ts'
+import {
   servedDocumentKey,
   servedSpecOpsOf,
   type ServedBody,
@@ -81,7 +83,7 @@ import {
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
-import { graphqlErrorsOf, hopFactsOf, RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
+import { RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
 import { SourceReadRanges } from './source-read-ranges.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
@@ -103,7 +105,6 @@ import {
   servedPathOf,
   spelledOperation,
   spellingOf,
-  transportOf,
   type NamedRoute,
 } from './surface-spelling.ts'
 import type { RecordedExchange } from './fact-evidence-basis.ts'
@@ -441,22 +442,14 @@ export class RunSurfaceAdapter {
     const { origin, operation } = known.identity
     // Handed off already: the per-line transport scan below is only worth it once.
     if (this.settlement.holds('unexplored_template', { origin, route: operation.key })) return
-    if (this.transportSent(known.identity)) return
+    if (isTransportSent(known.identity, this.ledger.snapshot().operations)) return
     const bound = f.visit !== null && f.line !== null
     this.open(known.identity, {
       kind: 'unexplored_template',
       exchangeIds: bound ? [`${f.visit}#L${f.line}`] : [],
       origin: { kind: 'browser', visit: f.visit ?? '', line: f.line ?? 0 },
-      detail: `browser persona=${f.persona ?? 'none'}${this.authTag(f.persona)} status=${f.status}`,
+      detail: `browser persona=${f.persona ?? 'none'}${authTagOf(this.authenticated, f.persona)} status=${f.status}`,
     })
-  }
-
-  /** Whether `at` names a bare transport (a browser frame without a protocol op) some sent operation rides on. */
-  private transportSent({ key, operation }: OperationIdentity): boolean {
-    if (operation.dispatch !== '' || operation.opId !== '') return false
-    return this.ledger
-      .snapshot()
-      .operations.some(o => transportOf(o.identity.key) === key && wasSent(o))
   }
 
   private discover(
@@ -472,10 +465,6 @@ export class RunSurfaceAdapter {
   private recordServedMount(path: string): void {
     // `''`: the document declares its operations at the root.
     this.ledger.recordMount({ kind: 'served_spec', origin: this.target, path: path || '/' })
-  }
-
-  private authTag(persona: string | null): string {
-    return persona !== null && this.authenticated.has(persona) ? ':auth' : ':unauth'
   }
 
   /**
@@ -584,29 +573,16 @@ export class RunSurfaceAdapter {
         continue
       }
       if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
-      const { persona, status, bodyDigest, bytes, exchangeId } = ex
+      const { persona, status, exchangeId } = ex
       const redirectTarget = exploredRedirectOf(ex, hop)
       const locationTemplate = locationTemplateOf(redirectTarget)
-      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
+      const attestedOwners = canaryOwnersOf(this.personas, ex.foreignCanaryHits)
       lines.push(
-        JSON.stringify({
-          workerId,
-          roundId,
-          method: canonicalMethod(ex.method),
-          pathTemplate: normalizePathTemplate(url.pathname),
-          persona,
-          status,
-          bytes,
-          bodyDigest,
-          redirectLocationTemplate: locationTemplate,
-          redirectTarget,
-          attestedOwners,
-          ...hopFactsOf(hop),
-          origin: url.origin,
-        }),
+        routeLedgerLineOf(fold, ex, hop, { url, redirectTarget, attestedOwners }),
       )
       const { identity } = identified
-      this.openExchangeAnomalies(ex, identity, fold)
+      for (const anomaly of exchangeAnomaliesOf(ex, fold, this.authenticated))
+        this.open(identity, anomaly)
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
@@ -675,25 +651,18 @@ export class RunSurfaceAdapter {
    */
   recordSentParams(hop: RouteHop, sent: readonly SentParams[]): void {
     const spelling = hopSpellingOf(hop)
-    const { path } = splitOperationSuffix(spelling.path)
-    const beside = sent.filter(s => s.rootField === null)
-    const errors = graphqlErrorsOf(hop)
     const byKey = new Map<ScopedOperationKey, SentParams[]>()
     const refused = new Set<ScopedOperationKey>()
-    const add = (at: string, entry: readonly SentParams[], isRefused: boolean): void => {
-      const named = this.ledger.identityOf({ ...spelling, path: at }, hop.formPairs)
-      if (named.kind === 'rejected') return this.counter('route_ledger.unparsable_sent_params')
+    for (const { path, entry, isRefused } of sentOperationsOf(hop, sent)) {
+      const named = this.ledger.identityOf({ ...spelling, path }, hop.formPairs)
+      if (named.kind === 'rejected') {
+        this.counter('route_ledger.unparsable_sent_params')
+        continue
+      }
       const { key } = named.identity
       byKey.set(key, [...(byKey.get(key) ?? []), ...entry])
       if (isRefused) refused.add(key)
     }
-    add(spelling.path, beside, errors?.kind === 'refused')
-    for (const entry of sent)
-      if (entry.rootField !== null) {
-        const { opType, field } = entry.rootField
-        const isRefused = errors?.erroredFields.includes(field) === true
-        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside], isRefused)
-      }
     const explored = !hop.isProveRound && hop.status >= 200 && hop.status < 400
     for (const [key, entries] of byKey)
       this.params.observe(
@@ -701,12 +670,6 @@ export class RunSurfaceAdapter {
         { names: entries.flatMap(e => e.names), unread: entries.some(e => e.unread) },
         explored && !refused.has(key),
       )
-  }
-
-  /** The roster personas an answer's canary hits name (a seed several personas hold names each of them). */
-  private ownersOf(hits: readonly ExploreForeignCanaryHit[]): string[] {
-    const named = new Set(hits.flatMap(h => [h.persona, ...h.persona.split(',')]))
-    return this.personas.filter(id => named.has(id))
   }
 
   /** Record one answer of an operation, and what its tapped hop shows beside it (a refused answer is counted). */
@@ -751,42 +714,11 @@ export class RunSurfaceAdapter {
     // A lab fork serves the target's own paths, and the runs that have one explore there.
     const servedAt = hop === undefined ? null : servedPathOf(hop)
     if (envelope.kind !== 'none' && servedAt !== null)
-      this.probe.observe(origin, servedAt, this.signedInPersonaFor(s.persona))
-  }
-
-  /** The highest-ranked authenticated persona; `seen` among equals, and when the roster signs nobody in. */
-  private signedInPersonaFor(seen: string): string {
-    const rankOf = (id: string): number =>
-      this.authenticated.has(id) ? (this.rankOf(id) ?? -1) : -Infinity
-    return this.personas.reduce((best, id) => (rankOf(id) > rankOf(best) ? id : best), seen)
-  }
-
-  /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
-  private openExchangeAnomalies(
-    ex: ExploreScriptExchange,
-    identity: OperationIdentity,
-    { workerId, roundId }: RouteLedgerFold,
-  ): void {
-    const origin = { kind: 'round', workerId, roundId } as const
-    const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
-    const exchangeIds = [ex.exchangeId]
-    const vertical = verticalCanaryHitsOf(ex.foreignCanaryHits)
-    const tiers = [...new Set(vertical.map(h => h.actorPrivilege))].sort().join(',')
-    for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
-      const hits =
-        kind === 'vertical_canary'
-          ? vertical
-          : ex.foreignCanaryHits.filter(h => h.relation === kind)
-      if (hits.length === 0) continue
-      const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
-      const tier = kind === 'vertical_canary' ? ` actor_privilege=${tiers}` : ''
-      const detail = `${actor} ${kind}_owners=${owners.join(',')}${tier}`
-      this.open(identity, { kind, exchangeIds, origin, detail })
-    }
-    if (ex.redirectCanaryOrigin !== undefined) {
-      const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
-      this.open(identity, { kind: 'redirect_canary', exchangeIds, origin, detail })
-    }
+      this.probe.observe(
+        origin,
+        servedAt,
+        signedInPersonaOf(this.personas, this.authenticated, this.rankOf, s.persona),
+      )
   }
 
   /** Whether a differential's sightings differ from the ones last surfaced on the operation in its universe. */

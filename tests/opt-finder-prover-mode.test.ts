@@ -221,7 +221,7 @@ describe('spawn arguments and framing', () => {
     kind: 'model_authored',
   }).event
   const parse = (args: Readonly<Record<string, unknown>>) =>
-    parseSpawnFocus({ duty: 'prover', ...args }, board, () => null, 'mounted')
+    parseSpawnFocus({ duty: 'prover', ...args }, board, () => null)
 
   it('spawns with or without a lead, and refuses any mode', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])

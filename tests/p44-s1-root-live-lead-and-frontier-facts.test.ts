@@ -212,12 +212,12 @@ function harness(leadPacket: LeadPacketReader = () => null) {
   const role = { kind: 'root', orchestrator, brief: '' } as const
   let state = FRESH_ROLE_PROGRESS
   const progress = (): string => {
-    const facts = roleProgressFacts(role, () => {}, state)
+    const facts = roleProgressFacts(role, () => {}, state, null)
     state = facts.state
     return facts.text
   }
   /** The full footer, as a fresh session reads it. */
-  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS).text
+  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS, null).text
   const spawn = (args: object) =>
     orchestrator.dispatch({
       id: 'c',

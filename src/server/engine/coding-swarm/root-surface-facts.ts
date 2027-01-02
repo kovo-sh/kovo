@@ -138,10 +138,11 @@ export interface RootSurface {
   readonly routeCoverageFile: string | null
 }
 
-/** The footer facts over the board's `events`. */
+/** The footer facts over the board's `events` and one read of the surface. */
 export function rootFooterFactsOf(
   s: RootSurface,
   events: readonly SwarmBoardEvent[],
+  surface: RouteLedgerTally,
 ): RootFooterFacts {
   const { host, board } = s
   const activeChildren = host.activeChildren()
@@ -171,7 +172,7 @@ export function rootFooterFactsOf(
     boardLeads: board.leads.rows().length,
     refusedWrites: host.refusedWrites().length,
     anchoredDirs: anchoredDirShareOf(host.anchoredDirs(), host.liveSourceDirs()),
-    surface: host.surfaceTally(),
+    surface,
     routeCoverageFile: s.routeCoverageFile,
   }
 }

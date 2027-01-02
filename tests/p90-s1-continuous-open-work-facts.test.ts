@@ -134,6 +134,7 @@ function harness(t: TestContext) {
       { kind: 'root', brief: '', orchestrator: root },
       () => {},
       shown,
+      null,
     )
     shown = state
     const head = `[host facts] ${key}=`
