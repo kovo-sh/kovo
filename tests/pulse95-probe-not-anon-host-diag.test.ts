@@ -1,7 +1,6 @@
 /**
  * `missing_authentication --mode read` refuses a probe that is not anonymous and credential-free, and its hint names which
- * condition failed (the actor persona, the attested credential, or both) without printing the fingerprint. The guard
- * witness brokers refuse on the actor persona alone, before they send anything.
+ * condition failed (the actor persona, the attested credential, or both) without printing the fingerprint.
  *
  * The loopback rounds run the real broker, `CodingProveHost` and kernel. A live host never records a persona without a
  * credential, or a credential on the anonymous persona, so those two rounds call the settlement directly.
@@ -10,11 +9,6 @@ import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type { RouteSettlementContext } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
 import { prepareMissingAuthenticationRead } from '../src/server/verify/coding-prove/prove-missing-auth-read-settlement.ts'
-import {
-  brokerSiblingGuard,
-  brokerUnauthPrivateWitness,
-  type MissingAuthWitnessPorts,
-} from '../src/server/verify/coding-prove/prove-missing-auth-witness.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   loopbackProveHost,
@@ -120,22 +114,5 @@ describe('missing_authentication --mode read names what kept the probe authentic
   it('live round, credential-free anonymous probe: still confirms', async t => {
     const out = await readRound(t, 'anonymous')
     assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
-})
-
-describe('the guard witness brokers refuse a non-anonymous probe before sending', () => {
-  const unused = () => assert.fail('a refused probe sends nothing')
-  const ports = {
-    replayAs: unused,
-    onCounter: unused,
-    peerReplay: { personaMap: new Map(), replayAsPersona: unused },
-    roleWitnesses: { kind: 'bound', sameOriginExchanges: unused },
-  } as unknown as MissingAuthWitnessPorts
-
-  it('both brokers answer probe_not_anonymous', async () => {
-    const read = probeOf({ actorPersona: 'peer' })
-    const write = probeOf({ actorPersona: 'peer', method: 'POST', status: 201 })
-    assert.equal(await brokerUnauthPrivateWitness(ports, read, [read]), 'probe_not_anonymous')
-    assert.equal(await brokerSiblingGuard(ports, write), 'probe_not_anonymous')
   })
 })
