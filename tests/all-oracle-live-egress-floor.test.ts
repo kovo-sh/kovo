@@ -338,6 +338,9 @@ const egressFixture: Fixture = async (twin, req, _url, path, body, res) => {
     notes.set(id, { owner: persona, body: String(json['body'] ?? '') })
     return sendJson(res, 201, { id })
   }
+  // The host asks whether the sender may read the note itself: only its owner may, in both twins.
+  const read = req.method === 'GET' ? notes.get(path.replace('/notes/', '')) : undefined
+  if (read?.owner === persona) return sendJson(res, 200, { body: read.body })
   const note = notes.get(String(json['noteId']))
   if (path !== '/export' || !note || (twin === 'clean' && note.owner !== persona))
     return sendJson(res, 403, { error: 'forbidden' })

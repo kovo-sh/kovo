@@ -144,6 +144,7 @@
     "src/server/kernel/causal/html-form-document.ts",
     "src/server/kernel/causal/linked-existence.ts",
     "src/server/kernel/causal/neg-control.ts",
+    "src/server/kernel/causal/place-read.ts",
     "src/server/kernel/causal/premise-chain.ts",
     "src/server/kernel/causal/prg-confirmed-create.ts",
     "src/server/kernel/causal/prg-object-pair.ts",
@@ -153,6 +154,7 @@
     "src/server/kernel/causal/rehome-move.ts",
     "src/server/kernel/causal/rest-action-binding.ts",
     "src/server/kernel/causal/role-entitlement.ts",
+    "src/server/kernel/causal/ruled-out.ts",
     "src/server/kernel/causal/run-grant-custody-input.ts",
     "src/server/kernel/causal/sealed-owner-read.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
@@ -2637,6 +2639,14 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/place-read.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/premise-chain.ts",
       "reasons": [
         "kernel_directory"
@@ -2708,6 +2718,14 @@
     },
     {
       "file": "src/server/kernel/causal/role-entitlement.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/ruled-out.ts",
       "reasons": [
         "kernel_directory"
       ],
