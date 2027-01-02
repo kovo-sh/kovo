@@ -290,13 +290,20 @@ function functionLikeReturnType(node: ts.Node | undefined): ts.TypeNode | undefi
   return undefined
 }
 
+function parseTripwireSource(rel: string, sourceText: string): ts.SourceFile {
+  const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  return ts.createSourceFile(rel, sourceText, ts.ScriptTarget.Latest, true, kind)
+}
+
 /** Parse-only verdict tripwire scan of one source file (`rel` is repo-relative). */
 export function scanSourceForVerdictTripwires(
   rel: string,
   sourceText: string,
 ): VerdictTripwireHit[] {
-  const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(rel, sourceText, ts.ScriptTarget.Latest, true, kind)
+  return scanParsedSource(rel, parseTripwireSource(rel, sourceText))
+}
+
+function scanParsedSource(rel: string, sf: ts.SourceFile): VerdictTripwireHit[] {
   const hits: VerdictTripwireHit[] = []
   const lineOf = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
   const push = (rule: VerdictTripwireRule, node: ts.Node, context: string): void => {
@@ -423,6 +430,13 @@ export function scanSourceForVerdictTripwires(
   return hits
 }
 
+/** The files a tripwire run judges (repo-relative) and how it reads them: the disk, or a shared per-process view. */
+export interface VerdictTripwireTree {
+  readonly files: readonly string[]
+  read(rel: string): string
+  sourceFile(rel: string): ts.SourceFile
+}
+
 function listTripwireSourceFiles(absRoot: string): string[] {
   const srcDir = join(absRoot, 'src')
   if (!existsSync(srcDir)) return []
@@ -434,12 +448,7 @@ function listTripwireSourceFiles(absRoot: string): string[] {
       if (entry.isSymbolicLink()) continue
       const full = join(dir, entry.name)
       if (entry.isDirectory()) walk(full)
-      else if (
-        entry.isFile() &&
-        TRIPWIRE_SOURCE_RE.test(entry.name) &&
-        !TRIPWIRE_SKIP_RE.test(entry.name)
-      )
-        out.push(full)
+      else if (entry.isFile()) out.push(normalizeRelPath(absRoot, full))
     }
   }
   walk(srcDir)
@@ -460,15 +469,28 @@ export function runVerdictTripwire(
   const absRoot = resolve(rootDir)
   const kernelFiles = opts.kernelFiles ?? loadKernelManifestStrict(absRoot).files
   const allowlist = opts.allowlist ?? VERDICT_TRIPWIRE_ALLOWLIST
+  const read = (rel: string): string => readFileSync(join(absRoot, rel), 'utf8')
+  const tree: VerdictTripwireTree = {
+    files: listTripwireSourceFiles(absRoot),
+    read,
+    sourceFile: rel => parseTripwireSource(rel, read(rel)),
+  }
+  return judgeVerdictTripwire(tree, rel => kernelFiles.has(rel), allowlist)
+}
+
+/** The one tripwire verdict, for `gen-kernel-manifest.ts --check` and the `kernel-verdict-tripwire` repo invariant. */
+export function judgeVerdictTripwire(
+  tree: VerdictTripwireTree,
+  isKernel: (rel: string) => boolean,
+  allowlist: readonly VerdictTripwireAllowEntry[] = VERDICT_TRIPWIRE_ALLOWLIST,
+): VerdictTripwireResult {
   const hits: VerdictTripwireHit[] = []
   let scannedFiles = 0
-  for (const abs of listTripwireSourceFiles(absRoot)) {
-    const rel = normalizeRelPath(absRoot, abs)
-    if (kernelFiles.has(rel)) continue
+  for (const rel of tree.files) {
+    if (!TRIPWIRE_SOURCE_RE.test(rel) || TRIPWIRE_SKIP_RE.test(rel) || isKernel(rel)) continue
     scannedFiles += 1
-    const text = readFileSync(abs, 'utf8')
-    if (!TRIPWIRE_PREFILTER_RE.test(text)) continue
-    hits.push(...scanSourceForVerdictTripwires(rel, text))
+    if (!TRIPWIRE_PREFILTER_RE.test(tree.read(rel))) continue
+    hits.push(...scanParsedSource(rel, tree.sourceFile(rel)))
   }
   const remaining = new Map<VerdictTripwireAllowEntry, number>(allowlist.map(e => [e, e.maxHits]))
   const violations: VerdictTripwireHit[] = []
