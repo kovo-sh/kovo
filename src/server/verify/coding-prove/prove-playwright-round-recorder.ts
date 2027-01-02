@@ -18,7 +18,8 @@
  * A hop may have planted a sink nonce its row does not show as text, so its request bytes are read for one: a binary body
  * or a repeated query key (`beforeSend`), one the broker never answered, and a passive static resource. Any
  * that may carry a nonce is a breach on the round's nonce ledger, with its page and send time: one that may have delivered
- * the nonce withholds a stored `browser_exec` verdict.
+ * the nonce withholds a stored `browser_exec` verdict. A page socket's frames have their own custody
+ * (`prove-page-ws-frame-custody.ts`).
  *
  * `kovo.diff` jar forks: a page opened in a `control` / `probe` phase rides the broker's fork of the round jar
  * (`jarFork`: `sessionGroupRole` + `forkFromRound`), cloned from the round jar on first use, so its `Set-Cookie` rotations
@@ -43,6 +44,7 @@ import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { OriginQuiesceError } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { noAnswerError } from './prove-transport-error.ts'
 import type {
+  LiveExposedSocketFrame,
   LiveRoundHop,
   LiveRoundJarAssignment,
   LiveRoundJarFork,
@@ -70,6 +72,7 @@ import { sessionFieldsOf, voidSessionGaps } from './prove-session-gap.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { pageWsFrameRecorder } from './prove-page-ws-frame-custody.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import {
   extractHandles,
@@ -332,6 +335,9 @@ export function openPlaywrightRoundRecorder(
   let lease: NonceBreachSender = { kind: 'unattributed' }
   const senderOf = (send: 'static_resource' | 'other'): NonceBreachSender =>
     lease.kind === 'page' && send === 'other' ? { ...lease, documentRef: null } : lease
+  const onSocketFrame = pageWsFrameRecorder(core, state, page, (handles, breach) =>
+    noteBreaches(core, state, handles, breach),
+  )
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
     assignment: roundJarAssignmentOf(core, state),
@@ -353,13 +359,8 @@ export function openPlaywrightRoundRecorder(
     },
     onStaticHop: (hop: LiveUncommittedHop) =>
       noteUncommittedHop(core, state, hop, senderOf('static_resource'), Date.now()),
-    onExposedSocketFrame: (nonces: readonly string[]) =>
-      noteBreaches(
-        core,
-        state,
-        state.browserExecNonces.filter(m => nonces.includes(m.nonce)).map(m => m.handle),
-        { sender: senderOf('other'), sentAtMs: Date.now(), reason: 'unrecorded_nonce_release' },
-      ),
+    onExposedSocketFrame: (frame: LiveExposedSocketFrame) =>
+      onSocketFrame(frame, senderOf('other')),
     onUnrecorded: (hop: LiveUnansweredHop) => {
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
       noteUncommittedHop(core, state, hop, senderOf('other'), hop.sentAtMs)

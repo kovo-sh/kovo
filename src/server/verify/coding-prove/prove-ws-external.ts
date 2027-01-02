@@ -130,8 +130,8 @@ const KOVO_WS_FIELDS =
   'url, query?: Record<string, string | number | boolean>, protocol?, headers?, origin?, initMessage?, subscribeMessage?, ' +
   'messages?: (unknown | { binaryBase64 })[], untilFirstNext?, timeoutMs?'
 export const KOVO_WS_USAGE =
-  `kovo.ws(user, { ${KOVO_WS_FIELDS} }); user = a KovoUser, a persona id or a slot name ` +
-  "('owner', 'anon', ...)"
+  `kovo.ws(user, { ${KOVO_WS_FIELDS} }, onMessage?); user = a KovoUser, a persona id or a slot name ` +
+  "('owner', 'anon', ...); onMessage = ({ data, opcode }) => the next message to send, or undefined"
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -260,7 +260,7 @@ export interface WsHandleResolver {
 }
 
 /** Text frames resolve mint handles (escaped when the frame is JSON); binary frame bytes are sent verbatim. */
-function outboundMessageOf(value: unknown, resolver: WsHandleResolver): WsOutboundMessage {
+export function outboundMessageOf(value: unknown, resolver: WsHandleResolver): WsOutboundMessage {
   const binary = binaryFrameOf(value)
   if (binary !== null) return binary
   if (typeof value !== 'string') return resolver.jsonText(jsonTextOf(value))

@@ -56,7 +56,8 @@ export interface BrowserObservedWsClose {
 export interface BrowserWsFrameTap {
   /** `url` is the socket's `origin + pathname` (query and fragment never leave the relay). */
   open(connection: { readonly connectionId: string; readonly url: string }): void
-  frame(frame: BrowserObservedWsFrame): void
+  /** `text`: the message of a text frame (`null`: binary), for a host that records it; it rides no observation. */
+  frame(frame: BrowserObservedWsFrame, text: string | null): void
   close(close: BrowserObservedWsClose): void
 }
 
@@ -221,7 +222,7 @@ export async function relayTappedWebSocket(
       byteLength: bytes.byteLength,
       sha256: createHash('sha256').update(bytes).digest('hex'),
     }
-    observe(() => tap.frame(frame))
+    observe(() => tap.frame(frame, typeof message === 'string' ? message : null))
     to.send(message)
   }
   const recordClose = (

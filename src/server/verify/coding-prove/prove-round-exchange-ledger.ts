@@ -40,7 +40,8 @@ interface PersonaSent {
  * One hop as {@link commitRoundExchange} commits it, by recording channel:
  *  - `http` / `page`: a `kovo.http` hop / a round-bound live page hop, under the run recorder's exchange id (host fact
  *    log), else one minted from the round's `seq`. Only these rotate the round jar;
- *  - `ws`: a `kovo.ws` conversation, under the id minted before its send, with how it settled ({@link WriteAcceptance});
+ *  - `ws`: a `kovo.ws` conversation, under the id minted before its send, with how it settled ({@link WriteAcceptance}), or
+ *    one client frame of a page's own socket, which never settles;
  *  - `handshake`: a host sign-in hop, stamped but never canary-attributed;
  *  - `unanswered`: a host read whose send failed, so the target answered nothing it could be credited with;
  *  - `cdp_observed`: Chromium's own hop, which the host never dispatched: no host order stamp, no attribution.

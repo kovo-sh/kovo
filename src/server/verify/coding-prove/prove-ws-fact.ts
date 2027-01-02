@@ -91,12 +91,13 @@ export function wsUpgradeResponseHeaders(
 
 /**
  * The host-only custody hooks + `Origin` attestation a `kovo.ws` conversation carries to the broker: the barrier
- * admission mark, the planned `Origin` attestation the broker verifies, the Plane-1 capture this module records, and the
+ * admission mark, the planned `Origin` attestation the broker verifies, the Plane-1 capture this module records, the
+ * message hook of an interactive conversation, and the
  * captured headers of a host sign-in the upgrade rides (`hostPersonaSessionWs`; never script-set).
  */
 export type WsHostHooks = Pick<
   BrokerWebsocketRequest,
-  'onQuiesceAdmitted' | 'originAttestation' | 'onRawWs' | 'personaHeaders'
+  'onQuiesceAdmitted' | 'originAttestation' | 'onRawWs' | 'personaHeaders' | 'onMessage'
 >
 
 /** Forward exactly the hooks a request carries (an egress port that re-plans the broker request never drops one). */
@@ -105,6 +106,7 @@ export function wsHostHooksOf(req: WsHostHooks): WsHostHooks {
     ...(req.onQuiesceAdmitted ? { onQuiesceAdmitted: req.onQuiesceAdmitted } : {}),
     ...(req.originAttestation ? { originAttestation: req.originAttestation } : {}),
     ...(req.onRawWs ? { onRawWs: req.onRawWs } : {}),
+    ...(req.onMessage ? { onMessage: req.onMessage } : {}),
     ...(req.personaHeaders != null ? { personaHeaders: req.personaHeaders } : {}),
   }
 }
@@ -257,10 +259,24 @@ function blankAnonymousCredentialFrames(
   const sendMessages = req.sendMessages?.map(message)
   const plan = req.graphqlSubscription
   const graphqlSubscription = plan ? (blankJsonLeaves(plan, text) as typeof plan) : undefined
-  if (blanked === 0) return req
-  custody.onAnonCredentialBlanked(blanked)
+  const plannedBlanked = blanked
+  const hook = req.onMessage
+  // What the hook answers is blanked as it is sent, under the same byte match.
+  const onMessage: typeof hook =
+    hook &&
+    (async received => {
+      const reply = await hook(received)
+      if (reply === null) return null
+      const before = blanked
+      const out = message(reply)
+      if (blanked > before) custody.onAnonCredentialBlanked(blanked - before)
+      return out
+    })
+  if (plannedBlanked > 0) custody.onAnonCredentialBlanked(plannedBlanked)
+  if (plannedBlanked === 0 && onMessage === undefined) return req
   return {
     ...req,
+    ...(onMessage ? { onMessage } : {}),
     ...(sendMessages ? { sendMessages } : {}),
     ...(graphqlSubscription ? { graphqlSubscription } : {}),
   }
