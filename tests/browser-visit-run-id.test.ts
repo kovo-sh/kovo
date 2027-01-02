@@ -191,6 +191,7 @@ function sharedHost(t: TestContext, loads: readonly PageLoad[]) {
       await runtime.visitPage(persona, APP + path, {
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         signal,
       })
       return opened.at(-1)!

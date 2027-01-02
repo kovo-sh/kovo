@@ -63,7 +63,10 @@ function illegalUnguardedVisits(runtime: ScopedBrowserRuntime): readonly unknown
   // @ts-expect-error -- an isolated visit request without its request guard is unrepresentable.
   const req: BrowserVisitRequest = { runId: null, origin: APP, pathAndQuery: '/' }
   // @ts-expect-error -- grant visit options without a request guard are unrepresentable.
-  const opts: ScopedBrowserVisitOptions = { universe: CANONICAL_LOGIN, timeoutMs: 1_000 }
+  const opts: ScopedBrowserVisitOptions = {
+    ...{ universe: CANONICAL_LOGIN, signal: undefined, onCounter: () => undefined },
+    timeoutMs: 1_000,
+  }
   // @ts-expect-error -- a runtime visit cannot omit its options (and with them the guard).
   const visit = runtime.visitPage('alice', `${APP}/`)
   return [req, opts, visit]
@@ -120,11 +123,13 @@ describe('scoped browser request guard is a required seam member', () => {
     await runtime.visitPage('alice', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: GUARDED,
+      onCounter: () => undefined,
       signal: undefined,
     })
     await runtime.visitPage('alice', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.equal(seen.length, 2)
@@ -138,6 +143,7 @@ describe('scoped browser request guard is a required seam member', () => {
     await round.visitPage('alice', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: GUARDED,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.deepEqual(
@@ -158,6 +164,7 @@ describe('scoped browser request guard is a required seam member', () => {
     const ofCopy = {
       ...{ universe: onCopy, forkDial: dial },
       ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+      onCounter: () => undefined,
     }
     const live = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
     await live.visitPage('alice', `${APP}/`, ofCopy)

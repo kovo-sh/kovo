@@ -11,9 +11,6 @@
  */
 import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
@@ -31,7 +28,6 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { mergeRunSecretsWithCustody } from '../src/server/boundary/custody/principal.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
-import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { FakeCdpBrowserPage, type FakeFrameSpec } from './helpers/scoped-browser-port-fake.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import {
@@ -269,22 +265,13 @@ function grantRuntime(t: TestContext, result: Partial<BrowserVisitResult>) {
 
 describe('scoped-browser grant projection', () => {
   test('threads scrubbed callback tuples and emits the E7 runtime-origin counter', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-render-boundary-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
     const attestation = await attestedSnapshot(`${APP}/q?t=sekret-token-0123456789`, 1, () => 'x')
     const runtime = grantRuntime(t, { attestation })
     const counters: Array<[string, number | undefined]> = []
-    const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     const r = await runtime.visitPage('owner', `${APP}/q`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
-      scratch: {
-        dir: join(root, 'browser'),
-        containerDir: '/kovo-scratch/browser',
-        shared,
-        bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
-        onCounter: (name, delta) => counters.push([name, delta]),
-      },
+      onCounter: (name, delta) => void counters.push([name, delta]),
       signal: undefined,
     })
     assert.equal(r.c8Attestation?.callbacks.length, 1)
@@ -297,22 +284,13 @@ describe('scoped-browser grant projection', () => {
   })
 
   test('tuple overflow past the registered ceiling emits the truncation counter', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-render-boundary-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
     const ceiling = HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples
     const attestation = await attestedSnapshot(`${APP}/`, ceiling + 5, () => 'x')
     const counters: Array<[string, number | undefined]> = []
-    const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     const r = await grantRuntime(t, { attestation }).visitPage('owner', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
-      scratch: {
-        dir: join(root, 'browser'),
-        containerDir: '/kovo-scratch/browser',
-        shared,
-        bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
-        onCounter: (name, delta) => counters.push([name, delta]),
-      },
+      onCounter: (name, delta) => void counters.push([name, delta]),
       signal: undefined,
     })
     assert.equal(r.c8Attestation?.callbackCount, ceiling + 5)
@@ -324,22 +302,13 @@ describe('scoped-browser grant projection', () => {
   })
 
   test('sink-tag overflow past the registered ceiling emits the sink-tag truncation counter', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-render-boundary-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
     const ceiling = HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags
     const attestation = await attestedSnapshot(`${APP}/`, ceiling + 8, i => `s${i}`)
     const counters: Array<[string, number | undefined]> = []
-    const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     await grantRuntime(t, { attestation }).visitPage('owner', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
-      scratch: {
-        dir: join(root, 'browser'),
-        containerDir: '/kovo-scratch/browser',
-        shared,
-        bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
-        onCounter: (name, delta) => counters.push([name, delta]),
-      },
+      onCounter: (name, delta) => void counters.push([name, delta]),
       signal: undefined,
     })
     assert.deepEqual(
@@ -450,6 +419,7 @@ describe('scoped-browser grant projection', () => {
     }).visitPage('owner', `${APP}/doc/x`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.deepEqual(r.documentLoad?.hops, [
@@ -470,6 +440,7 @@ describe('scoped-browser grant projection', () => {
     const r = await runtime.visitPage('owner', `${APP}/doc/x`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     const scrubbed = `${APP}/doc/[tok]`
@@ -482,6 +453,7 @@ describe('scoped-browser grant projection', () => {
     const none = await grantRuntime(t, { documentLoad: null }).visitPage('owner', `${APP}/a`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.equal(none.documentLoad, undefined)

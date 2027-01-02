@@ -16,8 +16,8 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { BINDING, browserBinding } from './helpers/brokered-visit-driver.ts'
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const NONCE = 'sweep-visit-counts-nonce-0123456789'
 /** The counters of the visit itself (the attestor's lists, the page's settling), not of the round around it. */
@@ -54,9 +54,8 @@ async function sweptCounts(t: TestContext, calls: number) {
     browserPort: browserBinding(origin)(send),
     onCounter: (name, delta = 1) => void counts.push([name, delta]),
   })
-  const { state } = openRoundSandbox(
-    ...[core, 1, 1, { args: {} }, new Set<string>(), new Map(), [], PROOF_ROUND_IO, null],
-  )
+  const noMints = new Set<string>()
+  const { state } = openRoundSandbox(core, 1, 1, { args: {} }, noMints, new Map(), [], PROOF_ROUND_IO, null)
   const sweep = roundRenderSweepOf(core, state)
   assert.ok(sweep.kind === 'bound')
   const visit = await sweep.port.visit({
@@ -64,7 +63,7 @@ async function sweptCounts(t: TestContext, calls: number) {
     url: `${origin}/notes`,
     timeoutMs: 4_000,
     attestationNonce: NONCE,
-    guard: { kind: 'write_seal', requestGuard: UNGUARDED_REQUESTS },
+    guard: { kind: 'write_seal', requestGuard: openTestWriteSeal().requestGuard },
   })
   assert.ok(visit.kind === 'loaded', JSON.stringify(visit))
   const visitCounts = counts.filter(([name]) => VISIT_COUNT.test(name))
