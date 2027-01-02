@@ -21,7 +21,6 @@ import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
   maxRedirects,
-  normalizeRunKey,
   stageOutboundHeaders,
 } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
@@ -544,17 +543,16 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     return learned.kind === 'learned' && learned.place !== sent.place && !signal.aborted
   }
 
-  /** What a `method` request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
-  credentialPlaceAt(persona: ResolvedPersona, method: string, url: URL): CredentialPlace {
+  /** What a `method` request of `persona` to `url` carries now in the run of `runKey`, for a host check that sends none itself. */
+  credentialPlaceAt(runKey: string, persona: ResolvedPersona, method: string, url: URL): CredentialPlace {
     const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
-    const at = { runKey: normalizeRunKey(null), persona, method, url }
+    const at = { runKey, persona, method, url }
     return hopPlace(this.credentialPlaces, at, headers, SHARED_LOGIN)?.place ?? 'both'
   }
 
-  /** What the app answered when it was asked which of `persona`'s present credentials it takes at `url`. */
-  credentialAnswersAt(persona: ResolvedPersona, url: URL): readonly CredentialAnswer[] {
+  /** What the app answered in the run of `runKey` when it was asked which of `persona`'s present credentials it takes at `url`. */
+  credentialAnswersAt(runKey: string, persona: ResolvedPersona, url: URL): readonly CredentialAnswer[] {
     const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
-    const runKey = normalizeRunKey(null)
     return this.credentialPlaces.answersAt(runKey, persona, url, credentialDigest(headers))
   }
 
