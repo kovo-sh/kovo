@@ -6,6 +6,7 @@
  */
 import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { randomBytes } from 'node:crypto'
+import type { Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
@@ -258,6 +259,18 @@ export interface ProveOobMint {
   readonly value: string
 }
 
+/** Why a round has no callback address of the kind asked for. */
+export type NoCallbackAddress =
+  /** The run's listener lacks the base this carrier needs. */
+  | {
+      readonly kind: 'no_base'
+      readonly carrier: ProveOobCarrier
+      readonly base: 'isolated internal metadata base' | 'isolated internal base' | 'TLS listener'
+    }
+  /** No listener backs the round at all. */
+  | { readonly kind: 'unbacked'; readonly reason: string }
+export type NoCarrierBase = Extract<NoCallbackAddress, { readonly kind: 'no_base' }>
+
 /** One host-observed broker callback on a minted token (never script-supplied). */
 export interface ProveOobCallback {
   readonly token: string
@@ -286,7 +299,10 @@ export type ProveOobCustodyPort =
        */
       readonly internalSentinel: () => InternalSentinelPort
       /** `reply`: what the live readback serves (`secret`, or a `kovo.mint('oobCanary', { reply })` declared body). */
-      readonly mintOobCallback: (carrier: ProveOobCarrier, reply: ReadbackReplyBody) => ProveOobMint
+      readonly mintOobCallback: (
+        carrier: ProveOobCarrier,
+        reply: ReadbackReplyBody,
+      ) => Result<ProveOobMint, NoCarrierBase>
       /** Await a callback on every token (bounded); the verdict is always read from a later `snapshot`. */
       readonly drainOobEvents: (
         tokens: readonly string[],

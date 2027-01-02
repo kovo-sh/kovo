@@ -36,6 +36,7 @@ import {
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 type TargetMode = 'follow' | 'no_follow' | 'clean'
 
@@ -175,7 +176,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
     const runId = 'oob-3xx-shape'
     const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs)
     assert.equal(port.kind, 'bound')
-    const m = port.mintOobCallback('redirect', SECRET_READBACK_REPLY)
+    const m = valueOf(port.mintOobCallback('redirect', SECRET_READBACK_REPLY))
     assert.equal(m.carrier, 'redirect')
     assert.equal(m.value, `${broker.listenerInfo().effectiveBaseUrl}/c/${m.token}`)
     assert.equal(broker.carrierRoleOf(m.token, runId), 'live')

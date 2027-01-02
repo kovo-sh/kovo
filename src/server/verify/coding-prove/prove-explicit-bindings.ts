@@ -15,6 +15,7 @@
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
 import { defineContract, pre } from '../../core/contracts/index.ts'
+import { isErr } from '../../core/fx/result.ts'
 import {
   ARRAY_SLOTS,
   CONTROL_SLOT,
@@ -32,6 +33,7 @@ import {
   isPlainObject,
   newRoundParamStore,
   normalizeRoundParams,
+  paramPathError,
   paramPathSegmentsOf,
   roundParamOf,
   writeRoundParams,
@@ -181,12 +183,10 @@ type SecondaryFkBindings =
 /** `secondary_fk_write` bindings: `fkLeafPath` is the bound param (reconciled with `--args`), else `--args`. */
 export function secondaryFkBindingsOf(bindings: ProveRoundBindings): SecondaryFkBindings {
   const raw = roundParamOf(bindings, 'fkLeafPath')
-  try {
-    const fkLeafPath =
-      raw === undefined ? undefined : paramPathSegmentsOf(raw, 'fkLeafPath', PARAMS_USAGE)
-    return { kind: 'resolved', adopted: bindings.adopted, fkLeafPath }
-  } catch (err) {
-    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
-    return { kind: 'rejected', reasonCode: 'missing_fk_leaf_path', hint: `--args ${err.message}` }
-  }
+  const { adopted } = bindings
+  if (raw === undefined) return { kind: 'resolved', adopted, fkLeafPath: undefined }
+  const path = paramPathSegmentsOf(raw)
+  if (!isErr(path)) return { kind: 'resolved', adopted, fkLeafPath: path.value }
+  const { message } = paramPathError('fkLeafPath', PARAMS_USAGE)(path.error)
+  return { kind: 'rejected', reasonCode: 'missing_fk_leaf_path', hint: `--args ${message}` }
 }

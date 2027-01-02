@@ -32,6 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
+  noCallbackAddressError,
   OOB_MINT_USAGE,
   oobMintCarrierOf,
   type ProveOobBroker,
@@ -41,6 +42,7 @@ import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/pr
 import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 type TargetMode = 'blind' | 'echo' | 'clean'
 
@@ -323,7 +325,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     const port = bindBrokerOobCustody(broker, 'oob-imds-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     assert.equal(port.internalSentinel().kind, 'bound')
-    const m = port.mintOobCallback('imds', SECRET_READBACK_REPLY)
+    const m = valueOf(port.mintOobCallback('imds', SECRET_READBACK_REPLY))
     assert.equal(m.carrier, 'imds')
     const match = IMDS_CARRIER_RE.exec(m.value)
     assert.ok(match, m.value)
@@ -351,7 +353,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     )
 
     // One fresh sentinel per mint (a replay round never inherits this hit); the run-shared target stays separate.
-    const next = IMDS_CARRIER_RE.exec(port.mintOobCallback('imds', SECRET_READBACK_REPLY).value)
+    const next = IMDS_CARRIER_RE.exec(valueOf(port.mintOobCallback('imds', SECRET_READBACK_REPLY)).value)
     assert.ok(next)
     assert.notEqual(next[1], imdsToken)
     const shared = broker.getImdsMetadataTarget('oob-imds-shape')
@@ -369,11 +371,13 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     )
     assert.equal(port.kind, 'bound')
     assert.deepEqual(port.internalSentinel(), { kind: 'unavailable', reason: 'not_bound' })
-    assert.throws(
-      () => port.mintOobCallback('imds', SECRET_READBACK_REPLY),
-      (err: unknown) =>
-        err instanceof ProveSandboxApiMisuseError && /KOVO_OOB_IMDS_BASE_URL/.test(err.message),
-    )
+    const failure = failureOf(port.mintOobCallback('imds', SECRET_READBACK_REPLY))
+    assert.deepEqual(failure, {
+      ...{ kind: 'no_base', carrier: 'imds', base: 'isolated internal metadata base' },
+    })
+    const misuse = noCallbackAddressError(failure)
+    assert.ok(misuse instanceof ProveSandboxApiMisuseError)
+    assert.match(misuse.message, /KOVO_OOB_IMDS_BASE_URL/)
   })
 
   it("documents carrier: 'imds' in the mint usage and the oracle spec registry", () => {
@@ -445,7 +449,7 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
     const run = 'oob-internal-shape'
     const port = bindBrokerOobCustody(broker, run, targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
-    const m = port.mintOobCallback('internal', SECRET_READBACK_REPLY)
+    const m = valueOf(port.mintOobCallback('internal', SECRET_READBACK_REPLY))
     const match = INTERNAL_CARRIER_RE.exec(m.value)
     assert.ok(match, m.value)
     const [, sentinel, liveToken] = match

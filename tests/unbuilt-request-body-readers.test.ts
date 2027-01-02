@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 
+import { ok } from '../src/server/core/fx/result.ts'
 import type { ProveOobRoundAttestation } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   attestOobRoundWithHostArms,
@@ -157,7 +158,7 @@ describe('out-of-band host arms', () => {
       mint: carrier => {
         const mint = { token: `tok${mints.length}`, carrier, value: `http://b.test/${carrier}` }
         mints.push(mint)
-        return mint
+        return ok(mint)
       },
       dispatch: async (_persona, req) => {
         sent.push(req.url)

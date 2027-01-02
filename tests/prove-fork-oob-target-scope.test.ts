@@ -27,6 +27,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { LOOPBACK_RUN_ID, loopbackProveHost } from './helpers/universal-prove-loopback.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -322,7 +323,7 @@ describe('the custody reads of one round', () => {
 
   it('one untimed send among timed ones leaves no custody', async t => {
     const { port, log, send } = await recordedRound(t)
-    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     send('ex-1', live.value)
     send('ex-2', live.value)
     const [timed, second] = log.orderedExchanges()

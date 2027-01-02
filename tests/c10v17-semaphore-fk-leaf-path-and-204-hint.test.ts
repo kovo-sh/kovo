@@ -84,4 +84,19 @@ describe('conflicting or malformed fkLeafPath fails closed', () => {
     assert.equal(fk.kind, 'rejected')
     assert.ok(fk.kind === 'rejected' && fk.hint.startsWith('--args fkLeafPath'), JSON.stringify(fk))
   })
+
+  it('the settlement rejection and the script error say the same of one unreadable path', () => {
+    const fk = resolvedLeaf({ fkLeafPath: 'a..b' })
+    const why =
+      'fkLeafPath: expected a non-empty JSON pointer, dotted path or segment array — json path: ' +
+      'segment [1] must be a non-empty, whitespace-free string ("a..b"). Usage: '
+    assert.ok(fk.kind === 'rejected' && fk.hint.startsWith(`--args ${why}`), JSON.stringify(fk))
+    assert.throws(
+      () => resolvedLeaf({}, { fkLeafPath: 'a..b' }),
+      (err: Error) =>
+        err instanceof ProveSandboxApiMisuseError &&
+        err.reasonCode === 'sandbox_api_misuse' &&
+        err.message.startsWith(`kovo.probe params ${why}`),
+    )
+  })
 })

@@ -21,6 +21,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { attestedOobRound } from './helpers/attested-oob-round.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -342,7 +343,7 @@ function fakePort(opts: {
     mint: carrier => {
       const m = { token: `tok${mints.length}`, carrier, value: mintValue(carrier, mints.length) }
       mints.push(m)
-      return m
+      return ok(m)
     },
     dispatch: async (_persona, req) => {
       sent.push(req)

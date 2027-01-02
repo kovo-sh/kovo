@@ -5,6 +5,7 @@
  * leaves the store untouched. It knows no slot, exchange or primitive, so any SDK surface can write params through it;
  * the caller names itself (`where`, `usage`) in every refusal.
  */
+import { err, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import { assertNever } from '../../run-status.ts'
@@ -27,25 +28,27 @@ export const newRoundParamStore = (
 export const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** A param that names no JSON path: what was expected, and what is wrong with the one given. */
+export interface UnreadableParamPath {
+  readonly why: string
+}
+const PATH_EXPECTED = 'expected a non-empty JSON pointer, dotted path or segment array'
+
+/** An unreadable path as its reader sees it: API misuse of `where`. */
+export const paramPathError = (where: string, usage: string) => (failure: UnreadableParamPath) =>
+  new ProveSandboxApiMisuseError(`${where}: ${failure.why}`, usage)
+
 /**
  * Unescaped segments of a JSON pointer (`/a/b~1c`), dotted path (`a.b`) or non-empty segment array (`['a', 'b']`)
  * via the one `parseProveJsonPath` grammar — every JSON path binding; empty / whitespace segments fail closed.
  */
-export function paramPathSegmentsOf(raw: unknown, where: string, usage: string): string[] {
-  if (typeof raw !== 'string' && !Array.isArray(raw)) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected a non-empty JSON pointer, dotted path or segment array`,
-      usage,
-    )
-  }
+export function paramPathSegmentsOf(raw: unknown): Result<string[], UnreadableParamPath> {
+  if (typeof raw !== 'string' && !Array.isArray(raw)) return err({ why: PATH_EXPECTED })
   try {
-    return [...parseProveJsonPath(raw as string | readonly string[])]
-  } catch (err) {
-    if (!(err instanceof TypeError)) throw err
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected a non-empty JSON pointer, dotted path or segment array — ${err.message} (${JSON.stringify(raw)})`,
-      usage,
-    )
+    return ok([...parseProveJsonPath(raw as string | readonly string[])])
+  } catch (cause) {
+    if (!(cause instanceof TypeError)) throw cause
+    return err({ why: `${PATH_EXPECTED} — ${cause.message} (${JSON.stringify(raw)})` })
   }
 }
 
@@ -72,7 +75,7 @@ export function normalizeRoundParams(
 
 function normalizeParam(key: string, value: unknown, where: string, usage: string): unknown {
   const kind = CONFIGURE_PARAM_KINDS.get(key)
-  if (kind === 'path') return paramPathSegmentsOf(value, where, usage)
+  if (kind === 'path') return unwrapOrThrow(paramPathSegmentsOf(value), paramPathError(where, usage))
   if (kind === 'string' && (typeof value !== 'string' || value.length === 0)) {
     throw new ProveSandboxApiMisuseError(`${where}: expected a non-empty string`, usage)
   }
