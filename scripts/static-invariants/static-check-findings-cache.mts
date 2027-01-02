@@ -23,9 +23,7 @@ const FINDINGS_CACHE_DEBT: readonly string[] = [
   'scripts/check-boundaries-fast.ts',
   'scripts/check-brand-casts.ts',
   'scripts/check-empty-catch.ts',
-  'scripts/check-exhaustive.ts',
   'scripts/check-experiments.ts',
-  'scripts/check-handle-teardown.ts',
   'scripts/check-host-order-window.ts',
   'scripts/check-kernel-identity-primitives.ts',
   'scripts/check-kernel-obligation-ir.ts',
@@ -39,15 +37,12 @@ const FINDINGS_CACHE_DEBT: readonly string[] = [
   'scripts/check-port-optionality.mts',
   'scripts/check-prod-deps.ts',
   'scripts/check-readback-reader-binding.mts',
-  'scripts/check-repo-invariants.mts',
   'scripts/check-seam-reachability.ts',
-  'scripts/check-security-optional.ts',
   'scripts/check-state-dir-reads.mts',
   'scripts/check-status-literals.ts',
   'scripts/check-test-live-state.mts',
   'scripts/check-tp-scenarios.ts',
   'scripts/check-unified-custody-and-address.mts',
-  'scripts/check-zero-contention-registries.ts',
 ]
 
 const CHECK_SCRIPT = /^check-.+\.(?:ts|mts|mjs)$/

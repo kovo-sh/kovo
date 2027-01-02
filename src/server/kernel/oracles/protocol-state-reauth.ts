@@ -151,6 +151,8 @@ export type StepUpFactorBypassInput =
         | 'resource_deletion'
         | 'secret_rotation'
         | 'identity_rebind'
+      /** Another action of the same session, sent without a code before the probe (`ruleSignInGrace`). */
+      readonly guardedFactorless: StepArm
     })
   | (StepUpArms & {
       /** Login stage: a factor-less login elevates a factor-enrolled principal (`loginElevated`). */
@@ -1549,6 +1551,16 @@ export const STEP_REJECTS = {
   grace_window_open: [
     'no_prior_step_up',
     'A step-up or accepted own-session write before the probe may hold a grace window open.',
+  ],
+  factorless_control_missing: [
+    'factor_asked_at_another_action',
+    "The app may ask for no code right after a sign-in. Before beforeRead, send kovo.control('guardedFactorless', fn): the " +
+      'same user, without a code, at another action that needs one and changes nothing if it goes through; it must be ' +
+      'refused with the same request for a code as wrongFactor.',
+  ],
+  inside_sign_in_grace: [
+    'factor_asked_at_another_action',
+    'Another action let the same session through without a code too, so the app may not be asking for codes yet.',
   ],
   state_not_persisted: [
     'persisted_factor_removal_or_deletion',

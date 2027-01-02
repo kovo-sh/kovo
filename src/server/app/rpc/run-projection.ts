@@ -27,6 +27,7 @@ import { serializeLabTarget } from './lab.ts'
 import { liveVerifiedCountsByRun } from '../../storage/repos/reviewed-leads.ts'
 import { countReviewedLeads } from './leads.ts'
 import { findingTextOf } from './run-finding-text.ts'
+import { runBrowserStarts } from '../export/run-browser-starts.ts'
 import { runLabCopies, runLabStandstill } from './run-lab-copies.ts'
 import { readRunProgress } from './run-progress.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
@@ -327,6 +328,7 @@ function runData({ store, execution }: ActionContext, data: { runId: string }) {
     localLabEnvEnabled: isLocalLabEnvEnabled(),
     labCopies: runLabCopies(db, projected.run),
     labStandstill: runLabStandstill(db, projected.run.id),
+    browserStarts: runBrowserStarts(db, projected.run.id),
     hasModel: modelReady(db),
   }
 }

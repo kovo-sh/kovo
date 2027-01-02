@@ -23,6 +23,7 @@ import { StoreSessionArtifacts } from './store-session-artifacts.ts'
 import type {
   DbSession,
   FtsMode,
+  MessageArgs,
   PendingExchangeWrite,
   ProjectSpec,
   ProjectSpecSummary,
@@ -340,6 +341,7 @@ export function toSpecSummary(spec: ProjectSpec): ProjectSpecSummary {
     kind: spec.kind,
     origin: spec.origin,
     bytes: Buffer.byteLength(spec.content, 'utf8'),
+    // kovo-cap: render:spec preview display width
     preview: spec.content.slice(0, 400),
     createdAt: spec.createdAt,
   }
@@ -569,15 +571,8 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     }, { behavior: 'immediate', ...options })
   }
 
-  message(
-    runId: string,
-    threadId: string,
-    role: typeof tables.messages.$inferSelect.role,
-    content: string,
-    replyTo?: string,
-    evidenceIds?: string[],
-    secrets: readonly NamedSecret[] = [],
-  ): string {
+  message(...args: MessageArgs): string {
+    const [runId, threadId, role, content, replyTo, evidenceIds, secrets = []] = args
     const id = randomUUID()
     this.db.insert(tables.messages).values({
       id, runId, threadId, role, content: redact(content, secrets), replyTo, evidenceIds, createdAt: Date.now(),

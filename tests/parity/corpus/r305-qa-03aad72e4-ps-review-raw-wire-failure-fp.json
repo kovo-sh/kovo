@@ -632,6 +632,26 @@
         },
         "transcript": [
           {
+            "exchangeId": "guarded-factorless",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/sessions/revoke-others",
+            "requestHeaders": {},
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "stepUpFactor": "omitted",
+            "sentOrder": 0,
+            "doneOrder": 1,
+            "responseBody": "{\"error\":\"code_required\"}",
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "code": "required"
+            }
+          },
+          {
             "exchangeId": "wrong",
             "seq": 1,
             "origin": "https://app.example.test",
@@ -726,7 +746,27 @@
             "sentOrder": 10,
             "doneOrder": 11
           }
-        ]
+        ],
+        "guardedFactorless": {
+          "exchangeId": "guarded-factorless",
+          "seq": 0,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/sessions/revoke-others",
+          "requestHeaders": {},
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "sentOrder": 0,
+          "doneOrder": 1,
+          "responseBody": "{\"error\":\"code_required\"}",
+          "requestBody": "{}",
+          "responseHeaders": {
+            "content-type": "application/json",
+            "code": "required"
+          }
+        }
       }
     },
     {

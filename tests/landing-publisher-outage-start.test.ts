@@ -1,12 +1,15 @@
 /**
  * Landing publisher outage start (systemic-044430d18c): only a carried TRANSPORT incident dates a transport outage, and
- * any push that reaches origin clears the ledgered incident. Fake push via the `run` hook; real incident ledger on disk.
+ * any push that reaches origin clears the ledgered incident. Fake push via the `run` hook; real incident ledger on disk,
+ * and a real commit to push, because the push guard reads it first.
  */
 import { strict as assert } from 'node:assert'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import './helpers/private-sources.ts'
 import {
   type HookResult,
   type Landing,
@@ -27,6 +30,16 @@ after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
+const REPO = mkdtempSync(join(tmpdir(), 'landing-outage-repo-'))
+dirs.push(REPO)
+const git = (...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+    ...{ cwd: REPO, encoding: 'utf8' },
+  }).trim()
+git('init', '-q', '-b', 'main')
+git('commit', '-q', '--allow-empty', '-m', 'landing')
+const LANDING_SHA = git('rev-parse', 'HEAD')
+
 const stateDirWith = (carried: LandingPushIncident | null) => {
   const d = mkdtempSync(join(tmpdir(), 'landing-outage-start-'))
   dirs.push(d)
@@ -43,7 +56,7 @@ const publisher = (stateDir: string, push: 'ok' | 'transport') => {
     return { status: 128, stdout: '', stderr: what }
   }
   const pub = createLandingPublisher({
-    repo: stateDir,
+    repo: REPO,
     stateDir,
     base: 'main',
     push: true,
@@ -60,7 +73,7 @@ const publisher = (stateDir: string, push: 'ok' | 'transport') => {
   return { pub, said }
 }
 
-const landing: Landing = { group: 1, sha: 'a'.repeat(40), branches: ['agents/x'], passedAt: NOW }
+const landing: Landing = { group: 1, sha: LANDING_SHA, branches: ['agents/x'], passedAt: NOW }
 const ff = () => ({ ok: true }) as never
 const incident = (reason: LandingPushIncident['reason'], at: number): LandingPushIncident => ({
   reason,
@@ -93,6 +106,20 @@ test('a transport outage carried across runs still ages from its own first refus
   assert.equal(readLandingPushIncident(dir)?.at, first)
 })
 
+test('a check of ours that could not run spends no attempt, however long it has been so', t => {
+  const dir = stateDirWith(incident('push_guard_fault', NOW - 2 * HOUR_MS))
+  const sources = process.env.KOVO_PRIVATE_SOURCES
+  process.env.KOVO_PRIVATE_SOURCES = join(dir, 'none.json')
+  t.after(() => void (process.env.KOVO_PRIVATE_SOURCES = sources))
+  const { pub, said } = publisher(dir, 'ok')
+  for (const branches of [['agents/x'], ['agents/y']]) {
+    const out = pub.land({ ...landing, branches }, ff)
+    assert.ok(out.kind === 'not_published' && out.outcome.kind === 'infra_fault', out.kind)
+  }
+  assert.ok(!said.some(l => l.startsWith(LANDING_PUSH_OUTAGE_EXHAUSTED)), said.join('\n'))
+  assert.equal(readLandingPushIncident(dir)?.reason, 'push_guard_fault')
+})
+
 test('a successful push clears a carried incident', () => {
   const dir = stateDirWith(incident('push_protection', NOW - 2 * HOUR_MS))
   const { pub, said } = publisher(dir, 'ok')
@@ -106,7 +133,7 @@ test('a push reaching origin clears an incident this run ledgered (no carried in
   const said: string[] = []
   let refuse = true
   const pub = createLandingPublisher({
-    repo: dir,
+    repo: REPO,
     stateDir: dir,
     base: 'main',
     push: true,

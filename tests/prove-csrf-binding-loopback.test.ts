@@ -238,7 +238,9 @@ describe('a request that must miss its token never gets it', () => {
   const proof = (probeCsrf: string): string => `
     const alice = kovo.user('alice')
     const csrf = { from: ${FORM}, to: ${FIELD} } satisfies CsrfBinding
-    const post = { method: 'POST', headers: { origin: 'https://fixture-m.invalid' } }
+    const post = { method: 'POST', headers: {
+      origin: 'https://fixture-m.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    } }
     await kovo.control(() => alice.fetch('/profile', { method: 'POST', form: { bio: 'ctl-bio-1' }, csrf }))
     await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/profile', { ...post, form: { bio: 'anon' }, csrf: 'omit' }))
     await kovo.control('beforeRead', () => alice.fetch('/profile'))

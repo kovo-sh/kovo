@@ -17,6 +17,7 @@ const CHECK = join(REPO, 'scripts', 'check-zero-contention-registries.ts')
 const CP = 'src/server/verify/coding-prove'
 const SHIPPED = [
   'scripts/static-invariants/no-script-bloat.mts',
+  'scripts/lib/check-unwired-capability-ports.ts',
   'scripts/lib/static-check-spawn-meter.mts',
   'scripts/static-invariants/static-check-findings-cache.mts',
   'scripts/static-invariants/no-round-side-channel-weakmap.mts',

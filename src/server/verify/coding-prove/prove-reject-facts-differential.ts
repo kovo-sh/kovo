@@ -4,6 +4,15 @@
  * (`prove-reject-facts-union.ts`).
  */
 import type { TypedOutcomeKind } from '../../protocol/wire-outcome.ts'
+import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
+import type { AttributedPhase } from './prove-phase-runner.ts'
+
+/** A phase whose recorded requests name no one exchange it is about: the causal slot resolver's typed refusal. */
+export interface PhaseAttributionGapFacts {
+  readonly kind: 'phase_attribution_gap'
+  readonly phase: AttributedPhase
+  readonly refusal: CausalSlotRefusal
+}
 
 /** The custody arm a stored `compute_expr` round left open. */
 export type StoredRenderMissingArm =

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/index.ts'
 import { verifySignedOobCustodyToken, type OobCustodyBinding } from '../src/server/kernel/oracles/flow-canary.ts'
-import { evaluateXffRateLimitBypass, type XffRateLimitBypassInput } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'tests', 'parity', 'corpus')
 
@@ -81,9 +81,7 @@ describe('c10 corpus pins (@kernel)', () => {
           assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
           assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
           // No XFF delegate route: an anti-abuse-only input must never be relabeled as an XFF verdict.
-          const viaXff = evaluateXffRateLimitBypass({ antiAbuseParity: input } as unknown as XffRateLimitBypassInput)
-          assert.equal(viaXff.confirmed, false, `${p.id}: xff must fail closed on antiAbuseParity-only input`)
-          assert.equal(viaXff.rejectedBy, 'xff_malformed_input', p.id)
+          assertXffCaseUnconfirmable({ antiAbuseParity: input }, p.id)
         } else {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/flow-canary.ts'))
           const r = runOob(p)

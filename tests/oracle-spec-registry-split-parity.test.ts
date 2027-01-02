@@ -154,6 +154,7 @@
  * re-pinned browser_csrf and browser_cswsh; no role, mint or param contract changed.
  * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
  * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
+ * The step_up_bypass role, `effect` note and example naming the factorless request another action refuses re-pinned it.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -191,11 +192,13 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:jwt_oauth_bypass', '6b68501be4a128f9'],
-  ['route:csrf_bypass', '7f47f7e5a26839af'],
+  // FP-26: the `csrf_bypass.route.ts` example probe also sends `Sec-Fetch-Site: cross-site` and
+  // `Sec-Fetch-Mode: navigate`, which the kernel now requires of a cross-site form POST.
+  ['route:csrf_bypass', 'a051892e686ad0b2'],
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
   ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
-  ['route:step_up_bypass', '457cd2eaf7f22aa7'],
+  ['route:step_up_bypass', '0536e9b8c69a2201'],
   ['route:prerequisite_omission', '8b4a5d2f9d3df528'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
@@ -217,7 +220,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '9c35305d96eae1d9831818473ed298de548592971a27654c3557cf533ab8090c'
+const PRE_SPLIT_REGISTRY_SHA256 = '785b6e65c6cc17ad762931db1f86469533f0415aeffab1ee7d7ed67d64a4bc91'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

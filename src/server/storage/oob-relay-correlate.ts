@@ -2,6 +2,7 @@
  * Correlation layer of the `OobRelay` class chain: callback lookup, two-stage (immediate +
  * durable) correlation, late promotion, rejection history, status, and DNS / close hooks.
  */
+import { type CanaryRowId, canaryRowIdText } from '../core/ids/canary-row-id.ts'
 import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from '../run-safety-budgets.ts'
 import { ipInAllowlist } from './oob-relay-ip.ts'
 import { callbackFromRow, subscriptionFromRow } from './oob-relay-rows.ts'
@@ -27,20 +28,19 @@ export abstract class OobRelayCorrelator extends OobRelayIngest {
     token?: string
     callbackId?: string
     runId?: string
-    canaryId?: string
+    canaryId?: CanaryRowId
     assignmentId?: string
   }): OobCheckResult {
+    const canaryId = query.canaryId ? canaryRowIdText(query.canaryId) : null
     const callbacks: OobCallback[] = []
     if (query.callbackId) {
       const callback = this.callback(query.callbackId)
       if (callback) callbacks.push(callback)
     } else if (query.token) {
       callbacks.push(...this.callbacksForToken(query.token))
-    } else if (query.canaryId) {
+    } else if (canaryId) {
       callbacks.push(
-        ...this.repo
-          .callbacksForCanary(query.canaryId, this.maxCallbacksPerToken)
-          .map(callbackFromRow),
+        ...this.repo.callbacksForCanary(canaryId, this.maxCallbacksPerToken).map(callbackFromRow),
       )
     } else if (query.runId) {
       callbacks.push(
@@ -50,7 +50,7 @@ export abstract class OobRelayCorrelator extends OobRelayIngest {
     const filtered = callbacks.filter(callback => {
       if (query.runId && callback.runId !== query.runId) return false
       if (query.assignmentId && callback.assignmentId !== query.assignmentId) return false
-      if (query.canaryId && callback.canaryId !== query.canaryId) return false
+      if (canaryId && callback.canaryId !== canaryId) return false
       return true
     })
     const subscriptions = query.token ? this.subscriptionsForToken(query.token) : []
@@ -132,7 +132,7 @@ export abstract class OobRelayCorrelator extends OobRelayIngest {
 
   /** Poll until a callback arrives or the timeout elapses. */
   async awaitAny(
-    query: { token?: string; canaryId?: string; runId?: string; assignmentId?: string },
+    query: { token?: string; canaryId?: CanaryRowId; runId?: string; assignmentId?: string },
     options: OobAwaitOptions = {},
   ): Promise<{ matched: boolean; callback: OobCallback | null }> {
     const timeoutMs = Math.max(0, options.timeoutMs ?? this.defaultImmediateMs)

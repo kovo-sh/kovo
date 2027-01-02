@@ -243,7 +243,7 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
       [origin],
     )
     const retest = store.makeWorker(run, 'retest', asset, 'Verify Fix', 'Retest the spec', {
-      stepId: findingId,
+      subject: { kind: 'finding', findingId },
       sourceOrigins: [origin],
     })
     labHeld = withLabExclusiveLease(runId, 'patch_trial', () => labGate.promise)
@@ -305,7 +305,9 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
     assert.equal(store.worker(retestId).status, 'failed')
     assert.equal(kinds().filter(k => k === 'retest.failed').length, 1)
 
-    const canceled = store.makeWorker(run, 'retest', undefined, 'Verify Fix', 'Retest the spec')
+    const canceled = store.makeWorker(run, 'retest', undefined, 'Verify Fix', 'Retest the spec', {
+      subject: { kind: 'finding', findingId: 'f-1' },
+    })
     placeWorker(store, canceled.id, { status: 'canceled' })
     fail(null, canceled.id)
     assert.equal(store.worker(canceled.id).status, 'canceled')

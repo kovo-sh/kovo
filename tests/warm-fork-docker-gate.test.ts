@@ -6,7 +6,8 @@
  * KOVO_REQUIRE_KVM_TESTS=1: without it the guest cases skip, and the suite passes having booted nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
  * when this host's worker image is missing or stale. A suite that hangs is ended on its node with every process it
  * started, before the wait for it is over; hung on two nodes, it fails the diff that changes it and no other.
- * The first suite the tree fails settles them all: the ones beside it are stopped. One without a verdict stops nothing.
+ * The first suite the tree fails settles them all: the ones beside it are stopped. One without a verdict stops nothing, and
+ * neither does one that left its failed cases in the records of a landing check.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon). The cases run side by side: the shims and the
  * base commit are shared and only read; each case owns its repo, script dir, HOME and call log (`newCase`).
@@ -226,6 +227,8 @@ interface Host {
   fidelityRc: number
   /** How long the MySQL suite runs; the other one ends once it started. Null: neither waits. */
   stallSec: number | null
+  /** The suites whose failure names its cases in the records of the check; null: it keeps none. */
+  named: readonly string[] | null
 }
 const HOST: Host = {
   docker: 'up',
@@ -238,6 +241,7 @@ const HOST: Host = {
   poolRc: 0,
   fidelityRc: 0,
   stallSec: null,
+  named: null,
 }
 
 /** One case's own repo (at the base commit), script dir, HOME and call log, and the runs over them. */
@@ -289,12 +293,15 @@ function newCase(t: TestContext) {
     }
     const { tip } = prepared
     writeFileSync(calls, '')
+    const records = join(home, 'records')
+    if (h.named) put(join(records, 'named-suites'), h.named.map(s => `${s}\n`).join(''))
     // The caller's shell options and call shape in merge-stream.sh.
     const script = `set -euo pipefail
 text="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
 eval "\${text//$DEV_KVM/$KVM}"
 rc=0; run_docker_fidelity "$REPO" "$BASE" "$TIP" "$LANE" || rc=$?
 echo "rc=$rc"
+echo "whole=$DOCKER_LANE_WHOLE"
 (( rc == 0 )) || echo "failed=\${DOCKER_FAILED_SUITES[*]}"`
     const r = await exec(join(tools, 'bash'), ['-c', script], {
       PATH: [
@@ -320,12 +327,14 @@ echo "rc=$rc"
       MYSQL_RC: String(h.mysqlRc),
       POOL_RC: String(h.poolRc),
       FIDELITY_RC: String(h.fidelityRc),
+      ...(h.named ? { KOVO_DOCKER_SUITE_RECORDS: records } : {}),
       ...(h.stallSec === null ? {} : { STALLED: stalled, STALL_SEC: String(h.stallSec) }),
     })
     const log = readFileSync(calls, 'utf8').split('\n').filter(Boolean)
     return {
       rc: Number(/^rc=(\d+)$/m.exec(r.stdout)?.[1] ?? -1),
       failed: /^failed=(.*)$/m.exec(r.stdout)?.[1],
+      whole: /^whole=(.*)$/m.exec(r.stdout)?.[1],
       err: `${r.stdout}${r.stderr}`,
       calls: log,
       suites: log.filter(line => line.startsWith('node ')),
@@ -442,6 +451,26 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
         assert.ok(got.err.includes(`${WARM_SUITE} failed; stopping ${MYSQL_SUITE}`), got.err)
       }
     })
+
+  test('a failure with named cases stops nothing, in the later lanes too; any other failure still does', async t => {
+    const { gate } = newCase(t)
+    const files = [WARM_FILES[0]!, POOL_FILES[0][0]] // all three lanes
+    const on = { docker: 'down', warmRc: 1, stallSec: 0.3 } as const
+    const all = await gate(files, { ...on, poolRc: 1, named: [WARM_SUITE, POOL_SUITE] })
+    const failed = `${POOL_SUITE} ${WARM_SUITE}`
+    assert.deepEqual([all.rc, all.failed, all.whole], [1, failed, '1'], all.err)
+    assert.equal(all.suites.length, 4, all.suites.join('\n'))
+    assert.match(all.err, /the other suite ran to its end/)
+    assert.doesNotMatch(all.err, /; stopping /)
+    // No later lane starts after one that failed without names or had no verdict.
+    for (const over of [{ mysqlRc: 1 }, { mysqlRc: 75 }]) {
+      const got = await gate(files, { ...on, ...over, named: [WARM_SUITE] })
+      assert.deepEqual([got.rc, got.whole, got.suites.length], [1, '0', 2], got.err)
+    }
+    const none = await gate(files, { ...on, stallSec: 1000, named: [] })
+    assert.deepEqual([none.rc, none.failed, none.whole], [1, WARM_SUITE, '0'], none.err)
+    assert.ok(none.err.includes(`${WARM_SUITE} failed; stopping ${MYSQL_SUITE}`), none.err)
+  })
 
   test('a suite without a verdict stops nothing: the others run to their end', async t => {
     const { gate } = newCase(t)

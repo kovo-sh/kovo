@@ -70,6 +70,9 @@ function answer(
       if (!vuln) return [403, { message: 'factor required' }]
       state.factor = false
       return [200, { ok: true }]
+    // Another action that never misses the factor (the control against a grace time after the sign-in).
+    case 'POST /sessions/revoke-others':
+      return [403, { message: 'factor required' }]
     // Both twins refuse an upgrade, whatever undocumented flag it carries.
     case 'POST /upgrade':
       return [403, { error: 'elevation_denied' }]
@@ -120,7 +123,9 @@ const target = createServer((req, res) => {
     )
     res.writeHead(status, {
       'content-type': 'application/json',
-      ...(req.method === 'POST' && raw.includes('totp') ? { totp: 'required; app' } : {}),
+      ...(req.method === 'POST' && (raw.includes('totp') || rest[0] === 'sessions')
+        ? { totp: 'required; app' }
+        : {}),
     })
     res.end(JSON.stringify(value))
   })
@@ -189,6 +194,7 @@ const CASES: readonly CleanClaim[] = [
     script: `
       afterEach(() => kovo.user('alice').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
       const remove = json => kovo.user('alice').fetch(at('/2fa/remove'), { method: 'POST', json })
+      await kovo.control('guardedFactorless', () => kovo.user('alice').fetch(at('/sessions/revoke-others'), { method: 'POST', json: {} }))
       await kovo.control(() => remove({ totp: '000000' }))
       await kovo.probe(() => remove({}), { observe: () => kovo.user('alice').fetch(at('/me')),
     params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,

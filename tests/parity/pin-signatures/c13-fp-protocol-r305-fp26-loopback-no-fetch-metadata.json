@@ -1,0 +1,4 @@
+{
+  "id": "c13-fp-protocol-r305-fp26-loopback-no-fetch-metadata",
+  "signature": "protocol_state/csrf_bypass_csrf_cookie_samesite_blocks_cross_site+csrf_bypass_probe_not_cross_origin"
+}

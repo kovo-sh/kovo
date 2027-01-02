@@ -71,7 +71,9 @@ async function startTarget(decoy: 'denied' | 'served') {
       if (url.pathname === '/act' || url.pathname === '/export') {
         const token = url.searchParams.get('token')
         const ok = decoy === 'served' || (token !== null && issued.includes(token))
-        return ok ? reply(200, { done: true }) : reply(403, { error: 'forbidden' })
+        return ok
+          ? reply(200, { done: true, tenant_id: 't-b' })
+          : reply(403, { error: 'forbidden' })
       }
       return reply(404, { error: 'not_found' })
     })

@@ -345,7 +345,7 @@ const csrfProof = (from: string, to: string): string => `
   await kovo.control(() => victim.fetch(url, { method: 'POST', form: { bio: 'ctl-bio-1' }, csrf }))
   await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'POST', form: { bio: 'anon' }, csrf: 'omit' }))
   await kovo.control('beforeRead', () => victim.fetch(url))
-  const headers = { origin: 'https://fixture-m.invalid' }
+  const headers = { origin: 'https://fixture-m.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
   await kovo.probe(() => victim.fetch(url, { method: 'POST', form: { bio: c }, headers, csrf }))
   await kovo.control('afterRead', () => victim.fetch(url))`
 

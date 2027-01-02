@@ -3,6 +3,7 @@
  * origin; A and B are red together, A passes alone and is pushed, and B's gate is held open. Real git, ledger, review start
  * and release check; scripted are the gate's answers and the reviewer (no test starts a review).
  */
+import './private-sources.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'

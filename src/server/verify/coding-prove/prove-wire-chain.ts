@@ -17,7 +17,7 @@
  *     The producer must be anonymous: a public id a signed-in user's request carried does not make its answer public;
  *   - a short or readable value (`org-1` names a record, it opens none), a path segment (it names the object asked for), a
  *     credential header (the value is then the caller's sign-in) and a request-shaping one (`x-org-id`, `x-csrf-token`: it
- *     selects a tenant or guards a form, and grants nothing);
+ *     selects a tenant or guards a form, and grants nothing), or a canonical anti-forgery field (`csrf_token`);
  *   - a terminal that is no served, repeatable read, that a privileged user sent, or that rode a `kovo.jar()` or a one-time code.
  * A decoy answered with anything but a sign-in / permission refusal or a served page (a 404, a 400) says the value names
  * nothing, not that the real one opened something: the chain is refused.
@@ -28,6 +28,7 @@ import {
   isUnauthenticatedPersonaId,
 } from '../../core/auth/unauthenticated-persona.ts'
 import {
+  classifyAntiForgeryFormField,
   CREDENTIAL_HEADERS,
   isNonCredentialShapingHeader,
 } from '../../core/http/credential-headers.ts'
@@ -38,6 +39,7 @@ import {
 } from '../../core/json/wire-json.ts'
 import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { isHighEntropyBindingToken } from '../../kernel/receipts/composite-terminal-1.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { assertNever } from '../../run-status.ts'
 import { requestSlotsOf } from '../policy-corroboration/decoy-selector-control.ts'
 import { jsonScalarsIn } from '../policy-corroboration/json-scalars.ts'
@@ -187,6 +189,17 @@ function holdsWord(text: string, value: string): boolean {
 const isNoCapabilityHeader = (name: string): boolean =>
   CREDENTIAL_HEADERS.has(name) || isNonCredentialShapingHeader(name)
 
+/** The field a query, form or JSON body slot of `requestSlotsOf` names; `null`: another plane, or an array item. */
+function fieldNameOf(slot: string): string | null {
+  if (slot.startsWith('[')) {
+    const key = parseJsonSafe(slot)
+    const name: unknown = key.ok && Array.isArray(key.value) ? key.value[1] : null
+    return typeof name === 'string' ? name : null
+  }
+  const [plane, , ...name] = slot.split(' ')
+  return plane === 'query' || plane === 'form' ? name.join(' ') : null
+}
+
 /** The values a request sent that could be a capability another answer handed out. */
 function sentTokensOf(state: RoundState, ex: RecordedProveExchange): readonly string[] {
   const slots = requestSlotsOf(kisFactOf(ex)) ?? new Map<string, unknown>()
@@ -194,6 +207,8 @@ function sentTokensOf(state: RoundState, ex: RecordedProveExchange): readonly st
   const values = [...slots].flatMap(([slot, v]) => {
     const [plane, name] = slot.split(' ')
     if (plane === 'path' || (plane === 'header' && isNoCapabilityHeader(name ?? ''))) return []
+    const field = fieldNameOf(slot)
+    if (field !== null && classifyAntiForgeryFormField(field, String(v)) === 'canonical') return []
     return typeof v === 'string' || typeof v === 'number' ? [String(v)] : []
   })
   return [...new Set(values)].filter(

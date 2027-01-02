@@ -165,8 +165,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 /** `vuln` checks `x-otp` only when presented; `clean` always requires it. */
 function route(variant: Variant, req: IncomingMessage, path: string, res: ServerResponse) {
   if (path === '/reset') return (live.set(variant, true), sendJson(res, 200, {}))
-  if (path !== '/items/7') return sendJson(res, 404, {})
+  if (path !== '/items/7' && path !== '/sessions/others') return sendJson(res, 404, {})
   if (!(req.headers.cookie ?? '').includes(`sid=${MEMBER_SID}`)) return sendJson(res, 401, {})
+  // Another action that never misses the factor (the control against a grace time after the sign-in).
+  if (path === '/sessions/others') {
+    res.setHeader('X-OTP', 'required; app')
+    return sendJson(res, 403, { error: 'step_up' })
+  }
   if (req.method === 'GET') {
     return live.get(variant) === false
       ? sendJson(res, 404, { error: 'gone' })
@@ -207,6 +212,7 @@ async function runtimeFor(t: TestContext) {
       script: `
         const url = kovo.args.base + '/items/7'
         await kovo.user('anonymous').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })
+        await kovo.control('guardedFactorless', () => kovo.user('member').fetch(kovo.args.base + '/sessions/others', { method: 'DELETE' }))
         await kovo.control('wrongFactor', () => kovo.user('member').fetch(url, {
           method: 'DELETE', json: { reason: 'cleanup' }, headers: { 'x-otp': '000000' },
         }))

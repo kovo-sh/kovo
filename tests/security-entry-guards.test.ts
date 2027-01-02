@@ -60,6 +60,8 @@ import {
   scanSecurityOptional,
   writeRemovalOnlyBaseline,
 } from '../scripts/check-security-optional.ts'
+import { EMPTY_MOVE_LEDGER } from '../scripts/lib/path-aliases.ts'
+import { cacheDelta } from './helpers/static-check-cache-delta.ts'
 import { buildTestBrowserRefreshScopePolicy } from './helpers/browser-session-test-factory.ts'
 import { insertWorker } from './helpers/place-worker.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
@@ -496,6 +498,33 @@ describe('R3-08 static gate: check-security-optional.ts & test-factory isolation
     assert.equal(audit.zeroToleranceHits.length, 0)
     assert.equal(audit.newBaselinedViolations.length, 0)
     assert.ok(audit.entryGuardCoverage.every(c => c.covered), 'Every registered security guard must be covered by tests/security-entry-*.test.ts')
+  })
+
+  test('check-security-optional serves unchanged files from the findings cache and still reports their violations', async t => {
+    const tmp = mkdtempSync(join(tmpdir(), 'security-optional-cache-'))
+    t.after(() => rmSync(tmp, { recursive: true, force: true }))
+    mkdirSync(join(tmp, 'src/server'), { recursive: true })
+    const put = (name: string, text: string) => writeFileSync(join(tmp, 'src/server', name), `${text}// ${randomUUID()}\n`)
+    const violation = "import '../../tests/helpers/x.ts'\nexport interface O { scopePolicy?: string }\n"
+    put('bad.ts', violation)
+    put('clean.ts', 'export const x = 1\n')
+    const check = () => cacheDelta(() => scanSecurityOptional(tmp, { skipEntryCoverage: true, moveLedger: EMPTY_MOVE_LEDGER }))
+
+    // Two scans per file: the security inputs and the imports.
+    const first = await check()
+    assert.deepEqual([first.hits, first.misses], [0, 4])
+    assert.deepEqual(first.result.hits.map(h => `${h.file}:${h.line} ${h.kind}`), [
+      'src/server/bad.ts:2 optional_security_input',
+      'src/server/bad.ts:1 test_helper_import_in_src',
+    ])
+    const second = await check()
+    assert.deepEqual([second.hits, second.misses], [4, 0])
+    assert.deepEqual(second.result.regressions, first.result.regressions)
+
+    put('clean.ts', violation)
+    const edited = await check()
+    assert.deepEqual([edited.hits, edited.misses], [2, 2])
+    assert.equal(edited.result.regressions.length, 4)
   })
 
   test('check-security-optional catches new optional security inputs, forbidden test seams, fail-open returns, src->tests imports, and enforces removal-only baselines', t => {

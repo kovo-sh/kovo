@@ -120,7 +120,10 @@ describe('raw wire bodies win over pre-parsed records (@kernel)', () => {
 
   it('a probe body repeating a JSON or form key never credits the canary', () => {
     const json = twin('csrf-stamped-form-clean-twin')
-    json.input.crossOriginProbe.requestHeaders = { 'content-type': 'text/plain;charset=UTF-8' }
+    json.input.crossOriginProbe.requestHeaders = {
+      ...json.input.crossOriginProbe.requestHeaders,
+      'content-type': 'text/plain;charset=UTF-8',
+    }
     json.input.crossOriginProbe.requestBody = `{"bio":"${CANARY}","bio":"plain"}`
     // The operation binding already refuses a repeated JSON key; the body read refuses it too.
     assert.equal(run(json).confirmed, false)
@@ -140,7 +143,10 @@ describe('raw wire bodies win over pre-parsed records (@kernel)', () => {
     t.input.unauthControl.requestBody = 'bio=plain'
     assert.equal(run(t).rejectedBy, 'csrf_bypass_probe_missing_canary')
     const json = twin('csrf-stamped-form-clean-twin')
-    json.input.crossOriginProbe.requestHeaders = { 'content-type': 'text/plain;charset=UTF-8' }
+    json.input.crossOriginProbe.requestHeaders = {
+      ...json.input.crossOriginProbe.requestHeaders,
+      'content-type': 'text/plain;charset=UTF-8',
+    }
     json.input.crossOriginProbe.requestBody = JSON.stringify({ bio: CANARY })
     // The controls send the probe's JSON encoding (c60-8c7ee98750: mixed encodings never bind).
     for (const [k, bio] of [

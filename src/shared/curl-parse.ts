@@ -276,7 +276,9 @@ export function tokenizeCurlArgs(raw: string): string[] {
   return tokens
 }
 
-function parseUrlInfo(candidate: string): { url: string; origin: string } | null {
+interface UrlInfo { url: string; origin: string }
+
+function parseUrlInfo(candidate: string): UrlInfo | null {
   const trimmed = candidate.trim()
   if (!/^https?:\/\//i.test(trimmed)) return null
   try {
@@ -322,13 +324,13 @@ function isBareCookieList(input: string): boolean {
 }
 
 function buildParsedResult(params: {
-  url?: string
-  origin?: string
-  method?: string
+  address: UrlInfo | null
+  method: string | null
   headers: ParsedCurlHeader[]
   cookieParts: string[]
 }): ParsedCurlCommand | null {
-  const { url, origin, method, headers, cookieParts } = params
+  const { address, method, headers, cookieParts } = params
+  const origin = address?.origin
 
   let authorization: string | undefined
   let bearerToken: string | undefined
@@ -398,13 +400,12 @@ function buildParsedResult(params: {
     }
   }
 
-  if (!url && !origin && !cookie && !authorization && Object.keys(customHeaders).length === 0) {
+  if (!address && !cookie && !authorization && Object.keys(customHeaders).length === 0) {
     return null
   }
 
   return {
-    ...(url ? { url } : {}),
-    ...(origin ? { origin } : {}),
+    ...(address ?? {}),
     ...(method ? { method } : {}),
     ...(cookie ? { cookie } : {}),
     cookies,
@@ -430,8 +431,8 @@ export function parseCurlCommand(raw: string): ParsedCurlCommand | null {
 
   const headers: ParsedCurlHeader[] = []
   const cookieParts: string[] = []
-  let urlInfo: { url: string; origin: string } | null = null
-  let method: string | undefined
+  let urlInfo: UrlInfo | null = null
+  let method: string | null = null
 
   const pushHeader = (rawVal: string) => {
     const parsed = parseHeaderLine(rawVal)
@@ -552,8 +553,7 @@ export function parseCurlCommand(raw: string): ParsedCurlCommand | null {
   }
 
   return buildParsedResult({
-    url: urlInfo?.url,
-    origin: urlInfo?.origin,
+    address: urlInfo,
     method,
     headers,
     cookieParts,
@@ -572,7 +572,7 @@ export function parseCurlOrHeaderInput(raw: string): ParsedCurlCommand | null {
     return parseCurlCommand(input)
   }
 
-  let urlInfo: { url: string; origin: string } | null = null
+  let urlInfo: UrlInfo | null = null
   const urlMatch = input.match(/https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s'"]*)?/i)
   if (urlMatch) {
     urlInfo = parseUrlInfo(urlMatch[0])
@@ -586,8 +586,8 @@ export function parseCurlOrHeaderInput(raw: string): ParsedCurlCommand | null {
   }
   if (headers.length > 0) {
     const built = buildParsedResult({
-      url: urlInfo?.url,
-      origin: urlInfo?.origin,
+      address: urlInfo,
+      method: null,
       headers,
       cookieParts: [],
     })
@@ -596,8 +596,8 @@ export function parseCurlOrHeaderInput(raw: string): ParsedCurlCommand | null {
 
   if (isBareCookieList(input)) {
     return buildParsedResult({
-      url: urlInfo?.url,
-      origin: urlInfo?.origin,
+      address: urlInfo,
+      method: null,
       headers: [],
       cookieParts: [input],
     })

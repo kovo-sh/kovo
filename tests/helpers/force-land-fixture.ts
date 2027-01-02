@@ -4,6 +4,7 @@
  * branch off main with a passing pre-enqueue receipt; `cli(...)` spawns the real `merge-train-queue.mjs force-land`,
  * with KOVO_NO_OPUS_REVIEW=1: a landing's review is ledgered as skipped, never started.
  */
+import './private-sources.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

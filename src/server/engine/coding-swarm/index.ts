@@ -21,6 +21,7 @@
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import { codingSwarmEngine } from './coordinator-engine.ts'
+import { tryRecordEvent } from '../../core/fx/try-store.ts'
 import { runProviderCircuitSnapshot } from '../run-provider-circuit.ts'
 import { swarmRunFailureSettlement } from './run-failure-settlement.ts'
 import { initialToolCounts } from '../tools/index.ts'
@@ -62,7 +63,7 @@ async function closeSeamResources(seam: V9Option7ExecutionSeam, runId: string): 
     try {
       await close()
     } catch (err) {
-      seam.storage.event(runId, kind, `close failed: ${seamFailureMessage(err)}`, {})
+      tryRecordEvent(seam.storage, runId, kind, `close failed: ${seamFailureMessage(err)}`, {})
     }
   }
 }
@@ -101,8 +102,12 @@ async function runEngineBody(
     diag.roleCost = roleMeter.snapshot()
     throw err
   } finally {
-    await bridge?.close()
-    await closeSeamResources(seam, run.id)
+    // A bridge that fails to close must not leave the worker containers running.
+    try {
+      await bridge?.close()
+    } finally {
+      await closeSeamResources(seam, run.id)
+    }
   }
 }
 
@@ -140,7 +145,6 @@ function projectSeamRunResult(
     negativeCacheHits: 0,
     raceBurstsExecuted: 0,
     autoCompiledDrafts: 0,
-    confirmedFindings: [],
     policyDenials,
     toolCounts: initialToolCounts(),
     authXRaySummary: null,
@@ -161,6 +165,7 @@ function projectSeamRunResult(
   }
 }
 
+/** A refused write is counted by the store and named in the report; the scan has still completed. */
 function emitCompleted(
   seam: V9Option7ExecutionSeam,
   run: V9Option7RunRef,
@@ -171,7 +176,8 @@ function emitCompleted(
   const m = seam.getMetrics()
   const { result, snapshot } = outcome
   const confirmedCount = m.confirmedPersisted
-  seam.storage.event(
+  tryRecordEvent(
+    seam.storage,
     run.id,
     'v9.option7.completed',
     `Kovo Swarm (${engine.id}) completed: ${confirmedCount} confirmed finding(s) across ${snapshot.originsVisited.length} origin(s).`,
@@ -226,7 +232,9 @@ export async function runCodingSwarmOnSeam(
   } catch (err) {
     const m = seam.getMetrics()
     const message = seamFailureMessage(err)
-    seam.storage.event(
+    // Refused or not, `onError` below still settles the run.
+    tryRecordEvent(
+      seam.storage,
       run.id,
       'v9.option7.failed',
       `Kovo Swarm (${engine.id}) failed: ${message}`,

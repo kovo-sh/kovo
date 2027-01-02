@@ -93,10 +93,9 @@ function check(ctx: RepoInvariantContext): string[] {
     if (!rel.endsWith('.ts') || rel.endsWith('.d.ts') || rel.endsWith('.test.ts')) continue
     const ceiling = PLATFORM_CEILINGS[rel] ?? 0
     // Every token's words are words of the whole text: a file whose text names no brand is never parsed.
-    const hits =
-      brandsIn(ctx.read(rel)).length > 0
-        ? executableTexts(ctx.sourceFile(rel)).flatMap(brandsIn)
-        : []
+    const hits = ctx.scan(import.meta.url, 'brands', rel, (_rel, text, sf) =>
+      brandsIn(text).length > 0 ? executableTexts(sf()).flatMap(brandsIn) : [],
+    )
     const platform = hits.filter(h => h === PLATFORM).length
     for (const brand of new Set(hits.filter(h => h !== PLATFORM)))
       out.push(`${rel}: executable code names the target-app brand '${brand}'`)

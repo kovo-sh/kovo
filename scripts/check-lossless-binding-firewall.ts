@@ -74,7 +74,6 @@ import {
 import {
   JSON_FIRST_BODY_DESCRIPTION,
   JSON_FIRST_BODY_SECTION,
-  scanJsonFirstBody,
 } from './lib/lossless-binding-json-first-body.ts'
 import { scanSingleValueMapReads } from './lib/lossless-binding-keyed-reads.ts'
 import {
@@ -85,12 +84,11 @@ import {
 } from './lib/lossless-binding-identity-keys.ts'
 import { declaredFunctionNames, type LossyFinding } from './lib/lossless-binding-ast.ts'
 import {
+  LOSSLESS_BINDING_SCAN_MODULE_URL,
   parseTs,
-  scanFoldedResponseJson,
-  scanLossyBindingReads,
-  scanRawJsonParse,
-  scanSortedQueryPairs,
+  scanBindingSource,
 } from './lib/lossless-binding-scanners.ts'
+import { perFileFindingsCache } from './lib/static-check-file-cache.mts'
 
 export type { LossyFinding, LossyRule } from './lib/lossless-binding-ast.ts'
 export {
@@ -234,6 +232,8 @@ export interface FirewallOptions {
   readonly writePending?: boolean
 }
 
+const fileCache = perFileFindingsCache(LOSSLESS_BINDING_SCAN_MODULE_URL)
+
 export function runLosslessBindingFirewall(opts: FirewallOptions = {}): FirewallReport {
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
   const files = scannedFiles(rootDir)
@@ -246,9 +246,6 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
   const errors: string[] = []
   const findings: LossyFinding[] = []
   const counts: Record<string, number> = {}
-  const sources = new Map(
-    files.map(rel => [rel, parseTs(rel, readFileSync(join(rootDir, rel), 'utf8'))]),
-  )
   // Conserved mass: a validated live-shim split (`liveShimUntil`) is one pooled group (pending counts, accessors,
   // accessor declarations); every other file keeps the exact per-file ratchet.
   const pooling = loadLiveShimPooling(rootDir)
@@ -258,9 +255,7 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
     let names = declaredOf.get(rel)
     if (names === undefined) {
       const abs = join(rootDir, rel)
-      names = declaredFunctionNames(
-        sources.get(rel) ?? parseTs(rel, existsSync(abs) ? readFileSync(abs, 'utf8') : ''),
-      )
+      names = declaredFunctionNames(parseTs(rel, existsSync(abs) ? readFileSync(abs, 'utf8') : ''))
       declaredOf.set(rel, names)
     }
     return names
@@ -271,40 +266,47 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
       if (!groupOf(rel).some(f => declared(f).has(fn)))
         errors.push(`LOSSLESS_ACCESSORS: '${rel}' no longer declares '${fn}' (prune it)`)
   }
-  for (const [rel, sf] of sources) {
+  const scans = files.map(rel => {
     const accessors = groupOf(rel).flatMap(f => LOSSLESS_ACCESSORS[f] ?? [])
-    findings.push(...scanLossyBindingReads(rel, sf, accessors))
-  }
-  for (const f of scanSingleValueMapReads(rootDir, sources))
+    const text = readFileSync(join(rootDir, rel), 'utf8')
+    const scanId = `lossless-binding\0${JSON.stringify(accessors)}`
+    return fileCache.findings(scanId, rel, text, (r, t) => scanBindingSource(r, t, accessors))
+  })
+  findings.push(...scans.flatMap(s => s.lossy))
+  const keyedReads = new Map(files.map((rel, i) => [rel, scans[i]!.keyedReads]))
+  for (const f of scanSingleValueMapReads(rootDir, keyedReads))
     findings.push({ ...f, rule: 'single-value-map-read' })
   for (const f of findings) counts[f.file] = (counts[f.file] ?? 0) + 1
-  const rawJsonParse = [...sources].flatMap(([rel, sf]) => scanRawJsonParse(rel, sf))
+  const rawJsonParse = scans.flatMap(s => s.rawJsonParse)
   const rawJsonParseCounts: Record<string, number> = {}
   for (const f of rawJsonParse) rawJsonParseCounts[f.file] = (rawJsonParseCounts[f.file] ?? 0) + 1
-  const sortedQueryPairs = [...sources].flatMap(([rel, sf]) => scanSortedQueryPairs(rel, sf))
+  const sortedQueryPairs = scans.flatMap(s => s.sortedQueryPairs)
   const sortedQueryPairsCounts: Record<string, number> = {}
   for (const f of sortedQueryPairs)
     sortedQueryPairsCounts[f.file] = (sortedQueryPairsCounts[f.file] ?? 0) + 1
-  const foldedResponseJson = [...sources].flatMap(([rel, sf]) => scanFoldedResponseJson(rel, sf))
+  const foldedResponseJson = scans.flatMap(s => s.foldedResponseJson)
   const foldedResponseJsonCounts: Record<string, number> = {}
   for (const f of foldedResponseJson)
     foldedResponseJsonCounts[f.file] = (foldedResponseJsonCounts[f.file] ?? 0) + 1
-  const jsonFirstBody: LossyFinding[] = [...sources].flatMap(([rel, sf]) =>
-    scanJsonFirstBody(rel, sf).map(h => ({ ...h, rule: 'json-first-body' as const })),
-  )
+  const jsonFirstBody = scans.flatMap(s => s.jsonFirstBody)
   const jsonFirstBodyCounts: Record<string, number> = {}
   for (const f of jsonFirstBody)
     jsonFirstBodyCounts[f.file] = (jsonFirstBodyCounts[f.file] ?? 0) + 1
   // Rules 13-15 also walk the kernel-exchange builders (verify/**, boundary/**) outside the rule 1-12 scope.
-  const identitySources = new Map(sources)
   const adapterFiles: string[] = []
   for (const dir of IDENTITY_KEY_ADAPTER_DIRS) walkTs(rootDir, dir, adapterFiles)
-  for (const rel of adapterFiles)
-    if (!identitySources.has(rel))
-      identitySources.set(rel, parseTs(rel, readFileSync(join(rootDir, rel), 'utf8')))
-  const lossyIdentityKeys = [...identitySources].flatMap(([rel, sf]) =>
-    scanLossyIdentityKeys(rel, sf),
-  )
+  const identityOnly = [...new Set(adapterFiles)].filter(rel => !scanned.has(rel))
+  const lossyIdentityKeys = [
+    ...scans.flatMap(s => s.identityKeys),
+    ...identityOnly.flatMap(rel =>
+      fileCache.findings(
+        'lossy-identity-keys',
+        rel,
+        readFileSync(join(rootDir, rel), 'utf8'),
+        (r, t) => scanLossyIdentityKeys(r, parseTs(r, t)),
+      ),
+    ),
+  ]
   const identityKeyCounts: Record<string, number> = {}
   for (const f of lossyIdentityKeys)
     identityKeyCounts[f.file] = (identityKeyCounts[f.file] ?? 0) + 1
@@ -385,7 +387,7 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
       fix: 'key the body through wireBodyIdentity',
     }),
     ...ratchetErrors(
-      { ...ratchet, scanned: new Set(identitySources.keys()) },
+      { ...ratchet, scanned: new Set([...files, ...identityOnly]) },
       {
         ...identityKeySource,
         file: loadPending(rootDir, identityKeySource, 'empty'),

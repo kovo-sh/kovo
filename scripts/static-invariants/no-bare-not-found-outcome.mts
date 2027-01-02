@@ -28,7 +28,7 @@
  *     `ok`, so such a veto drops; veto scopes ask `sealedMayHaveLanded` (predicates, `MayHaveLanded`).
  */
 import ts from 'typescript-v6'
-import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import type { FileScan, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src'
@@ -370,29 +370,30 @@ const MESSAGE: Readonly<Record<BareRead['kind'], string>> = {
     `ambiguous exchange) is no credit \`ok\`, so the veto drops; ask sealedMayHaveLanded (${PREDICATES}, MayHaveLanded)`,
 }
 
-function check(ctx: RepoInvariantContext): string[] {
-  const out: string[] = []
-  for (const rel of ctx.files(ROOT)) {
-    if (!SOURCE_EXTS.some(ext => rel.endsWith(ext)) || rel === PREDICATES) continue
-    const text = ctx.read(rel)
-    const outcomeScope = text.includes(MEMBER) && [...REFUSALS].some(r => text.includes(r))
-    const foldScope = rel !== TYPED_OUTCOME && text.includes(FOLD)
-    const negScope = [...NEGATION_BANNED].some(p => text.includes(p))
-    const vetoScope =
-      rel !== TYPED_OUTCOME &&
-      !LEGACY_VETO_BASELINE.has(rel) &&
-      (text.includes('served') || text.includes(SEALED_FOLD) || text.includes(ADMITS))
-    if (!outcomeScope && !foldScope && !negScope && !vetoScope) continue
-    const sf = ctx.sourceFile(rel)
-    const reads = [
-      ...bareReads(sf, foldScope, negScope),
-      ...(vetoScope ? creditInVeto(sf, rel) : []),
-    ]
-    for (const r of reads.sort((a, b) => a.line - b.line))
-      out.push(`${rel}:${r.line} ${MESSAGE[r.kind]}`)
-  }
-  return out
+const fileReads: FileScan<BareRead[]> = (rel, text, sourceFile) => {
+  const outcomeScope = text.includes(MEMBER) && [...REFUSALS].some(r => text.includes(r))
+  const foldScope = rel !== TYPED_OUTCOME && text.includes(FOLD)
+  const negScope = [...NEGATION_BANNED].some(p => text.includes(p))
+  const vetoScope =
+    rel !== TYPED_OUTCOME &&
+    !LEGACY_VETO_BASELINE.has(rel) &&
+    (text.includes('served') || text.includes(SEALED_FOLD) || text.includes(ADMITS))
+  if (!outcomeScope && !foldScope && !negScope && !vetoScope) return []
+  const sf = sourceFile()
+  return [...bareReads(sf, foldScope, negScope), ...(vetoScope ? creditInVeto(sf, rel) : [])].sort(
+    (a, b) => a.line - b.line,
+  )
 }
+
+const check = (ctx: RepoInvariantContext): string[] =>
+  ctx
+    .files(ROOT)
+    .filter(rel => SOURCE_EXTS.some(ext => rel.endsWith(ext)) && rel !== PREDICATES)
+    .flatMap(rel =>
+      ctx
+        .scan(import.meta.url, 'bare-reads', rel, fileReads)
+        .map(r => `${rel}:${r.line} ${MESSAGE[r.kind]}`),
+    )
 
 const CLEAN_ORACLE = [
   "import { isRefusalOutcome, decodesRefusal } from '../fact-graph/predicates.ts'",

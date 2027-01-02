@@ -21,6 +21,10 @@ export const MERGE_STATUS = Object.freeze({
   NOOP: 'NOOP',
   PASS: 'PASS',
   PASS_DRY_RUN: 'PASS_DRY_RUN',
+  /** merge-stream.sh: the commits to push hold private content; the base did not move. */
+  PRIVATE_CONTENT: 'PRIVATE_CONTENT',
+  /** merge-stream.sh: whether they do could not be checked; the base did not move and no branch was judged. */
+  PRIVATE_UNCHECKED: 'PRIVATE_UNCHECKED',
   /** Queued ticket whose merge onto the new base fails a cheap static check (merge-train-queued-recheck.mts). */
   STATIC_COLLISION: 'STATIC_COLLISION',
   /** Merge-train ticket still queued / in flight at the dispatcher's wait deadline: not landed. */

@@ -328,7 +328,13 @@ const subs = (...emails: string[]) => ({
 const SAME = { csrfToken: 'valid' as const, requestOrigin: PS_ORIGIN }
 const COOKIE = { credentialCarrier: 'cookie' as const }
 /** EXP-UNIVERSAL-S8: a CORS simple form POST (no preflight); the session cookie is `SameSite=None`. */
-const FORM = { requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' } }
+const FORM = {
+  requestHeaders: {
+    origin: XO.requestOrigin,
+    'sec-fetch-site': 'cross-site',
+    'content-type': 'application/x-www-form-urlencoded',
+  },
+}
 const csrf = (anonStatus: number): PS.CsrfBypassInput => ({
   canary: NL_C,
   validCsrfControl: arm('v', 1, 'POST', NL, { ...VIS, ...SAME, ...email('c@x.test') }),

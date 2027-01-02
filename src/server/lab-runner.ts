@@ -702,7 +702,7 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
     }
     const egress = await bindLabProxyEgressSink({
-      runId: params.runId, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
+      runId: lab, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
       emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
     })
     if (egress.kind === 'bound') profile.egress = egress

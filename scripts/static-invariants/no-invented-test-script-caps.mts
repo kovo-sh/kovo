@@ -398,7 +398,10 @@ function check(ctx: RepoInvariantContext): string[] {
     for (const rel of ctx.files(root)) {
       const scope = capScanScope(rel)
       if (scope === null || !mayHit(scope, ctx.read(rel))) continue
-      for (const h of scanInventedCaps(rel, ctx.sourceFile(rel))) {
+      const hits = ctx.scan(import.meta.url, 'caps', rel, (_rel, _text, sf) =>
+        scanInventedCaps(rel, sf()),
+      )
+      for (const h of hits) {
         if (h.guardId !== null && SHRINK_ONLY_GUARD_IDS.includes(h.guardId)) used.add(h.guardId)
         else out.push(`${h.rel}:${h.line}: ${h.rule} \`${h.text}\` ${REMEDY[h.rule]}`)
       }

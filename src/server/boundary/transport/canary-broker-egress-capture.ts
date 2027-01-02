@@ -77,6 +77,40 @@ export function registerServedPlanSource<M extends ReadonlyMap<string, CanaryRes
   return plans
 }
 
+/** Which lab backs a scan, answered live by the lab runner that owns the adoptions: nothing of it is stored here. */
+export interface LabAdoptionSource {
+  /** The id the lab behind `scanRunId` was booted under: `scanRunId` itself unless it adopted a lab that still runs. */
+  readonly labOf: (scanRunId: string) => string
+  /** The scans that the lab booted under `labRunId` backs by adoption. */
+  readonly adoptersOf: (labRunId: string) => readonly string[]
+}
+
+/** Live lab runners' adoptions, weakly held so a dropped runner leaves with GC. */
+const LAB_ADOPTION_SOURCES = new Set<WeakRef<LabAdoptionSource>>()
+
+/** Register a lab runner's adoptions; returns the same source, which the runner holds for as long as it lives. */
+export function registerLabAdoptionSource(source: LabAdoptionSource): LabAdoptionSource {
+  LAB_ADOPTION_SOURCES.add(new WeakRef(source))
+  return source
+}
+
+function* liveLabAdoptions(): Generator<LabAdoptionSource> {
+  for (const ref of LAB_ADOPTION_SOURCES) {
+    const source = ref.deref()
+    if (source === undefined) LAB_ADOPTION_SOURCES.delete(ref)
+    else yield source
+  }
+}
+
+/** The one lab id a callback peer of `scanRunId` may name: the lab it adopted while that runs, else its own id. */
+export function labRunIdOfScan(scanRunId: string): string {
+  for (const { labOf } of liveLabAdoptions()) {
+    const lab = labOf(scanRunId)
+    if (lab !== scanRunId) return lab
+  }
+  return scanRunId
+}
+
 function* liveServedPlans(): Generator<readonly [string, CanaryResponsePlan]> {
   for (const ref of SERVED_PLAN_SOURCES) {
     const plans = ref.deref()
@@ -86,18 +120,22 @@ function* liveServedPlans(): Generator<readonly [string, CanaryResponsePlan]> {
 }
 
 /**
- * Watched run secrets of `runId` whose bytes occur in any of `observed` (pre-redaction physical sensor text: a
- * lab-bridge DNS name, TLS SNI, SQL statement, a base64 raw-TCP head, ...) raw or as an embedded-base64 core at any
- * byte alignment — the same custody matcher as `captureCallbackEvidence`: kind + SHA-256 only, never the value; sorted
+ * Watched secrets of run `runId`, and of the scans that adopted its lab (a lab sensor knows only the id of the boot),
+ * whose bytes occur in any of `observed` (pre-redaction physical sensor text: a lab-bridge DNS name, TLS SNI,
+ * SQL statement, a base64 raw-TCP head, ...) raw or as an embedded-base64 core at any byte alignment — the same
+ * custody matcher as `captureCallbackEvidence`: kind + SHA-256 only, never the value; sorted
  * and unique.
  */
 export function watchedRunSecretHits(
   runId: string,
   observed: readonly string[],
 ): Array<{ secretKind: WatchedRunSecret['secretKind']; secretSha256: string }> {
+  const watchers = new Set([runId])
+  for (const { adoptersOf } of liveLabAdoptions())
+    for (const scanRunId of adoptersOf(runId)) watchers.add(scanRunId)
   const watchedByValue = new Map<string, WatchedRunSecret>()
   for (const { runId: owner, secret } of WATCHED_SECRET_REGISTRATIONS)
-    if (owner === runId) watchedByValue.set(secret.value, secret)
+    if (watchers.has(owner)) watchedByValue.set(secret.value, secret)
   const custody = compileCustodyMatcher(
     [...watchedByValue.keys()].map(value => ({ value, placeholder: WATCHED_SECRET_PLACEHOLDER })),
   )
@@ -139,9 +177,10 @@ function redactLeaves(value: unknown, redact: (text: string) => string): unknown
 }
 
 /**
- * Seal one decoded lab sensor event (DB wire tap, network sinkhole) for storage: tag the same-run watched secrets its
- * raw text carries (kind + sha256), then redact EVERY live served canary value and registered watched run secret
- * (any run, plus their embedded-base64 cores) from every string leaf. The raw event never leaves this call.
+ * Seal one decoded event of a sensor of lab `runId` (DB wire tap, network sinkhole) for storage: tag the watched secrets
+ * of the runs on that lab which its raw text carries (kind + sha256), then redact EVERY live served canary value and
+ * registered watched run secret (any run, plus their embedded-base64 cores) from every string leaf. The raw
+ * event never leaves this call.
  */
 export function sealLabSensorEvent<E extends object>(
   runId: string,
@@ -166,7 +205,7 @@ export function labEgressPreambleHeaderLine(attribution: LabEgressPeerAttributio
   return `${EGRESS_PREAMBLE_HEADER}: ${payload}.${preambleMac(payload).toString('base64url')}\r\n`
 }
 
-/** Verify the preamble: one value, a valid host MAC, string fields, and (for a known token) the token's run. */
+/** Verify the preamble: one value, a valid host MAC, string fields, and (for a known token) the lab of the token's run. */
 function verifyPeerPreamble(
   headers: IncomingHttpHeaders,
   runId: string | null,
@@ -190,7 +229,8 @@ function verifyPeerPreamble(
   const containerId = field('containerId')
   const connId = field('connId')
   if (peerRun === null || containerId === null || connId === null) return forged
-  if (runId !== null && peerRun !== runId) return { kind: 'unattested', reason: 'foreign_run' }
+  if (runId !== null && peerRun !== labRunIdOfScan(runId))
+    return { kind: 'unattested', reason: 'foreign_run' }
   return { kind: 'attested', runId: peerRun, containerId, connId }
 }
 

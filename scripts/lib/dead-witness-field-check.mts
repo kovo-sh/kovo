@@ -1,6 +1,6 @@
 /**
  * Parser-only detectors behind `scripts/static-invariants/dead-witness-fields.mts` (no TypeChecker: every input is a
- * `ts.SourceFile` from the shared static-invariants context, so nothing here builds a program or reads the disk).
+ * `ts.SourceFile` from the shared static-invariants context, scanned through its per-file store, so nothing here builds a program or reads the disk).
  *
  *  - DEAD_WITNESS_FIELD: an exported `*Witness*` / `*Custody*` function returns an object literal carrying a
  *    property no non-test `src/` file ever reads (property access, element access, destructuring or `in` probe).
@@ -16,6 +16,7 @@
  *  (OPTIONAL_CONTROL_FIELD and BARE_BRANDED_ID live in the plugin itself.)
  */
 import ts from 'typescript-v6'
+import type { FileScan, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { unwrapExpression as strip } from './ts-unwrap-expression.mts'
 
 export type DeadWitnessKind =
@@ -34,12 +35,8 @@ export interface DeadWitnessFinding {
   readonly detail: string
 }
 
-/** The slice of the static-invariants context the detectors read (one walk, one parse per file). */
-export interface SourceView {
-  files(dirRel: string): readonly string[]
-  read(rel: string): string
-  sourceFile(rel: string): ts.SourceFile
-}
+/** The slice of the static-invariants context the detectors read (one walk, one scan per file and version of it). */
+export type SourceView = Pick<RepoInvariantContext, 'files' | 'read' | 'scan'>
 
 const WITNESS_NAME = /Witness|Custody/
 const HOLLOW_NAME = /Witness|Custody|Manifest/
@@ -136,7 +133,8 @@ function witnessProps(rel: string, sf: ts.SourceFile): WitnessProp[] {
 }
 
 /** Property names `sf` reads: `.x`, `['x']`, `{ x } =` / `{ x: y } =`, `'x' in o`. */
-function readNames(sf: ts.SourceFile, wanted: ReadonlySet<string>, into: Set<string>): void {
+function readNames(sf: ts.SourceFile): string[] {
+  const names = new Set<string>()
   walk(sf, n => {
     let name: string | null = null
     if (ts.isPropertyAccessExpression(n)) name = n.name.text
@@ -156,8 +154,9 @@ function readNames(sf: ts.SourceFile, wanted: ReadonlySet<string>, into: Set<str
       isAssignTarget(n.parent)
     )
       name = n.name.text
-    if (name !== null && wanted.has(name)) into.add(name)
+    if (name !== null) names.add(name)
   })
+  return [...names]
 }
 
 const isAssignTarget = (o: ts.ObjectLiteralExpression): boolean =>
@@ -168,14 +167,21 @@ const isAssignTarget = (o: ts.ObjectLiteralExpression): boolean =>
 function deadWitnessFields(view: SourceView, server: readonly string[]): DeadWitnessFinding[] {
   const props = server
     .filter(rel => WITNESS_NAME.test(view.read(rel)))
-    .flatMap(rel => witnessProps(rel, view.sourceFile(rel)))
+    .flatMap(rel =>
+      view.scan(import.meta.url, 'witness-props', rel, (_rel, _text, sf) =>
+        witnessProps(rel, sf()),
+      ),
+    )
   if (props.length === 0) return []
   const wanted = new Set(props.map(p => p.prop))
   const read = new Set<string>()
   for (const rel of view.files('src').filter(isSource)) {
     const text = view.read(rel)
     if (![...wanted].some(w => !read.has(w) && text.includes(w))) continue
-    readNames(view.sourceFile(rel), wanted, read)
+    const names = view.scan(import.meta.url, 'read-names', rel, (_rel, _text, sf) =>
+      readNames(sf()),
+    )
+    for (const name of names) if (wanted.has(name)) read.add(name)
     if (read.size === wanted.size) break
   }
   return props
@@ -529,6 +535,12 @@ function hollowDispatchTables(rel: string, sf: ts.SourceFile): DeadWitnessFindin
 export const serverSources = (view: SourceView): string[] =>
   view.files('src/server').filter(isSource)
 
+const fileFindings: FileScan<DeadWitnessFinding[]> = (rel, text, sourceFile) => [
+  ...(text.includes('type ') ? unreachableLiterals(rel, sourceFile()) : []),
+  ...(HOLLOW_NAME.test(text) ? hollowBranchWrappers(rel, sourceFile()) : []),
+  ...(TABLE_NAME.test(text) ? hollowDispatchTables(rel, sourceFile()) : []),
+]
+
 /**
  * DEAD_WITNESS_FIELD + UNREACHABLE_LITERAL_BRANCH + HOLLOW_BRANCH_WRAPPER findings over `server`
  * (OPTIONAL_CONTROL_FIELD: the plugin).
@@ -537,12 +549,8 @@ export function deadWitnessFindings(
   view: SourceView,
   server: readonly string[],
 ): DeadWitnessFinding[] {
-  const out = deadWitnessFields(view, server)
-  for (const rel of server) {
-    const text = view.read(rel)
-    if (text.includes('type ')) out.push(...unreachableLiterals(rel, view.sourceFile(rel)))
-    if (HOLLOW_NAME.test(text)) out.push(...hollowBranchWrappers(rel, view.sourceFile(rel)))
-    if (TABLE_NAME.test(text)) out.push(...hollowDispatchTables(rel, view.sourceFile(rel)))
-  }
-  return out
+  return [
+    ...deadWitnessFields(view, server),
+    ...server.flatMap(rel => view.scan(import.meta.url, 'file-findings', rel, fileFindings)),
+  ]
 }

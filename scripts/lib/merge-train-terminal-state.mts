@@ -34,6 +34,7 @@ const NO_VERDICT_STATUSES: readonly string[] = [
   MERGE_STATUS.GATE_UNAVAILABLE,
   MERGE_STATUS.LOCK_TIMEOUT,
   MERGE_STATUS.BASE_MOVED,
+  MERGE_STATUS.PRIVATE_UNCHECKED,
 ]
 
 export function classifyMergeOutcome(o: MergeOutcomeFacts): MergeOutcomeState {

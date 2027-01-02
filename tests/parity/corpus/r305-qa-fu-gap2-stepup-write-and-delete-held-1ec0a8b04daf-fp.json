@@ -863,6 +863,33 @@
         },
         "transcript": [
           {
+            "exchangeId": "guarded-factorless",
+            "seq": 0,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/sessions/revoke-others",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "code": "required"
+            },
+            "responseBody": "{\"error\":\"code_required\"}",
+            "requestBody": "{}",
+            "startedAtMs": -10,
+            "endedAtMs": -5,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 0,
+            "doneOrder": 1
+          },
+          {
             "exchangeId": "x1",
             "seq": 1,
             "origin": "https://app-a.example.test",
@@ -1060,7 +1087,34 @@
             "sentOrder": 80,
             "doneOrder": 85
           }
-        ]
+        ],
+        "guardedFactorless": {
+          "exchangeId": "guarded-factorless",
+          "seq": 0,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/sessions/revoke-others",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "code": "required"
+          },
+          "responseBody": "{\"error\":\"code_required\"}",
+          "requestBody": "{}",
+          "startedAtMs": -10,
+          "endedAtMs": -5,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 0,
+          "doneOrder": 1
+        }
       }
     },
     {
@@ -1805,6 +1859,33 @@
         },
         "transcript": [
           {
+            "exchangeId": "guarded-factorless",
+            "seq": 0,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/sessions/revoke-others",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "code": "required"
+            },
+            "responseBody": "{\"error\":\"code_required\"}",
+            "requestBody": "{}",
+            "startedAtMs": -10,
+            "endedAtMs": -5,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 0,
+            "doneOrder": 1
+          },
+          {
             "exchangeId": "x1",
             "seq": 1,
             "origin": "https://app-a.example.test",
@@ -2002,7 +2083,34 @@
             "sentOrder": 80,
             "doneOrder": 85
           }
-        ]
+        ],
+        "guardedFactorless": {
+          "exchangeId": "guarded-factorless",
+          "seq": 0,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/sessions/revoke-others",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "code": "required"
+          },
+          "responseBody": "{\"error\":\"code_required\"}",
+          "requestBody": "{}",
+          "startedAtMs": -10,
+          "endedAtMs": -5,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 0,
+          "doneOrder": 1
+        }
       }
     }
   ]

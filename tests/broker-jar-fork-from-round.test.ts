@@ -137,7 +137,6 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => {},
     crossSite: { kind: 'none' },
   }
   const diff = (

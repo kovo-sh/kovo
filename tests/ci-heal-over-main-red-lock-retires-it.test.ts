@@ -30,6 +30,7 @@ import { attemptRedRevert } from '../scripts/lib/merge-train-red-revert.mts'
 import { formatNoCommitsLine } from '../scripts/lib/no-commits-outcome.mts'
 import { markLanded } from '../scripts/lib/merge-train-settlement.mts'
 import { enqueueBranch } from '../scripts/lib/merge-train-queue-store.mts'
+import { PRIVATE_SOURCES } from './helpers/private-sources.ts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const SCRIPTS = join(import.meta.dirname, '..', 'scripts')
@@ -64,6 +65,7 @@ function setup(t: TestContext, healFile: string, checks: readonly string[] = [])
     KOVO_MERGE_LOCK_WAIT_SEC: '5',
     KOVO_MERGE_WARM_SLOTS: '0',
     KOVO_NO_REMOTE_SYNC: '1',
+    KOVO_PRIVATE_SOURCES: PRIVATE_SOURCES,
     KOVO_TSC_CACHE_FILE: join(state, 'seed.tsbuildinfo'),
   }
   const git = (...args: string[]) => {
@@ -114,7 +116,7 @@ function setup(t: TestContext, healFile: string, checks: readonly string[] = [])
   const queueFile = join(state, 'merge-train-queue.json')
   enqueueBranch(
     { branch: 'agents/culprit', sha: culprit, priority: 'normal', nonKernel: true },
-    { file: queueFile },
+    { file: queueFile, repo },
   )
   assert.equal(markLanded('agents/culprit', culprit, { file: queueFile, landedSha: red }), true)
 
@@ -209,6 +211,20 @@ async function redLockWake(
 }
 
 describe('a CI heal over a merge_batch_main_red lock', { concurrency: true }, () => {
+  test('whose push could not be checked for private content is not dispatched and spends no attempt', async t => {
+    const e = setup(t, RED_TEST)
+    e.env.KOVO_PRIVATE_SOURCES = join(e.state, 'none.json')
+    for (let tick = 0; tick < 3; tick++) {
+      const r = heal(e)
+      assert.equal(r.status, 'HEAL_DEFERRED', r.ctx)
+      assert.match(r.ctx, /private content not checked/)
+    }
+    assert.equal(e.git('rev-parse', 'main'), e.red, 'main did not move')
+    e.env.KOVO_PRIVATE_SOURCES = PRIVATE_SOURCES
+    const healed = heal(e)
+    assert.equal(healed.status, 'HEALED', `its one attempt is still there: ${healed.ctx}`)
+  })
+
   test('that lands the repair retires the lock: at the landing, or by the next red-lock wake', async t => {
     const e = setup(t, RED_TEST)
     const token = readRedLock(e.lockFile)?.token

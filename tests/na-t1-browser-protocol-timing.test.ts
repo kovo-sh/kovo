@@ -306,7 +306,7 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       await kovo.control(() => kovo.user('victim').fetch(kovo.args.base + '/profile', { method: 'POST', json: control }))
       await kovo.control('unauthControl', () => kovo.users.anon.fetch(kovo.args.base + '/profile',
         { method: 'POST', json: { displayName: 'anon-name-1' } }))
-      const headers = { origin: 'https://attacker.example' }
+      const headers = { origin: 'https://attacker.example', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
       await kovo.probe(() =>
         kovo.user('victim').fetch(kovo.args.base + '/profile', { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }),
         { observe: () => kovo.user('victim').fetch(kovo.args.base + '/profile') })

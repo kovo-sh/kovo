@@ -6,33 +6,48 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq } from 'drizzle-orm'
 import {
   defaultWorkerMaxTurns,
+  isFixTrial,
   type Candidate,
   type ThreatModelSummary,
   type WorkerPhase,
 } from '../../../domain.ts'
-import { assertNever } from '../../../shared/run-status.ts'
-import { workerSubjectOf, type WorkerSubject } from '../../../shared/worker-subject.ts'
+import {
+  storedSubjectOf,
+  type FindingSubject,
+  type FixPhase,
+} from '../../../shared/worker-subject.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { type Assignment, type Run, type ThreatModel } from '../store-session.ts'
 import { RunsApprovalPolicyRepository } from './runs-approval-policy.ts'
 import type { RunsRepository } from './runs.ts'
 
-/** The line of the handed-over file that says what the worker works on. */
-function subjectLines(subject: WorkerSubject): string[] {
-  switch (subject.kind) {
-    case 'plan_step':
-      return ['Chain step: ' + subject.stepId]
-    case 'finding':
-      return ['Finding: ' + subject.findingId]
-    case 'stored_proof':
-      return ['Stored proof: ' + subject.replaySpecId]
-    case 'none':
-      return []
-    default:
-      return assertNever(subject, 'Unhandled WorkerSubject')
-  }
+type WorkerOptions = {
+  input?: Assignment
+  maxTurns?: number
+  parentFactIds?: string[]
+  sourceOrigins?: string[]
 }
+type FixCheck = [
+  run: Run,
+  phase: FixPhase,
+  candidate: Candidate | undefined,
+  title: string,
+  objective: string,
+  options: WorkerOptions & { subject: FindingSubject },
+]
+/** What a new worker is made of. A fix check must name its finding; no other worker can name a subject. */
+type NewWorker =
+  | FixCheck
+  | [
+      run: Run,
+      phase: Exclude<WorkerPhase, FixPhase>,
+      candidate: Candidate | undefined,
+      title: string,
+      objective: string,
+      options?: WorkerOptions,
+    ]
+const isFixCheck = (args: NewWorker): args is FixCheck => isFixTrial(args[1])
 
 export abstract class RunsArtifactsRepository extends RunsApprovalPolicyRepository {
   abstract writeReport(run: Run, partial: boolean): ReturnType<RunsRepository['writeReport']>
@@ -137,20 +152,9 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
     )
   }
 
-  makeWorker(
-    run: Run,
-    phase: WorkerPhase,
-    candidate: Candidate | undefined,
-    title: string,
-    objective: string,
-    opts: {
-      input?: Assignment
-      stepId?: string | null
-      maxTurns?: number
-      parentFactIds?: string[]
-      sourceOrigins?: string[]
-    } = {},
-  ): Assignment {
+  makeWorker(...args: NewWorker): Assignment {
+    const [run, phase, candidate, title, objective, opts = {}] = args
+    const subject = isFixCheck(args) ? args[5].subject : null
     const sourceOrigins = [
       ...new Set([...(candidate ? [candidate.origin] : []), ...(opts.sourceOrigins ?? [])]),
     ]
@@ -160,7 +164,7 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         id: randomUUID(),
         runId: run.id,
         assetId: candidate?.id ?? null,
-        stepId: opts.stepId ?? null,
+        stepId: subject && storedSubjectOf(subject),
         inputAssignmentId: opts.input?.id ?? null,
         phase,
         status: 'queued',
@@ -196,7 +200,7 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         '',
         'Phase: ' + phase,
         'Target: ' + target,
-        ...subjectLines(workerSubjectOf(assignment)),
+        ...(subject ? ['Finding: ' + subject.findingId] : []),
         ...(opts.input ? ['Input assignment: ' + opts.input.id] : []),
         'Goal: ' + run.goal,
         'Goal revision: ' + run.goalRevision,

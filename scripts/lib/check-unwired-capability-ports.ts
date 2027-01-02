@@ -1,20 +1,17 @@
 /**
- * Write-only capability ports (`scripts/check-unwired.ts`): a property declared on a core runtime handle that
- * production code fills in but never reads. The producer is wired, the consumer was forgotten, and nothing fails at
- * run time.
+ * Live parts with one half missing (`scripts/check-unwired.ts`). A live part is a field of a type declared in
+ * `src/server/**` (outside the kernel) that holds a function, or an object of ours with functions: a port, a journal, a
+ * sensor, a callback. Plain data is not meant. Two faults, both silent at run time:
+ *   - `unread`: product code fills the part and none reads it, so its consumer was forgotten;
+ *   - `unfilled`: product code asks for the part and none fills it, so only tests ever do.
  *
- * Every use is resolved by the TypeChecker to the property's own declaration, never by its name, so a same-named
- * property of another type counts for nothing, while a use through `Pick`, an intersection or a base interface counts.
- *   - write: a member of an object literal whose contextual type is the handle, or an assignment to the property;
- *   - read: a property access, a string-literal element access, or a destructured binding.
- * A handle's structural `views` lend it their reads, member by member, only while the checker finds the handle's member
- * assignable to the view's: a port the view leaves out, or declares with another type, gains no reader from it.
- * Uses in test files count as neither. A spread names no property, so it counts as neither too.
+ * Every use is resolved by the TypeChecker to the field's own declaration, never by its name, and the value is followed
+ * from type to type (`live-part-flow.ts`). Uses in test files count for nothing.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import ts from 'typescript-v6'
-import { expandPathAliases, type PathMoveLedger } from './path-aliases.ts'
+import { followValues } from './live-part-flow.ts'
 import {
   createPerTreeProgramCache,
   gitBlobOid,
@@ -22,55 +19,142 @@ import {
   type StaticCheckContext,
 } from './static-program-cache.mts'
 
-export interface CapabilityHandle {
-  readonly typeName: string
-  /** Repo-relative file that declares the handle (resolved through the move ledger). */
-  readonly file: string
-  /** Types another layer declares structurally for the same runtime object: a read through one reads the handle. */
-  readonly views: readonly { readonly typeName: string; readonly file: string }[]
+type MissingHalf = 'unread' | 'unfilled'
+
+export interface LivePartFinding {
+  readonly kind: MissingHalf
+  /** `TypeName.field`. */
+  readonly part: string
+  /** `file:line` of the field. */
+  readonly declared: string
+  /** `file:line` of the half that is there; `null` when it lies outside our types. */
+  readonly other: string | null
 }
 
-export interface WriteOnlyPortException {
-  /** `TypeName.propName`. */
-  readonly port: string
-  readonly reason: string
+/** An entry below whose part is connected or gone. A note, never a failure: another landing may have connected it. */
+export interface OutdatedException {
+  readonly half: MissingHalf
+  readonly part: string
 }
 
-export type CapabilityPortFinding =
-  | { readonly kind: 'write_only'; readonly port: string; readonly writers: readonly string[] }
-  | { readonly kind: 'stale_exception'; readonly port: string; readonly readers: readonly string[] }
-  | { readonly kind: 'missing_handle'; readonly port: string; readonly file: string }
-
-export interface CapabilityPortReport {
-  readonly portsChecked: number
-  readonly findings: readonly CapabilityPortFinding[]
+export interface LivePartReport {
+  readonly partsChecked: number
+  readonly findings: readonly LivePartFinding[]
+  readonly outdated: readonly OutdatedException[]
 }
 
-const CAPABILITY_HANDLES: readonly CapabilityHandle[] = [
-  {
-    typeName: 'LaunchedForkUniverse',
-    file: 'src/server/runtime/lab/lab-fork-coordinator.ts',
-    views: [
-      { typeName: 'ProveForkUniverse', file: 'src/server/verify/coding-prove/prove-host-ports.ts' },
-    ],
-  },
-  { typeName: 'RunSession', file: 'src/server/orchestration/run-session.ts', views: [] },
-  {
-    typeName: 'ProveHostCore',
-    file: 'src/server/verify/coding-prove/prove-host-core.ts',
-    views: [],
-  },
+/** Parts that miss a half today. One entry excuses one part of that name. */
+export type LivePartExceptions = Readonly<Record<MissingHalf, readonly string[]>>
+
+/**
+ * What main had when the check landed. Removal-only: nobody adds to these lists
+ * (`scripts/check-zero-contention-registries.ts` holds their length). An entry whose part is connected or gone is a note,
+ * so a landing that connects one need not edit this file.
+ */
+const UNREAD_LIVE_PARTS: readonly string[] = [
+  'AttorneyBurstPacer.target',
+  'BrokerPort.disposeRun',
+  'BrokerPort.executeHttp',
+  'BrokerPort.probeWebsocket',
+  'CrossSiteWsRecorder.isWebSocket',
+  'DisposableListener.close',
+  'DisposableStreamListener.close',
+  'DisposableUnixListener.close',
+  'FrontierBacking.count',
+  'FrontierBacking.get',
+  'FrontierBacking.put',
+  'FrontierBacking.scan',
+  'FrontierBacking.transaction',
+  'Gate6BaselineCallerParams.storage',
+  'KovoProveDeps.canaries',
+  'LedgeredSwarmRuntime.roundLedger',
+  'ProbeVisitResultInput.secondOrderStorage',
+  'ProveBrowserCustody.exchangeCount',
+  'ProveBrowserCustody.remainingRoundMs',
+  'PublicEgressProxy.acceptStream',
+  'QaAnomalyRecorder.size',
+  'QmpPostMigrateSession.close',
+  'QmpPostMigrateSession.queryStatus',
+  'RunBrowserPort.browser',
+  'RunProjectionQueryDeps.inArray',
+  'RunSession.digest',
+  'SessionQuery.diff',
+  'SessionQuery.exchange',
+  'SessionQuery.toolCall',
+  'SessionQuery.why',
+  'StreamingTier2Coordinator.dispose',
+  'V9CoverageLedger.noteAttempt',
+  'WorkerHost.dockerEnv',
 ]
-
-/** Removal-only: an entry whose port gains a production reader (or goes away) fails the check until it is deleted. */
-const WRITE_ONLY_PORT_EXCEPTIONS: readonly WriteOnlyPortException[] = [
-  { port: 'LaunchedForkUniverse.backend', reason: 'only tests read which backend built the fork' },
-  {
-    port: 'LaunchedForkUniverse.witness',
-    reason: 'rounds reach a guest witness through fsSentinel, never through this port',
-  },
-  { port: 'RunSession.closed', reason: 'only tests read it' },
-  { port: 'RunSession.digest', reason: 'only the mode-parity test reads it' },
+const UNFILLED_LIVE_PARTS: readonly string[] = [
+  'AgentTurnJob.onUsage',
+  'AgentTurnJob.record',
+  'AppRuntimeOptions.canaryBroker',
+  'AppRuntimeOptions.killSwitchOptions',
+  'AppRuntimeOptions.oobRelay',
+  'AppRuntimeOptions.storeFactory',
+  'AttemptRetryPolicy.isTransient',
+  'CanaryRelayOptions.now',
+  'CheckForKovoUpdateOptions.fetchImpl',
+  'CheckForKovoUpdateOptions.now',
+  'CodingProveHostOptions.onOutcome',
+  'CodingProveHostOptions.onRejected',
+  'ContainerSupervisorOptions.docker',
+  'ContainerSupervisorOptions.isPidAlive',
+  'ContainerSupervisorOptions.readPidStartTime',
+  'ContainerSupervisorOptions.vmProcesses',
+  'CreateBrowserPortOptions.broker',
+  'CreateBrowserPortOptions.browserOptions',
+  'DbContextOptions.reportError',
+  'EgressSanitizerOptions.capabilityVaults',
+  'ExchangeInterceptor.after',
+  'ExecutionOptions.broker',
+  'ExecutionOptions.browser',
+  'ExecutionOptions.engine',
+  'ExecutionOptions.hostRuntime',
+  'ExecutionOptions.personaAuth',
+  'ExecutionOptions.serverPlace',
+  'ExportAdvisoryBundleInput.now',
+  'HostTimeoutOptions.now',
+  'LabRunnerEngine.docker',
+  'LabRunnerEngine.listSqliteFiles',
+  'LabSignalHookOptions.reap',
+  'LabSignalHookOptions.reraise',
+  'LabSignalHookOptions.target',
+  'LabSignalHookTarget.listenerCount',
+  'LabSignalHookTarget.once',
+  'LabSignalHookTarget.prependOnceListener',
+  'LabSignalHookTarget.removeListener',
+  'LinuxWorkerBackendInput.isPidAlive',
+  'LinuxWorkerBackendInput.readPidStartTime',
+  'MintOperationKeyOptions.normalizePath',
+  'NonceLedgerOptions.now',
+  'NonceLedgerOptions.persistence',
+  'PatchWorkflowParams.authorLlmCall',
+  'PrincipalCustodyStoreOptions.now',
+  'PrincipalCustodyStoreOptions.vault',
+  'PrincipalCustodyStoreOptions.vaultOptions',
+  'ProviderOptions.circuitBreaker',
+  'ProviderOptions.governor',
+  'ProviderOptions.onCandidatePolicy',
+  'ProviderOptions.streamTelemetry',
+  'ProviderOptionsForInput.onCandidatePolicy',
+  'ProviderStreamTelemetry.recordCompletedTurn',
+  'ProviderStreamTelemetry.recordStallAbort',
+  'PublicEgressNetwork.dial',
+  'PublicEgressNetwork.localAddresses',
+  'PublicEgressNetwork.resolveHost',
+  'RecordBrokerExchangeOptions.markCoverage',
+  'RecordBrokerExchangeOptions.onSaved',
+  'RepoExecOptions.docker',
+  'RepoExecOptions.egress',
+  'ScanStartRepoSyncOptions.hasCredential',
+  'ScanStartRepoSyncOptions.resync',
+  'ScanStartRepoSyncOptions.syncOptions',
+  'StartInteractiveCaptureOptions.launchBrowser',
+  'StartInteractiveCaptureOptions.resolveHost',
+  'TeamAuthOptions.now',
+  'TelemetryOptions.fetchImpl',
 ]
 
 const TYPED_OPTIONS: ts.CompilerOptions = {
@@ -86,212 +170,133 @@ const TYPED_OPTIONS: ts.CompilerOptions = {
   noEmit: true,
 }
 
-interface PortUses {
-  readonly port: string
+const declaresLiveParts = (relPath: string): boolean =>
+  relPath.startsWith('src/server/') && !relPath.startsWith('src/server/kernel/')
+
+interface LivePart {
   readonly name: string
-  readonly writers: string[]
-  readonly readers: string[]
+  /** One per member of a union that declares the field. */
+  readonly declarations: ts.Declaration[]
 }
 
-/** `x` of a destructuring assignment `({ a } = x)`: its members are reads of `x`, not members of a new object. */
-function destructuredSource(literal: ts.ObjectLiteralExpression): ts.Expression | null {
-  const { parent } = literal
-  const assigned =
-    ts.isBinaryExpression(parent) &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    parent.left === literal
-  return assigned ? parent.right : null
-}
-
-function isAssigned(access: ts.Expression): boolean {
-  const { parent } = access
-  return (
-    ts.isBinaryExpression(parent) &&
-    parent.left === access &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
-  )
-}
-
-function staticName(name: ts.PropertyName): string | null {
-  if (ts.isComputedPropertyName(name))
-    return ts.isStringLiteralLike(name.expression) ? name.expression.text : null
-  return name.text
-}
-
-/** Checks `handles` over `program`; `isProduction` says whether a program file's uses count. */
-export function checkCapabilityPorts(input: {
+/** The checks over `files` of `program`, all of them product code. */
+export function checkLiveParts(input: {
   readonly program: ts.Program
   readonly rootDir: string
   readonly files: readonly string[]
-  readonly handles: readonly CapabilityHandle[]
-  readonly exceptions: readonly WriteOnlyPortException[]
-  readonly isProduction: (relPath: string) => boolean
-}): CapabilityPortReport {
-  const { program, rootDir } = input
+  readonly exceptions: LivePartExceptions
+}): LivePartReport {
+  const { program, files } = input
+  const root = `${resolve(input.rootDir)}/`
   const checker = program.getTypeChecker()
-  const findings: CapabilityPortFinding[] = []
-  const ports: PortUses[] = []
-  /** One declaration may serve several handles (an inherited member). */
-  const byDeclaration = new Map<ts.Node, PortUses[]>()
-  /** Names with a port no production read has reached yet: one read settles a port, so only these are type-checked. */
-  const names = new Set<string>()
+  const isOurs = (file: ts.SourceFile) =>
+    !file.isDeclarationFile &&
+    file.fileName.startsWith(root) &&
+    !file.fileName.includes('/node_modules/')
+  const sources = files.map(rel => {
+    const file = program.getSourceFile(root + rel)
+    if (!file) throw new Error(`live-part program is missing ${rel}`)
+    return { rel, file }
+  })
 
-  const declaredType = ({
-    typeName,
-    file,
-  }: {
-    readonly typeName: string
-    readonly file: string
-  }): ts.Type | null => {
-    const declaration = program
-      .getSourceFile(join(rootDir, file))
-      ?.statements.find(
-        s =>
-          (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) &&
-          s.name.text === typeName,
-      )
-    if (declaration) return checker.getTypeAtLocation(declaration)
-    findings.push({ kind: 'missing_handle', port: typeName, file })
-    return null
-  }
-  const bind = (property: ts.Symbol, uses: PortUses) => {
-    for (const d of property.declarations ?? [])
-      byDeclaration.set(d, [...(byDeclaration.get(d) ?? []), uses])
-  }
-
-  for (const handle of input.handles) {
-    const type = declaredType(handle)
-    const views = handle.views.map(declaredType)
-    for (const property of type?.getProperties() ?? []) {
-      const uses: PortUses = {
-        port: `${handle.typeName}.${property.name}`,
-        name: property.name,
-        writers: [],
-        readers: [],
-      }
-      ports.push(uses)
-      names.add(property.name)
-      bind(property, uses)
-      for (const view of views) {
-        const seen = view?.getProperty(property.name)
-        if (
-          seen &&
-          checker.isTypeAssignableTo(
-            checker.getTypeOfSymbol(property),
-            checker.getTypeOfSymbol(seen),
-          )
-        )
-          bind(seen, uses)
-      }
-    }
-  }
-
-  const record = (
-    type: ts.Type | undefined,
-    name: string,
-    node: ts.Node,
-    side: 'writers' | 'readers',
-  ) => {
-    if (!type) return
-    const members = type.isUnion() ? type.types : [type]
-    const touched = new Set(
-      members
-        .flatMap(
-          member =>
-            checker.getPropertyOfType(checker.getApparentType(member), name)?.declarations ?? [],
-        )
-        .flatMap(d => byDeclaration.get(d) ?? []),
+  const isFunctionMember = (member: ts.Symbol): boolean => {
+    const d = member.declarations?.[0]
+    return (
+      d !== undefined &&
+      isOurs(d.getSourceFile()) &&
+      (ts.isMethodSignature(d) ||
+        ts.isMethodDeclaration(d) ||
+        (ts.isPropertySignature(d) && d.type !== undefined && ts.isFunctionTypeNode(d.type)))
     )
-    if (touched.size === 0) return
-    const sf = node.getSourceFile()
-    const at = `${sf.fileName.slice(resolve(rootDir).length + 1)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`
-    for (const uses of touched) uses[side].push(at)
-    if (side === 'readers' && ports.every(p => p.name !== name || p.readers.length > 0))
-      names.delete(name)
+  }
+  const isLive = (declared: ts.Type): boolean => {
+    const type = checker.getNonNullableType(declared)
+    if (type.isUnion()) return type.types.some(isLive)
+    if (type.getCallSignatures().length > 0) return true
+    const isObject = (type.flags & ts.TypeFlags.Object) !== 0 || type.isIntersection()
+    return isObject && checker.getPropertiesOfType(type).some(isFunctionMember)
   }
 
-  const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && names.has(node.name.text)) {
-      record(
-        checker.getTypeAtLocation(node.expression),
-        node.name.text,
-        node,
-        isAssigned(node) ? 'writers' : 'readers',
-      )
-    } else if (
-      ts.isElementAccessExpression(node) &&
-      ts.isStringLiteralLike(node.argumentExpression) &&
-      names.has(node.argumentExpression.text)
-    ) {
-      const side = isAssigned(node) ? 'writers' : 'readers'
-      record(checker.getTypeAtLocation(node.expression), node.argumentExpression.text, node, side)
-    } else if (
-      ts.isBindingElement(node) &&
-      ts.isObjectBindingPattern(node.parent) &&
-      !node.dotDotDotToken
-    ) {
-      const key = node.propertyName ?? node.name
-      const name =
-        ts.isObjectBindingPattern(key) || ts.isArrayBindingPattern(key) ? null : staticName(key)
-      if (name !== null && names.has(name))
-        record(checker.getTypeAtLocation(node.parent), name, node, 'readers')
-    } else if (
-      ts.isObjectLiteralElementLike(node) &&
-      node.name &&
-      ts.isObjectLiteralExpression(node.parent)
-    ) {
-      const name = staticName(node.name)
-      if (name !== null && names.has(name)) {
-        const source = destructuredSource(node.parent)
-        if (source) record(checker.getTypeAtLocation(source), name, node, 'readers')
-        else record(checker.getContextualType(node.parent), name, node, 'writers')
+  const parts: LivePart[] = []
+  for (const { rel, file } of sources) {
+    if (!declaresLiveParts(rel)) continue
+    const ofFile = new Map<string, LivePart>()
+    const visit = (node: ts.Node, owner: string | null): void => {
+      const inside =
+        ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) ? node.name.text : owner
+      if (
+        inside !== null &&
+        (ts.isPropertySignature(node) || ts.isMethodSignature(node)) &&
+        (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+        isLive(checker.getTypeAtLocation(node))
+      ) {
+        const name = `${inside}.${node.name.text}`
+        const part = ofFile.get(name) ?? { name, declarations: [] }
+        ofFile.set(name, part)
+        part.declarations.push(node)
       }
+      ts.forEachChild(node, child => visit(child, inside))
     }
-    ts.forEachChild(node, visit)
-  }
-  for (const rel of input.files) {
-    if (!input.isProduction(rel)) continue
-    const sf = program.getSourceFile(join(rootDir, rel))
-    if (!sf) throw new Error(`capability-port program is missing ${rel}`)
-    visit(sf)
+    visit(file, null)
+    parts.push(...ofFile.values())
   }
 
-  const excepted = new Set(input.exceptions.map(e => e.port))
-  const writeOnly = ports.filter(p => p.writers.length > 0 && p.readers.length === 0)
-  for (const { port, writers } of writeOnly)
-    if (!excepted.has(port)) findings.push({ kind: 'write_only', port, writers })
-  for (const { port } of input.exceptions) {
-    if (writeOnly.some(p => p.port === port)) continue
+  const flow = followValues({
+    program,
+    files: sources.map(s => s.file),
+    parts: parts.map(p => p.declarations),
+    isOurs,
+    isHome: file => declaresLiveParts(file.fileName.slice(root.length)),
+  })
+  const placeOf = (node: ts.Node): string => {
+    const file = node.getSourceFile()
+    const { line } = file.getLineAndCharacterOfPosition(node.getStart(file))
+    return `${file.fileName.slice(root.length)}:${line + 1}`
+  }
+  const findings: LivePartFinding[] = []
+  const excused = {
+    unread: [...input.exceptions.unread],
+    unfilled: [...input.exceptions.unfilled],
+  }
+  for (const { name, declarations } of parts) {
+    const filled = declarations.map(flow.filled).find(use => use !== null)
+    const read = declarations.map(flow.read).find(use => use !== null)
+    if (Boolean(filled) === Boolean(read)) continue
+    const kind: MissingHalf = filled ? 'unread' : 'unfilled'
+    const exception = excused[kind].indexOf(name)
+    if (exception !== -1) {
+      excused[kind].splice(exception, 1)
+      continue
+    }
+    const at = (filled ?? read)?.at
     findings.push({
-      kind: 'stale_exception',
-      port,
-      readers: ports.find(p => p.port === port)?.readers ?? [],
+      kind,
+      part: name,
+      declared: placeOf(declarations[0]!),
+      other: at ? placeOf(at) : null,
     })
   }
-  return { portsChecked: ports.length, findings }
+  const outdated = (['unread', 'unfilled'] as const).flatMap(half =>
+    [...excused[half]].map(part => ({ half, part })),
+  )
+  return { partsChecked: parts.length, findings, outdated }
 }
 
-/** The repo's own handles and exceptions over `files`, on the runner's shared per-tree program when it has one. */
-export function checkRepoCapabilityPorts(input: {
+/** The repo's live parts over `files`, on the runner's shared per-tree program when it has one. */
+export function checkRepoLiveParts(input: {
   readonly rootDir: string
   readonly files: readonly string[]
   readonly isProduction: (relPath: string) => boolean
-  readonly ledger: PathMoveLedger
-  /** False in a fixture tree that declares none of the handles: nothing to check there. */
-  readonly requireHandles: boolean
+  /** False in a fixture tree: the exceptions name parts of this checkout only. */
+  readonly isOwnCheckout: boolean
   readonly ctx: StaticCheckContext | undefined
-}): CapabilityPortReport {
+}): LivePartReport {
   const { rootDir, ctx } = input
-  const present = (file: string) =>
-    expandPathAliases(file, input.ledger).find(f => existsSync(join(rootDir, f))) ?? file
-  const handles = CAPABILITY_HANDLES.map(h => ({
-    ...h,
-    file: present(h.file),
-    views: h.views.map(v => ({ ...v, file: present(v.file) })),
-  }))
-  if (!input.requireHandles && !handles.some(h => existsSync(join(rootDir, h.file))))
-    return { portsChecked: 0, findings: [] }
   const files = input.files.filter(input.isProduction)
+  const exceptions = input.isOwnCheckout
+    ? { unread: UNREAD_LIVE_PARTS, unfilled: UNFILLED_LIVE_PARTS }
+    : { unread: [], unfilled: [] }
+  if (!files.some(declaresLiveParts)) return { partsChecked: 0, findings: [], outdated: [] }
   let program: ts.Program
   if (ctx && resolve(ctx.tree.root) === resolve(rootDir))
     program = ctx.programs.program(ctx.tree, files, TYPED_OPTIONS)
@@ -312,29 +317,25 @@ export function checkRepoCapabilityPorts(input: {
       TYPED_OPTIONS,
     )
   }
-  return checkCapabilityPorts({
-    ...input,
-    files,
-    program,
-    handles,
-    exceptions: WRITE_ONLY_PORT_EXCEPTIONS,
-  })
+  return checkLiveParts({ program, rootDir, files, exceptions })
 }
 
-export function renderCapabilityPortFinding(finding: CapabilityPortFinding): string {
+export function renderLivePartFinding(finding: LivePartFinding): string {
   switch (finding.kind) {
-    case 'write_only':
+    case 'unread':
       return (
-        `FAIL [write-only-capability-port]: ${finding.port} is written (${finding.writers.join(', ')}) but no production ` +
-        'code reads it — wire its consumer or delete the property'
+        `FAIL [unread-live-part]: live part ${finding.part} (${finding.declared}) is written at ` +
+        `${finding.other ?? 'a place outside our types'} and no product code reads it: connect it or delete it`
       )
-    case 'stale_exception':
+    case 'unfilled':
       return (
-        `FAIL [stale-capability-port-exception]: ${finding.port} is no longer write-only (readers: ` +
-        `${finding.readers.join(', ') || 'none; the port has no writer either'}) — delete its WRITE_ONLY_PORT_EXCEPTIONS ` +
-        'entry in scripts/lib/check-unwired-capability-ports.ts'
+        `FAIL [unfilled-live-part]: live part ${finding.part} (${finding.declared}) is read at ` +
+        `${finding.other ?? 'a place outside our types'} and no product code fills it: connect it or delete it`
       )
-    case 'missing_handle':
-      return `FAIL [missing-capability-handle]: ${finding.port} is not declared in ${finding.file} — update CAPABILITY_HANDLES`
   }
 }
+
+export const renderOutdatedException = ({ half, part }: OutdatedException): string =>
+  `NOTE [outdated-live-part-exception]: ${part} is no longer ${half}: its entry in ` +
+  `${half === 'unread' ? 'UNREAD_LIVE_PARTS' : 'UNFILLED_LIVE_PARTS'} ` +
+  '(scripts/lib/check-unwired-capability-ports.ts) can go'

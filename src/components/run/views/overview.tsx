@@ -24,6 +24,7 @@ import { useLinks, useNav, useViewState } from '../nav.tsx'
 import { Num } from '../num.tsx'
 import { localTimeText, useHydrated } from '../turn-format.ts'
 import { cn, covBarBgClass, runBtn } from '../tw.ts'
+import { BrowserStartsNotice } from './browser-starts-notice.tsx'
 import { ConsentView } from './consent.tsx'
 import { LabPanel } from './lab.tsx'
 
@@ -222,6 +223,7 @@ function RunOverview() {
       {endedInLosses && <p data-ov-unfinished="" className="m-0 mt-1 max-w-[820px] text-pretty text-[13px] leading-5 text-fg">
         {endedInLosses}
       </p>}
+      <BrowserStartsNotice starts={detail.browserStarts} />
 
       <div className="mt-[18px] grid grid-cols-[1.15fr_1fr_1fr] border-y border-line max-[1180px]:grid-cols-2">
         <div className="min-w-0 pb-3.5 pr-[18px] pt-3 max-[1180px]:col-span-full max-[1180px]:border-b max-[1180px]:border-line max-[1180px]:pr-0">
@@ -423,7 +425,7 @@ function TrafficPanel({ exchanges }: { exchanges: number }) {
     maxRpsPerOrigin: r.maxRpsPerOrigin,
     exchanges: detail.exchangesSummary,
     events,
-    window: live && win === 'full' ? 'full' : undefined,
+    ...(live && win === 'full' ? { window: 'full' } : {}),
   }), [detail, r, events, now, live, win])
   const winBtn = (on: boolean) => cn(runBtn({ variant: on ? 'ghostOn' : 'ghost', size: 'xs' }), 'h-5 px-1.5 text-[11px]')
   return <>

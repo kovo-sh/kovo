@@ -391,7 +391,9 @@ function check(ctx: RepoInvariantContext): string[] {
     if (!TEST_FILE.test(rel)) continue
     if (!LOOPBACK_TP_FILE.test(rel) && !CLEAN_TWIN_TEXT.test(ctx.read(rel))) continue
     const stem = rel.slice('tests/'.length, -'.test.ts'.length)
-    for (const h of scanFile(rel, ctx.sourceFile(rel))) {
+    for (const h of ctx.scan(import.meta.url, 'twins', rel, (_, _text, sf) =>
+      scanFile(rel, sf()),
+    )) {
       if (h.rule === 'PARKED-LOOPBACK-TP' && Object.hasOwn(LEGACY_DEBT, stem))
         legacy.set(stem, [...(legacy.get(stem) ?? []), h.message])
       else if (h.debtId !== null && Object.hasOwn(SHRINK_ONLY_DEBT, h.debtId))

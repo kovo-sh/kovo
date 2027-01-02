@@ -85,8 +85,13 @@ const HANDSHAKE_INFO: CodingProvePersonaInfo = {
 /**
  * `act`: `denied` refuses an unissued token (vulnerable), `served` answers 200 for any token (clean twin).
  * `handshakeWire`: `attested` = the broker attests the handshake persona's wire credential, `none` = it attests none.
+ * `opened`: what `/act` answers once it opens (default: another tenant's record).
  */
-function harness(act: 'denied' | 'served', handshakeWire: 'attested' | 'none' = 'attested') {
+function harness(
+  act: 'denied' | 'served',
+  handshakeWire: 'attested' | 'none' = 'attested',
+  opened = '{"done":true,"tenant_id":"t-b"}',
+) {
   const factLog = new HostFactLog({ runId: 'p8a-chain' })
   const counters: string[] = []
   const composites: unknown[] = []
@@ -122,7 +127,7 @@ function harness(act: 'denied' | 'served', handshakeWire: 'attested' | 'none' = 
     } else if (url.pathname === '/act') {
       const token = url.searchParams.get('token')
       const ok = act === 'served' || (token !== null && issued.includes(token))
-      ;[status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      ;[status, body] = ok ? [200, opened] : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `p8a:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()
@@ -235,6 +240,18 @@ describe('P8A universal terminal class', () => {
       candidates: ['bfla'],
       unsettled: [],
     })
+  })
+
+  it('a class refused for its boundary leaves no other class alone to settle the round (0 FP)', async () => {
+    const candidates = ['bfla', 'business_logic']
+    const witness = { kind: 'unconfirmed', candidates, rejects: [], scopedVetoes: [] } as const
+    const h = harness('denied', 'attested', '{"done":true}')
+    await runChain(h, 'alice')
+    const alone = { ...REJECTED, witness: { ...witness, candidates: ['business_logic'] } }
+    assert.equal(settle(h, alone, 'universal').confirmed, true, 'the kernel confirms it alone')
+    const out = settle(h, { ...REJECTED, witness }, 'universal')
+    assert.equal(out.confirmed, false, out.hint ?? '')
+    assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_terminal_boundary_unproven'))
   })
 
   /** A universal single-hop set that confirmed `query_differential` first and `bfla` second. */
