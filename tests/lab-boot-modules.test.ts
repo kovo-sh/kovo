@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { givenInput } from './helpers/given-input.mjs'
+import { givenInput } from './helpers/given-input.ts'
 
 const boot: any = await import('../packages/cli/src/lab-boot.mjs' as string)
 const build: any = await import('../packages/cli/src/lab-boot-build.mjs' as string)

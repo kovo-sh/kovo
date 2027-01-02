@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { givenInput } from './helpers/given-input.mjs'
+import { givenInput } from './helpers/given-input.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')

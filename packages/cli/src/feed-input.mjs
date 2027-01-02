@@ -36,8 +36,8 @@ async function feedFile(path, { stdin }, onFed) {
 
 /** @param {Iterable<Buffer>} pieces @param {Reader} reader @param {OnFed} onFed @returns {Promise<string | null>} */
 async function feedPieces(pieces, { stdin }, onFed) {
-  /** @type {{ error: any } | null} what making a piece failed with; every other error is of the program that reads */
-  let broke = null
+  /** Whether making a piece failed; every other error is of the program that reads. */
+  let isUnmade = false
   const made = function* () {
     const each = pieces[Symbol.iterator]()
     for (;;) {
@@ -46,15 +46,15 @@ async function feedPieces(pieces, { stdin }, onFed) {
       try {
         next = each.next()
       } catch (error) {
-        broke = { error }
+        isUnmade = true
         throw error
       }
       if (next.done) return
       yield next.value
     }
   }
-  await pipeline(Readable.from(made()), counter(onFed), stdin).catch(() => {})
-  return broke === null ? null : String(broke.error?.message ?? broke.error)
+  const ended = await pipeline(Readable.from(made()), counter(onFed), stdin).then(() => null, error => error)
+  return isUnmade ? String(ended?.message ?? ended) : null
 }
 
 /**

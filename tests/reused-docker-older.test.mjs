@@ -14,7 +14,7 @@ import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { copyRepo } from '../packages/cli/src/lab-server-copy.mjs'
 import * as tools from '../packages/cli/src/runtime/docker-tools.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
-import { givenInput } from './helpers/given-input.mjs'
+import { givenInput } from './helpers/given-input.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })

@@ -31,7 +31,7 @@ import { labDown, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
-import { givenInput } from './helpers/given-input.mjs'
+import { givenInput } from './helpers/given-input.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const IMAGE = 'kovo:test'

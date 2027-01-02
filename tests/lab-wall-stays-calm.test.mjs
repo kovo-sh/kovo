@@ -26,7 +26,7 @@ import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/l
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { KOVO_STARTS_IT } from '../packages/cli/src/lab-stop.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
-import { givenInput } from './helpers/given-input.mjs'
+import { givenInput } from './helpers/given-input.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const KOVO_ID = 'kovo0000ca11'

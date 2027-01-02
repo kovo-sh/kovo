@@ -84,24 +84,28 @@ test('both copies of an app are fed to Docker, never given in one piece', async 
   ])
 })
 
-test('a file that cannot be read is named, not what Docker says about half an archive', POSIX, async t => {
-  const { repo, files } = app(t, 3)
-  const pieces = function* () {
-    yield Buffer.from('half')
-    throw new Error('Kovo could not read 001.txt')
-  }
-  const got = await defaultRunner('sh', ['-c', 'cat >/dev/null; echo short >&2; exit 4'], {
-    feed: { kind: 'pieces', pieces: pieces() },
-  })
-  assert.deepEqual(got, { code: 4, stdout: '', stderr: 'Kovo could not read 001.txt\nshort\n' })
-  // A name with a NUL cannot be opened on any system, whoever runs the test.
-  const docker = (_args, options) =>
-    defaultRunner('sh', ['-c', 'cat >/dev/null; echo unexpected EOF >&2; exit 1'], options)
-  await assert.rejects(
-    copyFilesIn(docker, 'c:/', repo, [...files, 'no\0name'], { prefix: 'app', ...OWNER }),
-    /no\\x00name|null bytes/,
-  )
-})
+test(
+  'a file that cannot be read is named, not what Docker says about half an archive',
+  POSIX,
+  async t => {
+    const { repo, files } = app(t, 3)
+    const pieces = function* () {
+      yield Buffer.from('half')
+      throw new Error('Kovo could not read 001.txt')
+    }
+    const got = await defaultRunner('sh', ['-c', 'cat >/dev/null; echo short >&2; exit 4'], {
+      feed: { kind: 'pieces', pieces: pieces() },
+    })
+    assert.deepEqual(got, { code: 4, stdout: '', stderr: 'Kovo could not read 001.txt\nshort\n' })
+    // A name with a NUL cannot be opened on any system, whoever runs the test.
+    const docker = (_args, options) =>
+      defaultRunner('sh', ['-c', 'cat >/dev/null; echo unexpected EOF >&2; exit 1'], options)
+    await assert.rejects(
+      copyFilesIn(docker, 'c:/', repo, [...files, 'no\0name'], { prefix: 'app', ...OWNER }),
+      /no\\x00name|null bytes/,
+    )
+  },
+)
 
 test('a reader that fails early ends the command with its own reason', POSIX, async () => {
   const endless = function* () {

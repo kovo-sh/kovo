@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
 import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
-import { givenInput } from './helpers/given-input.mjs'
+import { givenInput } from './helpers/given-input.ts'
 
 const IMAGE = 'kovo:test'
 const USER = { uid: 1234, gid: 1235 }
