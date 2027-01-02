@@ -147,6 +147,28 @@ function recordIn(f: KisFact, object: TargetObject): JsonRecord | null {
   return own?.[1] ?? null
 }
 
+/** `f` is a served create that answers with the object as its own record: the id was issued, not addressed, by `f`. */
+export function createsObject(f: KisFact, object: TargetObject): boolean {
+  if (decodedRequestOf(f).isReadOperation) return false
+  switch (object.kind) {
+    case 'rest_path':
+      return (
+        segmentsOf(f).at(-1) === object.collection &&
+        !mayName(f, object.id) &&
+        recordIn(f, object) !== null
+      )
+    case 'protocol_arg':
+      return (
+        outcomeIsOk(foldStatus(f.status)) &&
+        !carriesBrokerCutMark(f.responseHeaders) &&
+        !mayName(f, object.id) &&
+        resultStating(f, object) !== null
+      )
+    default:
+      return assertNever(object, 'TargetObject')
+  }
+}
+
 /** The ids `value` states under an id key: one, or a whole list. `null`: any of them is unreadable. */
 function idsStatedBy(value: unknown): readonly string[] | null {
   const stated: readonly unknown[] = Array.isArray(value) ? value : value === null ? [] : [value]

@@ -22,7 +22,6 @@
  * `tsc` error, not a convention.
  */
 import { gatedCredentialOf } from './gated-credential.ts'
-import { isDeepStrictEqual } from 'node:util'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
@@ -34,7 +33,6 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { issuancesBehind } from './authority-gain.ts'
@@ -52,8 +50,8 @@ import {
   type ObservedDenialFact,
   type ShownSiblings,
 } from './case-file.ts'
-import { standaloneRecordsOf } from './prober-recipient.ts'
 import { acquittalObligationOf } from './escalated-effect.ts'
+import { objectOwnersOf } from './probed-object-owner.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { besideGrants } from './beside-grants.ts'
 import { caseRouteOf, type CaseRoute } from './sibling-policy-reopen.ts'
@@ -92,17 +90,7 @@ import {
   type ReviewPremise,
   type ReviewQuestion,
 } from './verdict-facts-shared.ts'
-import {
-  decodedRequestOf,
-  dominatesOnWire,
-  isAnonymousKisFact,
-  leafCarries,
-  mintsOf,
-  probeReachOf,
-  responseLeavesOf,
-  reviewedOperationOf,
-  statusMayHaveLanded,
-} from './wire-facts.ts'
+import { dominatesOnWire, reviewedOperationOf } from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -274,72 +262,6 @@ function precedenceOf({ kind }: ThinWireSettlement): number {
     default:
       return assertNever(kind, 'ThinWireSettlement')
   }
-}
-
-/**
- * `f` reads the very URL a REST write `probe` was sent to, and the record it serves states `marker` itself: that record is
- * the probed object, however the path spells it (a slug is no id the host can tell from a route word). A record inside an
- * array is one of a listing, which a write to the same URL may only add to; another query may select another object, and one
- * path of a multiplexed endpoint names many: none of these counts.
- */
-function statedByProbedUrl(f: KisFact, probe: KisFact, marker: string): boolean {
-  const [read, write] = [decodedRequestOf(f), decodedRequestOf(probe)]
-  const wanted = marker.toLowerCase()
-  return (
-    !write.isReadOperation &&
-    write.transport === 'rest' &&
-    read.transport === 'rest' &&
-    read.isReadOperation &&
-    f.origin === probe.origin &&
-    f.path === probe.path &&
-    isDeepStrictEqual(kisQueryPairsOf(f), kisQueryPairsOf(probe)) &&
-    [...standaloneRecordsOf(f).values()].some(record =>
-      Object.values(record).some(v => typeof v === 'string' && v.toLowerCase().includes(wanted)),
-    )
-  )
-}
-
-/**
- * A recorded answer about the probed object shows `marker`: the probe's own, the record served at the URL it writes, or
- * one naming an id the probe names.
- */
-function isShownOnProbedObject(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-  marker: string,
-): boolean {
-  const reach = probeReachOf(snapshot, probe)
-  return snapshot.facts.some(f => {
-    const shown = responseLeavesOf(f)
-    return (
-      (shown.kind === 'json' || shown.kind === 'markup') &&
-      leafCarries(shown.leaves, marker) &&
-      (f.exchangeId === probe.exchangeId || statedByProbedUrl(f, probe, marker) || reach.object(f))
-    )
-  })
-}
-
-/**
- * Who the host attests as an owner of the probed object: the writer of its anchor, and the holder of each counterparty mint.
- * Every planted seed of the run is on the ledger, so a `grant_seed` names an owner only where the object shows it.
- */
-function objectOwnersOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadonlySet<string> {
-  const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
-  const isOwnerWrite =
-    anchor !== undefined &&
-    !isAnonymousKisFact(snapshot, anchor) &&
-    statusMayHaveLanded(anchor.status) &&
-    !decodedRequestOf(anchor).isReadOperation
-  const custody = mintsOf(snapshot, probe)
-  return new Set([
-    ...(isOwnerWrite && anchor.actorPersona !== null ? [anchor.actorPersona] : []),
-    ...snapshot.canaries.flatMap(c =>
-      custody.get(c.value) === 'counterparty' &&
-      (c.purpose !== 'grant_seed' || isShownOnProbedObject(snapshot, probe, c.value))
-        ? [c.ownerPersona]
-        : [],
-    ),
-  ])
 }
 
 /** The recorded wire ranks an owner of the probed object above the prober (never a config role). */

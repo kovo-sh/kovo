@@ -189,7 +189,7 @@ describe('the id both handles state', () => {
     return {
       ids,
       snapshot,
-      named: ownerIdentityFactsOf(snapshot, probe, references, ids, snapshot.facts),
+      named: ownerIdentityFactsOf(snapshot, probe, references, ids, snapshot.facts, []),
     }
   }
 
@@ -214,7 +214,7 @@ describe('the id both handles state', () => {
     const probe = { ...snapshot.facts.at(-1)!, actorPersona: 'cy-session' }
     const statedBy = (...handles: readonly string[]) => {
       const ids = new Map(handles.map(handle => [handle, new Set([ADA_ID])]))
-      return ownerIdentityFactsOf(snapshot, probe, references, ids, snapshot.facts)
+      return ownerIdentityFactsOf(snapshot, probe, references, ids, snapshot.facts, [])
     }
     assert.equal(statedBy(SESSION, TOKEN).length, 1)
     assert.deepEqual(statedBy(SESSION, PEER), [])
