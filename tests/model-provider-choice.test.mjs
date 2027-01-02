@@ -1085,7 +1085,10 @@ test('set up by an older Kovo, with the newest model added by the user: a new ke
     const before = h.find(mine)
     done(await h.pipe(NEXT))
     const next = added(h, h.own, mine)
-    assert.deepEqual([next.model, next.region, next.enabled], [`${FLASH}1017`, isOff ? 'any' : 'eu', true])
+    assert.deepEqual(
+      [next.model, next.region, next.enabled],
+      [`${FLASH}1017`, isOff ? 'any' : 'eu', true],
+    )
     assert.deepEqual([h.find(mine), h.find(h.own).enabled], [before, false])
   }
 })
