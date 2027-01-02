@@ -44,6 +44,7 @@ import {
 import { checksOnMacs, checksOnTheWorker, checksOnWorker } from './pre-enqueue-mac-checks.mts'
 import { lateProbe, macPlaces } from './pre-enqueue-mac-places.mts'
 import { leaseClock, macWait, takeMac } from './pre-enqueue-mac-wait.mts'
+import { JUDGE_CPU_FLAG } from './pre-enqueue-test-cpu.mts'
 import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
 import {
   pickRetryNode,
@@ -278,7 +279,9 @@ async function dispatchPreEnqueue(
   const spawnTree = (node: Node, role: TreeRole, log: string) => {
     const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
     const tree =
-      role.kind === 'tests' ? treeTestsCmd(req, role.files, role.stream) : treeCommand(req, role)
+      role.kind === 'tests'
+        ? `${treeTestsCmd(req, role.files, role.stream)} ${JUDGE_CPU_FLAG}`
+        : treeCommand(req, role)
     const forced = forcedFullPrefix(process.env)
     // A tests-only machine runs the whole shard at the lowest priority (pool-remote-gate.mts): no lane there.
     const command = testsOnly(node)
@@ -320,10 +323,12 @@ async function dispatchPreEnqueue(
   const readTree = ({ node, files, testOnly, status, log }: TreeRun): ShardResult => {
     if (stopped.signal.aborted) return cancelled()
     const result = shardVerdict(status, readFileSync(log, 'utf8'), node.node, files, testOnly)
-    if (testsOnly(node)) return fromTestsOnly(result)
-    if (result.kind === 'conclusive')
-      for (const s of result.value.slowTests ?? []) slow.set(s.file, s)
-    return result
+    const counted = testsOnly(node) ? fromTestsOnly(result) : result
+    if (counted.kind === 'conclusive') {
+      for (const file of files) slow.delete(file)
+      for (const s of counted.value.slowTests ?? []) slow.set(s.file, s)
+    }
+    return counted
   }
   const settleTree = (tree: TreeRun): ShardResult => {
     const { testOnly } = tree

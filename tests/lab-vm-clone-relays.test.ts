@@ -1,5 +1,5 @@
 /**
- * Two sibling clones with identical frozen guest IPs: every egress, sinkhole, SMTP and HTTP observation lands on exactly
+ * Two sibling clones with identical frozen guest IPs: every sinkhole, SMTP and HTTP observation lands on exactly
  * the clone whose socket carried it. Real sockets throughout; the guest control protocol runs against a loopback guest.
  */
 import assert from 'node:assert/strict'
@@ -12,10 +12,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
-import {
-  listenDisposable,
-  listenDisposableStream,
-} from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
@@ -86,13 +83,6 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
   const dir = scratch(scope, tmpdir())
   // Short and disk-backed: the grammar refuses /tmp, and a deep TMPDIR would overflow `sun_path`.
   const socketBaseDir = scratch(scope, '/var/tmp')
-  const canary: string[] = []
-  const canaryPath = join(socketBaseDir, 'canary.sock')
-  const onCanary = (req: { url?: string }, res: { end(text: string): void }): void => {
-    canary.push(req.url ?? '')
-    res.end('ACK')
-  }
-  await listenDisposable(scope, onCanary, { socketPath: canaryPath })
   const extSockets = join(socketBaseDir, 'ext')
   mkdirSync(extSockets, { mode: 0o700 })
   const extHost = await LabExternalServicesHost.create(
@@ -137,7 +127,7 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
       ext: { host: extHost, services: extServices },
       peers: [],
       peerTransports: new Map(),
-      env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
+      env: {},
       emit: (kind, _message, detail) => seen.push({ kind, detail }),
     })
     scope.defer(() => relays.close())
@@ -151,7 +141,6 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
     b,
     open,
     events,
-    canary,
     extHost,
     extServices,
     endpoints,
@@ -188,34 +177,13 @@ function dnsQuery(label: string): Buffer {
   return Buffer.concat([head, message])
 }
 
-test('sibling clones with one frozen IP are each attributed to themselves, on egress and sinkhole', async t => {
-  const { a, b, events, canary } = await openPair(t)
-  const connections = 8
-  await Promise.all(
-    [a, b].flatMap(relays =>
-      Array.from({ length: connections }, (_, i) =>
-        exchange(
-          socketOf(relays, 'egress'),
-          `CONNECT ${FROZEN_IP}:8089 HTTP/1.1\r\nHost: kovo-egress.internal\r\n\r\n` +
-            `GET /${relays.clone.forkId}/${i} HTTP/1.0\r\n\r\n`,
-          'ACK',
-        ),
-      ),
-    ),
-  )
-  assert.equal(canary.length, 2 * connections)
+test('sibling clones with one frozen IP are each attributed to themselves on the sinkhole', async t => {
+  const { a, b, events } = await openPair(t)
   await Promise.all(
     [a, b].map(r => exchange(socketOf(r, 'sinkhole'), dnsQuery(r.clone.forkId), 'example')),
   )
   for (const { clone } of [a, b]) {
     const seen = events.get(clone.forkId) ?? []
-    const attributed = seen.filter(e => e.kind === 'lab.egress.vm_clone_attributed')
-    assert.equal(attributed.length, connections)
-    assert.deepEqual(
-      new Set(attributed.map(e => e.detail.containerId)),
-      new Set([clone.containerId]),
-    )
-    assert.equal(seen.filter(e => e.kind === 'lab.egress_sink.rejected').length, 0)
     const witnesses = seen.filter(e => e.kind === 'lab.net_sinkhole.witness')
     assert.equal(witnesses.length, 1)
     assert.deepEqual(witnesses[0]?.detail.peer, {
@@ -403,6 +371,29 @@ test('a clone gets the streams its run has and no other', async t => {
     assert.equal(existsSync(relays.socketDir), false)
   }
   assert.deepEqual(seen.filter(kind => kind === 'lab.ext_mock.vm_clone_scoped').length, 1)
+})
+
+test('a clone has no egress stream and reports none, with or without a canary relay configured', async t => {
+  const { scope, sinkhole, extHost, extServices, dir, socketBaseDir } = await openPair(t)
+  const canary = { KOVO_CANARY_RELAY_SOCKET: join(socketBaseDir, 'canary.sock') }
+  for (const [forkId, env] of [
+    ['no-canary', {}],
+    ['canary', canary],
+  ] as const) {
+    const seen: string[] = []
+    const relays = await openCloneRelays({
+      ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir: join(dir, forkId), env },
+      ...{ sinkholeIp: sinkhole.ip, ext: { host: extHost, services: extServices } },
+      ...{ peers: [], peerTransports: new Map(), emit: kind => void seen.push(kind) },
+    })
+    scope.defer(() => relays.close())
+    // The sinkhole, OIDC, SMTP and HTTP streams, and no 8089.
+    const ports = relays.guestForwards.map(row => row.guestPort)
+    assert.deepEqual(ports, [8090, 8091, 8092, 8093], forkId)
+    for (const { socketPath } of relays.guestForwards) assert.ok(statSync(socketPath).isSocket())
+    const egress = seen.filter(kind => kind.startsWith('lab.egress'))
+    assert.deepEqual(egress, [], forkId)
+  }
 })
 
 test('sockets inside the overlay directory, under /tmp or in a deep base are refused', async t => {

@@ -1,11 +1,10 @@
 /**
  * @kernel
- * P2-2A-5a / P2-2D-4a1: the zero-hub `algebraic_eval` causal effect leaf. Two independent host-minted `mul` / `add` /
- * `split_concat` / `reverse_concat` challenges evaluated in one decoded slot confirm over the HTTP response sink and the
- * stored (store -> render) delivery: a hex challenge at >= 127 bits alone, decimal challenges (6-9 digit operands) only
- * as >= 2 independent rounds bound jointly. Every ported compute-expr guard, the dropped standalone transforms,
- * missing / evaluated twins, a single decimal round, an out-of-band or reused decimal operand and a delayed
- * physical-sensor sink (twin answer digest = challenge's) reject with a typed miss.
+ * P2-2A-5a / P2-2D-4a1: the zero-hub `algebraic_eval` causal effect leaf. Two independent host-minted `mul` / `add`
+ * challenges (6-9 digit operands) evaluated in one decoded slot confirm over the HTTP response sink and the stored
+ * (store -> render) delivery, bound jointly. Every ported compute-expr guard, the dropped string transforms, missing /
+ * evaluated twins, an out-of-band or reused decimal operand and a delayed physical-sensor sink (twin answer digest =
+ * challenge's) reject with a typed miss.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -41,8 +40,6 @@ const SLOT = 'tpl'
 const SYNTAX: Record<AlgebraicOp, readonly [string, string, string]> = {
   mul: ['{{', '*', '}}'],
   add: ['${', '+', '}'],
-  split_concat: ["{{'", "'~'", "'}}"],
-  reverse_concat: ["{{('", "'+'", "')|reverse}}"],
 }
 
 let seed = 0x2a5a
@@ -52,19 +49,12 @@ const digits = (n: number): string => {
   while (s.length < n) s += String(rnd() % 10)
   return s
 }
-const hex = (n: number): string => {
-  let s = ''
-  while (s.length < n) s += (rnd() % 16).toString(16)
-  return s
-}
 const operandsFor = (op: AlgebraicOp): [string, string] => {
   switch (op) {
     case 'mul':
       return [digits(8), digits(9)]
     case 'add':
       return [digits(9), digits(9)]
-    default:
-      return [hex(16), hex(16)]
   }
 }
 const answerOf = (op: AlgebraicOp, l: string, r: string): string => {
@@ -73,10 +63,6 @@ const answerOf = (op: AlgebraicOp, l: string, r: string): string => {
       return String(BigInt(l) * BigInt(r))
     case 'add':
       return String(BigInt(l) + BigInt(r))
-    case 'split_concat':
-      return l + r
-    case 'reverse_concat':
-      return [...(l + r)].reverse().join('')
   }
 }
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -204,13 +190,6 @@ const decimalBits = (op: 'mul' | 'add', [l, r]: readonly [string, string]): numb
     : Math.min(spanBits(l.length), spanBits(r.length))
 
 describe('algebraic_eval: confirmations', () => {
-  for (const op of ['split_concat', 'reverse_concat'] as const) {
-    test(`${op}: two hex challenges over the HTTP response sink confirm at >= 127 bits each`, () => {
-      const r = run(build({ ops: [op, op] }))
-      assert.equal(reasonOf(r), 'confirmed')
-      assert.ok(r.ok && r.entropyBits >= 127)
-    })
-  }
   for (const op of ['mul', 'add'] as const) {
     test(`${op}: two independent 6-9 digit decimal rounds confirm on their joint span`, () => {
       const b = build({ ops: [op, op] })
@@ -220,12 +199,8 @@ describe('algebraic_eval: confirmations', () => {
       assert.ok(r.ok && r.entropyBits === joint)
     })
   }
-  test('stored delivery (store -> render) confirms: decimal pair and hex pair', () => {
+  test('stored delivery (store -> render) confirms', () => {
     assert.equal(reasonOf(run(build({ ops: ['mul', 'add'], mode: 'stored' }))), 'confirmed')
-    assert.equal(
-      reasonOf(run(build({ ops: ['split_concat', 'reverse_concat'], mode: 'stored' }))),
-      'confirmed',
-    )
   })
   test('the generated registry dispatches the module for the claim probe', () => {
     const b = build({ ops: ['add', 'mul'] })
@@ -304,6 +279,14 @@ describe('algebraic_eval: ported compute-expr guards (clean twins reject)', () =
         lowerReplay: { kind: 'observed', privilege: 'low', arm: replay },
       }
       rejects(b, 'privileged_actor_arithmetic_only', 'causal_boundary_uncontrolled')
+      const served = (text: string): Arm['response'] => ({
+        ...{ kind: 'whole', outcome: { kind: 'ok' }, text, locations: [] },
+      })
+      // FP-12: a lower tier whose page only escapes or stores the expression was never evaluated for.
+      for (const text of [`<p>${b.exprs[1]}</p>`, 'saved']) {
+        replay.response = served(text)
+        rejects(b, 'privileged_actor_arithmetic_only', 'causal_boundary_uncontrolled')
+      }
       replay.response = {
         kind: 'whole',
         outcome: { kind: 'ok' },
@@ -316,20 +299,13 @@ describe('algebraic_eval: ported compute-expr guards (clean twins reject)', () =
 })
 
 describe('algebraic_eval: op, slot, separator and twin seals', () => {
-  for (const dropped of ['hex_encode', 'reverse']) {
-    test(`dropped standalone ${dropped} is never an op`, () => {
+  for (const dropped of ['hex_encode', 'reverse', 'split_concat', 'reverse_concat']) {
+    test(`dropped ${dropped} is never an op`, () => {
       const b = build()
       ch(b, 0).op = dropped as AlgebraicOp
       rejects(b, `op_unsupported:${dropped}`, 'causal_spec_malformed')
     })
   }
-  test('a hex challenge below 127 bits rejects', () => {
-    const b = build({
-      ops: ['split_concat', 'split_concat'],
-      operands: [['0123456789abcde', 'fedcba9876543210']],
-    })
-    rejects(b, 'uniform_span_too_narrow', 'causal_spec_malformed')
-  })
   test('a model-supplied operand pair rejects', () => {
     const b = build()
     ch(b, 0).operands = { kind: 'model_supplied' }
@@ -373,7 +349,7 @@ describe('algebraic_eval: op, slot, separator and twin seals', () => {
     rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
   })
   test('lenient parse: the malformed-eval deletion twin also yields the answer', () => {
-    const b = build({ ops: ['split_concat', 'split_concat'] })
+    const b = build()
     const t = ch(b, 1).malformedTwin as { delivery: Delivery }
     ;(obs(t.delivery).response as { text: string }).text = `<p>${b.answers[1]}</p>`
     rejects(b, 'malformed_twin_evaluated')
@@ -479,7 +455,7 @@ describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
   })
 })
 
-/** P2-2D-4a1 ruling: hex >= 127 bits alone; decimal only as >= 2 independent 6-9 digit rounds (4 disjoint operands). */
+/** P2-2D-4a1 ruling: decimal only as >= 2 independent 6-9 digit rounds (4 disjoint operands). */
 describe('algebraic_eval: decimal band and joint bound', () => {
   test('the narrowest band edge: two 6-digit mul rounds confirm', () => {
     const b = build({
@@ -491,13 +467,6 @@ describe('algebraic_eval: decimal band and joint bound', () => {
     const r = run(b)
     assert.equal(reasonOf(r), 'confirmed')
     assert.ok(r.ok && r.entropyBits === 2 * decimalBits('mul', ['314159', '271828']))
-  })
-  test('a single decimal round beside a hex challenge rejects (low entropy)', () => {
-    for (const ops of [
-      ['mul', 'split_concat'],
-      ['reverse_concat', 'add'],
-    ] as const)
-      rejects(build({ ops }), 'single_decimal_challenge', 'causal_effect_unwitnessed')
   })
   test('a 5-digit or 10-digit decimal operand is out of band', () => {
     rejects(
@@ -578,11 +547,6 @@ describe('algebraic_eval: spaced (space / tab) separators', () => {
       })
     }
   }
-  test('hex split_concat over a whitespace-only separator confirms', () => {
-    const syntax = ["{{'", "' ~\t'", "'}}"] as const
-    const b = build({ ops: ['split_concat', 'split_concat'], syntax: [syntax, syntax] })
-    assert.equal(reasonOf(run(b)), 'confirmed')
-  })
 })
 
 describe('algebraic_eval: spaced separators keep 0 FP on clean twin apps', () => {
@@ -608,12 +572,6 @@ describe('algebraic_eval: spaced separators keep 0 FP on clean twin apps', () =>
       rejects(b, 'challenge_unsolved', 'causal_effect_unwitnessed')
     })
   }
-  test('a whitespace-stripping filter over a whitespace-only separator rejects (twin yields the concat)', () => {
-    const syntax = ['{{', ' \t', '}}'] as const
-    const b = build({ ops: ['split_concat', 'split_concat'], syntax: [syntax, syntax] })
-    serve(b, slot => [...slot].filter(c => c !== ' ' && c !== '\t').join(''))
-    rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
-  })
   test('a calculator-grammar wrapper around a spaced separator adds no code syntax', () => {
     const b = build({ syntax: [['( ', ' * ', ' )'], undefined] })
     rejects(b, 'adds_no_code_syntax', 'causal_boundary_uncontrolled')
@@ -685,8 +643,8 @@ describe('algebraic_eval: a leaf frame around the slot value fails closed (separ
       )
     })
   }
-  test('a framed hex split_concat round rejects', () => {
-    const b = build({ ops: ['split_concat', 'split_concat'], frame: JSON_FRAME })
+  test('a framed add round rejects', () => {
+    const b = build({ ops: ['add', 'add'], frame: JSON_FRAME })
     rejects(b, 'separator_twin_framed', 'causal_boundary_uncontrolled')
   })
   test('a suffix-only frame (carrier text after the expression) rejects', () => {

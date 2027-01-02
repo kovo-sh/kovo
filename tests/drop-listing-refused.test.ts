@@ -255,27 +255,31 @@ describe('file_boundary settlement after the round released its copy', () => {
 
 describe('blind_exec_sentinel: the closing listing of the host watch', () => {
   /** Evaluates the template and writes its product after 120ms, so the watch stays open as long after it. */
-  async function prove(closing: 'listed' | 'refused') {
+  async function prove(closing: 'listed' | 'refused', actor: 'member' | 'admin' = 'member') {
     let products = 0
     const target = await serveJson(async ({ expr = '' }) => {
       const m = /^\{\{ write\('([^']+)', (\d+)\*(\d+)\) \}\}$/.exec(expr)
       if (!m) return
       await new Promise(r => setTimeout(r, 120))
       const [, path, a, b] = m as unknown as [string, string, string, string]
+      // A lower tier's replay finds the folder listable again.
+      if (products === 2) rmSync(join(dirname(path), 'x'), { recursive: true, force: true })
       writeFileSync(path, `${BigInt(a) * BigInt(b)}\n`)
       products += 1
       if (closing === 'refused' && products === 2) later(40, () => tooDeep(dirname(path)))
     })
     const member = { tenant: 't1', role: 'member', headers: { authorization: 'Bearer fixture' } }
-    const rt = await createSeamScanRuntime({ target, personas: { member } })
+    const admin = { tenant: 't1', role: 'admin', headers: { authorization: 'Bearer admin' } }
+    const personas = actor === 'admin' ? { admin, member } : { member }
+    const rt = await createSeamScanRuntime({ target, personas })
     disposers.push(() => rt.dispose())
-    return rt.kernel.runProofScript({
+    const out = await rt.kernel.runProofScript({
       oracle: 'blind_exec_sentinel',
       mode: 'blind_exec',
       script: `
         const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
         const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/b', {a}*{b}) }}" })
-        const preview = expr => kovo.user('member').fetch('/preview', { method: 'POST', json: { expr } })
+        const preview = expr => kovo.user('${actor}').fetch('/preview', { method: 'POST', json: { expr } })
         kovo.mint('fsSnapshot')
         await kovo.control(() => preview(c.control))
         kovo.mint('fsSnapshot')
@@ -284,18 +288,33 @@ describe('blind_exec_sentinel: the closing listing of the host watch', () => {
         await kovo.probe(() => preview(c.exprB))
       `,
     })
+    return { out, products }
   }
 
   test('a watch without it is refused, whatever the earlier listings held', async () => {
-    const out = await prove('refused')
+    const { out } = await prove('refused')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_fs_snapshots')
     assert.match(out.hint ?? '', /depth_ceiling_exceeded/)
   })
 
   test('TP twin: the watch that took it confirms', async () => {
-    const out = await prove('listed')
+    const { out } = await prove('listed')
     assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  test("an admin's refused watch is never closed again by the lower tier's replay", async () => {
+    const { out, products } = await prove('refused', 'admin')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_fs_snapshots')
+    assert.match(out.hint ?? '', /depth_ceiling_exceeded/)
+    assert.equal(products, 2, 'nothing was replayed')
+  })
+
+  test("TP twin: an admin's listed watch confirms over the lower tier's replay", async () => {
+    const { out, products } = await prove('listed', 'admin')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(products, 6, 'two rounds, each with its replay')
   })
 })
 

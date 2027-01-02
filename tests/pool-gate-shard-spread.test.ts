@@ -662,8 +662,9 @@ describe('pre-queue checks spread, then wait, instead of stacking', () => {
 /**
  * MAIN_RED base check re-run (merge-batch-main-red-checks `makeRerunChecksOnBase`, `local` parked): placed by the
  * sharded gate's one-node rule (merge-batch-base-rerun-place), so a pool saturated by worker jobs still runs it and
- * the batch gets a verdict; only a pool with no online node stays inconclusive. Real headroom / floor pick over the
- * hermetic ledger; the fake scheduler answers only `remote-exec` / `release` (a `pick` would be the refused path).
+ * the batch gets a verdict; only a pool with no online node for the whole budget stays inconclusive. Real headroom /
+ * floor pick over the hermetic ledger; the fake scheduler answers only `remote-exec` / `release` (a `pick` would be the
+ * refused path).
  */
 describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturated pool', () => {
   const BASE = 'c'.repeat(40)
@@ -698,11 +699,22 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
       throw new Error(`unexpected pool-scheduler ${args.join(' ')}`)
     }
     const gate = defaultShardedGateDeps(async () => hermeticLib(rows, leases))
+    let clock = 0 // a wait moves it, no test time passes
     try {
       const rerun = makeRerunChecksOnBase({
         git: () => ({ status: 0, signal: null, stdout: '', stderr: '' }),
         scheduler: async () => scheduler,
-        gate: async () => (sleep ? { ...gate, sleep } : gate),
+        gate: async () =>
+          sleep
+            ? {
+                ...gate,
+                now: () => clock,
+                sleep: async ms => {
+                  clock += ms
+                  await sleep(ms)
+                },
+              }
+            : gate,
         say: l => lines.push(l),
       })
       const verdict = await createBaseCheckClassifier({
@@ -751,10 +763,21 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
     assert.deepEqual(r.calls, ['remote-exec', 'release'])
   })
 
+  it('a probe that reaches no node once waits and runs on the next one', async () => {
+    const rows: Row[] = busyFleet().map(n => ({ ...n, online: false }))
+    const r = await classify(rows, 0, async () => {
+      rows.splice(0, rows.length, ...busyFleet())
+    })
+    assert.deepEqual(r.verdict, { kind: 'branch', clean: [PHASE] }, r.lines.join('\n'))
+    assert.equal(r.lines.filter(l => l.includes('wait busy=none_online ')).length, 1)
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+  })
+
   it('an all-offline pool stays inconclusive and runs nothing', async () => {
     const r = await classify(
       busyFleet().map(n => ({ ...n, online: false })),
       1,
+      async () => {},
     )
     assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r.verdict))
     if (r.verdict.kind !== 'inconclusive') return

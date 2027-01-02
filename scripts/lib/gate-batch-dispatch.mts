@@ -553,10 +553,20 @@ const RUNNER = 'scripts/run-fast-tests.sh'
 const SELECTION_FILE = '.kovo/pre-enqueue-tests.txt'
 const SUITE_ARGS = [RUNNER, '--suites-only', '--quarantine', 'tests/QUARANTINE.json', '--no-pool']
 
+/** A file's row. `ms` / `limitMs` / `loadPerCore`, not named here: read by pre-enqueue-slow-tests.mts only. */
+export interface RunnerRow {
+  readonly file: string
+  readonly ok: boolean
+  /** The file's processor time and how much it may use: numbers, or anything else for none (pre-enqueue-test-cpu.mts). */
+  readonly cpuMs?: unknown
+  readonly cpuLimitMs?: unknown
+  /** The runner stopped the file at a limit before any case failed; `cpuMs`: its processor time by then, a number or none. */
+  readonly killed?: { readonly cpuMs?: unknown } | null
+}
+
 interface RunnerReport {
   ok: boolean
-  /** `ms` / `limitMs` / `loadPerCore`: read by pre-enqueue-slow-tests.mts only. */
-  files: { file: string; ok: boolean }[]
+  files: RunnerRow[]
   failedFiles: {
     file: string
     reason: string
@@ -605,7 +615,14 @@ export function runPreEnqueueSuites(
   base: string,
   run: Run,
   requireReceipt = true,
-): { status: number | null; output: string; slowTests?: SlowTest[]; suites?: SuiteCases[] } {
+): {
+  status: number | null
+  output: string
+  /** The report's rows, when it covers `tests`. */
+  rows?: readonly RunnerRow[]
+  slowTests?: SlowTest[]
+  suites?: SuiteCases[]
+} {
   const r = run('bash', suiteRunnerArgs(root, tests), { KOVO_AFFECTED_BASE: base })
   const report = runnerReport(r.stdout)
   const native = {
@@ -624,7 +641,17 @@ export function runPreEnqueueSuites(
       output: `fast-test selection mismatch: ${JSON.stringify(cover)}\n${r.stderr}`,
     }
   const fields = { ...slowTestsField(report.files), ...reportSuiteCases(report) }
-  return { ...judgeReport(report, native.status, r.stderr), ...fields }
+  return { ...judgeReport(report, native.status, r.stderr), rows: report.files, ...fields }
+}
+
+/**
+ * The row of `file` from one run of that file alone in `root`, by the runner of that checkout; null: it gave none. It is a
+ * measurement: no stored pass stands in for the run, and no second run for a failure.
+ */
+export function runTestAlone(root: string, file: string, run: Run): RunnerRow | null {
+  const env = { KOVO_GATE_UNIT_CACHE: 'off', KOVO_NO_FLAKE_RETRY: '1' }
+  const r = run('bash', suiteRunnerArgs(root, [file]), env)
+  return runnerReport(r.stdout ?? '')?.files.find(f => f.file === file) ?? null
 }
 
 /** The suite runner's argv (after `bash`) over `tests`, handed to it as a file. */
@@ -653,6 +680,7 @@ export type StreamedSuites =
       readonly ok: boolean
       readonly output: string
       readonly files: string[]
+      readonly rows: readonly RunnerRow[]
       readonly slowTests?: SlowTest[]
       readonly suites?: SuiteCases[]
     }
@@ -679,7 +707,8 @@ export function judgeStreamedSuites(
   }
   const files = report.files.map(f => f.file)
   const verdict = judgeReport(report, status, diagnostics)
-  const fields = { ...slowTestsField(report.files), ...reportSuiteCases(report) }
+  const rows = report.files
+  const fields = { rows, ...slowTestsField(rows), ...reportSuiteCases(report) }
   if (verdict.status !== 0)
     return { kind: 'ran', ok: false, output: verdict.output, files, ...fields }
   const handed = [
