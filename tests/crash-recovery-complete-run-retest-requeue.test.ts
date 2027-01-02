@@ -43,7 +43,9 @@ function crashedStore(t: TestContext, runStatus: RunStatus, retest: RetestRow) {
       capabilityTier: 1,
     }),
   )
-  const worker = before.makeWorker(before.run(runId), 'retest', undefined, 'Verify Fix', 'Retest')
+  const worker = before.makeWorker(before.run(runId), 'retest', undefined, 'Verify Fix', 'Retest', {
+    subject: { kind: 'finding', findingId: 'f-1' },
+  })
   placeRun(before, runId, { phase: 'complete', status: runStatus })
   before.close()
   // What the crash left. A store that is open lets nobody write the state of a worker like this.

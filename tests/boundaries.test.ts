@@ -30,7 +30,7 @@ import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
-import { placeWorker } from './helpers/place-worker.ts'
+import { insertOldWorker, placeWorker } from './helpers/place-worker.ts'
 import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const northstar = 'https://northstar.example'
@@ -573,7 +573,10 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     targetAssetIds: [assetA.id],
     sourceOrigins: [northstar],
   })
-  const worker1 = storage.makeWorker(run1, 'investigation', assetA, step1.title, step1.hypothesis, { stepId: step1.id })
+  const worker1 = insertOldWorker(storage, run1, {
+    phase: 'investigation', assetId: assetA.id, stepId: step1.id,
+    title: step1.title, objective: step1.hypothesis, sourceOrigins: [northstar],
+  })
   assert.ok(storage.sendStep(step1.id, OnStep.Answer()).ok)
   placeWorker(storage, worker1.id, { status: 'complete' })
   const fact1 = storage.addFact(run1, worker1, {
@@ -590,8 +593,9 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     targetAssetIds: [assetB.id],
     dependsOnFactIds: [fact1.id],
   })
-  const worker2 = storage.makeWorker(run1, 'investigation', assetB, step2.title, step2.hypothesis, {
-    stepId: step2.id,
+  const worker2 = insertOldWorker(storage, run1, {
+    phase: 'investigation', assetId: assetB.id, stepId: step2.id,
+    title: step2.title, objective: step2.hypothesis, sourceOrigins: [apiOrigin],
     parentFactIds: [fact1.id],
   })
   assert.ok(storage.sendStep(step2.id, OnStep.Answer()).ok)

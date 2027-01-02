@@ -279,7 +279,7 @@ export function retestFindingCommand(
     `Verify Fix · ${row.finding.title.slice(0, 80)}`,
     `Re-run declarative replay spec ${specRow.id} to verify whether "${row.finding.title}" is fixed.`,
     {
-      stepId: row.id,
+      subject: { kind: 'finding', findingId: row.id },
       sourceOrigins: specRow.sourceOrigins,
     },
   )

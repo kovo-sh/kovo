@@ -71,7 +71,7 @@ import {
 import type { SeamScanRuntime, SeamScanSharedHost } from '../helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 import { mulberry32 } from '../../scripts/lib/seeded-rng.mts'
-import { placeWorker } from '../helpers/place-worker.ts'
+import { insertOldWorker, placeWorker } from '../helpers/place-worker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -198,9 +198,13 @@ function buildRealTransport(
     sourceOrigins: [...origins],
     skills: [],
   })
-  const worker = storage.makeWorker(run, 'investigation', asset, step.title, step.hypothesis, {
+  const worker = insertOldWorker(storage, run, {
+    phase: 'investigation',
+    assetId: asset.id,
     stepId: step.id,
-    sourceOrigins: [...origins],
+    title: step.title,
+    objective: step.hypothesis,
+    sourceOrigins: [...new Set([asset.origin, ...origins])],
   })
   const signal = AbortSignal.timeout(20_000)
   const send = async (
@@ -845,14 +849,14 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
         sourceOrigins: [ORIGIN_A],
         skills: [],
       })
-      const assignment = storage.makeWorker(
-        run,
-        'investigation',
-        asset,
-        step.title,
-        step.hypothesis,
-        { stepId: step.id, sourceOrigins: [ORIGIN_A] },
-      )
+      const assignment = insertOldWorker(storage, run, {
+        phase: 'investigation',
+        assetId: asset.id,
+        stepId: step.id,
+        title: step.title,
+        objective: step.hypothesis,
+        sourceOrigins: [...new Set([asset.origin, ORIGIN_A])],
+      })
       return { w, step, assignment }
     })
     // Second, independent connection reads concurrently while the 12 writers run (WAL cross-connection contention).
