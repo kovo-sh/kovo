@@ -376,8 +376,7 @@ async function remoteCredsMain(
         out.push({ name: r.name, row: rowState(), cred, applied })
       }
       const presetsPath = joinPath(dataDir, presetsFilename)
-      const presetsState = () =>
-        sentPresets ? fileState(presetsPath, sentPresets.sha256) : 'skip'
+      const presetsState = () => (sentPresets ? fileState(presetsPath, sentPresets.sha256) : 'skip')
       if (mode === 'apply' && !['skip', 'ok', 'unsafe'].includes(presetsState()))
         replaceFile(presetsPath, presetsBytes)
       const load = settings.inspectModelProfileLoad(storage)
@@ -397,7 +396,9 @@ async function remoteCredsMain(
   }
 }
 
-const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS, MODEL_PRESETS_FILENAME].map(a => JSON.stringify(a)) // Array#toString joins with ','
+const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS, MODEL_PRESETS_FILENAME].map(a =>
+  JSON.stringify(a),
+) // Array#toString joins with ','
 export const REMOTE_CREDS_PROGRAM = `${nodeAuthRootHit.toString()}\nawait (${remoteCredsMain.toString()})(${REMOTE_ARGS})\n`
 
 export function parseCredsResult(stdout: string): CredsResult {

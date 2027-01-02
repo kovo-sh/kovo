@@ -23,7 +23,9 @@ const PRIORITY_STEP = 10
 const presetsFileSchema = z.strictObject({
   schema: z.literal(PRESETS_SCHEMA),
   presets: z.record(
-    z.string().regex(PRESET_NAME_RE, 'a preset name is lower-case letters, digits, ".", "_" or "-"'),
+    z
+      .string()
+      .regex(PRESET_NAME_RE, 'a preset name is lower-case letters, digits, ".", "_" or "-"'),
     z.strictObject({
       description: z.string().optional(),
       profiles: z
@@ -134,7 +136,9 @@ export function assertPresetKeys(
 ): void {
   for (const { name, credentialId } of members) {
     const refuse = (why: string) =>
-      new ModelPresetError(`model preset "${preset.name}": the key of "${name}" is unusable: ${why}`)
+      new ModelPresetError(
+        `model preset "${preset.name}": the key of "${name}" is unusable: ${why}`,
+      )
     try {
       readCredentialKey(credentialsDir, credentialId) // checks the id, the file kind and that a key is there
     } catch (err) {

@@ -10,11 +10,15 @@ async function describePreset(
   scratch: string,
   { name, description, profiles }: ModelPreset,
 ): Promise<string[]> {
-  const head = (state: string) => `${name}: ${state}${description === null ? '' : ` (${description})`}`
+  const head = (state: string) =>
+    `${name}: ${state}${description === null ? '' : ` (${description})`}`
   try {
     // The same path a run takes, over a copy of the store: nothing of the operator's is written.
     const resolved = await presetProfiles(dataDir, scratch, name)
-    return [head('ok'), ...resolved.map(p => `  ${p.priority}  ${p.name}  ${p.model}  ${p.endpoint}`)]
+    return [
+      head('ok'),
+      ...resolved.map(p => `  ${p.priority}  ${p.name}  ${p.model}  ${p.endpoint}`),
+    ]
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     return [head('UNUSABLE'), ...profiles.map(entry => `  -  ${entry}`), `  [unusable] ${why}`]

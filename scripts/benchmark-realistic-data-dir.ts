@@ -194,8 +194,7 @@ function isolateDataDir(
     assertValidSourceCredentialsDir(localCredentials, '--isolate-data-dir source')
   }
 
-  const preset =
-    input.modelPreset === undefined ? null : readModelPreset(source, input.modelPreset)
+  const preset = input.modelPreset === undefined ? null : readModelPreset(source, input.modelPreset)
 
   unlockAndRemove(target)
   mkdirSync(target, { recursive: true, mode: 0o700 })

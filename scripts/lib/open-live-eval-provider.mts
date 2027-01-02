@@ -181,7 +181,13 @@ export async function openLiveEvalProvider(
   }
   switch (mode.kind) {
     case 'injected':
-      return gateway(mode.complete, { model: null, modelPreset: null }, null, print, () => undefined)
+      return gateway(
+        mode.complete,
+        { model: null, modelPreset: null },
+        null,
+        print,
+        () => undefined,
+      )
     case 'production_locked_flash':
     case 'preset': {
       const { budgetUsd, routing } = mode
