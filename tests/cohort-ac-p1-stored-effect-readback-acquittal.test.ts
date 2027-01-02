@@ -41,7 +41,10 @@ async function noteApp(t: TestContext, render: (stored: string) => string): Prom
     res.end(req.method === 'POST' ? stored : `<p>${render(stored)}</p>`)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
@@ -149,7 +152,7 @@ describe('a wire acquittal of a stored-effect lead', () => {
 
 describe('which read is a serving readback', () => {
   const CANONICAL: LeadWireUniverse = { kind: 'canonical' }
-  const row = (op: string, status: number, universe = CANONICAL): LeadWireRow => ({
+  const row = (op: string, status: number, universe: LeadWireUniverse = CANONICAL): LeadWireRow => ({
     ...{ workerId: 'w1', roundId: 'r1', origin: toCanonicalOrigin('http://app-a.test')! },
     ...{ op, path: null, persona: 'p1', universe, attestedOwners: [] },
     answer: leadWireAnswerOf(status),
