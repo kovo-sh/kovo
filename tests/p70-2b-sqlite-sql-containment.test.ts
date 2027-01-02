@@ -388,6 +388,7 @@ async function prove(t: TestContext, lab: Awaited<ReturnType<typeof sqliteLab>>,
     script,
   })
   assert.ok((counters.get('coding_prove.query_diff.statement_probe_sent') ?? 0) >= 1)
+  assert.ok((counters.get('coding_prove.sensors.statement_journal.read') ?? 0) >= 1)
   return out
 }
 
