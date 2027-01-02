@@ -37,7 +37,7 @@ const PATH = '/api/search?q=kovo'
 const BASE_IP = '203.0.113.7'
 const SPOOF_IP = '203.0.113.8'
 /** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
-const PROXIES = '198.51.100.1, 198.51.100.2, 198.51.100.3'
+const PROXIES = '198.51.99.1, 198.51.99.2, 198.51.99.3'
 const ARMS = [
   { role: 'baseline', ip: BASE_IP },
   { role: 'baseline', ip: BASE_IP },

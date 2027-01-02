@@ -14,7 +14,6 @@ import type {
   AuthBrowserDriver,
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { defaultResolveHost } from '../src/server/boundary/egress/gateway-address.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
@@ -25,6 +24,7 @@ import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 import { dnsError, systemDns } from './helpers/system-dns.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -128,7 +128,7 @@ async function failedSignIn(
     ...{ timeoutMs: 1_000, launchBrowser, resolveHost },
     ...(gateway === undefined ? {} : { gateway: { origin: gateway, publicHeaders: [] } }),
   })
-  assert.ok(failed instanceof PersonaAuthError, String(failed))
+  assert.ok(failed instanceof SignInFailed, String(failed))
   assert.ok(failed.observation)
   const said = cli.parseSignInObservation(JSON.parse(JSON.stringify(failed.observation)))
   return { error: failed, observation: failed.observation, said }
@@ -153,7 +153,7 @@ describe('a sign-in page whose lab app is down', () => {
     assert.deepEqual([refused?.resourceType, refused?.url], ['document', `${origin}/login`])
     assert.match(refused?.reason ?? '', /does not resolve/)
     assert.deepEqual(others, [])
-    assert.equal(error.code, 'AUTH_FAILED')
+    assert.equal(error.kind, 'unreachable')
     assert.equal(
       error.message,
       `The lab app at ${origin} is not running (its host name does not resolve). Run \`kovo setup --json\` to restore it.`,
@@ -192,12 +192,14 @@ const RUNNING_WITHOUT_ANSWER: ReadonlyArray<{
   app: (socket: Socket) => void
   said: (url: string) => string
   pageLoad: 'timed_out' | 'failed'
+  kind: SignInFailed['kind']
 }> = [
   {
     name: 'resets the connection',
     app: socket => void socket.once('data', () => socket.resetAndDestroy()),
     said: url => `The app closed the connection before it answered GET ${url}.`,
     pageLoad: 'failed',
+    kind: 'unreachable',
   },
   {
     name: 'answers with something that is no HTTP',
@@ -205,21 +207,23 @@ const RUNNING_WITHOUT_ANSWER: ReadonlyArray<{
       void socket.once('data', () => socket.end('nonsense, not a status line\r\n\r\n')),
     said: url => `The app's answer to GET ${url} was not readable as HTTP.`,
     pageLoad: 'failed',
+    kind: 'not_completed',
   },
   {
     name: 'never answers',
     app: socket => void socket.resume(),
     said: url => `The app did not answer GET ${url} within Kovo's own time limit.`,
     pageLoad: 'timed_out',
+    kind: 'not_completed',
   },
 ]
 
 describe('a lab app that runs, and gives the sign-in page no answer', () => {
-  for (const { name, app, said, pageLoad } of RUNNING_WITHOUT_ANSWER) {
+  for (const { name, app, said, pageLoad, kind } of RUNNING_WITHOUT_ANSWER) {
     test(`an app that ${name} is not called "not running", and its own log is named`, async t => {
       const origin = `http://app-a-web:${await rawApp(t, app)}`
       const seen = await failedSignIn(origin, async () => ['127.0.0.1'])
-      assert.equal(seen.error.code, 'AUTH_FAILED')
+      assert.equal(seen.error.kind, kind)
       assert.equal(
         seen.error.message,
         `${said(`${origin}/login`)} The app's own log may say why: \`kovo lab logs\`.`,
@@ -242,7 +246,7 @@ describe('a lab app that runs, and gives the sign-in page no answer', () => {
     const failed = await signInAt(origin, {
       ...{ timeoutMs: 1_000, launchBrowser: browserOf([]), plaintext: 'https_only' },
     })
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     assert.equal(
       failed.message,
       `The app closed the connection before it answered GET ${origin}/login.`,

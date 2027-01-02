@@ -218,7 +218,7 @@ describe('the open work of one route', () => {
     const three = 'GET /api/items?alpha=:id&beta=:id&gamma=:id'
     assert.deepEqual(s.open(), [ALPHA, BOTH, three])
     await s.prove(`/api/items?alpha=${FIRST}&beta=${SECOND}`)
-    assert.deepEqual(s.open(), [ALPHA, BOTH, three], 'one round that names neither id covers one')
+    assert.deepEqual(s.open(), [ALPHA, three], 'one round closes its own row, and no other')
     await s.prove(
       `/api/items?alpha=${FIRST}&beta=${SECOND}`,
       `/api/items?alpha=${SLUG}&beta=${SECOND}`,

@@ -9,7 +9,6 @@ import { test, type TestContext } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { typedSecretAnswer } from '../src/server/boundary/auth/login-observation.ts'
 import { acceptedSecret } from '../src/server/boundary/auth/sign-in-accepted.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   ACCOUNT,
@@ -21,6 +20,7 @@ import {
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 
@@ -35,12 +35,12 @@ async function failedSignIn(
   t: TestContext,
   routes: Record<string, FlowRoute>,
   drive: DriveOptions = {},
-): Promise<PersonaAuthError> {
+): Promise<SignInFailed> {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const app = await signInFlowApp(t, routes)
   const ended = await signInAt(app.origin, { timeoutMs: 8_000, ...drive })
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   return ended
 }
 
@@ -50,12 +50,12 @@ const opens = (url: string) =>
 test('a window that opens where nobody answers is named, without its query', async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const at = await deadAddress(t)
-  const { message, code } = await failedSignIn(
+  const { message, kind } = await failedSignIn(
     t,
     { 'GET /login': { body: opens(`http://${at}/emulator/handler?apiKey=q-1#f-1`) } },
     { gateway: { origin: `http://${at}`, publicHeaders: [] } },
   )
-  assert.equal(code, 'AUTH_FAILED')
+  assert.equal(kind, 'not_completed')
   assert.ok(
     message.includes(`The sign-in opened ${at}/emulator/handler, but nothing answered there`),
     message,
@@ -103,11 +103,11 @@ const DIGEST = `${FORM}${ON_SUBMIT(`
 
 test('a refusal of a request that sent a digest is no "refused nobody"', async t => {
   if (SKIP !== null) return t.skip(SKIP)
-  const { message, code } = await failedSignIn(t, {
+  const { message, kind } = await failedSignIn(t, {
     'GET /login': { body: DIGEST },
     'POST /api/session': { status: 401, json: {} },
   })
-  assert.equal(code, 'AUTH_FAILED')
+  assert.equal(kind, 'not_completed')
   assert.match(message, /the app answered POST http:\S+\/api\/session with HTTP 401/)
   assert.match(message, /nothing shows whether that request carried the password/)
   assert.doesNotMatch(message, /refused nobody/)

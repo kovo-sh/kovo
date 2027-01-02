@@ -13,7 +13,6 @@
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { firebaseLibraries, type FirebaseLibraries } from '../helpers/firebase-libraries.ts'
 import { renewalMisusesOf } from '../helpers/firebase-sign-in-misuse.ts'
 import { PERIODIC } from '../helpers/refresh-trigger.ts'
@@ -26,6 +25,7 @@ import {
   WEB_KEY,
   type AppRoutes,
 } from '../helpers/firebase-sign-in-lab.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP =
@@ -236,8 +236,8 @@ test(
           () => assert.fail('a wrong password signed in'),
           (error: unknown) => error,
         )
-        assert.ok(wrong instanceof PersonaAuthError, String(wrong))
-        assert.equal(wrong.code, 'INVALID_CREDENTIALS')
+        assert.ok(wrong instanceof SignInFailed, String(wrong))
+        assert.equal(wrong.kind, 'credentials_refused')
         const [answer] = wrong.observation?.errorResponses ?? []
         assert.ok(answer?.responder === 'identity_provider')
         assert.deepEqual([answer.status, answer.message], [400, 'INVALID_LOGIN_CREDENTIALS'])
@@ -251,13 +251,13 @@ test(
         assert.ok(refresh?.nextRenewalAtMs)
         const held = () => kovo.personasOf('cy').get('cy')?.session?.value
         const first = held()
-        assert.equal(await refresh(undefined, PERIODIC), 'unchanged')
+        assert.equal(succeeded(await refresh(undefined, PERIODIC)), 'unchanged')
         lab.rig.pass(60)
         lab.arrived.length = 0
         app.seen.length = 0
         told = 'yes'
         while (app.seen.length === 0) await new Promise(done => setTimeout(done, 50))
-        assert.equal(await refresh(undefined, PERIODIC), undefined)
+        assert.equal(succeeded(await refresh(undefined, PERIODIC)), 'renewed')
         const [renewal] = lab.arrived.filter(({ host }) => host === 'securetoken.googleapis.com')
         assert.equal(held(), JSON.parse(renewal?.answer ?? '{}').id_token)
         assert.notEqual(held(), first)
@@ -431,8 +431,8 @@ test(
               () => assert.fail('an app that refused the token signed in'),
               (error: unknown) => error,
             )
-            assert.ok(refused instanceof PersonaAuthError, String(refused))
-            assert.equal(refused.code, 'AUTH_FAILED', refused.message)
+            assert.ok(refused instanceof SignInFailed, String(refused))
+            assert.equal(refused.kind, 'not_completed', refused.message)
             assert.match(
               refused.message,
               /^Firebase accepted the password, and the app did not finish/,
@@ -456,8 +456,8 @@ test(
             () => assert.fail('an app without its Firestore signed in'),
             (error: unknown) => error,
           )
-          assert.ok(waits instanceof PersonaAuthError, String(waits))
-          assert.equal(waits.code, 'AUTH_FAILED', waits.message)
+          assert.ok(waits instanceof SignInFailed, String(waits))
+          assert.equal(waits.kind, 'not_completed', waits.message)
           const { cause } = waits.observation ?? assert.fail()
           assert.ok(cause.kind === 'app_did_not_finish', waits.message)
           assert.deepEqual(cause.missingHosts, ['firestore.googleapis.com'])

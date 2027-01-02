@@ -45,7 +45,7 @@
       "spoofedFollowUpExchangeId": "s2",
       "postSpoofControlExchangeId": "c1"
     },
-    "brokerEgressIp": "203.0.113.10"
+    "brokerEgressIp": "93.184.216.10"
   },
   "exchanges": [
     {
@@ -55,7 +55,7 @@
       "pathAndQuery": "/v1/auth/status",
       "timestampMs": 1796169600000,
       "requestHeaders": {
-        "forwarded": "for=203.0.113.10"
+        "forwarded": "for=93.184.216.10"
       },
       "status": 200,
       "responseHeaders": {
@@ -70,7 +70,7 @@
       "pathAndQuery": "/v1/auth/status",
       "timestampMs": 1796169600500,
       "requestHeaders": {
-        "forwarded": "for=203.0.113.10"
+        "forwarded": "for=93.184.216.10"
       },
       "status": 200,
       "responseHeaders": {
@@ -85,7 +85,7 @@
       "pathAndQuery": "/v1/auth/status",
       "timestampMs": 1796169601000,
       "requestHeaders": {
-        "forwarded": "for=203.0.113.10"
+        "forwarded": "for=93.184.216.10"
       },
       "status": 200,
       "responseHeaders": {
@@ -132,7 +132,7 @@
       "pathAndQuery": "/v1/auth/status",
       "timestampMs": 1796169602500,
       "requestHeaders": {
-        "forwarded": "for=203.0.113.10"
+        "forwarded": "for=93.184.216.10"
       },
       "status": 200,
       "responseHeaders": {

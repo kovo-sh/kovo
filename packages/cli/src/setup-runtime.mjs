@@ -200,7 +200,12 @@ async function endJobsOfOldSandbox(ctx, home) {
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) }
   const end = async (/** @type {string} */ name) => {
     forgetEnd(ctx, home, name, () => true)
-    if ((await discardJob(home, name, port, 'The start was stopped: Kovo moves to another sandbox.')) === 'outlived')
+    const ended = await discardJob(home, name, port, 'The start was stopped: Kovo moves to another sandbox.')
+    if (ended.kind === 'outlived' && ended.unsure !== null)
+      throw new CliError(`Kovo could not change its sandbox: ${ended.unsure}.`, {
+        hint: 'Restart the computer, then run the same command again.',
+      })
+    if (ended.kind === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',
       })

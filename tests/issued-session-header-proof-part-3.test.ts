@@ -4,8 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { test } from 'node:test'
-import { PersonaAuthError, PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
-import { PersonaRateLimitedError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
 import { personaVaultHeaderNames } from '../src/server/engine/exchange-custody-helpers.ts'
 import { ADA, BEA, issuedHeaderLab, type IssuedHeaderApp } from './helpers/issued-header-lab.ts'
 import {
@@ -21,6 +20,8 @@ import {
   unproven,
 } from './helpers/issued-session-header-proof-fixtures.ts'
 import { PERIODIC } from './helpers/refresh-trigger.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
+import { isErr, ok } from '../src/server/core/fx/result.ts'
 
 const JUNK = [{ name: 'locale', value: 'en' }]
 
@@ -258,7 +259,7 @@ test('G4-C2 a failed proof stores nothing and repeats no issued value', async t 
     })
     const error = await lab.signIn().then(
       () => assert.fail('nothing proves a session'),
-      (err: unknown) => err as PersonaAuthError,
+      (err: unknown) => err as SignInFailed,
     )
     assert.ok(unproven(reason)(error), error.message)
     assert.ok(!`${error.message}${JSON.stringify(error.observation)}`.includes(secret))
@@ -334,13 +335,15 @@ test('G5-K1 a throttled replay stops at once, and is retried after the wait the 
     ...{ session, allowlist: [lab.origin] },
     refresh: async () => {
       replays = 0
-      return (await lab.signIn()).session ?? null
+      const signedIn = await lab.attempt()
+      return isErr(signedIn) ? signedIn : ok(signedIn.value.session ?? null)
     },
   })
   const errors: unknown[] = []
   assert.equal(await pool.refresh('ada', PERIODIC), 'failed')
   await lab.signIn().catch((err: unknown) => errors.push(err))
-  assert.ok(errors[0] instanceof PersonaRateLimitedError)
+  assert.ok(errors[0] instanceof SignInFailed)
+  assert.equal(errors[0].kind, 'rate_limited')
   throttled = false
   now += 6_999
   assert.equal(await pool.refresh('ada', PERIODIC), 'paced')

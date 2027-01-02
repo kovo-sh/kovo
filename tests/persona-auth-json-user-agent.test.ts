@@ -21,6 +21,7 @@ import type {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { globalKillSwitch } from '../src/server/kill-switch.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 interface SeenRequest {
   readonly path: string
@@ -154,17 +155,19 @@ function userAgentValues(req: SeenRequest): string[] {
 }
 
 async function login(config: Record<string, unknown>) {
-  return await jsonLoginStrategy(
-    loopbackDeps(),
-    persona(),
-    { adapter: 'json', ...config } as unknown as PersonaLoginConfig,
-    'u@ua.example',
-    'pw-ua',
-    origin,
-    'https_only',
-    undefined,
-    null,
-    false,
+  return succeeded(
+    await jsonLoginStrategy(
+      loopbackDeps(),
+      persona(),
+      { adapter: 'json', ...config } as unknown as PersonaLoginConfig,
+      'u@ua.example',
+      'pw-ua',
+      origin,
+      'https_only',
+      undefined,
+      null,
+      false,
+    ),
   )
 }
 
@@ -195,25 +198,27 @@ test('a configured User-Agent (any case) is preserved once on login and refresh'
   const custom = 'Operator-QA/7.2'
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-ua-'))
   try {
-    const result = await jsonLoginStrategy(
-      loopbackDeps(),
-      { ...persona(), sessionPath: join(dir, 'session.json') } as unknown as ResolvedPersona,
-      {
-        adapter: 'json',
-        refreshUrl: `${origin}/api/auth/refresh`,
-        headers: { 'USER-AGENT': custom },
-      } as unknown as PersonaLoginConfig,
-      'u@ua.example',
-      'pw-ua',
-      origin,
-      'https_only',
-      undefined,
-      null,
-      true,
-      'run-ua',
+    const result = succeeded(
+      await jsonLoginStrategy(
+        loopbackDeps(),
+        { ...persona(), sessionPath: join(dir, 'session.json') } as unknown as ResolvedPersona,
+        {
+          adapter: 'json',
+          refreshUrl: `${origin}/api/auth/refresh`,
+          headers: { 'USER-AGENT': custom },
+        } as unknown as PersonaLoginConfig,
+        'u@ua.example',
+        'pw-ua',
+        origin,
+        'https_only',
+        undefined,
+        null,
+        true,
+        'run-ua',
+      ),
     )
     assert.equal(typeof result.refresh, 'function')
-    await result.refresh!()
+    succeeded(await result.refresh!())
     const refresh = seen.find(req => req.path === '/api/auth/refresh')
     assert.ok(refresh, 'refresh request reached the loopback server')
     for (const req of seen) assert.deepEqual(userAgentValues(req), [custom], req.path)

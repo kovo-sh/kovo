@@ -50,6 +50,9 @@ import { type IsolatedMintResult, resolveIsolatedLogin } from './isolated-mint-t
 import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
+import { ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { SignInFailure } from './sign-in-failure.ts'
+import { signInError } from './sign-in-failure-outcome.ts'
 import { runSignInPair } from './sign-in-pair.ts'
 import { serverSignInTurns, type SignInTurns } from './sign-in-turns.ts'
 import { ASKED_BY_HOST, serverSignInMarks, type SignInAsker } from './sign-in-marks.ts'
@@ -380,7 +383,7 @@ export class PersonaAuthManager {
   }
 
   /** One sign-in that the host starts on its own: no round asked for it, also when it names a run. */
-  async authenticatePersona(...args: SignInArgs): Promise<AuthenticateResult> {
+  async authenticatePersona(...args: SignInArgs): Promise<Result<AuthenticateResult, SignInFailure>> {
     return await this.signIn(ASKED_BY_HOST, ...args)
   }
 
@@ -392,7 +395,7 @@ export class PersonaAuthManager {
     signal?: AbortSignal,
     runId?: string,
     options?: SignInOptions,
-  ): Promise<AuthenticateResult> {
+  ): Promise<Result<AuthenticateResult, SignInFailure>> {
     const persist = options?.persist !== false
     const afterSignIn = options?.afterSignIn ?? CLOSE_AFTER_SIGN_IN
     const changeTurns = options?.changeTurns ?? OUTSIDE_SCAN
@@ -445,9 +448,9 @@ export class PersonaAuthManager {
       case 'browser_session': {
         if (isBrowserSessionConfig(config)) {
           const verifyOrigin = preferredVerifyOrigin(persona, config) ?? targetOrigin
-          return await this.authenticateBrowserSession(
+          return ok(await this.authenticateBrowserSession(
             deps, storage, projectId, persona, config, verifyOrigin, signal, tenantId, runId, persist,
-          )
+          ))
         }
         const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
         const { signIn } = credentialRequest(persona)
@@ -598,7 +601,7 @@ export class PersonaAuthManager {
     const app = appCopyOf(options.universe, originAllowlist[0] ?? target.projectId)
     const signal = AbortSignal.any([options.waiting, ...(effectiveSignal ? [effectiveSignal] : [])])
     const tenantId = target.storage.project(target.projectId).tenantId ?? null
-    const authRes = await this.signInTurns().takeUntilLetIn(
+    const signedIn = await this.signInTurns().takeUntilLetIn(
       { account: `${app} ${target.personaId}`, app, signal, killSwitch: this.killSwitch, tenantId },
       () =>
         this.loginHostIn(options.universe).signIn(
@@ -612,6 +615,7 @@ export class PersonaAuthManager {
           { persist: false, changeTurns: this.changeTurnsOf(runKey, AbortSignal.abort()) },
         ),
     )
+    const authRes = unwrapOrThrow(signedIn, signInError)
     if (!authRes.session)
       throw new Error(`Isolated login of persona "${personaHandle}" returned no session.`)
     const origin =

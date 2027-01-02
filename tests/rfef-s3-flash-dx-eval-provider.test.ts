@@ -1,30 +1,26 @@
 /**
- * `scripts/flash-dx-eval.mts` provider pinning, offline ($0): the real spec parser, transport and CLI over real HTTP to a
- * 127.0.0.1 `/chat/completions` provider.
+ * `scripts/flash-dx-eval.mts` provider pinning, offline ($0): the real spec parser and CLI over the live eval gateway and the
+ * production provider, whose OpenRouter is a 127.0.0.1 server.
  *
- *   - `provider` and `reasoningEffort` are on the wire, and the report counts replies per serving provider;
+ *   - `provider` is on the wire, and the report counts replies per serving provider;
  *   - with `provider.only` / `provider.ignore`, a reply from another or an unnamed provider is never graded, keeps its
  *     cost, and leaves the eval incomplete (exit 2);
- *   - a spec with an unknown routing key, or with both reasoning controls, is refused before any call.
+ *   - nothing but the locked production model is ever called: no flag names another, and a merge gate is refused;
+ *   - a spec with an unknown routing key, or with limits of its own, is refused before any call.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import type { EvalReport } from '../scripts/lib/flash-dx-eval-scorecard.mts'
 import { parseSpec, SpecError } from '../scripts/lib/flash-dx-eval-spec.mts'
-import {
-  chatCompletionsTransport,
-  providerFailureOf,
-} from '../scripts/lib/flash-dx-eval-transport.mts'
+import { providerFailureOf } from '../scripts/lib/flash-dx-eval-transport.mts'
+import { DEFAULT_PROVIDER } from '../src/domain.ts'
+import { type StandInOptions, startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const CLI = join(ROOT, 'scripts/flash-dx-eval.mts')
-const API_KEY = 'sk-loopback-provider-pin'
 const PIN = { only: ['stepfun/fp8'], ignore: ['azure'], allow_fallbacks: false }
 
 const specOf = (extra: object) => ({
@@ -35,64 +31,41 @@ const specOf = (extra: object) => ({
   ...extra,
 })
 
-/** A loopback provider whose replies carry `served` (e.g. `{ provider: 'StepFun' }`) at the top level. */
-async function loopback(t: TestContext, served: object) {
-  const seen: Record<string, unknown>[] = []
-  const server = createServer(async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += String(chunk)
-    seen.push(JSON.parse(raw) as Record<string, unknown>)
-    res.setHeader('content-type', 'application/json')
-    res.end(
-      JSON.stringify({
-        ...served,
-        choices: [{ message: { content: '{"ok": true}' }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 },
-      }),
-    )
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(
-    () =>
-      new Promise(resolve => {
-        server.closeAllConnections()
-        server.close(resolve)
-      }),
-  )
-  return { seen, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` }
-}
-
-/** The spawned CLI on `specOf(extra)`, one trial. */
-async function runCli(t: TestContext, extra: object, served: object) {
-  const { seen, baseUrl } = await loopback(t, served)
-  const dir = mkdtempSync(join(tmpdir(), 'flash-dx-provider-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  mkdirSync(join(dir, 'data/credentials'), { recursive: true, mode: 0o700 })
-  writeFileSync(join(dir, 'data/credentials/loopback'), `${API_KEY}\n`, { mode: 0o600 })
-  writeFileSync(join(dir, 'spec.json'), JSON.stringify(specOf(extra)))
+/** The spawned CLI on `specOf(extra)`, one trial, its replies served by `host`. */
+async function runCli(
+  t: TestContext,
+  extra: object,
+  host: StandInOptions['host'],
+  over: { readonly args?: readonly string[]; readonly env?: NodeJS.ProcessEnv } = {},
+) {
+  const answer = () => ({ text: '{"ok": true}' })
+  const standIn = await startLiveEvalStandIn(t, { answer, costUsd: 0.001, host })
+  const { dir, calls, env, nodeArgs } = standIn
+  const spec = join(dir, 'spec.json')
+  writeFileSync(spec, JSON.stringify(specOf(extra)))
   const out = join(dir, 'report.json')
   const res = await spawnAsync(
     t,
     process.execPath,
     [
-      ...[CLI, '--spec', join(dir, 'spec.json'), '--trials', '1', '--base-url', baseUrl],
-      ...['--dump-dir', join(dir, 'dump'), '--out', out],
+      ...[...nodeArgs, CLI, '--spec', spec, '--trials', '1'],
+      ...['--dump-dir', join(dir, 'dump'), '--out', out, ...(over.args ?? [])],
     ],
-    { cwd: ROOT, env: { ...process.env, KOVO_DATA_DIR: join(dir, 'data') }, signal: t.signal },
+    { cwd: ROOT, env: { ...env, ...over.env }, signal: t.signal },
   )
-  return { res, seen, report: () => JSON.parse(readFileSync(out, 'utf8')) as EvalReport }
+  return { res, calls, report: () => JSON.parse(readFileSync(out, 'utf8')) as EvalReport }
 }
 
 describe('flash-dx-eval provider pinning (real CLI process over a loopback provider)', () => {
-  test('pinned routing and effort are on the wire; the allowed provider is graded and counted', async t => {
-    const extra = { provider: PIN, reasoningEffort: 'high' }
-    const { res, seen, report } = await runCli(t, extra, { provider: 'StepFun' })
+  test('the pinned routing is on the wire, to the locked model; the allowed provider is graded and counted', async t => {
+    const { res, calls, report } = await runCli(t, { provider: PIN }, 'StepFun')
     assert.equal(res.status, 0, res.stderr)
-    assert.deepEqual(
-      seen.map(({ provider, reasoning }) => ({ provider, reasoning })),
-      [{ provider: PIN, reasoning: { effort: 'high' } }],
-    )
-    const { records, servingProviders, providerRefusals } = report()
+    assert.equal(calls.length, 1)
+    const [{ body }] = calls as [(typeof calls)[number]]
+    assert.equal(body.model, DEFAULT_PROVIDER.model)
+    assert.partialDeepStrictEqual(body.provider, { ...PIN, data_collection: 'deny', zdr: true })
+    const { model, records, servingProviders, providerRefusals } = report()
+    assert.equal(model, DEFAULT_PROVIDER.model)
     assert.deepEqual(
       records.map(r => [r.pass, r.servingProvider]),
       [[true, 'StepFun']],
@@ -100,16 +73,17 @@ describe('flash-dx-eval provider pinning (real CLI process over a loopback provi
     assert.deepEqual(servingProviders, [{ provider: 'StepFun', calls: 1 }])
     assert.equal(providerRefusals, 0)
     assert.match(res.stdout, /^Serving providers: StepFun 1$/m)
+    assert.match(res.stdout, /^LIVE_EVAL_PROVIDER calls=1 .* spent=\$0\.0010 budget=\$1\.0000 /m)
   })
 
   const refused = [
-    ['an ignored provider', { ignore: ['azure'] }, { provider: 'Azure' }, 'Azure'],
-    ['a provider outside only', { only: ['stepfun/fp8'] }, { provider: 'Azure' }, 'Azure'],
-    ['an unnamed provider under a pin', PIN, {}, null],
+    ['an ignored provider', { ignore: ['azure'] }, 'Azure'],
+    ['a provider outside only', { only: ['stepfun/fp8'] }, 'Azure'],
+    ['an unnamed provider under a pin', PIN, null],
   ] as const
-  for (const [what, provider, served, name] of refused)
+  for (const [what, provider, name] of refused)
     test(`${what} fails the trial ungraded, keeps its cost, and exits 2`, async t => {
-      const { res, report } = await runCli(t, { provider }, served)
+      const { res, report } = await runCli(t, { provider }, name)
       assert.equal(res.status, 2, res.stderr)
       const { records, servingProviders, providerRefusals, totalCostUsd } = report()
       assert.deepEqual(
@@ -122,57 +96,46 @@ describe('flash-dx-eval provider pinning (real CLI process over a loopback provi
       assert.match(res.stdout, /Replies from no attested provider: 1 \(eval incomplete, exit 2\)/)
     })
 
-  test('without a pin neither field is sent and an unnamed provider is graded', async t => {
-    const { res, seen } = await runCli(t, {}, {})
+  test('without a pin an unnamed provider is graded; every call still asks for hosts that store no prompts', async t => {
+    const { res, calls } = await runCli(t, {}, null)
     assert.equal(res.status, 0, res.stderr)
-    assert.deepEqual(
-      seen.map(body => ['provider' in body, 'reasoning' in body]),
-      [[false, false]],
-    )
+    const provider = calls[0]!.body.provider as Record<string, unknown>
+    assert.partialDeepStrictEqual(provider, { data_collection: 'deny', zdr: true })
+    assert.equal(provider.ignore, undefined)
     assert.match(res.stdout, /^Serving providers: \(not named\) 1$/m)
+  })
+
+  test('no flag names another model, endpoint or key, and a merge gate is refused: nothing is sent', async t => {
+    const flags = ['--model', '--base-url', '--credential-id', '--max-output-tokens']
+    const runs = [
+      ...flags.map(flag => ({ args: [flag, 'x'], why: new RegExp(`Unknown option '${flag}'`) })),
+      { env: { KOVO_MERGE_GATE: '1' }, why: /live_provider_refused/ },
+    ]
+    await Promise.all(
+      runs.map(async ({ why, ...over }) => {
+        const { res, calls } = await runCli(t, {}, 'StepFun', over)
+        assert.equal(res.status, 1)
+        assert.match(res.stderr, why)
+        assert.equal(calls.length, 0)
+      }),
+    )
   })
 })
 
-describe('flash-dx-eval provider spec, transport and attestation', () => {
-  test('parseSpec output drives the real transport, which decodes the serving provider', async t => {
-    const { seen, baseUrl } = await loopback(t, { provider: 'StepFun' })
-    const spec = parseSpec(specOf({ provider: PIN, reasoningEffort: 'low' }), null)
-    const res = await chatCompletionsTransport(
-      baseUrl,
-      API_KEY,
-      5_000,
-    )({
-      model: 'm',
-      system: '',
-      user: 'go',
-      maxOutputTokens: 100,
-      reasoning: { effort: spec.reasoningEffort! },
-      provider: spec.provider,
-    })
-    assert.equal(res.ok && res.servingProvider, 'StepFun')
-    assert.deepEqual([seen[0]!.provider, seen[0]!.reasoning], [PIN, { effort: 'low' }])
-  })
-
-  test('to OpenRouter every request asks for hosts that store no prompts', async t => {
-    const sent: unknown[] = []
-    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-      sent.push(JSON.parse(String(init.body)).provider)
-      return new Response('{}', { status: 500 })
-    })
-    const send = chatCompletionsTransport('https://openrouter.ai/api/v1', API_KEY, 5_000)
-    const request = { model: 'm', system: '', user: 'go', maxOutputTokens: 100, reasoning: null }
-    for (const provider of [null, PIN]) await send({ ...request, provider })
-    const refused = { zdr: true, data_collection: 'deny' }
-    assert.deepEqual(sent, [refused, { ...PIN, ...refused }])
-  })
-
-  test('a spec is refused for both reasoning controls, an unknown effort or a malformed provider', () => {
+describe('flash-dx-eval provider spec and attestation', () => {
+  test('a spec is refused for limits of its own, a malformed provider, or tools without tool_calls', () => {
+    const arm = { id: 'a', label: 'a', promptCard: '' }
+    const tools = [{ name: 'bash', description: 'Run a command.', parameters: { type: 'object' } }]
     const cases: readonly (readonly [object, RegExp])[] = [
-      [{ reasoningEffort: 'high', maxReasoningTokens: 600 }, /set only one of them/],
-      [{ reasoningEffort: 'max' }, /reasoningEffort: "max" is not one of low \| medium \| high/],
+      [{ reasoningEffort: 'high' }, /reasoningEffort: retired, the operator's profile/],
+      [{ maxReasoningTokens: 600 }, /maxReasoningTokens: retired/],
+      [{ maxOutputTokens: 900 }, /maxOutputTokens: retired/],
       [{ provider: { only: ['stepfun'], onyl: ['x'] } }, /provider: Unrecognized key: "onyl"/],
       [{ provider: { only: [] } }, /provider\.only: /],
       [{ provider: null }, /provider: /],
+      [{ arms: [{ ...arm, tools }] }, /"tools" and replyFormat "tool_calls" go together/],
+      [{ replyFormat: 'tool_calls' }, /"tools" and replyFormat "tool_calls" go together/],
+      [{ arms: [{ ...arm, tools: [{ name: 'bash' }] }] }, /tools: expected a non-empty array/],
     ]
     for (const [extra, message] of cases)
       assert.throws(
@@ -180,6 +143,8 @@ describe('flash-dx-eval provider spec, transport and attestation', () => {
         (err: unknown) => err instanceof SpecError && message.test(err.message),
         JSON.stringify(extra),
       )
+    const offered = { arms: [{ ...arm, tools }], replyFormat: 'tool_calls' }
+    assert.deepEqual(parseSpec(specOf(offered), null).arms[0]!.tools, tools)
   })
 
   test('display names match slugs; an ambiguous name is refused', () => {

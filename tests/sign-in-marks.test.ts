@@ -22,6 +22,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const NO_BROWSER = await chromiumGap()
@@ -106,9 +107,11 @@ function accountAt(origin: string, adapter: 'json' | 'browser_session') {
   })
   const manager = new PersonaAuthManager()
   const signIn = (runId?: string, afterSignIn?: AfterSignIn) =>
-    manager.authenticatePersona(storage, projectId, personaId, undefined, runId, {
-      ...(afterSignIn ? { afterSignIn } : {}),
-    })
+    manager
+      .authenticatePersona(storage, projectId, personaId, undefined, runId, {
+        ...(afterSignIn ? { afterSignIn } : {}),
+      })
+      .then(succeeded)
   return { projectId, personaId, manager, signIn }
 }
 
@@ -136,7 +139,7 @@ test('a JSON login and the refresh of its token have a mark while the app has th
   assert.deepEqual(scan.open(), [])
 
   assert.ok(refresh, 'the token can be refreshed')
-  const refreshed = refresh()
+  const refreshed = refresh().then(succeeded)
   const answerRefresh = await app.nextWrite()
   assert.equal(scan.open().length, 1)
   answerRefresh()

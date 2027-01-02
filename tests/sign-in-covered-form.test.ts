@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 
@@ -56,8 +56,8 @@ async function signIn(t: TestContext, page: string, routes: Record<string, FlowR
 
 /** Kovo names the window, says that nothing was sent, and blames no account. */
 function assertCovered(ended: Awaited<ReturnType<typeof signIn>>['ended'], name: RegExp): string {
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.match(ended.message, name)
   assert.match(ended.message, /refused nobody/)
   assert.doesNotMatch(ended.message, /credentials rejected|refused these credentials/)
@@ -127,8 +127,8 @@ test('an announcement that stays over a home page is named as what took the clic
     t,
     `<main><button type="button">Sign in</button></main>${announcement(false)}`,
   )
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED')
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed')
   assert.match(ended.message, /<div id="news" role="dialog"> \("What is new"\)/)
   assert.deepEqual(writes, [])
 })
@@ -138,8 +138,8 @@ test('an announcement that Escape closed is still named when the time ran out on
   // None of the buttons opens a form, and there is no time to try them all.
   const buttons = Array.from({ length: 40 }, (_, i) => `<button type="button">Item ${i}</button>`)
   const { ended, writes } = await signIn(t, `<main>${buttons.join('')}</main>${announcement(true)}`)
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED')
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed')
   assert.match(ended.message, /Its time was over before it had tried them all\./)
   assert.match(
     ended.message,
@@ -154,8 +154,8 @@ test('an app that answers the password with a refusal did refuse the account', a
   const { ended, writes } = await signIn(t, FORM, {
     'POST /enter': { status: 303, headers: { location: '/login' } },
   })
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'INVALID_CREDENTIALS')
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'credentials_refused')
   assert.deepEqual(writes, ['POST /enter'])
 })
 
@@ -165,8 +165,8 @@ test('a form whose script sends nothing refused nobody', async t => {
     t,
     `${FORM}<script>document.forms[0].onsubmit = () => false</script>`,
   )
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED')
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed')
   assert.match(ended.message, /refused nobody/)
   assert.deepEqual(writes, [])
 })

@@ -1,7 +1,7 @@
 /** The two-account tenant app the `issued-session-header-proof*.test.ts` files share: what it issues and accepts. */
 import type { IncomingHttpHeaders } from 'node:http'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth.ts'
 import { ADA, BEA, type IssuedHeaderApp, type LabAnswer } from './issued-header-lab.ts'
+import { SignInFailed } from './sign-in-result.ts'
 
 export const ORG = 'org-7f3a'
 export const PEER_ORG = 'org-9c1e'
@@ -30,7 +30,7 @@ export const anyOrg =
   }
 
 export const unproven = (reason: string) => (err: unknown) =>
-  err instanceof PersonaAuthError &&
-  err.code === 'AUTH_FAILED' &&
+  err instanceof SignInFailed &&
+  err.kind === 'headers_unproven' &&
   err.message.includes('no replayed GET proved') &&
   err.message.includes(`(${reason})`)

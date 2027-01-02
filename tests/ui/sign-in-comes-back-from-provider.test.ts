@@ -15,7 +15,6 @@ import { test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
 import { keepLabSecureCookies } from '../../src/server/boundary/auth/lab-secure-cookie.ts'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   custodyCookieOfRecord,
@@ -25,6 +24,7 @@ import { ACCOUNT, signInAt, type DriveOptions } from '../helpers/form-login-driv
 import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
 import { chromiumGap } from '../helpers/real-sign-in-browser.ts'
 import { routedProvider, signInFlowApp, type FlowRoute } from '../helpers/sign-in-flow-app.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -256,8 +256,8 @@ test('an app whose library runs on its sign-in address alone signs in, and no wr
   assert.deepEqual(app.writes, [])
 })
 
-const failedWith = (ended: unknown): PersonaAuthError => {
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+const failedWith = (ended: unknown): SignInFailed => {
+  assert.ok(ended instanceof SignInFailed, String(ended))
   return ended
 }
 
@@ -278,7 +278,7 @@ for (const [name, finish, says] of [
     const app = await hostedSignIn(t, finish)
     const failed = failedWith(await app.signIn())
     assert.equal(failed.observation?.cause.kind, 'no_way_back_from_provider', failed.message)
-    assert.equal(failed.code, 'AUTH_FAILED')
+    assert.equal(failed.kind, 'not_completed')
     assert.match(failed.message, /seems signed in at the identity provider.*no way back to the app/)
     assert.match(failed.message, says)
     assert.doesNotMatch(failed.message, /credentials/)
@@ -288,7 +288,7 @@ test('a code that the provider refuses on its own page is no sign-in there', asy
   if (SKIP !== null) return t.skip(SKIP)
   const app = await hostedSignIn(t, () => ({ body: `<p>Wrong code</p>${CODE_FORM}` }))
   const failed = failedWith(await app.signIn())
-  assert.equal(failed.code, 'MFA_REQUIRED')
+  assert.deepEqual([failed.kind, failed.by], ['blocked', 'second_factor'])
   assert.notEqual(failed.observation?.cause.kind, 'no_way_back_from_provider')
   assert.doesNotMatch(failed.message, /signed in at the identity provider/)
 })
@@ -320,7 +320,7 @@ test('a library the provider calls too old is said as that, beside a control tha
     }),
   )
   assert.equal(failed.observation?.cause.kind, 'sdk_outdated', failed.message)
-  assert.equal(failed.code, 'AUTH_FAILED')
+  assert.equal(failed.kind, 'not_completed')
   assert.match(failed.message, /^The Clerk library of the page .* nobody refused the account/)
   assert.doesNotMatch(failed.message, /credentials|interactive challenge|cookie/)
 })

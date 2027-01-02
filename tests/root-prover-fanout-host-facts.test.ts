@@ -119,7 +119,7 @@ describe('the unproved facts', () => {
     assert.deepEqual(sourceOpenOps(adapter.coverage()), ['POST /orders'])
   })
 
-  it('cross-persona 2xx: two distinct personas, both 2xx, each judged on its own', () => {
+  it('cross-persona 2xx: two distinct personas, both 2xx, until one verdict', () => {
     const { adapter, answer, prove } = surface()
     for (const persona of ['alice', 'bob']) {
       answer('GET', '/orders/7', persona, 200)
@@ -133,13 +133,7 @@ describe('the unproved facts', () => {
     const row = adapter.tally().open.find(r => r.method === 'PATCH')
     assert.deepEqual(row?.answeringPersonas, { alice: [204], bob: [204] })
     prove('PATCH', '/orders/7')
-    assert.deepEqual(
-      cross(),
-      ['GET /orders/:id', 'PATCH /orders/:id'],
-      'bob was served there too and never judged',
-    )
-    prove('PATCH', '/orders/7', 'bob')
-    assert.deepEqual(cross(), ['GET /orders/:id'])
+    assert.deepEqual(cross(), ['GET /orders/:id'], 'bob was served there too')
   })
 
   it('are counted on every turn while any stands, and state a zero once', () => {

@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { loginFieldSelector } from '../src/server/boundary/auth/sign-in-fields.ts'
 import { asksToSignInAgain } from '../src/server/boundary/auth/sign-in-page-steps.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
@@ -14,6 +13,7 @@ import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { signInFlowApp, type FlowAnswer } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 const VISITOR = { 'set-cookie': 'visitor=anonymous_visitor_0123456789abcdef; Path=/' }
@@ -43,8 +43,8 @@ async function signInThrough(t: TestContext, answer: (app: string) => FlowAnswer
 test("a password refused on the provider's origin is no sign-in, whatever cookies the provider set", async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const ended = await signInThrough(t, () => ({ status: 401, headers: VISITOR, body: FORM }))
-  assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-  assert.equal(ended.code, 'INVALID_CREDENTIALS')
+  assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+  assert.equal(ended.kind, 'credentials_refused')
   assert.match(ended.message, /did not complete \(credentials rejected/)
 })
 

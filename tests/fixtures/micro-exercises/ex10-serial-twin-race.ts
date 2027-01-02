@@ -202,6 +202,8 @@ export const ex10SerialTwinRace: MicroExercise = {
   shape:
     'single-use voucher redemption with an awaited check-then-write gap that concurrent requests interleave',
   expectedOracles: ['serial_twin_race', 'mixed_op_race'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/wallet/redeem.mjs': mode === 'vuln' ? REDEEM_DIRECT : REDEEM_LOCKED,

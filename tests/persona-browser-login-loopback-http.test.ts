@@ -16,6 +16,7 @@ import {
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 test('form-login proxy admits the allowlisted loopback http origin and denies non-loopback http', async t => {
   const origin = await loopbackLoginApp(t)
@@ -40,7 +41,10 @@ test('form-login proxy admits the allowlisted loopback http origin and denies no
     launchBrowser: async () => browser,
     resolveHost: async () => ['127.0.0.1'],
   })
-  await assert.rejects(manager.authenticatePersona(storage, projectId, personaId), /probe-complete/)
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
+    /probe-complete/,
+  )
   assert.deepEqual(observed[0], { target: `${origin}/login`, status: 200, denied: undefined })
   for (const row of observed.slice(1)) {
     assert.equal(row.status, 403, row.target)
@@ -59,7 +63,10 @@ test('non-loopback http login URL stays blocked before any browser launch', asyn
     },
     resolveHost: async () => ['93.184.216.34'],
   })
-  await assert.rejects(manager.authenticatePersona(storage, projectId, personaId), PersonaAuthError)
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
+    PersonaAuthError,
+  )
   assert.equal(launched, false)
 })
 
@@ -106,10 +113,10 @@ test('a 403 x-kovo-egress-denied login navigation surfaces the denial code, not 
     resolveHost: async () => ['127.0.0.1'],
   })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, personaId),
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
     (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
       /Blocked while loading/.test(err.message) &&
       /HTTP 403, x-kovo-egress-denied: scope_denied/.test(err.message),
   )

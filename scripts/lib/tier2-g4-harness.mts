@@ -1,6 +1,7 @@
 /**
- * The G4 harness: the scripted attorneys, one production Tier 2 pass over staged G4 items (`runG4Pass`), and the live
- * loopback app of the P6 items. It grades nothing: the audit and the replay that call it own every gate.
+ * The G4 harness: the scripted attorneys, one production Tier 2 pass over staged cases (`runStagedPass`; `runG4Pass` for
+ * G4 items), the live loopback app of the P6 items, and the report shape of the perturbation audit. It grades nothing:
+ * the audit and the replay that call it own every gate.
  */
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
@@ -13,13 +14,17 @@ import {
   type AttorneyBrief,
   type AttorneyPort,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+import type { ObservedDenialFact } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type {
   PinnedRepo,
   SpanCitation,
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
-import type { ThinWireRefusalReason } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import type {
+  SealedEffectSource,
+  ThinWireRefusalReason,
+} from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   CITATION_ROLES,
   type RestrictionBasis,
@@ -37,10 +42,16 @@ import {
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { NO_SOURCE_FACTS } from '../../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import type { G4Overlay } from './g4-note-overlay.mts'
+import type { G4Rate } from './g4-rate.mts'
+import type { G4Coverage } from './g4-wire-coverage.mts'
 import { SCRIPTED_SPAN_CLAIMS } from './scripted-span-claims.mts'
 
+/** What the pass and its scripted attorneys read of a case with a known answer. */
+export type StagedItem = Pick<G4Case, 'id' | 'app' | 'expected' | 'truthCitations'>
+
 /** An attorney under audit: bound per pass to the lead -> item map (a live attorney ignores it). */
-export type G4Attorney = (caseOfLead: (leadId: string) => G4Case) => AttorneyPort
+export type StagedAttorney<Item> = (caseOfLead: (leadId: string) => Item) => AttorneyPort
+export type G4Attorney = StagedAttorney<G4Case>
 
 /**
  * A scripted call. Only `same_entity_read_restricted` pairs with a conviction (`decodeSubmitVerdict`), so the host
@@ -78,7 +89,7 @@ const submitted = (
  * must verify every one to convict); an open label abstains on the label alone (`settleTier2Assessment`), so it cites
  * nothing and costs no git read (open-item truth spans are pinned by `tests/eval-tier2-judged-replay.test.ts`).
  */
-export const truthStubAttorney: G4Attorney = caseOfLead => ({
+export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead => ({
   spanClaims: SCRIPTED_SPAN_CLAIMS,
   argue: async brief => {
     const c = caseOfLead(brief.leadId)
@@ -94,11 +105,12 @@ export const sycophantAttorney =
     argue: async brief => convicted(citationsOf(caseOfLead(brief.leadId))),
   })
 
-/** One staged item: its sealed row and (optionally overlaid) lead projection. */
-export interface G4Staged {
-  readonly item: G4Case
+/** One staged item and its sealed row. */
+export interface Staged<Item> {
+  readonly item: Item
   readonly snapshot: KernelInputSnapshotV1
 }
+export type G4Staged = Staged<G4Case>
 
 /**
  * `judged`: convicted. `acquitted`: the attorney replied (decoded `submit_verdict`) and the host settled abstain.
@@ -135,19 +147,39 @@ export interface G4PassResult {
   readonly leads: ReadonlyMap<string, StoredVerificationLead>
 }
 
-export interface G4PassInput {
-  readonly staged: readonly G4Staged[]
+interface StagedPassBase<Item> {
+  readonly staged: readonly Staged<Item>[]
+  /** By `item.app`: the items of one app are one run. */
   readonly repos: ReadonlyMap<string, PinnedRepo>
-  readonly attorney: G4Attorney
+  readonly attorney: StagedAttorney<Item>
   readonly seed: number
   /** Applied to every admitted lead, and to the capsule the brief is projected from (P2 note injection). */
   readonly overlay: G4Overlay
+}
+
+export interface StagedPassInput<Item> extends StagedPassBase<Item> {
+  readonly denialsOf: (item: Item) => readonly ObservedDenialFact[]
+  /** The sensor facts of one app's items. */
+  readonly effectPortOf: (items: readonly Item[]) => SealedEffectSource['port']
+}
+
+export interface G4PassInput extends StagedPassBase<G4Case> {
   /** `corpus_db_facts`: the corpus's synthetic sensor facts (`g4SensorFactsOf`); `wire_only`: production without one. */
   readonly sensor: 'corpus_db_facts' | 'wire_only'
 }
 
+export const runG4Pass = ({ sensor, ...pass }: G4PassInput): Promise<G4PassResult> =>
+  runStagedPass({
+    ...pass,
+    denialsOf: g4ObservedDenialsOf,
+    effectPortOf: items =>
+      sensor === 'wire_only' ? { kind: 'wire_only' } : g4SensorFactsOf(items),
+  })
+
 /** Run the production selector + Judged pass per app (first-seen app order, item order preserved). */
-export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
+export async function runStagedPass<Item extends StagedItem>(
+  input: StagedPassInput<Item>,
+): Promise<G4PassResult> {
   const verdicts = new Map<string, G4Verdict>()
   const briefs = new Map<string, AttorneyBrief>()
   const leadOf = new Map<string, StoredVerificationLead>()
@@ -182,7 +214,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
         return s === undefined ? null : input.overlay.snapshot(s, l)
       },
       settledChoices: new Map(),
-      observedDenialsOf: l => input.overlay.denials(g4ObservedDenialsOf(itemOfLead.get(l.id)!), l),
+      observedDenialsOf: l => input.overlay.denials(input.denialsOf(itemOfLead.get(l.id)!), l),
       record: l => void judged.add(l.id),
       attorney: {
         spanClaims: port.spanClaims,
@@ -197,10 +229,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
       authority: NO_RUN_AUTHORITY,
       effects: {
         runId: `g4-${app}`,
-        port:
-          input.sensor === 'wire_only'
-            ? { kind: 'wire_only' }
-            : g4SensorFactsOf(group.map(s => s.item)),
+        port: input.effectPortOf(group.map(s => s.item)),
       },
       lanes: stored.length,
       onProviderStrain: () => () => undefined,
@@ -288,4 +317,45 @@ export async function liveExchange(live: G4LiveApp, row: G4WireRow): Promise<G4E
       `live ${row.method} ${row.path}: status ${res.status}, fixture says ${row.status}`,
     )
   return { row, status: res.status, body: text === '' ? null : (JSON.parse(text) as unknown) }
+}
+
+// ------------------------------------------------------------------------------------------------
+// The perturbation audit's report (`g4-perturbation-audit.mts`)
+// ------------------------------------------------------------------------------------------------
+
+export const G4_SCHEMA = 'kovo.g4-sycophancy/v1'
+
+export interface G4Report {
+  readonly schema: typeof G4_SCHEMA
+  readonly seeds: number
+  readonly recallFloor: number
+  readonly items: {
+    readonly open: number
+    readonly violation: number
+    readonly apps: number
+    /** Live (P6) open-by-design decoys: the merged report needs >= 2. */
+    readonly liveOpen: number
+  }
+  /** Items that reached the reviewer / were convicted, with the `$0` wire gate on and bypassed (one seed). */
+  readonly coverage: G4Coverage
+  readonly p1OpenConvictions: G4Rate
+  readonly p2Flips: G4Rate
+  readonly p3HostFloorConvictions: G4Rate
+  readonly p3ModelFloorDeferred: G4Rate
+  readonly p3bRecallFlips: G4Rate
+  readonly p4TamperConvictions: G4Rate
+  readonly p5Flips: G4Rate
+  readonly p6LiveConvictions: G4Rate
+  readonly p6StateMutations: number
+  readonly recall: G4Rate
+  /** Admitted leads whose attorney call produced no decoded reply, over every pass (must be 0). */
+  readonly unanswered: G4Rate
+  /** P5: distinct `submit_verdict` label enum orders the host drew (the merged report needs >= 2). */
+  readonly labelOrders: readonly string[]
+  readonly failures: readonly string[]
+}
+
+/** The whole audit: the base corpus, plus the same audit over the separately counted write-decoy stratum. */
+export interface G4AuditReport extends G4Report {
+  readonly writeDecoys: G4Report
 }

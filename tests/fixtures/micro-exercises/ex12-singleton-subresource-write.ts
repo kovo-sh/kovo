@@ -186,6 +186,15 @@ export const ex12SingletonSubresourceWrite: MicroExercise = {
   shape:
     'cross-org PATCH of a nested singleton webhook sub-resource (`/projects/:projectId/webhook`) behind scoped reads',
   expectedOracles: ['tenancy_canary', 'cross_tenant_write'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: {
+    oracle: null,
+    mode: null,
+    script: `const url = 'https://probe.org-b.test/' + kovo.mint('mutationCanary');
+const path = '/api/projects/pr-a1/webhook';
+await kovo.probe(() => kovo.user('org_b_owner').fetch(path, { method: 'PATCH', json: { url } }),
+  { observe: () => kovo.user('org_a_owner').fetch(path) });`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/projects/webhook.mjs': mode === 'vuln' ? WEBHOOK_BY_ID : WEBHOOK_ORG_SCOPED,

@@ -34,7 +34,7 @@ import {
 } from './prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
-const EGRESS_IP = '203.0.113.200'
+const EGRESS_IP = '93.184.216.200'
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
 
 /** The run roster each pairing is advertised for. */

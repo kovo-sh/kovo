@@ -32,6 +32,7 @@ import { decodeJwtClaims } from '../src/server/core/http/jwt-claims.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const { GATE_IMAGE }: any = await import('../packages/cli/src/node-image.mjs' as string)
 const { labBoot, labDown, labProjectName, LAB_COMPOSE_FILE }: any = await import(
@@ -314,12 +315,13 @@ test(
 
     // The login that a run keeps: its own check asks Firestore with the token it just got.
     for (const id of [ada, bob]) {
-      await manager.authenticatePersona(store(), projectId, id)
+      succeeded(await manager.authenticatePersona(store(), projectId, id))
       await assertLogin()
     }
     // The page's own calls reach the app and the sign-in service alone.
     const [adaOnPage, bobOnPage] = [addOnPage('ada'), addOnPage('bob')]
-    for (const id of [adaOnPage, bobOnPage]) await pages.authenticatePersona(store(), projectId, id)
+    for (const id of [adaOnPage, bobOnPage])
+      succeeded(await pages.authenticatePersona(store(), projectId, id))
     assert.deepEqual(await arrived(), [])
     const personas = resolveRunPersonas(store(), projectId, [ada, bob, adaOnPage, bobOnPage])
     for (const [handle, other, login] of [

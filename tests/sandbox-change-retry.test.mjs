@@ -1,7 +1,8 @@
 // `kovo setup --runtime` that fails on its way: the user runs the same command again, and however often it failed before, the old
 // sandbox is stopped before Kovo goes on with the new one, or Kovo says that it is not. The jobs are real processes.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { discardJob, JOB_SCHEMA, publishJob } from '../packages/cli/src/background-job.mjs'
@@ -135,7 +136,7 @@ for (const direction of DIRECTIONS) {
       const h = await installing(t, from)
       // What a call that dies there leaves: no job any more, and nothing saved.
       const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...h.clock }
-      assert.equal(await discardJob(h.home, 'runtime', port, 'by the test'), 'ended')
+      assert.equal((await discardJob(h.home, 'runtime', port, 'by the test')).kind, 'ended')
       if (stopped) h.sandboxes.delete(from)
       assertChanged(h, await h.run(change(to)), direction)
     }
@@ -463,3 +464,30 @@ test('--reset with a record that cannot be read stops the Kovo in the Docker tha
   assert.doesNotMatch(downs[0], /--volumes/)
   assert.ok(h.kept())
 })
+
+test(
+  'a job that the system does not surely know keeps the sandbox, gets no signal, and is named with what ends it',
+  { skip: process.platform !== 'linux' && 'the silent system here is a Linux one' },
+  async t => {
+    const h = await installing(t, 'native')
+    const { readFileSync: read } = fs
+    const silent = t.mock.method(fs, 'readFileSync', (path, ...more) => {
+      if (path !== '/proc/sys/kernel/random/boot_id') return read(path, ...more)
+      throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+    })
+    syncBuiltinESMExports()
+    t.after(() => {
+      silent.mock.restore()
+      syncBuiltinESMExports()
+    })
+    const failed = await h.run(change('vm'))
+    assert.equal(failed.envelope.status, 'error', failed.stdout)
+    assert.match(
+      failed.data.message,
+      /^Kovo could not change its sandbox: the background job "runtime" of Kovo \(process \d+, last at: installing\) may still run;/,
+    )
+    assert.match(failed.stdout, /Restart the computer, then run the same command again\./)
+    assert.ok(h.alive())
+    assert.deepEqual([h.vm, h.saved()], [[], 'native'])
+  },
+)

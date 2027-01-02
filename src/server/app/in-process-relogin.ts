@@ -6,6 +6,7 @@ import type { PersonaSessionPool } from '../boundary/auth/persona-auth-pool.ts'
 import type { MintedPersonaSession } from '../boundary/custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault-types.ts'
 import type { PersonaReauth } from '../boundary/transport/persona-auth-custody.ts'
+import { ok } from '../core/fx/result.ts'
 import { cloneWorkerPersona } from '../session-isolation.ts'
 
 type Remint = Extract<PersonaReauth, { readonly kind: 'remint' }>
@@ -43,7 +44,7 @@ export function bindPoolRelogins(
     if (persona === undefined) throw new Error(`in-process cell persona '${handle}' was not opened`)
     const session = declaredSessionOf(persona)
     const stop = new AbortController()
-    const refresh = async () => ({ ...session, value: (await mint(stop.signal)).secret })
+    const refresh = async () => ok({ ...session, value: (await mint(stop.signal)).secret })
     pool.register(handle, { session, allowlist: persona.originAllowlist, refresh }, runId)
     releases.push(() => {
       stop.abort()

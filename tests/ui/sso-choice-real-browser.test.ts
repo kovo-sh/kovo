@@ -15,16 +15,14 @@ import type { TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import { registerLabVendorRoutesSchema } from '../../src/domain.ts'
 import { LAB_OIDC_ISSUER } from '../../src/domain/lab-vendor-routes.ts'
-import {
-  PersonaAuthError,
-  PersonaAuthManager,
-} from '../../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
 import { postForm, startIdpLab } from '../helpers/lab-idp-lab.ts'
 import type { IdpLab } from '../helpers/lab-idp-lab.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'real-sso-pass-ada-4e1', roles: ['admin'] }
 const chromiumGap = existsSync(chromium.executablePath())
@@ -135,14 +133,14 @@ async function world(t: TestContext) {
         ...via,
       },
     })
-    return manager.authenticatePersona(store, projectId, personaId)
+    return manager.authenticatePersona(store, projectId, personaId).then(succeeded)
   }
-  const failure = async (...args: Parameters<typeof attempt>): Promise<PersonaAuthError> => {
+  const failure = async (...args: Parameters<typeof attempt>): Promise<SignInFailed> => {
     const error = await attempt(...args).then(
       () => assert.fail('must not sign in'),
       (e: unknown) => e,
     )
-    assert.ok(error instanceof PersonaAuthError && error.observation !== null, String(error))
+    assert.ok(error instanceof SignInFailed && error.observation !== null, String(error))
     return error
   }
   return { app, attempt, failure }
@@ -161,7 +159,7 @@ test('a refused password form names the provider another control of the page lea
   if (chromiumGap !== null) return t.skip(chromiumGap)
   const { app, failure } = await world(t)
   const error = await failure('ada-form', '/login', {})
-  assert.equal(error.code, 'INVALID_CREDENTIALS')
+  assert.equal(error.kind, 'credentials_refused')
   assert.equal(error.observation?.providerControl, LAB_OIDC_ISSUER)
   assert.equal(error.observation?.errorResponses[0]?.status, 401)
   assert.equal(app.passwordPosts.length, 1)
@@ -172,7 +170,7 @@ test('a page with no control to the provider fails as that, whatever its labels 
   if (chromiumGap !== null) return t.skip(chromiumGap)
   const { app, failure } = await world(t)
   const error = await failure('ada', '/form-only', { signInVia: 'sso' })
-  assert.equal(error.code, 'AUTH_FAILED')
+  assert.equal(error.kind, 'not_completed')
   assert.equal(error.observation?.step, 'provider_control')
   assert.match(
     error.message,

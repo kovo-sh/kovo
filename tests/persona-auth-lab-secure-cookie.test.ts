@@ -42,6 +42,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { storeAsPublicProject, storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const SESSION_LINE = 'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=Lax'
 const HOST_PREFIXED_LINE = '__Host-csrf=lab_csrf_0123456789; Path=/; Secure'
@@ -140,7 +141,7 @@ test('lab project + lab origin over http: the sign-in proxy keeps the Secure ses
     resolveHost: async host => (host === 'app' ? ['127.0.0.1'] : []),
   })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, persona.id),
+    manager.authenticatePersona(storage, projectId, persona.id).then(succeeded),
     /probe-complete/,
   )
   assert.deepEqual(lines, [
@@ -306,15 +307,15 @@ async function signInDroppingCookie(
   })
   // The project's environment at sign-in time decides the plaintext grant (public = HTTPS-only).
   if (!opts.labProjectAtSignIn) storeAsPublicProject(storage, projectId)
-  return await manager.authenticatePersona(storage, projectId, persona.id)
+  return succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
 }
 
 test('a Secure cookie dropped outside the lab scope is the failure reason, never a wrong password', async t => {
   await assert.rejects(
     signInDroppingCookie(t, SESSION_LINE, NON_LAB_ORIGIN),
     (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
       /http:\/\/sso\.app-a\.example:3000 set a Secure cookie over plain HTTP/.test(err.message) &&
       /not evidence of a wrong password/.test(err.message) &&
       /use a local-lab project with a lab origin/.test(err.message),
@@ -336,8 +337,8 @@ test('a __Host- cookie dropped on a lab origin names the lab setting for it of t
   await assert.rejects(
     signInDroppingCookie(t, HOST_PREFIXED_LINE),
     (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
       /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/.test(
         err.message,
       ),
@@ -347,7 +348,7 @@ test('a __Host- cookie dropped on a lab origin names the lab setting for it of t
 test('a rejected sign-in without any Secure cookie still reports rejected credentials', async t => {
   await assert.rejects(
     signInDroppingCookie(t, 'flash=retry; Path=/'),
-    (err: unknown) => err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS',
+    (err: unknown) => err instanceof SignInFailed && err.kind === 'credentials_refused',
   )
 })
 

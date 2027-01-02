@@ -26,6 +26,7 @@ import { listProjectPersonas, resolveRunPersonas } from '../../src/server/bounda
 import { projects } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -466,7 +467,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     const authManager = new PersonaAuthManager({ resolveHost })
     t.after(() => authManager.stopAll())
 
-    const authRes = await authManager.authenticatePersona(store, project.id, created.id)
+    const authRes = succeeded(await authManager.authenticatePersona(store, project.id, created.id))
     assert.equal(authRes.adapterUsed, 'browser_session')
     assert.equal(authRes.headerType, 'bearer')
     assert.ok(tokenCounter >= 2, `Expected IdP token rotation during unattended refresh, count=${tokenCounter}`)

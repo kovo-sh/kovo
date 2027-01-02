@@ -42,7 +42,7 @@ function ex(at: number, status: number, opts: ArmOpts = {}): XffRateLimitExchang
     actor: 'anon',
     credentialFingerprint: 'a'.repeat(64),
     requestBodyHash: '1'.repeat(32),
-    egressIp: '203.0.113.10',
+    egressIp: '93.184.216.10',
     requestHeaders: opts.spoof ? SPOOF_HEADERS : BASE_HEADERS,
     responseHeaders: { 'content-type': 'application/json', ...opts.response },
   }
@@ -257,7 +257,7 @@ describe('K2 xff_ratelimit_bypass: real 429 differential without RateLimit-Remai
 
   it('the spoof identity must still differ from the baseline and stay on the same axis', () => {
     const base = headerlessTrace()
-    const sameIp = { ...SPOOF_HEADERS, 'X-Forwarded-For': '203.0.113.10' }
+    const sameIp = { ...SPOOF_HEADERS, 'X-Forwarded-For': '93.184.216.10' }
     assertRejected(
       {
         ...base,

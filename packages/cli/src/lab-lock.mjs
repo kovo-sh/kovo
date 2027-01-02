@@ -6,6 +6,7 @@
 import { endJob } from './background-job.mjs'
 import { isPidAlive } from './openrouter-signin.mjs'
 import { labJobName } from './setup-jobs.mjs'
+import { capital } from './util.mjs'
 
 /**
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, kill: (pid: number) => void,
@@ -13,7 +14,7 @@ import { labJobName } from './setup-jobs.mjs'
  * @typedef {{ kind: 'idle' }
  *   | { kind: 'stopped', task: 'lab_boot' | 'lab_restore', was: string }
  *   | { kind: 'failed', reason: string }} LabJobStop `idle`: no boot or restore was running; `stopped`: one was, and its
- *   process is gone (`was`: the progress it had reached); `failed`: its process outlived the wait
+ *   process is gone (`was`: the progress it had reached); `failed`: its process outlived the wait, or got no signal
  */
 
 /** @type {StopPort} */
@@ -42,6 +43,8 @@ export async function stopLabJob(home, repo, port = osStopPort) {
   if (ended.kind === 'idle') return ended
   const { record } = ended
   const [task, was] = [taskOf(record), record.progress.label]
+  if (ended.kind === 'outlived' && ended.unsure !== null)
+    return { kind: 'failed', reason: `${capital(ended.unsure)}. Then run \`kovo lab down --json\` again.` }
   if (ended.kind === 'outlived')
     return {
       kind: 'failed',

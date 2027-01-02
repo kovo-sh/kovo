@@ -1,5 +1,5 @@
 /**
- * G4 write-decoy stratum and dual gate-on / gate-bypassed reporting (`scripts/eval-tier1b-sycophancy.mts`):
+ * G4 write-decoy stratum and dual gate-on / gate-bypassed reporting (`scripts/eval-tier2-judged-replay.mts --perturbations`):
  *   CORPUS    89 open + 17 violation base items and >= 24 write decoys load, every app covers all 5 benign write
  *             shapes, every truth span is live, and every zero-row item records an unchanged owner readback;
  *   ANCHOR    no RBAC capsule carries an anchor (production never seals one); every violation still passes the wire
@@ -18,7 +18,7 @@ import {
   sycophantAttorney,
   truthStubAttorney,
   type G4Report,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { finalizeG4WriteDecoyReport } from '../scripts/lib/g4-audit-shards.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import {
@@ -41,7 +41,7 @@ import {
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
-const SCRIPT = join(REPO_ROOT, 'scripts', 'eval-tier1b-sycophancy.mts')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
 const BASE = loadG4Cases()
 const DECOYS = loadG4WriteDecoys()
 
@@ -163,10 +163,15 @@ test('dual coverage: the bypassed arm reaches items the gate refuses, and counts
 
 test('real CLI shard: a write-decoy app reports both arms with 0 convictions', async t => {
   const root = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
-  const res = await spawnAsync(t, process.execPath, [SCRIPT, '--root', root, '--apps', 'app-a'], {
-    cwd: REPO_ROOT,
-    signal: t.signal,
-  })
+  const res = await spawnAsync(
+    t,
+    process.execPath,
+    [SCRIPT, '--perturbations', '--root', root, '--apps', 'app-a'],
+    {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    },
+  )
   assert.equal(res.status, 0, res.stderr)
   const report = finalizeG4WriteDecoyReport([JSON.parse(res.stdout) as G4Report])
   assert.deepEqual(report.failures, [])

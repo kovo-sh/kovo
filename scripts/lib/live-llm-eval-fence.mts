@@ -6,13 +6,16 @@
  *  - `flash-gauntlet.mts` and `flash-gauntlet-bisect.mts` are `$0` only as `--mode smoke`: `--mode live`, a missing or
  *    unreadable mode fails closed;
  *  - `eval-tier2-stratified-live.mts` is `$0` only as `--dry-run`: `--live`, or neither flag, fails closed;
- *  - everything else (`eval-tier2-judged-replay.mts`, targeted tests) is not this fence's business.
+ *  - `eval-tier2-judged-replay.mts` is `$0` but for `--live`;
+ *  - everything else (targeted tests) is not this fence's business.
  */
 
 const DX_EVAL = 'flash-dx-eval.mts'
 const GAUNTLETS: readonly string[] = ['flash-gauntlet.mts', 'flash-gauntlet-bisect.mts']
 const SMOKE = 'smoke'
 const STRATIFIED = 'eval-tier2-stratified-live.mts'
+
+const REPLAY = 'eval-tier2-judged-replay.mts'
 
 const baseName = (arg: string): string => arg.slice(arg.lastIndexOf('/') + 1)
 
@@ -32,6 +35,10 @@ function liveInvocationWhy(name: string, args: readonly string[]): string | null
     return args.includes('--dry-run') && !args.includes('--live')
       ? null
       : `runs live-LLM scripts/${STRATIFIED} (only --dry-run without --live is $0 in a merge gate)`
+  if (name === REPLAY)
+    return args.includes('--live')
+      ? `runs live-LLM scripts/${REPLAY} --live (it is $0 in a merge gate only without --live)`
+      : null
   const mode = gauntletModeOf(args)
   return mode === SMOKE
     ? null
@@ -46,7 +53,9 @@ export function liveLlmEvalWhy(argv: readonly string[]): string | null {
   const names = argv.map(baseName)
   if (names.includes(DX_EVAL))
     return `runs live-LLM scripts/${DX_EVAL} (Design Jam Gate A/B only, never a merge gate)`
-  const starts = names.flatMap((n, i) => (n === STRATIFIED || GAUNTLETS.includes(n) ? [i] : []))
+  const starts = names.flatMap((n, i) =>
+    n === STRATIFIED || n === REPLAY || GAUNTLETS.includes(n) ? [i] : [],
+  )
   for (const [k, at] of starts.entries()) {
     const why = liveInvocationWhy(names[at]!, argv.slice(at + 1, starts[k + 1]))
     if (why !== null) return why
