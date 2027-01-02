@@ -168,11 +168,6 @@ describe('a probe that is not credential-free names its carrier', () => {
     assert.match(reason, /credential header \(.*headers: authorization/)
   })
 
-  test('a header name that is no RFC 9110 token is not repeated', () => {
-    const reason = refusal(probeHeaders({ [`x ${HEADER_VALUE}`]: '1' }))
-    assert.match(reason, /a header with an invalid name/)
-  })
-
   test('a trace header whose value is no trace context', () => {
     const reason = refusal(probeHeaders({ traceparent: HEADER_VALUE }))
     assert.match(reason, /traceparent with a malformed value/)

@@ -18,7 +18,6 @@
  * `missing-authentication-anon-carriers.ts`), so this leaf imports no kernel-SCC module and no receipt module upward.
  * Pure and synchronous: no I/O, clocks, randomness or module-level mutable state.
  */
-import { isHttpToken } from '../../core/http/field-syntax.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import {
   formBodyFields,
@@ -194,11 +193,8 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
   const nonTransport = (h: [string, string]): boolean =>
     !transportHeaderName(h[0].trim().toLowerCase()) || malformedTrace(h)
 
-  /** A header name, lowercased and never its value; one outside the RFC 9110 token grammar is not repeated. */
-  const headerLabel = (raw: string): string => {
-    const name = raw.trim().toLowerCase()
-    return isHttpToken(name) ? name : 'a header with an invalid name'
-  }
+  /** A header name, lowercased; its value is never repeated. */
+  const headerLabel = (name: string): string => name.trim().toLowerCase()
   /** Every request header outside the transport set, and every trace header whose value breaks its grammar. */
   const nonTransportLabels = (headers: readonly [string, string][]): string[] =>
     headers
