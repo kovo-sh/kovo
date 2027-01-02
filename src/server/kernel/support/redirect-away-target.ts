@@ -51,9 +51,14 @@ export function redirectHop(answer: RedirectAnswer): RedirectHop | null {
   return target === null ? null : { raw, target }
 }
 
-/** The normalized `path` ends, under any mount, in the REST page that shows the form creating a session (`/session/new`). */
-function endsInNewSession(path: string): boolean {
+/**
+ * The normalized `path` ends, under any mount, in a sign-in page only this refusal reads: the REST page whose form creates
+ * a session (`/session/new`), `/wp-login.php` or `/anmelden`. They stay out of the shared auth-page table, which also
+ * decides whether a write was turned away: `/anmelden` is an enrolment page too, and a stored enrolment may land on it.
+ */
+function endsInOwnSignInPage(path: string): boolean {
   const [parent, page] = path.split('/').slice(-2)
+  if (page === 'wp-login.php' || page === 'anmelden') return true
   return page === 'new' && (parent === 'session' || parent === 'sessions')
 }
 
@@ -62,7 +67,7 @@ function endsInNewSession(path: string): boolean {
  * `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` which the shared auth-redirect codec
  * (`isAuthRedirectTarget`) reads as an auth page, on another path than the request. An app keeps its sign-in page under any
  * mount, its own path included (`/admin/settings` -> `/admin/login`, `/account` -> `/account/login`), so the landing page
- * name is read on its own too, as is the page that creates a session (`endsInNewSession`). Any other hop (a
+ * name is read on its own too, as are the pages only this refusal knows (`endsInOwnSignInPage`). Any other hop (a
  * consent page, a locale or mount bounce, a default or child page) may serve the same public content, so it stays
  * inconclusive, as does a cross-site hop.
  */
@@ -82,13 +87,13 @@ export function redirectAwayTarget(
   // The same endpoint again: itself, or a prefixed canonicalization of it.
   if (locPath === reqPath || (reqPath !== '/' && locPath.endsWith(reqPath))) return false
   // A public sign-in page that opens one of its own steps (`/login` -> `/login/sso`) refused nothing.
-  const asksSignIn = authSinkPathKind(reqPath) === 'login_challenge' || endsInNewSession(reqPath)
+  const asksSignIn = authSinkPathKind(reqPath) === 'login_challenge' || endsInOwnSignInPage(reqPath)
   if (locPath.startsWith(`${reqPath}/`) && asksSignIn) return false
   const page = locPath.slice(locPath.lastIndexOf('/'))
   return (
     isAuthRedirectTarget(target.href, target.origin) ||
     authSinkPathKind(page) !== null ||
-    endsInNewSession(locPath)
+    endsInOwnSignInPage(locPath)
   )
 }
 

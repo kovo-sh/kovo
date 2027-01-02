@@ -104,6 +104,8 @@ describe('what an anonymous redirect proves (@kernel)', () => {
     ['/account', '/account/welcome'],
     ['/login', '/login/sso'],
     ['/session/new', '/session/new/sso'],
+    ['/anmelden', '/anmelden/sso'],
+    ['/wp-login.php', '/wp-login.php/sso'],
     ['/items', '/items/new'],
     ['/items', '/sessions/42'],
     ['/items', '/wp-login-help'],
@@ -246,6 +248,18 @@ describe('lost catches of the first review round (@kernel)', () => {
       confirms(evaluateBrowserSso(i as never))
     })
   }
+
+  it('TP twin: a stored write that lands on an enrolment page; clean twin: one sent to sign in', () => {
+    const landing = (to: string): Json => {
+      const i = post('')
+      assert.equal(relocate(i.crossSiteRequest, to), 1)
+      return i
+    }
+    for (const to of ['/anmelden', '/de/anmelden?ok=1', '/anmelden/danke'])
+      confirms(csrf(landing(to)))
+    for (const to of ['/login', '/de/login?next=%2F', '/session-expired'])
+      rejects(csrf(landing(to)), 'browser_csrf_request_refused')
+  })
 
   it('TP twin: a deleted object whose page now answers 404 or 410; clean twin: a lost session', () => {
     for (const status of [200, 401, 403, 302, 404, 410]) {
