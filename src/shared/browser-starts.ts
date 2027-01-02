@@ -4,7 +4,11 @@
  */
 
 /** What of the computer kept the browser from starting. */
-export const BROWSER_START_CAUSES = ['sandbox_blocked', 'not_installed', 'missing_libraries'] as const
+export const BROWSER_START_CAUSES = [
+  'sandbox_blocked',
+  'not_installed',
+  'missing_libraries',
+] as const
 export type BrowserStartCause = (typeof BROWSER_START_CAUSES)[number]
 
 export type RunBrowserStarts =

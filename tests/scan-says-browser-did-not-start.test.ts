@@ -26,6 +26,7 @@ import { reportsRpc } from '../src/server/app/rpc/reports.ts'
 import { runProjectionRpc } from '../src/server/app/rpc/run-projection.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { launchChromium } from '../src/server/boundary/browser/scoped-browser.ts'
+import { Execution } from '../src/server/execution.ts'
 import { createNullTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import { exportReportMarkdown, exportReportText } from '../src/server/report-export.ts'
@@ -104,10 +105,8 @@ async function scan(t: TestContext, launches: readonly Launch[]) {
     launch: async () => Promise.reject(new Error("Executable doesn't exist at /x")),
   }).catch(() => undefined)
 
-  const context = createActionContext({
-    store: () => store,
-    execution: () => ({ isRunTrackedActive: () => false, labRunner: { getTarget: () => null } }),
-  } as unknown as Parameters<typeof createActionContext>[0])
+  const execution = new Execution(store)
+  const context = createActionContext({ store: () => store, execution: () => execution })
   const data = runProjectionRpc.runData(context, { runId: run.id })
   const [report] = data.reports
   assert.ok(report)
@@ -144,6 +143,8 @@ async function scan(t: TestContext, launches: readonly Launch[]) {
   await kovo('runs', 'export', run.id, '--repo', repo)
   const file = (name: string) => readFileSync(join(repo, '.kovo', 'runs', run.id, name), 'utf8')
   const answer = JSON.parse(await kovo('wait', run.id, '--json'))
+  const waited = await kovo('wait', run.id)
+  await execution.stop()
   return {
     starts: data.browserStarts,
     failures: seen.failures,
@@ -152,7 +153,7 @@ async function scan(t: TestContext, launches: readonly Launch[]) {
       file('report.md'),
       exportReportMarkdown(store, run.id, report.id).content,
       exportReportText(store, run.id, report.id).content,
-      await kovo('wait', run.id),
+      waited,
     ],
     stored: JSON.parse(file('run.json')).browserStarts as RunBrowserStarts,
     answer: answer.data as { message: string; browserStarts: RunBrowserStarts },

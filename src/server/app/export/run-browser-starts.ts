@@ -8,11 +8,14 @@ import {
 import type { Store } from '../../store.ts'
 
 export function runBrowserStarts(store: Store, runId: string): RunBrowserStarts {
-  const causes = store.eventsOfKinds(runId, ['browser.start_failed']).map(({ detail }): BrowserStartCause => {
-    const said = (detail as Readonly<Record<string, unknown>>)['cause']
-    const cause = BROWSER_START_CAUSES.find(known => known === said)
-    if (cause === undefined) throw new Error(`Unknown cause of a failed browser start: ${JSON.stringify(said)}`)
-    return cause
-  })
+  const causes = store
+    .eventsOfKinds(runId, ['browser.start_failed'])
+    .map(({ detail }): BrowserStartCause => {
+      const said = (detail as Readonly<Record<string, unknown>>)['cause']
+      const cause = BROWSER_START_CAUSES.find(known => known === said)
+      if (cause === undefined)
+        throw new Error(`Unknown cause of a failed browser start: ${JSON.stringify(said)}`)
+      return cause
+    })
   return browserStartsOf(new Set(causes))
 }
