@@ -85,7 +85,9 @@ test('a file edited after the explicit boot still waits', t => {
 
 test('while setup waits on the lab boot step, any explicit boot outcome settles it', t => {
   const { home, repo } = bootedSetup(t)
-  setupState.reset(home, T0, 'lab_boot')
+  const before = load(home)
+  const steps = { ...before.steps, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
+  setupState.saveSetupState(home, { ...before, steps })
   consent.recordLabBoot(
     home,
     { kind: 'failed', reason: 'app exited', remediation: [] },
