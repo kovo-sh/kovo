@@ -198,7 +198,7 @@ export interface FinalizeStore {
   transaction<T>(fn: () => T, options?: { behavior?: string }): T
   setStatus(run: Run, status: Run['status']): void
   writeReport(run: Run, partial: boolean): string
-  message(runId: string, authorId: string, authorRole: string, body: string): unknown
+  message(runId: string, threadId: string, role: 'kovo', content: string): unknown
   /** Required: failed verification workers must always surface as partial-report gaps. */
   workerList(runId: string): Assignment[]
   db: Store['db']

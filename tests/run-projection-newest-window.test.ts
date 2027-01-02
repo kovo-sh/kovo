@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { buildBoundedRunProjection } from '../src/server/app/rpc/run-projection.ts'
+import { hideSecrets } from '../src/server/core/redact/hidden-text.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -53,7 +54,8 @@ test(
         kind: 'note',
         body: `post ${i}`,
       })
-      db.message(run.id, runRow.coordinatorId, 'coordinator', `chat ${i}`)
+      const answer = hideSecrets(`chat ${i}`, [])
+      db.message(run.id, runRow.coordinatorId, 'coordinator', answer, `question-${i}`)
     }
 
     const projected = buildBoundedRunProjection(db, run.id, DEPS, {

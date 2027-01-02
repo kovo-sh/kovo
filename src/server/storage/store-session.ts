@@ -23,6 +23,7 @@ import { StoreSessionArtifacts } from './store-session-artifacts.ts'
 import type {
   DbSession,
   FtsMode,
+  MessageArgs,
   PendingExchangeWrite,
   ProjectSpec,
   ProjectSpecSummary,
@@ -569,15 +570,8 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     }, { behavior: 'immediate', ...options })
   }
 
-  message(
-    runId: string,
-    threadId: string,
-    role: typeof tables.messages.$inferSelect.role,
-    content: string,
-    replyTo?: string,
-    evidenceIds?: string[],
-    secrets: readonly NamedSecret[] = [],
-  ): string {
+  message(...args: MessageArgs): string {
+    const [runId, threadId, role, content, replyTo, evidenceIds, secrets = []] = args
     const id = randomUUID()
     this.db.insert(tables.messages).values({
       id, runId, threadId, role, content: redact(content, secrets), replyTo, evidenceIds, createdAt: Date.now(),
