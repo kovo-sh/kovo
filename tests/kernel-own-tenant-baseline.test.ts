@@ -1,6 +1,6 @@
 /**
  * @kernel recall-8171ef8ca5: a value beside the caller's own records, under a tenant name the path supplied, is the page's
- * own only when the caller's own-tenant page explains it. Ordinary `kovo.chain()` scripts run on a REAL proof
+ * own only when the caller's own-tenant page explains it. Ordinary multi-step scripts run on a REAL proof
  * host over a 127.0.0.1 app; the host itself sends the own-tenant reads, and the kernel judges them.
  */
 import assert from 'node:assert/strict'
@@ -50,11 +50,9 @@ async function prove(
   })
   t.after(() => rt.dispose())
   const script = `
-kovo.chain()
 const start = await kovo.users.anon.fetch('/api/start')
-kovo.hop(start)
-const token = kovo.bindFromHop(start, '/cursor')
-kovo.hop(await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + token))`
+const token = (await start.json()).cursor
+await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + token)`
   const out = await rt.kernel.runProofScript({ oracle: 'bola', script })
   const brief = JSON.stringify({ c: out.confirmed, rc: out.reasonCode, h: out.hint, opened })
   return { confirmed: out.confirmed, reason: out.reasonCode, opened, brief }

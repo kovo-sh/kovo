@@ -415,9 +415,9 @@ export type ProveDbSnapshotPort = DbSnapshotPort
 
 /**
  * KOVO-NEXT-P8B-1: the run's read-only lab ext capture planes (`LabRunner.extPlaneCapturesFor`: SMTP inbox, HTTP sink,
- * physical-sensor journal) a `kovo.bindFromHop(hop, pointer, { from: 'smtp' | 'webhook' })` reads. `bound`: the run's
- * ext host is bound; `unavailable`: no ext host (no lab, a retest, a read-only re-adjudication): every cross-plane
- * bind fails closed as `plane_capture_unavailable`.
+ * physical-sensor journal) a `kovo.delivery('smtp' | 'webhook', { to })` reads. `bound`: the run's
+ * ext host is bound; `unavailable`: no ext host (no lab, a retest, a read-only re-adjudication): every
+ * delivery read fails closed as `plane_capture_unavailable`.
  */
 export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }

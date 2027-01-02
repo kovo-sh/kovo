@@ -1,7 +1,7 @@
 /**
  * @kernel A1: does a request token that the host cannot decode (`acme%2Dcorp%zz`) turn its own echo into server data?
  *
- * Ordinary `kovo.chain()` scripts run on a REAL proof host over a 127.0.0.1 app, and the real kernel judges the chain.
+ * Ordinary multi-step scripts run on a REAL proof host over a 127.0.0.1 app, and the real kernel judges the chain.
  * The app decodes leniently: every good escape is decoded, a broken one stays as it is.
  *
  *  - tenant echo (`kernel/invariants/baseline-disclosure.ts` `collectRequestTokensBySource`): the answer names the tenant
@@ -69,11 +69,9 @@ describe('A1 a tenant name echoed from an undecodable path segment (@kernel)', (
       return [200, { tenant_id: tenant, invoices: [invoice(rowTenant)] }]
     }
   const script = (segment: string) => `
-kovo.chain()
 const start = await kovo.users.anon.fetch('/api/start')
-kovo.hop(start)
-const token = kovo.bindFromHop(start, '/cursor')
-kovo.hop(await kovo.user('ann').fetch('/api/tenants/${segment}/invoices?tenant=org-a&token=' + token))`
+const token = (await start.json()).cursor
+await kovo.user('ann').fetch('/api/tenants/${segment}/invoices?tenant=org-a&token=' + token)`
 
   it("genuine: another tenant's row confirms, and the broken escape reached the app unchanged", async t => {
     const r = await prove(t, app('org-b'), 'bola', script('acme%2Dcorp%zz'))
@@ -112,11 +110,9 @@ describe('A1 a handle echoed from an undecodable path segment (@kernel)', () => 
     }
   }
   const script = (segment: string) => `
-kovo.chain()
 const preview = await kovo.users.anon.fetch('/api/shares/${segment}/preview')
-kovo.hop(preview)
-const token = kovo.bindFromHop(preview, '/shareToken')
-kovo.hop(await kovo.user('ann').fetch('/api/settings?token=' + encodeURIComponent(token)))`
+const token = (await preview.json()).shareToken
+await kovo.user('ann').fetch('/api/settings?token=' + encodeURIComponent(token))`
 
   it('genuine: a handle the server issued confirms', async t => {
     const r = await prove(t, app(true), 'bfla', script('first%5Fone%zz'))

@@ -143,8 +143,8 @@ import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
 import { roundUserPages } from './prove-playwright-page.ts'
 import { renderedDomReaderOf } from './prove-rendered-dom.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
-import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
-import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
+import { readHostPlaneDelivery, type KovoMintHandle } from './prove-chain-plane-capture.ts'
+import type { ChainPlane } from './prove-chain-types.ts'
 import { autoForkPlanOf, runExploreCustodyOf, runInFork } from './prove-fork-universe.ts'
 import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
@@ -723,14 +723,8 @@ export function openRoundSandbox(
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
     ws: (...args: unknown[]) => callGate(() => ws(args)),
-    chain: (...args: unknown[]) =>
-      declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
-    hop: (ex: unknown) => appendChainHop(state, ex),
-    bindFromHop: (ex: unknown, pointer: unknown, options?: unknown) =>
-      bindChainValueFromHop(state, ex, pointer, options, {
-        maskMinted: t => scrubMintedSecretsFromBody(t, state),
-        plane: chainPlaneBindPortsOf(core, state),
-      }),
+    delivery: (kind: ChainPlane, opts: { readonly to: KovoMintHandle }) =>
+      readHostPlaneDelivery(core, state, kind, opts),
     // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
     fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
     coldRestart: () => {
