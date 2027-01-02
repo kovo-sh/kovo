@@ -3,7 +3,7 @@
  * Good-Turing sample) and the latest persisted `reports.body.coverageSummary` (`--resume-run` + portable export).
  * Also owns `scanExchangesOf`, the one predicate every run-fact reader selects a run's exchanges with.
  */
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import {
   readRunCoverageSummary,
   type CoverageSummaryRead,
@@ -37,6 +37,21 @@ export function scanExchangesOf(db: StoreDb, runId: string): SQL {
   const postRun = JSON.stringify(postRunExchangeIds(db, runId))
   const own = sql`${x.runId} = ${runId} AND ${x.exchangeKind} IS NULL`
   return sql`(${own} AND ${x.id} NOT IN (SELECT value FROM json_each(${postRun})))`
+}
+
+/** The run's events of `kinds`, oldest first. */
+export function runEventsOfKinds(
+  db: StoreDb,
+  runId: string,
+  kinds: readonly string[],
+): { readonly kind: string; readonly detail: Record<string, unknown> }[] {
+  const e = tables.events
+  return db
+    .select({ kind: e.kind, detail: e.detail })
+    .from(e)
+    .where(and(eq(e.runId, runId), inArray(e.kind, [...kinds])))
+    .orderBy(asc(e.id))
+    .all()
 }
 
 /** Scan exchanges of one run grouped by `METHOD origin pathAndQuery` (secret-free: no headers or bodies). */
