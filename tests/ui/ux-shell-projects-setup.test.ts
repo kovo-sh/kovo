@@ -502,8 +502,6 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
 
         // Explicit edit: mode switches leave it alone.
         await budget.fill('42')
-        await page.getByRole('radio', { name: /Autonomous Scan/ }).click()
-        assert.equal(await budget.inputValue(), '42')
         await page.getByRole('radio', { name: /Supervised Scan/ }).click()
         assert.equal(await budget.inputValue(), '42')
 

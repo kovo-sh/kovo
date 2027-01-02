@@ -13,7 +13,7 @@ import { RunBoardPoster } from '../src/server/orchestration/run-board-posts.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
 
-const ORIGIN = 'https://app.example.test'
+const ORIGIN = 'http://app.localhost:3000'
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-run-board-posts-'))
@@ -64,5 +64,5 @@ test('a circuit-open blocker names the paused host and its trigger, and mentions
   assert.equal(post?.kind, 'blocker')
   assert.deepEqual(post?.mentions, ['all'])
   assert.deepEqual(post?.sourceOrigins, [ORIGIN])
-  assert.match(post?.body ?? '', /app\.example\.test after HTTP 429 rate limiting/)
+  assert.match(post?.body ?? '', /app\.localhost after HTTP 429 rate limiting/)
 })
