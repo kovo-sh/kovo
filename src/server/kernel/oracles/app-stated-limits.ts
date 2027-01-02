@@ -24,8 +24,8 @@
  *     (kernel credential floor + attested names);
  *  6. the varied input can lift a limit only in a broken app: on a throttle leg it is never an idempotency key (a server
  *     may answer a duplicate submission before it counts the request), and a varied client-address proxy header needs the
- *     host-attested `egressIp`. From a private or loopback socket the host looks like the app's own reverse proxy, so
- *     there only a rotation left of three fixed public `X-Forwarded-For` hops counts ({@link readProxyHeaders}).
+ *     host-attested `egressIp` to be public. From a private or loopback socket the host looks like the app's own reverse
+ *     proxy, so there it never counts ({@link proxyHeaderGap}).
  * Known gap (throttle leg): no follow arm shows that the varied value, not chance, lifted the limit. Several workers that
  * each count in memory, or a sliding window that frees one slot, can answer `429 -> 200 -> 429` in a safe app too.
  * Every arm binds the baseline's operation and origin through `bindEvidence`, and its principal through broker custody.
@@ -90,9 +90,6 @@ const RETRY_AFTER_HEADER = 'retry-after'
 const RETRY_AFTER_SLACK_MS = 1000
 /** Shortest host-minted fresh value: below it a value could recur by chance in an unrelated response. */
 const MIN_FRESH_VALUE_CHARS = 12
-/** Fixed public hops a private-peer proof keeps at the right of every chain (as in `xff-ratelimit-bypass.ts`). */
-const FIXED_TRAILING_HOPS = 3
-const XFF_HEADER = 'x-forwarded-for'
 
 export interface AppStatedLimitsInput {
   /** Host-recorded round transcript (raw wire, host persona stamps, broker wire-auth custody, host send / done order). */
@@ -222,57 +219,29 @@ function variedHeaders(a: Fx, b: Fx): readonly string[] | AppStatedLimitsRejectC
 /** A header that claims the client's network address (the kernel's one proxy-header table, less its URL rewrites). */
 const claimsClientAddress = (name: string): boolean =>
   ALLOWED_ANON_BYPASS_HEADERS.has(name) && !URL_REWRITE_BYPASS_HEADERS.has(name)
-/** An all-address `X-Forwarded-For` chain split at its last three hops, as sent (`null` unless each is plainly public). */
-function splitAtPublicTail(chain: string): { readonly left: string; readonly tail: string } | null {
-  const raw = chain.split(',')
-  const ips = raw.map(canonicalizeIp)
-  if (raw.length < FIXED_TRAILING_HOPS || ips.some(ip => ip === null)) return null
-  const isPublic = (hop: string): boolean => {
-    const ip = canonicalizeIp(hop)
-    // An IPv4-mapped IPv6 spelling folds to IPv4, but a standard library may still call it private.
-    return ip !== null && !isPrivateOrLocalIp(ip) && ip.includes(':') === hop.includes(':')
-  }
-  const tail = raw.slice(-FIXED_TRAILING_HOPS)
-  const left = raw.slice(0, -FIXED_TRAILING_HOPS).join(',').trim()
-  return tail.every(isPublic) ? { left, tail: tail.join(',') } : null
-}
-/** `rotated`: the `X-Forwarded-For` text that varied left of the fixed hops (`null` = every varied value is whole). */
-type ProxyHeaderReading =
-  | { readonly kind: 'admissible'; readonly rotated: string | null }
-  | { readonly kind: 'rejected'; readonly verdict: AppStatedLimitsVerdict }
 /**
- * Could a varied client-address header come from a proxy the app rightly trusts? A public socket is no trusted peer. From
- * a private or loopback one, an app that trusts private peers (or its nearest 1..3 hops) correctly reads the address we
- * wrote, so every arm must end in the same three public hops and only the text left of them may vary. A single-address
- * header has no such tail, and `Forwarded` is not read: both fail closed.
+ * Could a varied client-address header come from a proxy the app rightly trusts? `null` = no: none varied, or the host's
+ * socket is public. From a private or loopback one, an app that trusts private peers correctly reads the address we wrote.
+ * Fixed public hops to its right do not help: the app may trust those too (a CDN's published ranges).
  */
-function readProxyHeaders(
+function proxyHeaderGap(
   egress: string | null,
   varied: readonly string[],
-  bare: readonly Fx[],
-  lifted: Fx,
-): ProxyHeaderReading {
+): AppStatedLimitsVerdict | null {
   const claims = varied.filter(claimsClientAddress)
-  if (claims.length === 0) return { kind: 'admissible', rotated: null }
+  if (claims.length === 0) return null
   const egressIp = canonicalizeIp(egress)
-  if (egressIp === null) {
-    const why = `No single host-attested egress address, so varying ${claims.join(', ')} proves nothing.`
-    return { kind: 'rejected', verdict: reject('stated_limit_malformed_input', why) }
-  }
-  if (!isPrivateOrLocalIp(egressIp)) return { kind: 'admissible', rotated: null }
-  const chainOf = (f: Fx) => splitAtPublicTail(headerMap(f)?.get(XFF_HEADER) ?? '')
-  const spoof = chainOf(lifted)
-  if (
-    claims.every(name => name === XFF_HEADER) &&
-    spoof !== null &&
-    spoof.left !== '' &&
-    bare.every(f => chainOf(f)?.tail === spoof.tail)
-  )
-    return { kind: 'admissible', rotated: spoof.left }
-  const why =
+  if (egressIp === null)
+    return reject(
+      'stated_limit_malformed_input',
+      `No single host-attested egress address, so varying ${claims.join(', ')} proves nothing.`,
+    )
+  if (!isPrivateOrLocalIp(egressIp)) return null
+  return reject(
+    'stated_limit_request_mismatch',
     `The host connects from ${egressIp}, which the app may trust as its own proxy, so varying ${claims.join(', ')} ` +
-    'proves nothing here. For a rate limit use the xff_ratelimit_bypass oracle with three fixed public trailing hops.'
-  return { kind: 'rejected', verdict: reject('stated_limit_request_mismatch', why) }
+      'proves nothing here. For a rate limit use the xff_ratelimit_bypass oracle with three fixed public trailing hops.',
+  )
 }
 /** `null` when `f` is a substantive, readable success that is not `denied`'s body, else the failing reject code. */
 function allowedGap(v: V, f: Fx, denied: Fx): AppStatedLimitsRejectCode | null {
@@ -372,17 +341,14 @@ export function evaluateAppStatedLimits(input: AppStatedLimitsInput): AppStatedL
       'stated_limit_no_variation',
       'An idempotency key names a duplicate submission; it is no rate-limit bypass header.',
     )
-  const proxy = readProxyHeaders(input.egressIp, varied, [d1, d3], a2)
-  if (proxy.kind === 'rejected') return proxy.verdict
+  const proxyGap = proxyHeaderGap(input.egressIp, varied)
+  if (proxyGap !== null) return proxyGap
   const variedGap = requestGap(v, d1, a2, false)
   if (variedGap !== null) return reject(variedGap)
   const allowed = allowedGap(v, a2, d1)
   if (allowed !== null) return reject(allowed)
   // 4. value independence: every varied value is a distinct host mint first sent on the varied arm, never named back.
-  // A chain that keeps its fixed hops varies only left of them, so that text is its varied value.
-  const values = varied.map(k =>
-    k === XFF_HEADER && proxy.rotated !== null ? proxy.rotated : headerMap(a2)!.get(k)!,
-  )
+  const values = varied.map(k => headerMap(a2)!.get(k)!)
   const fresh = (val: string) =>
     val.length >= MIN_FRESH_VALUE_CHARS &&
     g.mintedCanaries.some(c => c.value === val && c.mintExchangeId === a2.exchangeId) &&

@@ -1,8 +1,8 @@
 /**
  * @kernel FP-40: `app_stated_limits` varied-header prerequisites. From a private or loopback socket the host looks like
- * the app's own reverse proxy, so a limiter that reads the client address we wrote is correct; only a rotation left of
- * three fixed public `X-Forwarded-For` hops confirms. An idempotency key never confirms on a throttle. Each rejecting
- * case sits beside a confirming twin.
+ * the app's own reverse proxy, so a limiter that reads the client address we wrote is correct and never confirms, even
+ * left of fixed public `X-Forwarded-For` hops (the app may trust those as its CDN). An idempotency key never confirms on
+ * a throttle. Each rejecting case sits beside a confirming twin.
  *
  * Open finding, not pinned because the verdict is wrong: the throttle leg (`429 -> 200 -> 429`, no follow arm) also
  * confirms on a safe app whose workers each count in memory, or whose sliding window frees one slot between the arms.
@@ -98,7 +98,7 @@ const LEGS: readonly Leg[] = ['throttle', 'auth']
 
 for (const leg of LEGS)
   describe(`FP-40 client-address header on the ${leg} leg`, () => {
-    test('FP pin: private egress, a varied client-address header without three fixed public hops rejects', () => {
+    test('FP pin: private egress, a varied client-address header rejects', () => {
       for (const egressIp of ['127.0.0.1', '::1', '10.0.0.5', '::ffff:127.0.0.1'])
         for (const name of PROXY_HEADERS)
           assert.equal(
@@ -107,51 +107,29 @@ for (const leg of LEGS)
             `${egressIp} ${name}`,
           )
     })
-    test('TP twin: private egress, a rotation strictly left of three fixed public hops confirms', () => {
+    test('FP pin: private egress, a rotation left of fixed public hops rejects (they may be the trusted CDN)', () => {
+      const cdn = '173.245.48.1, 103.21.244.1, 104.16.0.1'
       for (const egressIp of ['127.0.0.1', '::1', '10.0.0.5'])
-        assert.equal(sandwich(leg, egressIp, xff(SPOOF_CHAIN), xff(BARE_CHAIN)), 'confirmed')
+        for (const tail of [TAIL, cdn])
+          assert.equal(
+            sandwich(leg, egressIp, xff(`${MINT_IP}, ${tail}`), xff(`8.8.4.4, ${tail}`)),
+            'stated_limit_request_mismatch',
+          )
     })
-    test('FP pin: private egress, a rotated address the host never minted rejects', () => {
-      const chosen = xff(`2a00:1450:4001:824::200e, ${TAIL}`)
+    test('TP twin: private egress, a fixed chain on every arm leaves another header free to confirm', () => {
       assert.equal(
-        sandwich(leg, '127.0.0.1', chosen, xff(BARE_CHAIN)),
-        'stated_limit_varied_value_unminted',
+        sandwich(leg, '127.0.0.1', { 'x-client-hop': MINT }, xff(BARE_CHAIN)),
+        'confirmed',
       )
     })
-    test('FP pin: private egress, every chain that breaks the fixed public tail rejects', () => {
-      const chains: readonly (readonly [string, string, string])[] = [
-        ['no chain on the bare arms', SPOOF_CHAIN, ''],
-        ['two fixed hops', `${MINT_IP}, 1.1.1.1, 9.9.9.9`, '8.8.4.4, 1.1.1.1, 9.9.9.9'],
-        ['rotation inside the tail', `${MINT_IP}, 8.8.8.2, 1.1.1.1, 9.9.9.9`, BARE_CHAIN],
-        [
-          'private hop',
-          `${MINT_IP}, 10.0.0.1, 1.1.1.1, 9.9.9.9`,
-          '8.8.4.4, 10.0.0.1, 1.1.1.1, 9.9.9.9',
-        ],
-        [
-          'mapped hop',
-          `${MINT_IP}, ::ffff:8.8.8.1, 1.1.1.1, 9.9.9.9`,
-          '8.8.4.4, ::ffff:8.8.8.1, 1.1.1.1, 9.9.9.9',
-        ],
-        ['respelled hop', `${MINT_IP}, ::ffff:8.8.8.1, 1.1.1.1, 9.9.9.9`, BARE_CHAIN],
-        // An app that drops a malformed chain falls back to the socket address: a new bucket, but no bypass.
-        ['non-address left hop', `${MINT}, ${TAIL}`, BARE_CHAIN],
-      ]
-      for (const [why, varied, bare] of chains)
-        assert.equal(
-          sandwich(leg, '127.0.0.1', xff(varied), bare === '' ? {} : xff(bare)),
-          'stated_limit_request_mismatch',
-          why,
-        )
-    })
-    test('FP pin: private egress, a sound X-Forwarded-For rotation never carries a second address header', () => {
+    test('FP pin: private egress, two varied address headers reject', () => {
       const both = { ...xff(SPOOF_CHAIN), 'x-real-ip': MINT }
       assert.equal(
         sandwich(leg, '127.0.0.1', both, xff(BARE_CHAIN)),
         'stated_limit_request_mismatch',
       )
     })
-    test('FP pin: a missing or malformed egress address rejects, even with a sound chain', () => {
+    test('FP pin: a missing or malformed egress address rejects', () => {
       for (const egressIp of [null, undefined as unknown as null, '', 'localhost', '127.0.0.1:80'])
         assert.equal(
           sandwich(leg, egressIp, xff(SPOOF_CHAIN), xff(BARE_CHAIN)),
