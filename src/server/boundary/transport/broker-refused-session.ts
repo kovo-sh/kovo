@@ -376,7 +376,7 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
     const origin = requireCanonicalOrigin(x.origin)
     const url = new URL(pathAndQuery, origin)
     const runKey = this.resolveScopeRunKey(req, grant)
-    const place = this.credentialPlaceAt(runKey, x.persona, 'GET', url)
+    const place = this.credentialPlaceAt({ runKey, persona: x.persona, method: 'GET', url })
     const made = madeUpAccountOf(x.persona, origin, place)
     if (made === null) return null
     const { persona, secrets } = made

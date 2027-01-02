@@ -15,6 +15,13 @@ export const SHARED_LOGIN: VaultCookieCredential['login'] = {
   isolatedMintedAt: 0,
 }
 
+/** An account's page, and the run whose answers about it count: a sign-in check outside any scan names that key itself. */
+export interface RunPage {
+  readonly runKey: string
+  readonly persona: ResolvedPersona
+  readonly url: URL
+}
+
 /** The place of a `method` request to `url` with `headers`; null when only one of the two reaches it: there is no choice. */
 export function hopPlace(
   places: CredentialPlaces,

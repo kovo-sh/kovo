@@ -7,7 +7,7 @@
 import { requireCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
-import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
+import { buildPersonaHeader } from '../custody/vault.ts'
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
@@ -46,7 +46,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { reauthErrorClass } from '../auth/session-liveness.ts'
-import { credentialDigest, hopPlace, SHARED_LOGIN } from './broker-credential-place.ts'
+import { credentialDigest, hopPlace, type RunPage, SHARED_LOGIN } from './broker-credential-place.ts'
 import { readFirstHop } from './persona-custody-host.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -543,15 +543,14 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     return learned.kind === 'learned' && learned.place !== sent.place && !signal.aborted
   }
 
-  /** What a `method` request of `persona` to `url` carries now in the run of `runKey`, for a host check that sends none itself. */
-  credentialPlaceAt(runKey: string, persona: ResolvedPersona, method: string, url: URL): CredentialPlace {
-    const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
-    const at = { runKey, persona, method, url }
+  /** What a `method` request of `persona` to `url` carries now in that run, for a host check that sends none itself. */
+  credentialPlaceAt(at: RunPage & { readonly method: string }): CredentialPlace {
+    const headers = buildPersonaHeader(at.persona, requireCanonicalOrigin(at.url.origin))
     return hopPlace(this.credentialPlaces, at, headers, SHARED_LOGIN)?.place ?? 'both'
   }
 
-  /** What the app answered in the run of `runKey` when it was asked which of `persona`'s present credentials it takes at `url`. */
-  credentialAnswersAt(runKey: string, persona: ResolvedPersona, url: URL): readonly CredentialAnswer[] {
+  /** What the app answered in that run when it was asked which of `persona`'s present credentials it takes at `url`. */
+  credentialAnswersAt({ runKey, persona, url }: RunPage): readonly CredentialAnswer[] {
     const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
     return this.credentialPlaces.answersAt(runKey, persona, url, credentialDigest(headers))
   }

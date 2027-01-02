@@ -610,7 +610,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const { persona: _persona, personaHandle: _handle, ...anonymous } = req
     const runKey = this.resolveScopeRunKey(req, grant)
     const twin = madeUpTwinExchangeOf(req, grant, {
-      placeAt: (real, url) => this.credentialPlaceAt(runKey, real, req.method, url),
+      placeAt: (real, url) => this.credentialPlaceAt({ runKey, persona: real, method: req.method, url }),
       jarCookieHeaderAt: (session, url) =>
         jarCookieHeaderOf(this.sessionJars.get(resolveJarKey({ ...anonymous, session }, grant).jarKey)?.cookies.values(), url),
     })

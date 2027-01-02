@@ -275,11 +275,8 @@ export function askAgain(
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
   const { persona: real, origin, broker } = scope
   return askAs(scope, 'with a made-up credential', followed, ({ method, path }) => {
-    const made = madeUpAccountOf(
-      real,
-      origin,
-      broker.credentialPlaceAt(OUTSIDE_ANY_RUN, real, method, new URL(path, origin)),
-    )
+    const at = { runKey: OUTSIDE_ANY_RUN, persona: real, method, url: new URL(path, origin) }
+    const made = madeUpAccountOf(real, origin, broker.credentialPlaceAt(at))
     if (made === null) throw new Error('the account sends no credential Kovo could make up')
     const { persona, secrets } = made
     const grant = checkGrant(scope)
@@ -300,7 +297,10 @@ export function triedCredentials(
   path: string,
   { status, wireCredentialProvenance: wire }: BrokerExchangeResult,
 ): readonly CredentialAnswer[] {
-  const asked = broker.credentialAnswersAt(OUTSIDE_ANY_RUN, persona, new URL(path, origin))
+  const asked = broker.credentialAnswersAt({
+    ...{ runKey: OUTSIDE_ANY_RUN, persona },
+    url: new URL(path, origin),
+  })
   if (asked.length > 0) return asked
   const cookie = (wire?.cookieNames.length ?? 0) > 0
   const token = wire?.vaultHeaderNames.includes('authorization') === true
