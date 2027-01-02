@@ -2,9 +2,13 @@
  * DJ-AFL S3b host cookie custody (host-only): the ONE map of a prove hop's `RuntimeHostCookieCustody` onto the broker's
  * host-only fields, for every prove send (live egress, Verify-Fix retest, Gate-6 retest).
  */
+import { createHash } from 'node:crypto'
+import { isHttpToken } from '../../core/http/field-syntax.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
+  ForgedSessionCarrier,
+  RuntimeForgedSession,
   RuntimeHostCookieCustody,
   RuntimeHostOmitCredentialAtom,
   RuntimeHostOnlyVaultAtom,
@@ -21,6 +25,7 @@ import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
 import { BrokerDenied } from './broker-errors.ts'
+import type { HopCookieBinding } from './broker-hop-cookie-merge.ts'
 import { selectEligibleJarCookies, type JarredCookie } from './broker-hop-cookies.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
@@ -36,6 +41,7 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
   readonly hostOnlyVaultAtom?: RuntimeHostOnlyVaultAtom
   readonly hostOmitCredentialAtoms?: readonly RuntimeHostOmitCredentialAtom[]
   readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
+  readonly hostForgedSession?: Pick<RuntimeForgedSession, 'carrier' | 'jws'>
 } {
   if (custody === undefined) return {}
   switch (custody.kind) {
@@ -58,6 +64,10 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
       }
     case 'made_up_twin':
       return { hostMadeUpTwinOf: brokerMadeUpTwinSource(custody.source) }
+    case 'capability_readback':
+      return {} // an ordinary read on the wire: only its recorded fact differs
+    case 'forged_session':
+      return { hostForgedSession: { carrier: custody.carrier, jws: custody.jws } }
     default:
       return assertNever(custody, 'RuntimeHostCookieCustody')
   }
@@ -172,5 +182,149 @@ export function madeUpTwinExchangeOf(
       personas: new Map([[persona.handle, persona]]),
       secrets: [...(grant.secrets ?? []), ...secrets],
     },
+  }
+}
+
+/** The header line a forged session token rides. */
+export function forgedSessionHeaderOf(
+  carrier: ForgedSessionCarrier,
+  jws: string,
+): { readonly name: 'Cookie' | 'Authorization'; readonly value: string } {
+  switch (carrier.kind) {
+    case 'cookie':
+      return { name: 'Cookie', value: `${carrier.name}=${jws}` }
+    case 'authorization_bearer':
+      return { name: 'Authorization', value: `Bearer ${jws}` }
+    default:
+      return assertNever(carrier, 'ForgedSessionCarrier')
+  }
+}
+
+/** Every credential value and individual cookie pair value the run's vault holds. */
+function vaultValuesOf(grant: Pick<Grant, 'personas' | 'secrets'>): readonly string[] {
+  const pairValues = (raw: string): string[] =>
+    raw
+      .split(';')
+      .map(part => {
+        const eq = part.indexOf('=')
+        return eq > 0 ? part.slice(eq + 1).trim() : part.trim()
+      })
+      .filter(v => v.length > 0)
+  const personas = [...(grant.personas?.values() ?? [])].flatMap(
+    ({ secret, secretHistory, session }) => {
+      const rawLines = [
+        secret,
+        ...(secretHistory ?? []),
+        session?.value ?? '',
+        ...(session?.bundle?.cookies ?? []).map(cookie => cookie.value),
+        ...Object.values(session?.bundle?.headers ?? {}).flatMap(header =>
+          typeof header === 'string' ? [header] : [],
+        ),
+      ]
+      return rawLines.flatMap(line => (line ? [line, ...pairValues(line)] : []))
+    },
+  )
+  const extras = (grant.secrets ?? []).flatMap(({ value }) =>
+    value ? [value, ...pairValues(value)] : [],
+  )
+  return [...personas, ...extras]
+}
+
+// @syntactic-regex: rfc RFC 7515 — JWS compact serialization
+const isCompactJws = (t: string): boolean => /^[\w-]+\.[\w-]+\.[\w-]+$/.test(t)
+
+/** SHA-256 hex digest of a forged JWS serialization. */
+export const forgedSessionDigestOf = (jws: string): string =>
+  createHash('sha256').update(jws, 'utf8').digest('hex')
+
+/**
+ * The one credential of a forged session hop, or why it may not be sent. Each vault value and cookie pair is checked on
+ * its own (never via whole-header fingerprint): a token that any persona already holds, or that the run already saw on
+ * a non-forged hop or served response, is that credential and no forgery.
+ */
+export function forgedSessionBindingOf(
+  req: Pick<
+    BrokerHttpRequest,
+    'hostForgedSession' | 'hostCookieSlotSwap' | 'pinnedJarSnapshot' | 'authMutation' | 'csrfBind'
+  >,
+  forged: NonNullable<BrokerHttpRequest['hostForgedSession']>,
+  hop: {
+    readonly method: string
+    readonly includePersona: boolean
+    readonly jarCookies: number
+    readonly credentialHeaders: readonly string[]
+    readonly grant: Pick<Grant, 'personas' | 'secrets'>
+    readonly seenNonForgedAuthAtom: boolean
+    readonly servedEphemeral: boolean
+  },
+):
+  | { readonly kind: 'refused'; readonly why: string }
+  | {
+      readonly kind: 'bound'
+      readonly header: ReturnType<typeof forgedSessionHeaderOf>
+      readonly binding: HopCookieBinding
+    } {
+  const refused = (why: string) => ({ kind: 'refused', why }) as const
+  if (hop.method !== 'GET' && hop.method !== 'HEAD') return refused('the hop is not a read')
+  if (!isCompactJws(forged.jws)) return refused('the token is not a signed compact JWS')
+  if (forged.carrier.kind === 'cookie' && !isHttpToken(forged.carrier.name))
+    return refused('the cookie carrier name is not a valid token')
+  if (hop.includePersona || hop.jarCookies > 0 || hop.credentialHeaders.length > 0)
+    return refused('the hop holds another credential')
+  if (req.hostCookieSlotSwap || req.pinnedJarSnapshot || req.authMutation || req.csrfBind)
+    return refused('the hop binds another credential')
+  if (hop.servedEphemeral)
+    return refused('the token matches a served ephemeral token from this run')
+  if (hop.seenNonForgedAuthAtom)
+    return refused('the token matches a previously seen wire credential atom from this run')
+  if (vaultValuesOf(hop.grant).some(value => value === forged.jws || value.includes(forged.jws)))
+    return refused('a persona vault holds this very token, so it is no forgery')
+  const { carrier, jws } = forged
+  return {
+    kind: 'bound',
+    header: forgedSessionHeaderOf(carrier, jws),
+    binding: {
+      mergedCookies: new Map(carrier.kind === 'cookie' ? [[carrier.name, jws]] : []),
+      jarCookieNames: [],
+      vaultCookieNames: [],
+    },
+  }
+}
+
+/**
+ * The stamps of one answered hop over its `recorded` request headers, for every recorder (live egress and both retests).
+ * A capability is emitted only when this very answer served the secret. A forged hop records the credential line it
+ * sent, which the broker masks everywhere else, and its attestation digests that exact token.
+ */
+export function hostCustodyFactStamps(
+  custody: RuntimeHostCookieCustody | undefined,
+  recorded: Record<string, string>,
+  answer: { readonly status: number; readonly body: string },
+) {
+  switch (custody?.kind) {
+    case 'capability_readback':
+      return answer.status === 200 && answer.body.includes(custody.secret)
+        ? { requestHeaders: recorded, emittedCapabilities: [custody.capabilityId] }
+        : { requestHeaders: recorded }
+    case 'forged_session': {
+      const { name, value } = forgedSessionHeaderOf(custody.carrier, custody.jws)
+      const key = name.toLowerCase()
+      const rest = Object.entries(recorded).filter(([k]) => k.toLowerCase() !== key)
+      const requestHeaders = { ...Object.fromEntries(rest), [key]: value }
+      if (custody.attestation.kind === 'control') return { requestHeaders }
+      const { kind: _derived, ...derivation } = custody.attestation
+      const artifactDigest = createHash('sha256').update(custody.jws).digest('hex')
+      return { requestHeaders, cryptoAttestations: [{ ...derivation, artifactDigest }] }
+    }
+    case undefined:
+    case 'raw_cookie':
+    case 'slot_swap':
+    case 'jar_snapshot':
+    case 'vault_atom':
+    case 'omit_atoms':
+    case 'made_up_twin':
+      return { requestHeaders: recorded }
+    default:
+      return assertNever(custody, 'RuntimeHostCookieCustody')
   }
 }

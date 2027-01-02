@@ -46,7 +46,12 @@ import { localFirstShard, remoteFirstShard } from './sharded-gate-first-shard.mt
 import { localGateRefusal } from './merge-local-gate-state.mts'
 import type { FirstShard, ShardedGateRequest, ShardedGateResult } from './remote-sharded-gate.mts'
 import type { ShardRequest } from './merge-batch-shard-request.mts'
-import { isShardRequest, shardRequestExports, withResidual } from './merge-batch-shard-request.mts'
+import {
+  isShardRequest,
+  requestUnder,
+  shardRequestExports,
+  withResidual,
+} from './merge-batch-shard-request.mts'
 import { formatGateStartLine } from './merge-batch-gate-log-lines.mts'
 import { mergeLogFileName } from './merge-log-clock.mts'
 import {
@@ -544,7 +549,8 @@ export function makeDefaultGate(
         )
       if (!isShardRequest(req.shardRequest))
         throw new TypeError(`merge-batch gate ${req.label}: shardRequest is off-contract`)
-      const asked = req.shardRequest.kind !== 'default' // a re-gate's own selection: no FAST_IMPACT_P0
+      const wanted = requestUnder(process.env, req.shardRequest)
+      const asked = wanted.kind !== 'default' // a re-gate's own selection: no FAST_IMPACT_P0
       // A custom (hermetic) gate command has no fast lane to scope, like FAST_IMPACT_P0 admission below: never marked.
       const sweepMarks = !opts.dryRun && !customCmd
       // FAST_IMPACT_P0 (lib/post-merge-full-sweep.mts): an all-p0 non-kernel batch gates on its bounded closure.
@@ -565,7 +571,7 @@ export function makeDefaultGate(
       if (fast?.line) process.stderr.write(`[merge-batch] ${fast.line}\n`)
       // A FAST_IMPACT_P0 closure gate shards its residual; on one node it runs `--shard 1/1 --shard-files-from <list>`:
       // a staged file (scp'd to a remote gate), never argv (MAX_ARG_STRLEN).
-      const request = withResidual(req.shardRequest, fast?.files ?? null)
+      const request = withResidual(wanted, fast?.files ?? null)
       const t = Date.now()
       let placeMs = 0 // LANDING_TIMING gate_place: gate call -> first single-node placement header (pick waits, rescue)
       const started = () => {

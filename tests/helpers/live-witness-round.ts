@@ -1,20 +1,22 @@
 /**
  * One hermetic stored `browser_exec` round whose probe is a live `user.newPage()` lease: real lease attestation, live
- * witness selection, render-sweep twin capture and the untouched kernel; only the Chromium page and the attestor binding
- * are doubles (the external browser process edge).
+ * witness selection, host attestor, render-sweep twin capture and the untouched kernel; only the Chromium page is a double
+ * (the external browser process edge).
  */
 import type {
   RuntimeBrowserBindingAttachment,
   RuntimeBrowserHydration,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
-import type { PlaywrightLivePage } from '../../src/server/boundary/browser/launch.ts'
-import type {
-  BrowserExecutionAttestation,
-  FrameBoundAttestedCallback,
-} from '../../src/server/boundary/browser/scoped-browser-types.ts'
+import { openLiveEntryCustody } from '../../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
+import type { HostCdpSession } from '../../src/server/boundary/browser/browser-witness-cdp.ts'
+import {
+  createHostExecutionAttestor,
+  KOVO_EXECUTION_ATTESTATION_BINDING,
+} from '../../src/server/boundary/browser/scoped-browser-attestor.ts'
 import { LiveExecAttestation } from '../../src/server/boundary/browser/scoped-browser-live-attest.ts'
-import type { ShortAliasHostExecutionAttestor } from '../../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
+import type { ScopedBrowserVisitHelpers } from '../../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
+import { NO_PRIOR_NONCES } from '../../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import type { LiveNavCustody } from '../../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../src/server/core/budgets/run-safety-budgets-witness.ts'
 import { HostMintedOracle } from '../../src/server/proof-receipt.ts'
@@ -48,6 +50,7 @@ import {
 } from './browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
 import { openTestWriteSeal } from './prove-browser-custody.ts'
+import { FakeCdpBrowserPage } from './scoped-browser-port-fake.ts'
 
 const RUN_ID = 'run-live-witness'
 export const ORIGIN = 'http://127.0.0.1:9'
@@ -179,6 +182,7 @@ export function silentSweep(
       return {
         kind: 'loaded',
         hydration: QUIESCED_HYDRATION,
+        subresources: null,
         documentLoad: { finalUrl: served, status: at.status ?? 200 },
         startedAtMs: now,
         endedAtMs: now,
@@ -216,103 +220,80 @@ export function silentSweep(
   return { sweep, port, visits }
 }
 
+/** The scripted browser behind each page of {@link leasePage}. */
+const browserOf = new WeakMap<object, FakeCdpBrowserPage>()
+
 /**
- * A host attestor double reporting `calls` verified callbacks from the `/feed` frame once `execute()` runs. Like the
- * real binding, each callback is stamped when the page executes (inside the probe navigation), never when the lease
- * is constructed: a constructor-time stamp can precede the page's `startedAtMs` by a clock tick. `rejected` = binding
- * calls it refused (a nonce other than the armed one).
+ * The real host attestor for a lease over {@link leasePage}, and what runs in that page: `execute()` is a script of it that
+ * calls the host's binding `calls` times with the armed nonce, and `rejected` times with another one.
  */
-export function attestorHelper(calls: number, rejected = 0, frameUrl = FEED) {
-  let at: number | null = null
+export function attestorHelper(calls: number, rejected = 0) {
+  let runs: ((nonce: string) => void) | null = null
+  let armed = ''
   const execute = (): void => {
-    at ??= Date.now()
+    if (runs === null) throw new Error('the lease armed no page that could run a script')
+    for (let n = 0; n < calls; n++) runs(armed)
+    for (let n = 0; n < rejected; n++) runs(`another-${armed}`)
   }
-  const helpers = {
-    createHostExecutionAttestor: (o: { nonce?: string | undefined }) => {
-      const snapshot = (): BrowserExecutionAttestation => {
-        const fired = at === null ? 0 : calls
-        return {
-          nonce: o.nonce ?? '',
-          bindingName: '__kovoAttestExecution',
-          verified: fired > 0,
-          callbackCount: fired,
-          rejectedAttempts: at === null ? 0 : rejected,
-          armedNonceRefused: 0,
-          attestedSinks: [],
-          sinkTagsOmitted: 0,
-          frameOrigin: fired > 0 ? ORIGIN : null,
-          attestedAt: fired > 0 ? at : null,
-          callbacks: Array.from({ length: fired }, () => ({
-            frameUrl,
-            runtimeOrigin: ORIGIN,
-            attestedAt: at ?? 0,
-            channel: 'isolated_binding' as const,
-          })),
-          shortAlias: { status: 'intact' },
-          binding: { kind: 'attached' },
-          priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
-        }
-      }
-      const frameBoundCallbacks = (): FrameBoundAttestedCallback[] =>
-        (snapshot().callbacks ?? []).map(c => ({
-          ...c,
-          frameUrl: c.frameUrl as FrameBoundAttestedCallback['frameUrl'],
-          ...{ frameId: ROOT_WINDOW, pageFrameId: ROOT_WINDOW, routeUrl: c.frameUrl },
-          target: 'page',
-        }))
+  const helpers: Pick<ScopedBrowserVisitHelpers, 'createHostExecutionAttestor'> = {
+    createHostExecutionAttestor: o => {
+      const attestor = createHostExecutionAttestor({
+        ...o,
+        ...{ priorNonces: NO_PRIOR_NONCES, now: Date.now },
+      })
+      armed = attestor.nonce
       return {
-        nonce: o.nonce ?? '',
-        bindingName: '__kovoAttestExecution',
-        shortBindingName: null,
-        attachToPage: async () => ({ kind: 'attached' }),
-        attachToCdp: async () => ({ kind: 'attached' }),
-        settle: async () => ({
-          kind: 'settled',
-          callbacks: frameBoundCallbacks(),
-          armedNonceRefused: 0,
-        }),
-        snapshot,
-        frameBoundCallbacks,
-        verifySinks: () => [],
-      } as ShortAliasHostExecutionAttestor
+        ...attestor,
+        attachToPage: async page => {
+          const browser = browserOf.get(page)
+          runs = nonce =>
+            void browser?.run(
+              ROOT_WINDOW,
+              `${KOVO_EXECUTION_ATTESTATION_BINDING}(${JSON.stringify(nonce)})`,
+            )
+          return await attestor.attachToPage(page)
+        },
+      }
     },
   }
   return { helpers, execute }
 }
 
-const ROOT_WINDOW = 'root'
+/** The id that the scripted browser gives a page's main frame. */
+const ROOT_WINDOW = 'main'
 
-/** A lease's root page over a scripted CDP session; `commit` is Chromium committing a document in it. */
-export function leasePage(url = FEED): {
-  readonly page: PlaywrightLivePage
-  readonly commit: (url: string) => void
-} {
-  const onNavigated: ((params: unknown) => void)[] = []
-  const session = {
-    send: async (method: string) =>
-      method === 'Target.getTargetInfo' ? { targetInfo: { targetId: ROOT_WINDOW } } : {},
-    on: (event: string, listener: (params: unknown) => void) => {
-      if (event === 'Page.frameNavigated') onNavigated.push(listener)
-    },
+/** A lease's root page over a scripted browser; `commit` is Chromium committing a document in it. */
+export function leasePage(url = FEED) {
+  const browser = new FakeCdpBrowserPage({ url, securityOrigin: new URL(url).origin })
+  const newCDPSession = async (): Promise<HostCdpSession> => {
+    const session = (await browser.cdpContext().newCDPSession?.()) as HostCdpSession
+    return {
+      on: session.on,
+      send: async (method, params) =>
+        method === 'Target.getTargetInfo'
+          ? { targetInfo: { targetId: ROOT_WINDOW } }
+          : await session.send(method, params),
+    }
   }
   const page = {
-    context: () => ({ newCDPSession: async () => session }),
+    context: () => ({ newCDPSession }),
     isClosed: () => false,
     content: async () => '<html><body><ul><li>stored</li></ul></body></html>',
     url: () => url,
   }
+  browserOf.set(page, browser)
   return {
-    page: page as unknown as PlaywrightLivePage,
-    commit: url => {
-      const frame = { id: ROOT_WINDOW, loaderId: 'L1', url }
-      for (const listener of onNavigated) listener({ frame })
-    },
+    page,
+    commit: (to: string): void => browser.navigate(ROOT_WINDOW, to, new URL(to).origin),
   }
 }
 
-/** A lease's host-only custody double (a script page with no driven action beyond its entry `goto`). */
+/** The real host-only custody of a new lease: a script page with no driven action beyond its entry `goto`. */
 export const custodyDouble = (execWitness: LiveNavCustody['execWitness']): LiveNavCustody =>
-  Object.freeze({ actions: () => Object.freeze([]), execWitness }) as unknown as LiveNavCustody
+  openLiveEntryCustody(
+    ...(['live-witness-lease', { kind: 'navigate' }, () => undefined, () => []] as const),
+    ...([execWitness, () => false] as const),
+  ).custody
 
 /** A script-recorded armed visit of `/feed`. */
 export interface ManualVisit {
@@ -378,6 +359,9 @@ const ARM_DEPS: KovoDiffDeps = {
   view: () => null,
   isOwnerCanary: () => false,
   isSinkHandle: () => false,
+  isBlindExecHandle: () => false,
+  readsFsSentinel: () => false,
+  onStagedSentinelRead: () => {},
   record: () => undefined,
   afterControl: async () => undefined,
   observesBeforeProbe: () => false,
@@ -525,7 +509,7 @@ export async function liveRound(
         'bob',
         url,
         'doc-live-control',
-        attestorHelper(controlPage.calls, controlPage.rejected, url),
+        attestorHelper(controlPage.calls, controlPage.rejected),
         () => undefined,
       ),
     )
@@ -542,7 +526,7 @@ export async function liveRound(
   // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
   for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
     const open = () =>
-      openLive(v, probeUrl, `doc-live-${v}`, attestorHelper(calls, 0, probeUrl), lease =>
+      openLive(v, probeUrl, `doc-live-${v}`, attestorHelper(calls), lease =>
         taint(lease, mint.nonce),
       )
     await (opts.viewerArm === 'probe' ? inArm('probe', state.exchanges.at(-1)!, open) : open())
@@ -551,7 +535,8 @@ export async function liveRound(
   const revisit = silentSweep(credentialOf, settledVisit?.calls, personas, {}, 'revisit')
   const settledPort: RenderSweepBrowserPort = {
     visit: async req => {
-      if (req.guard.kind === 'consult') return { kind: 'failed', reason: 'refused_in_test' }
+      if (req.guard.kind === 'consult')
+        return { kind: 'failed', cause: 'guard_refused', reason: 'refused_in_test' }
       const visit = await revisit.port.visit(req)
       const hydration = settledVisit?.hydration ?? QUIESCED_HYDRATION
       return visit.kind === 'loaded'

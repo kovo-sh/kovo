@@ -28,9 +28,12 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  carrierNamesOf,
+  claimNamesOf,
   surfaceOutcomeOf,
   type CredentialBearing,
   type DeclaredParamSlot,
+  type DroppedProof,
   type MountObservation,
   type MountRecordResult,
   type ObservedMountFact,
@@ -57,6 +60,7 @@ interface OperationEntry {
   readonly sources: Set<SurfaceDiscoverySource>
   spelledInSource: boolean
   readonly handlers: Set<string>
+  readonly guardNotes: Set<string>
   /** First answer per `answerSlot`, with what any answer of that slot has to do with a credential (`addAnswer`). */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
@@ -64,6 +68,7 @@ interface OperationEntry {
   /** One slot per location and name. */
   readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
+  readonly mountPaths: Set<string>
 }
 
 const paramSlot = ({ plane, name }: ParamName): string => `${plane}:${name}`
@@ -143,6 +148,7 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     slotOf(a.universe),
     a.persona,
     a.requestAuth ?? 'unattested',
+    a.anonymousCarriers === undefined ? null : carrierNamesOf(a.anonymousCarriers),
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
@@ -188,6 +194,10 @@ const proofSlot = (p: SurfaceProof): string =>
     p.attestedOwners.toSorted(),
     p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
+    p.anonymousCarriers === undefined ? null : carrierNamesOf(p.anonymousCarriers),
+    p.verdict.kind === 'policy_sealed'
+      ? [p.verdict.sealed.kind, claimNamesOf(p.verdict.sealed).toSorted()]
+      : null,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
@@ -199,7 +209,30 @@ const proofSlot = (p: SurfaceProof): string =>
 /** One more round (or `proof.attempts` of them) on the verdict's row. */
 function addProof(proofs: Map<string, SurfaceProof>, proof: SurfaceProof): void {
   const slot = proofSlot(proof)
-  proofs.set(slot, { ...proof, attempts: (proofs.get(slot)?.attempts ?? 0) + proof.attempts })
+  const { attempts = 0, verdict: held } = proofs.get(slot) ?? {}
+  const verdict =
+    proof.verdict.kind === 'policy_sealed' && held?.kind === 'policy_sealed'
+      ? { ...proof.verdict, rounds: [...held.rounds, ...proof.verdict.rounds] }
+      : proof.verdict
+  proofs.set(slot, { ...proof, verdict, attempts: attempts + proof.attempts })
+}
+
+/** Move each round a dropped case rested on to a row that settles nothing; the other rounds of its row stand. */
+function splitDropped(
+  proofs: Map<string, SurfaceProof>,
+  dropped: ReadonlyMap<string, DroppedProof>,
+): void {
+  for (const [slot, { verdict, attempts, ...proof }] of [...proofs]) {
+    if (verdict.kind !== 'policy_sealed') continue
+    const rounds = verdict.rounds.filter(ids => !ids.some(id => dropped.has(id)))
+    const lost = verdict.rounds.length - rounds.length
+    if (lost === 0) continue
+    proofs.delete(slot)
+    if (attempts > lost)
+      addProof(proofs, { ...proof, attempts: attempts - lost, verdict: { ...verdict, rounds } })
+    const sealed = { kind: 'dropped', claims: claimNamesOf(verdict.sealed) } as const
+    addProof(proofs, { ...proof, attempts: lost, verdict: { ...verdict, sealed, rounds: [] } })
+  }
 }
 
 /** `fact` naming the action `request` sent that `readAs` leaves out. */
@@ -232,12 +265,29 @@ const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationR
   sources: [...e.sources],
   spelledInSource: e.spelledInSource,
   handlers: [...e.handlers],
+  guardNotes: [...e.guardNotes],
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
   paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
+  mountPaths: [...e.mountPaths],
   ...params,
 })
+
+/** Whether the source writes routes (source, a spec), or only names a path that was requested. */
+function isDeclaring(source: SurfaceDiscovery['source']): boolean {
+  switch (source) {
+    case 'declared_spec':
+    case 'served_spec':
+    case 'source_attested':
+      return true
+    case 'wire_index':
+    case 'auth_custody':
+      return false
+    default:
+      return assertNever(source)
+  }
+}
 
 export class RunSurfaceLedger {
   private readonly operations = new Map<ScopedOperationKey, OperationEntry>()
@@ -250,8 +300,12 @@ export class RunSurfaceLedger {
     string,
     { readonly key: ScopedOperationKey; readonly slot: string }
   >()
+  /** Where each refused (`401` / `403`) exchange of this session was sent; `null`: the host holds no concrete path of it. */
+  private readonly refusedPaths = new Map<string, string | null>()
   /** The issuing exchange per linked write, which may be told before the write's own round is recorded. */
   private readonly issuers = new Map<string, string>()
+  /** By probe exchange: the review may drop a case before its round's verdict is recorded. */
+  private readonly dropped = new Map<string, DroppedProof>()
   private readonly mounts = new Map<string, ObservedMountFact>()
   private answerMoves = 0
   /** The operations a spec or schema read this session declares no parameter on. */
@@ -270,8 +324,8 @@ export class RunSurfaceLedger {
   }
 
   /**
-   * Moves whenever an answer, a live path, a mount sighting, a source route or its handler is added: what tells where the
-   * app is mounted.
+   * Moves whenever an answer, a live path, a mount sighting, a source or spec route or a handler is added: what tells where
+   * the app is mounted and which routes it declares.
    */
   get answerRevision(): number {
     return this.answerMoves
@@ -301,8 +355,7 @@ export class RunSurfaceLedger {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
-    if (discovery.source === 'source_attested' && !entry.sources.has('source_attested'))
-      this.answerMoves += 1
+    if (isDeclaring(discovery.source) && !entry.sources.has(discovery.source)) this.answerMoves += 1
     this.addSource(entry, discovery.source)
     this.addLiveExemplar(entry, liveExemplar)
     return { kind: 'recorded', key: result.identity.key }
@@ -378,20 +431,25 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', key: result.identity.key }
   }
 
-  /** The host-verified `path:line` a `source_attested` route was registered at. */
-  recordSourceHandler(route: OperationSpelling, at: string): SurfaceRecordResult {
+  /** The host-verified `path:line` a `source_attested` route was registered at, and its guard note (`''`: none). */
+  recordSourceHandler(route: OperationSpelling, at: string, note: string): SurfaceRecordResult {
     const result = sourceIdentityOf(route)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    const { handlers } = this.entryOf(result.identity)
-    if (!handlers.has(at)) this.answerMoves += 1
+    const { handlers, guardNotes } = this.entryOf(result.identity)
+    if (!handlers.has(at) || (note !== '' && !guardNotes.has(note))) this.answerMoves += 1
     handlers.add(at)
+    if (note !== '') guardNotes.add(note)
     return { kind: 'recorded', key: result.identity.key }
   }
 
-  /** `formPairs`: the declarable pairs of the request's form body (`declarableFormPairsOf`), read here and never kept. */
+  /**
+   * `formPairs`: the declarable pairs of the request's form body (`declarableFormPairsOf`), read here and never kept.
+   * `sentPath`: the concrete path it was sent on, kept for a refusal alone ({@link refusedPathsOf}).
+   */
   recordExchange(
     exchange: SurfaceExchange,
     formPairs: readonly string[] = [],
+    sentPath: string | null = null,
   ): SurfaceExchangeResult {
     const { origin: _o, method: _m, path: _p, liveExemplar, ...sighting } = exchange
     if (sighting.exchangeId.trim() === '') return this.reject('unbound_exchange')
@@ -404,14 +462,42 @@ export class RunSurfaceLedger {
     const { slot, fresh } = addAnswer(entry.answers, withSentAction(answer, exchange, operation))
     if (fresh) this.answerMoves += 1
     this.rowOf.set(sighting.exchangeId, { key, slot })
+    if (sighting.status === 401 || sighting.status === 403)
+      this.refusedPaths.set(sighting.exchangeId, sentPath)
     this.applyLink(sighting.exchangeId)
     return { kind: 'recorded', key, fresh }
+  }
+
+  /**
+   * The concrete paths of every refused exchange on the answer row that `exchangeId` stands on. `null`: one of them has none
+   * on record (an earlier session's has none), so the refusal may be about any object. In memory only, never exported.
+   */
+  refusedPathsOf(exchangeId: string): readonly string[] | null {
+    const row = this.rowOf.get(exchangeId)
+    if (row === undefined || !this.refusedPaths.has(exchangeId)) return null
+    const paths = new Set<string>()
+    for (const [id, path] of this.refusedPaths) {
+      const at = this.rowOf.get(id)
+      if (at?.key !== row.key || at.slot !== row.slot) continue
+      if (path === null) return null
+      paths.add(path)
+    }
+    return [...paths]
   }
 
   /** The first live path of an operation is kept. */
   private addLiveExemplar(entry: OperationEntry, liveExemplar: string | null): void {
     if (entry.liveExemplar !== null || liveExemplar === null) return
     entry.liveExemplar = liveExemplar
+    this.answerMoves += 1
+  }
+
+  /** What one served path of a recorded operation shows of a numeric mount ({@link SurfaceOperationRecord.mountPaths}). */
+  recordMountPath(key: ScopedOperationKey, path: string | null): void {
+    const held = this.operations.get(key)?.mountPaths
+    // Paths of one operation differ in the number alone, and a second number already proves it a record id.
+    if (held === undefined || path === null || held.size > 1 || held.has(path)) return
+    held.add(path)
     this.answerMoves += 1
   }
 
@@ -442,7 +528,20 @@ export class RunSurfaceLedger {
     const { proofs } = this.entryOf(result.identity)
     const row: SurfaceProof = { phase: 'live', ...settled, attempts: 1 }
     addProof(proofs, withSentAction(row, prove, result.identity.operation))
+    splitDropped(proofs, this.dropped)
     return { kind: 'recorded', key: result.identity.key }
+  }
+
+  /** The review dropped a case: the round it rested on settles nothing any more. `false`: told before. */
+  recordDroppedProof(dropped: DroppedProof): boolean {
+    if (this.dropped.has(dropped.probeExchangeId)) return false
+    this.dropped.set(dropped.probeExchangeId, dropped)
+    for (const { proofs } of this.operations.values()) splitDropped(proofs, this.dropped)
+    return true
+  }
+
+  droppedProofs(): readonly DroppedProof[] {
+    return [...this.dropped.values()]
   }
 
   recordMount({ kind, origin: rawOrigin, path: rawPath }: MountObservation): MountRecordResult {
@@ -475,6 +574,7 @@ export class RunSurfaceLedger {
       sources,
       spelledInSource,
       handlers,
+      guardNotes,
       answers,
       proofs,
       declaredParams,
@@ -491,6 +591,7 @@ export class RunSurfaceLedger {
       if (undeclaredSentCount > 0)
         this.paramEntryOf(identity.key).undeclaredSentCount += undeclaredSentCount
       for (const at of handlers) entry.handlers.add(at)
+      for (const note of guardNotes) entry.guardNotes.add(note)
       for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
       for (const a of answers) addAnswer(entry.answers, { ...a, phase: restoredPhaseOf(a.phase) })
@@ -530,7 +631,9 @@ export class RunSurfaceLedger {
     this.params.clear()
     this.templates.clear()
     this.rowOf.clear()
+    this.refusedPaths.clear()
     this.issuers.clear()
+    this.dropped.clear()
     this.mounts.clear()
     this.routeFiles.clear()
     this.inputless.clear()
@@ -559,17 +662,7 @@ export class RunSurfaceLedger {
   private addSource(entry: OperationEntry, source: SurfaceDiscovery['source']): void {
     entry.sources.add(source)
     const { origin, operation } = entry.identity
-    switch (source) {
-      case 'declared_spec':
-      case 'served_spec':
-      case 'source_attested':
-        return this.templates.get(origin)?.declare(operation)
-      case 'wire_index':
-      case 'auth_custody':
-        return
-      default:
-        return assertNever(source)
-    }
+    if (isDeclaring(source)) this.templates.get(origin)?.declare(operation)
   }
 
   private paramEntryOf(key: ScopedOperationKey): ParamEntry {
@@ -593,10 +686,12 @@ export class RunSurfaceLedger {
       sources: new Set(),
       spelledInSource: false,
       handlers: new Set(),
+      guardNotes: new Set(),
       answers: new Map(),
       proofs: new Map(),
       paramSlots: new Map(),
       liveExemplar: null,
+      mountPaths: new Set(),
     }
     this.operations.set(identity.key, entry)
     const templates = this.templates.get(identity.origin) ?? new OperationTemplateIndex()

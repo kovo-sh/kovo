@@ -1,4 +1,5 @@
 import { endpointSources } from '../../../domain.ts'
+import { isErr } from '../../core/fx/result.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import { resolveRunPersonas } from '../../boundary/custody/vault.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
@@ -26,7 +27,7 @@ import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownershi
 // Facade: composes the free-function modules (state / phase0 / coordinator) over one explicit `PlannerRunState`;
 // every previously exported symbol is re-exported here unchanged.
 export type { ExecReconPlannerHost } from './exec-recon-planner-state.ts'
-export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-planner-phase0.ts'
+export { prioritizePhase0Origins } from './exec-recon-planner-phase0.ts'
 
 type Phase0SkipReason = Parameters<typeof recordSkippedSurfaceMap>[1]
 
@@ -70,7 +71,6 @@ export class ExecReconPlanner {
   phase0SkipReason(run: Run): Phase0SkipReason | null {
     const storage = this.host.storage
     if (run.phase0CompletedAt) return 'already_mapped'
-    if (run.capabilityTier === 0) return 'live_requests_not_allowed'
     const mapped = (origin?: string) =>
       endpointSources.some(
         source =>
@@ -107,7 +107,9 @@ export class ExecReconPlanner {
     const { claimed, job } = claimThreatModelWorker(scope, host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
       `Map the deterministic surface (endpoints, JS, forms) of ${approvedAssets.length} approved hosts before planning.`)
     const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
-    const { reposDir } = host.projectReposMount(freshRun.projectId)
+    const mount = host.readReposMount(freshRun.projectId)
+    // A folder that cannot be read is still handed over: the walk of it records why.
+    const { reposDir } = isErr(mount) ? mount.error : mount.value
     const ctx = { job, claimed, approvedOrigins, reposDir, grant, secrets }
     const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
     if (host.storage.worker(claimed.id).status !== 'running') return

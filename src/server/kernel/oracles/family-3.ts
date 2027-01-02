@@ -10,7 +10,7 @@ import {
   type RoleName,
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
-import { readBodyJson, readbackStateFingerprint, repeatsJsonKey } from '../support/json-leaves.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import {
   collectJsonLeavesBounded,
   leafVisitor,
@@ -35,13 +35,6 @@ import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import { VOLATILE_TRANSPORT_REQUEST_HEADERS } from '../../core/http/header-read.ts'
 import {
-  clockArmOf,
-  hostInstantOf,
-  legacyClockBefore,
-  strictlyBeforeByHostOrder,
-  type ClockArm,
-} from '../support/host-order.ts'
-import {
   credentialHeaderEntries,
   exchangeAuthHeaderPredicate,
   repeatsHeaderName,
@@ -62,16 +55,17 @@ import {
   normStr,
   isOk,
   originErr,
+  recordPrecedes,
   routeMismatch,
   actorUnbound,
   diffBoth,
   isReadVerb,
   allPos,
   DEFAULT_TOL,
-  round6,
   isPlainKey,
   scanTenantMarkers,
   type HEntry,
+  targetReadings,
   tryDecodeSeg,
   words,
   ownEntries,
@@ -86,16 +80,14 @@ import {
 } from './family-1.ts'
 import {
   opMismatch,
-  type StateDeltaConservationInput,
+  type ConservationWindowInput,
   checkRecs,
   tsOf,
   checkRecord,
   type PrimDec,
   pDeny,
-  P_STATE,
   stubRec,
   pOk,
-  evaluateJsonPathNumber,
   type WireFramingCacheDifferentialInput,
   unauthenticatedControl,
   rbReuseOrOriginErr,
@@ -126,12 +118,7 @@ export const sameRequest = (a: HRec, b: HRec): boolean =>
   normKey(a.method) === normKey(b.method) &&
   concreteTarget(a) === concreteTarget(b) &&
   !opMismatch(a, b)
-export function checkConservationWindow(
-  input: Pick<
-    StateDeltaConservationInput,
-    'baselineReadback' | 'finalReadback' | 'actions' | 'verifySignature' | 'tolerance'
-  >,
-): string | null {
+export function checkConservationWindow(input: ConservationWindowInput): string | null {
   const recErr = checkRecs(
     input.verifySignature,
     [input.baselineReadback, 'baseline_readback'],
@@ -158,17 +145,9 @@ export function checkConservationWindow(
     bh = requestHeaderIdentity(b, omit)
   if (bh === null || bh !== requestHeaderIdentity(f, omit))
     return 'baseline_and_final_request_header_mismatch'
-  // QA-799F24772 n5 + residual: window order is host order (`host-order.ts`), never a raw stamp comparison. Spanned
-  // records order only by `x.done < y.sent`, so an action sent before the baseline completed (or a final read sent
-  // before an action completed) straddles and orders nothing; a malformed or mixed spanned/untimed pair fails closed.
-  // A wholly untimed pair orders by its strict host instant (an equal or malformed stamp orders nothing).
-  const arm = (r: HRec): ClockArm => clockArmOf({ ...r, exchangeId: r.id, step: { method: '' } }),
-    instant = (r: HRec): ClockArm => ({ span: hostInstantOf(tsOf(r)), timestampMs: tsOf(r) }),
-    precedes = (x: HRec, y: HRec): boolean => {
-      const at = arm(x).span === 'unstamped' && arm(y).span === 'unstamped' ? instant : arm
-      return strictlyBeforeByHostOrder(at(x), at(y), legacyClockBefore)
-    }
-  if (!precedes(b, f)) return 'non_monotonic_baseline_final_timestamp'
+  // QA-799F24772 n5 + residual: window order is host order (`recordPrecedes`): an action sent before the baseline completed
+  // (or a final read sent before an action completed) straddles and orders nothing.
+  if (!recordPrecedes(b, f)) return 'non_monotonic_baseline_final_timestamp'
   let anyOk = false,
     allBeforeFinal = true
   const seen = new Set<string>()
@@ -182,81 +161,13 @@ export function checkConservationWindow(
     if (act.method && isReadVerb(act.method)) return 'action_not_mutating'
     if (seen.has(act.id)) return 'duplicate_action_exchange_id'
     seen.add(act.id)
-    if (!precedes(b, act)) return 'action_precedes_baseline_readback'
-    allBeforeFinal &&= precedes(act, f)
+    if (!recordPrecedes(b, act)) return 'action_precedes_baseline_readback'
+    allBeforeFinal &&= recordPrecedes(act, f)
     anyOk ||= isOk(act.status)
   }
   if (!anyOk) return 'no_successful_action'
   if (!allBeforeFinal) return 'final_readback_precedes_actions'
   return allPos(input.tolerance ?? DEFAULT_TOL) ? null : 'invalid_tolerance'
-}
-
-export function evaluateStateDeltaAndConservation(input: StateDeltaConservationInput): PrimDec {
-  if (!input) return pDeny(P_STATE, 'missing_input')
-  const winErr = checkConservationWindow(input)
-  if (winErr) return pDeny(P_STATE, winErr)
-  const b = input.baselineReadback,
-    f = input.finalReadback,
-    tol = input.tolerance ?? DEFAULT_TOL
-  if (input.structuralOnly) {
-    if (stubRec(f)) return pDeny(P_STATE, 'terminal_impact_unproven_intermediate_stub')
-    // c60-f7910c6032 / c60-7ffe3e1256: a repeated-key or `unread` (null) side is never a persisted delta.
-    const bFp = readbackStateFingerprint(b),
-      fFp = readbackStateFingerprint(f)
-    if (repeatsJsonKey(b.body) || repeatsJsonKey(f.body) || (bFp === null) !== (fFp === null))
-      return pDeny(P_STATE, 'unread_state_readback', 'structural_delta')
-    return bFp === fFp
-      ? pDeny(P_STATE, 'zero_state_delta', 'structural_delta')
-      : pOk(P_STATE, 'structural_delta', 'persisted_state_delta_observed', {
-          baselineId: b.id,
-          finalReadbackId: f.id,
-        })
-  }
-  const sel = normStr(input.quantitySelector)
-  // A readback repeating a JSON key folds last-wins: the codec's quantity need not be the one a first-wins server
-  // stored, so the selected operand names no single value (fail closed, as `anon-mutation-entitlement.ts` reads it).
-  if (sel && (repeatsJsonKey(b.body) || repeatsJsonKey(f.body)))
-    return pDeny(P_STATE, 'ambiguous_conservation_quantity', 'quantity_conservation', {
-      quantitySelector: sel,
-    })
-  const quantityOf = (r: typeof b): unknown => {
-    const reading = readBodyJson(r) // c60-f7910c6032: an `unread` readback names no quantity (fail closed)
-    return reading.kind === 'parsed' ? evaluateJsonPathNumber(reading.value, sel) : undefined
-  }
-  const before = sel ? quantityOf(b) : input.quantityBefore
-  const after = sel ? quantityOf(f) : input.quantityAfter
-  if (typeof before !== 'number' || typeof after !== 'number') {
-    return pDeny(
-      P_STATE,
-      'missing_conservation_quantity',
-      'quantity_conservation',
-      sel ? { quantitySelector: sel } : undefined,
-    )
-  }
-  const cs = [input.authorizedDelta, input.controlDelta].filter(
-    (c): c is number => typeof c === 'number' && Number.isFinite(c),
-  )
-  if (cs.length === 0)
-    return pDeny(P_STATE, 'missing_authorized_delta_or_benign_control', 'quantity_conservation')
-  const observedDelta = round6(after - before),
-    dec = cs.every(c => c < 0),
-    ceiling = dec ? Math.min(...cs) : Math.max(...cs)
-  const violated = dec ? observedDelta < ceiling - tol : observedDelta > ceiling + tol
-  const ev = {
-    ...(sel ? { quantitySelector: sel } : {}),
-    quantityBefore: before,
-    quantityAfter: after,
-    observedDelta,
-    ceiling,
-    baselineId: b.id,
-    finalReadbackId: f.id,
-  }
-  return violated
-    ? pOk(P_STATE, 'quantity_conservation', 'conservation_violated', {
-        ...ev,
-        excess: round6(dec ? ceiling - observedDelta : observedDelta - ceiling),
-      })
-    : pDeny(P_STATE, 'quantity_conserved', 'quantity_conservation', ev)
 }
 
 function wireBindingError(input: WireFramingCacheDifferentialInput): string | null {
@@ -592,10 +503,7 @@ export function scanPayloadShape(parsed: unknown): {
 export function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): boolean {
   const raw = normStr(stepPq(entry))
   if (own.size === 0 || !raw) return false
-  const [p, q] = splitPq(raw)
-  for (const seg of p.split('/').filter(Boolean))
-    if (matchesAnyOwn(tryDecodeSeg(seg).split(';', 1)[0], own)) return true
-  return Boolean(q) && [...new URLSearchParams(q).values()].some(v => matchesAnyOwn(v, own))
+  return targetReadings(raw).some(v => matchesAnyOwn(v, own))
 }
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i

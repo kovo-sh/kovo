@@ -8,7 +8,7 @@
  *  - sent without a persona's vault value: that login is the persona's own session, never a fresh credential;
  *  - on a `kovo.jar()`, sent before any hop that carried a persona's own secret: from that login on the jar may act as the
  *    persona while its hops are recorded as `anonymous`, so its token would be stated as minted by nobody signed in.
- * `JarBearerCustody.adopt` then applies the freshness rules every jar token meets. A held token is masked out of the
+ * `JarBearerCustody.adopt` then applies its freshness rules. A held token is masked out of the
  * recorded row, which was committed before the host knew the leaf held a credential.
  */
 import { redeemedForkScopeOf } from '../../boundary/transport/broker-redeemed-tokens.ts'
@@ -21,6 +21,9 @@ import {
   sameCopy,
   type JarBearerCustody,
   type JarBearerGap,
+  type JarBearerRefusal,
+  type MintSourceGap,
+  type MintSourceRefusal,
 } from './prove-auth-jar-bearer.ts'
 import { roundExchangeIdOfResponse } from './prove-diff.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
@@ -33,13 +36,10 @@ import type { RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
 /** Why `from` binds no token (closed). */
-type JarMintSourceGap =
-  | 'from_not_round_response'
-  | 'from_safe_method'
-  | 'from_carried_vault_secret'
-  | 'from_persona_signed_in_jar'
-  | 'minted_bearer_universe_split'
-  | JarBearerGap
+type JarMintSourceGap = MintSourceGap | JarBearerGap
+
+/** A gap read off the recorded mint, before the host looks at its token. */
+type RecordedMintGap = Exclude<JarMintSourceGap, 'minted_bearer_custody_refused'>
 
 /** What each refusal tells the script to do next. */
 const GAP_MOVE = {
@@ -63,7 +63,7 @@ const GAP_MOVE = {
   minted_bearer_not_fresh:
     'another exchange of the run already carried that token; mint a new one in this round',
   minted_bearer_prefix_unread:
-    'a response of the run was cut, so the host cannot show the token is new; retry in a run without cut responses',
+    'the host did not record which copy of the target minted the token; mint a new one in this round',
   minted_bearer_custody_refused:
     'the value is no bearer the host may hold (a persona credential, a masked value, or off the token grammar); ' +
     'mint one token per jar',
@@ -87,7 +87,7 @@ interface MintJar {
 type MintJarOf = (exchangeId: string) => MintJar | undefined
 
 /** Why the secrets `jar` sent up to its hop `mintId` leave the token's minter unknown, or `null`. */
-function jarSecretGapOf(jar: MintJar | undefined, mintId: string): JarMintSourceGap | null {
+function jarSecretGapOf(jar: MintJar | undefined, mintId: string): RecordedMintGap | null {
   if (jar === undefined) return null
   if (jar.vaultSecretExchangeIds.has(mintId)) return 'from_carried_vault_secret'
   const before = jar.exchangeIds.slice(0, jar.exchangeIds.indexOf(mintId))
@@ -101,7 +101,7 @@ function mintOf(
   state: RoundState,
   from: unknown,
   jarOf: MintJarOf,
-): RecordedProveExchange | JarMintSourceGap {
+): RecordedProveExchange | RecordedMintGap {
   const id = roundExchangeIdOfResponse(from)
   const mint = typeof id === 'string' ? state.exchanges.find(e => e.exchangeId === id) : undefined
   if (mint === undefined) return 'from_not_round_response'
@@ -123,18 +123,19 @@ export function adoptMintedBearer(
   jarOf: MintJarOf,
   fail: (problem: string) => Error,
 ): string {
-  const refuse = (reason: JarMintSourceGap): Error => {
-    countBearerOutcome(core, { kind: 'refused', reason })
+  const refuse = (refusal: JarBearerRefusal | MintSourceRefusal): Error => {
+    countBearerOutcome(core, refusal)
+    const { reason } = refusal
     return fail(`from: ${reason}: ${GAP_MOVE[reason]}`)
   }
   const mint = mintOf(state, from, jarOf)
-  if (typeof mint === 'string') throw refuse(mint)
+  if (typeof mint === 'string') throw refuse({ kind: 'refused', reason: mint })
   const mintedOn = mintedForkScopeOf(state.fork, mint.exchangeId)
   const { forkDial } = forkDialWireOf(activeDialOf(state.fork))
   if (!sameCopy(mintedOn, redeemedForkScopeOf(forkDial, requireCanonicalOrigin(mint.origin))))
-    throw refuse('minted_bearer_universe_split')
+    throw refuse({ kind: 'refused', reason: 'minted_bearer_universe_split' })
   const outcome = custody.adopt(core, state.session, mint, mintedOn)
-  if (outcome.kind === 'refused') throw refuse(outcome.reason)
+  if (outcome.kind === 'refused') throw refuse(outcome)
   countBearerOutcome(core, outcome)
   state.choreography.transcript.rewrite(state, e =>
     e.exchangeId === mint.exchangeId ? maskedMint(custody, e) : e,

@@ -30,25 +30,8 @@ import type {
 } from './kernel-input-snapshot.ts'
 import { kisArmIdentityOf } from './kis-arm-identity.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
-import type { ArmSender, ArmSenders } from './kis-arm-sender.ts'
+import { actorFieldsOf, type ArmSender, type ArmSenders } from './kis-arm-sender.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
-import { assertNever } from '../../../shared/run-status.ts'
-
-/** The actor fields of an arm's fact. */
-function actorFieldsOf(
-  sender: ArmSender,
-): Pick<KisFact, 'actorPersona' | 'actorTenant' | 'isAnonymous' | 'anonServeEligibility'> {
-  switch (sender.kind) {
-    case 'persona':
-      return { actorPersona: sender.handle, actorTenant: sender.tenant }
-    case 'anonymous':
-      return { actorPersona: null, actorTenant: null, isAnonymous: true }
-    case 'unrecorded':
-      return { actorPersona: null, actorTenant: null, anonServeEligibility: 'actorless_capsule' }
-    default:
-      return assertNever(sender, 'ArmSender')
-  }
-}
 
 const ARM_NAMES: readonly QuotientArmName[] = [
   'base_1',

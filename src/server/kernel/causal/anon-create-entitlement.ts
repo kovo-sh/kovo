@@ -19,9 +19,9 @@
  *   4. persisted mutation evidence: the anonymous 2xx response carries a freshly minted resource identifier that is
  *      distinct from the control's id under the same key, absent from the probe request, and absent from every
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
- *      or, for a same-target Post-Redirect-Get pair (both arms 302/303), an authenticated readback of the probe's
- *      host canary (`anon-read-entitlement.ts` `prgPersistenceWitness`); or, for a 2xx probe, the same sealed, strictly host-ordered
- *      before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
+ *      or, for a Post-Redirect-Get pair (both arms 302/303 to one target, or to one new object each of one
+ *      collection), an authenticated readback of the probe's host canary (`anon-read-entitlement.ts`); or, for a 2xx
+ *      probe, the same sealed, strictly host-ordered before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
  *      served a non-soft-denied 2xx, or, beside a 401 or login bounce, a PRG create two ordered reads confirm
@@ -30,7 +30,8 @@
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
  *      anonymous same-verb 2xx on the operation proves it public, and WRU-K3's `causal/anon-read-entitlement.ts`: a
- *      credential-free served read of the probe's own path showing the control's minted object proves it open intake).
+ *      credential-free served read showing the control's object, on its own path or elsewhere, proves it open intake);
+ *   6. visitors are kept from what the create makes, by whole signed-out answers (`causal/created-object-access.ts`).
  * Rules 2 (out-of-band carriers) and 3 live in `support/missing-authentication-lifecycle.ts`; a probe `Set-Cookie` is judged
  * only by the anon-carrier rule 8 post-probe witness (the minted session must stay refused as unauthenticated).
  * R3-05 review: "credential-free" is structural, never header-name based. The probe has no query, URL userinfo or
@@ -53,12 +54,7 @@ import {
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
-import {
-  literalWireValues,
-  readBodyJson,
-  readStepJson,
-  repeatsJsonKey,
-} from '../support/json-leaves.ts'
+import { literalWireValues, readBodyJson, readStepJson } from '../support/json-leaves.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   carriesSession,
@@ -95,8 +91,6 @@ import {
 import { missingAuthLifecycle } from '../support/missing-authentication-lifecycle.ts'
 import {
   binaryUploadMayCarry,
-  binaryUploadPlants,
-  CANARY_WINDOW_CHARS,
   carrierBodyOf,
   type CarrierBody,
 } from '../support/missing-authentication-binary-upload.ts'
@@ -108,24 +102,31 @@ import {
 } from '../support/response-skeleton.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
-import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
-import { isIdSegment } from '../support/id-segment.ts'
 import {
-  exchangeNamesCreatedLocation,
   foldTranscriptEntryOutcome,
   outcomeIsOk,
-  outcomeIsRedirect,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
-import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import {
   anonCanaryReadback,
   anonReadEntitlement,
-  decodedPlaneSpellings,
+  prgObjectPersistenceWitness,
+  prgObjectsAreNew,
   prgPersistenceWitness,
+  prgPublicRead,
   prgRedirectPair,
+  roundOrder,
   type AnonReadbackEntry,
+  type AnonReadPorts,
 } from './anon-read-entitlement.ts'
+import {
+  createdObjectTargets,
+  readsThatMayShow,
+  visitorAccessMiss,
+  type CreatedObject,
+  type CreatedObjectPorts,
+} from './created-object-access.ts'
+import { isConfirmedCreate, stepText, type ConfirmedCreateRules } from './prg-confirmed-create.ts'
 import {
   missingControlUnsat,
   type MissingControlUnsat,
@@ -241,22 +242,6 @@ function mintedIds(step: ImpactStep): Map<string, string> {
     if (v && v !== '0' && v.toLowerCase() !== 'null') out.set(l.path, v)
   }
   return out
-}
-
-/**
- * c60-62375a63a5: a prior response's text planes (raw, the decoded reading: a `\/`-escaped id reads unescaped), or
- * `null` when the body has no single reading and its raw text is not whole literal text (a cut, an escape: it may list
- * any id). recall-ae3e5c1feb: an `unread` literal body (`literalWireValues`) spells every id verbatim in its raw text.
- */
-function stepText(step: ImpactStep): string | null {
-  const reading = readBodyJson(step)
-  if (reading.kind === 'unread' && literalWireValues(step) === null) return null
-  const json = reading.kind === 'parsed' ? reading.value : undefined
-  return [
-    step.body ?? '',
-    json !== undefined ? JSON.stringify(json) : '',
-    Object.values(step.responseHeaders ?? {}).join('\n'),
-  ].join('\n')
 }
 
 /** c60-a1: the request plane over the body's observed text leaves (a hashed file part is read by the attestation). */
@@ -479,33 +464,6 @@ function sameRequestModuloCredentials(a: AnonCreateEntry, e: AnonCreateEntry): b
     )
 }
 
-/**
- * Every decoded, lower-cased spelling of all `e` sent (target, header values, observed body text), or `null` when its
- * body has no single reading. A digest-only file part is read through the host attestation by the caller.
- */
-function sentSpellings(e: AnonCreateEntry): string | null {
-  const body = carrierBodyOf(stepBodyText(e.step))
-  if (body.kind === 'unobserved' || repeatsJsonKey(body.text)) return null
-  const headers = Object.values(e.step.requestHeaders ?? {}).map(String)
-  const plane = [e.step.pathAndQuery ?? e.step.route ?? '', body.text, ...headers].join('\n')
-  return decodedPlaneSpellings(plane, body.text)
-}
-
-/** `e` may have sent `canary`: any window of its random body in any decoded spelling, or a body the host cannot read. */
-function maySendCanary(e: AnonCreateEntry, canary: string): boolean {
-  // Both seed prefixes hold exactly two underscores (`kovo_tc_`, `kovo_canary_`): the random body follows them.
-  const random = canary.split('_').slice(2).join('_').toLowerCase()
-  const sent = sentSpellings(e),
-    body = carrierBodyOf(stepBodyText(e.step)),
-    upload = e.binaryUploadCanariesCarried
-  if (sent === null || body.kind === 'unobserved') return true
-  if (body.kind === 'hashed' && upload === undefined) return true
-  if (binaryUploadPlants(upload, random, body.text)) return true
-  for (let i = 0; i + CANARY_WINDOW_CHARS <= random.length; i++)
-    if (sent.includes(random.slice(i, i + CANARY_WINDOW_CHARS))) return true
-  return false
-}
-
 /** Same recorded actor on the same attested persona and session (never two unnamed callers). */
 function sameNamedActor(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
   const nameOf = (e: AnonCreateEntry): readonly (string | null)[] => [
@@ -517,86 +475,14 @@ function sameNamedActor(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
   return x.some(Boolean) && x.every((v, i) => v === y[i])
 }
 
-/** The case-kept path of `u` apart from one trailing slash. */
-const pagePathOf = (u: URL): string =>
-  u.pathname.endsWith('/') ? u.pathname.slice(0, -1) : u.pathname
-
-/**
- * The new object a PRG answer `a` names: its resolved target and id, or `null`. The id is a plain digit-bearing last
- * segment, directly inside the collection `a` posted to (`POST .../items` -> `.../items/123`): a redirect into any other
- * collection (a workspace, an error-reference page) names no object this operation creates. An id spelled around one
- * bare 4xx / 5xx code names an error page.
- */
-function createdObjectOf(a: AnonCreateEntry): { readonly url: URL; readonly id: string } | null {
-  if (!outcomeIsRedirect(foldTranscriptEntryOutcome(a))) return null
-  const { status, method, pathAndQuery = null, responseHeaders } = a.step
-  const origin = originOfEntry(a)
-  const url = exchangeNamesCreatedLocation({
-    status,
-    method,
-    pathAndQuery,
-    responseHeaders,
-    origin,
-  })?.target
-  if (!url || url.search || url.hash || !isPlainPath(url.pathname)) return null
-  const id = pagePathOf(url).split('/').at(-1)!
-  // @syntactic-regex: rfc RFC 9110 15.5 / 15.6 one 4xx / 5xx status code as the only digits of the segment
-  if (!isIdSegment(id) || /^\D*[45]\d\d\D*$/.test(id)) return null
-  const collection = segmentsOf(pathOf(url.pathname)).at(-2)
-  return collection === segmentsOf(routeOf(a.step)).at(-1) ? { url, id: id.toLowerCase() } : null
-}
-
-/**
- * K1E: the authenticated twin `a` of the denied `e` was accepted by a Post-Redirect-Get create. A redirect alone may be
- * a refusal, so every condition holds, on host order (`x` is after `a` only when `a` was done before `x` was sent):
- *   0. `e` was refused for want of a sign-in (401 or a login bounce). A 403 never says so: a form open to everyone
- *      answers 403 to a cookieless post that fails its CSRF check, and accepts the same post beside any session;
- *   1. `a` redirects to a new object of the collection it posted to (`createdObjectOf`);
- *   2. the caller never chose that id: no request plane of `a` (target, headers such as `Referer`, decoded body) names
- *      it, and neither does `e`'s answer nor either plane of any exchange not provably after `a` (one in flight counts);
- *   3. `a` sent a host canary that only `a` and its denied twin `e` ever sent in the whole round, and that no answer not
- *      provably after `a` held;
- *   4. it persisted: at least two reads of the object by the same wire-authenticated actor, the second sent after the
- *      first was done, and every such read is a served 2xx showing that canary. One-shot session flash reaches one read.
- */
-function isConfirmedCreate(
-  a: AnonCreateEntry,
-  e: AnonCreateEntry,
-  entries: readonly AnonCreateEntry[],
-): boolean {
-  const refusal = anonWitnessOutcomeOf(foldTranscriptEntryOutcome(e))
-  if (refusal !== 'unauthenticated' && !isAuthSinkBounce(e)) return false
-  const created = createdObjectOf(a)
-  const body = carrierBodyOf(stepBodyText(a.step))
-  if (!created || body.kind !== 'observed') return false
-  const { url, id } = created
-  const rank = new Map(entries.map((x, i) => [x, { i, span: clockSpanOf(x) }]))
-  const precedes = (x: AnonCreateEntry, y: AnonCreateEntry): boolean =>
-    strictlyBeforeByHostOrder(rank.get(x)!, rank.get(y)!, (m, n) => m.i < n.i)
-  const namesId = (text: string | null): boolean => text === null || containsToken(text, id)
-  const answerOf = (x: AnonCreateEntry): string | null => stepText(x.step)?.toLowerCase() ?? null
-  const mayUploadId = (x: AnonCreateEntry): boolean =>
-    carrierBodyOf(stepBodyText(x.step)).kind === 'hashed' &&
-    binaryUploadMayCarry(x.binaryUploadCanariesCarried, id)
-  if (namesId(sentSpellings(a)) || namesId(answerOf(e))) return false
-  const earlier = entries.filter(x => x !== a && !precedes(a, x))
-  if (earlier.some(x => namesId(sentSpellings(x)) || namesId(answerOf(x)) || mayUploadId(x)))
-    return false
-  const reads = entries.filter(x => {
-    if (x.step.method.toUpperCase() !== 'GET' || !sameNamedActor(a, x)) return false
-    const read = URL.parse(x.step.pathAndQuery ?? '', originOfEntry(x) ?? undefined)
-    return read?.origin === url.origin && pagePathOf(read) === pagePathOf(url)
-  })
-  if (!reads.every(x => precedes(a, x) && wireAuthed(x) && isServed2xx(x))) return false
-  if (!reads.some(x => reads.some(y => precedes(x, y)))) return false
-  // @syntactic-regex: canary `isHighEntropyTenancyCanary` token alphabet
-  const sent = new Set(body.text.split(/[^A-Za-z0-9_-]+/).filter(isHighEntropyTenancyCanary))
-  return [...sent].some(
-    c =>
-      !entries.some(x => x !== a && x !== e && maySendCanary(x, c)) &&
-      !earlier.some(x => answerOf(x)?.includes(c.toLowerCase())) &&
-      reads.every(x => containsToken(stepText(x.step) ?? '', c)),
-  )
+/** K1E over transcript entries (`prg-confirmed-create.ts`). */
+const CONFIRMED_CREATE_RULES: Omit<ConfirmedCreateRules<AnonCreateEntry>, 'precedes'> = {
+  refusedUnauthenticated: e =>
+    anonWitnessOutcomeOf(foldTranscriptEntryOutcome(e)) === 'unauthenticated' ||
+    isAuthSinkBounce(e),
+  signedIn: wireAuthed,
+  served: isServed2xx,
+  sameActor: sameNamedActor,
 }
 
 /**
@@ -616,7 +502,11 @@ function isGuardDenial(
       a !== e &&
       sameRequestModuloCredentials(a, e) &&
       isAuthenticated(a, anon) &&
-      (isServed2xx(a) || isConfirmedCreate(a, e, entries)),
+      (isServed2xx(a) ||
+        isConfirmedCreate(a, [e], entries, {
+          ...CONFIRMED_CREATE_RULES,
+          precedes: roundOrder(entries),
+        })),
   )
 }
 
@@ -673,6 +563,8 @@ export function assessMissingAuthenticationDifferential(
 ): MissingAuthenticationAssessment & {
   /** W0C: a `missing_non_public_premise` reject's missing sibling guard (additive; never confirms). */
   readonly obligationUnsat?: MissingControlUnsat<'missing_non_public_premise'> | undefined
+  /** The control's object once every other rule holds: whose reads the host still owes signed out (additive). */
+  readonly createdObject?: CreatedObject | undefined
 } {
   const control = pickArm(input, 'control'),
     probe = pickArm(input, 'probe')
@@ -762,15 +654,19 @@ export function assessMissingAuthenticationDifferential(
       base,
     )
 
+  let canary = ''
   let persisted: { readonly label: string; readonly evidence: Record<string, unknown> }
   if (prg) {
-    const w = prgPersistenceWitness(
-      input.entries,
-      probe,
-      prg.target,
-      authed2xx(anon),
-      input.hostMints,
-    )
+    if (prg.kind === 'per_object' && !prgObjectsAreNew(input.entries, control, probe, prg))
+      return reject(
+        'mutation_not_persisted',
+        `the redirect to ${prg.location} names no new object: the request chose it, or an earlier answer linked it.`,
+        { ...base, prgLocation: prg.location },
+      )
+    const w =
+      prg.kind === 'same_target'
+        ? prgPersistenceWitness(input.entries, probe, prg.target, authed2xx(anon), input.hostMints)
+        : prgObjectPersistenceWitness(input.entries, probe, prg, authed2xx(anon), input.hostMints)
     if (w.kind !== 'persisted')
       return reject('mutation_not_persisted', w.reason, { ...base, prgLocation: prg.location })
     persisted = {
@@ -781,6 +677,7 @@ export function assessMissingAuthenticationDifferential(
         prgAfterReadExchangeId: w.afterRead.exchangeId,
       },
     }
+    canary = w.canary
   } else {
     // C70-W1C: a 2xx probe is the control's operation only when its structure contains the control's.
     const probeShape = skeletonOf(probe.step),
@@ -792,7 +689,7 @@ export function assessMissingAuthenticationDifferential(
       ? null
       : anonCanaryReadback(input.entries, probe, authed2xx(anon), input.hostMints)
     if (minted) persisted = { label: `distinct "${minted}"`, evidence: { mintedIdKey: minted } }
-    else if (readback)
+    else if (readback) {
       persisted = {
         label: 'an authenticated readback of the anonymous host canary',
         evidence: {
@@ -800,7 +697,8 @@ export function assessMissingAuthenticationDifferential(
           canaryAfterReadExchangeId: readback.afterRead.exchangeId,
         },
       }
-    else
+      canary = readback.canary
+    } else
       return reject(
         'no_persisted_resource',
         'the anonymous 2xx response carries no freshly minted resource id distinct from the control id under the same key ' +
@@ -837,24 +735,43 @@ export function assessMissingAuthenticationDifferential(
         'replay was served.',
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
     )
-  // WRU-K3: an anonymous served read of the probe's own path showing the control's minted object makes the operation
-  // open intake by design; a guard on another sibling operation never stands in for a denial on this one.
+  // WRU-K3: an anonymous served read showing what the create made makes the operation open intake by design; a guard on
+  // another sibling operation never stands in for a denial on this one.
   const mintedKey = persisted.evidence.mintedIdKey
   const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
-  const entitled = anonReadEntitlement(input.entries, probe, owned, {
+  // CL-16k: a per-object PRG pair names its objects by `Location`, never by a minted key.
+  const pair = prg?.kind === 'per_object' ? prg : null
+  const originBinding = (read: AnonCreateEntry, at: AnonCreateEntry) =>
+    ({ dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) }) as const
+  const ports: AnonReadPorts<AnonCreateEntry> & CreatedObjectPorts<AnonCreateEntry> = {
     credentialFree: e => isVetoCredentialFree(e, anon),
     served: isServed2xxForVeto,
+    sameOrigin: (read, at) => bindEvidence([originBinding(read, at)]).bound,
     sameTarget: (read, at) =>
-      bindEvidence([
-        { dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) },
-      ]).bound && routeOf(read.step) === routeOf(at.step),
-  })
-  if (entitled.kind === 'entitled')
+      bindEvidence([originBinding(read, at)]).bound && routeOf(read.step) === routeOf(at.step),
+    memberServed: e => isAuthenticated(e, anon) && isServed2xxForVeto(e),
+    refusedUnauthenticated: CONFIRMED_CREATE_RULES.refusedUnauthenticated,
+  }
+  const controlName = pair?.control.address || owned
+  const createdObject: CreatedObject = {
+    name: controlName || canary,
+    targets: createdObjectTargets(control, owned),
+  }
+  const ownPath = input.entries.filter(e => ports.sameTarget(e, probe))
+  const mayShow = owned ? readsThatMayShow(input.entries, control, createdObject, ports) : []
+  const shownId = [
+    anonReadEntitlement([...ownPath, ...mayShow], probe, owned, ports),
+    anonReadEntitlement(input.entries, probe, pair ? '' : canary, ports),
+  ].find(v => v.kind === 'entitled')?.readExchangeId
+  const entitledId =
+    shownId ??
+    (pair ? prgPublicRead(input.entries, probe, pair, canary, ports)?.exchangeId : undefined)
+  if (entitledId !== undefined)
     return reject(
       'publicness',
-      `a credential-free served ${route} read shows the control's minted object; anonymous callers already read what ` +
-        'this operation creates, so the create is open intake by design.',
-      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: entitled.readExchangeId },
+      `a credential-free read (${entitledId}) was served what ${method} ${route} creates; anonymous callers already ` +
+        'read it, so the create is open intake by design.',
+      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: entitledId },
     )
   const pub = assessRecordedWirePublicness(
     DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!,
@@ -876,7 +793,16 @@ export function assessMissingAuthenticationDifferential(
         '`missing_authentication` family (existing_entity_anon_mutation), never this create differential.',
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
     )
+  // A canary names the probe's object, never the control's: a member's readback of it already shows who may read.
+  const unproven =
+    controlName && visitorAccessMiss(input.entries, control, createdObject, owned !== '', ports)
+  if (unproven)
+    return {
+      ...reject(unproven.code, unproven.reason, { ...base, ...persisted.evidence }),
+      createdObject,
+    }
   return {
+    createdObject,
     confirmed: true,
     rejectedBy: null,
     reason:

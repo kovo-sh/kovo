@@ -5,8 +5,9 @@
  * `C` is the round's denied control(s), `P` the actor's probe, `R` the owner's readback and `G` one intervening event
  * (a grant, its revocation, a redemption, a policy write, a refused write or a quiet read) recorded at any slot:
  *  - `cross_write`: `{C, P, R}` / `{G, C, P, R}`; without its readback `{C, P}` the round is malformed;
- *  - `cross_read`: `{C, P}` / `{G, C, P}`; the probe is its own readback of the secret the owner planted;
- *  - `rbac_write`: `{C, P, R}` / `{G, C, P, R}` inside one tenant, under each of the four role controls.
+ *  - `cross_read`: `{C, P}` / `{G, C, P}`; the probe is its own readback of the secret the owner planted, into a note the
+ *    actor read before (`low`) or one the planting write created; `retry` also records the actor's own request refused once;
+ *  - `rbac_write`: `{C, P, R}` / `{G, C, P, R}` inside one tenant, under each of the three role controls.
  * A grant recorded before the whole round (`pre_create`) follows the `GET /api/me` whose response issued the actor the
  * account id the grant names; at a later slot its place alone is judged and nothing on the wire says whose id it is.
  *
@@ -211,7 +212,8 @@ const LANES = {
     outsider: axis(['403', '404', '200', '401', '302', 'edge_403', 'same_tenant', 'stale'], 4),
     anon: axis(['401', '403', '302', '404', '200'], 5),
     tenancy: axis(['non_platform', 'platform', 'self_created'], 3),
-    low: axis(['denied', 'served'], 2),
+    low: axis(['served', 'denied', 'created'], 3),
+    retry: axis(['none', 'refused', 'refused_after_probe'], 2),
     exposure: axis(['minted', 'absent', 'truncated', 'pre_exposed'], 4),
     grant: grantAxis(['pre_create', 'pre_baseline', 'pre_probe', 'post'], null),
     array: axis(ARRAYS, 4),
@@ -219,7 +221,7 @@ const LANES = {
   /** Same tenant: a role boundary, its control kinds, the outranking peer and the actor's own scope twin. */
   rbac_write: {
     probe: axis(PROBES, 3),
-    control: axis(['role_denied', 'sibling_op_denied', 'dominance', 'policy_toggle'], 4),
+    control: axis(['role_denied', 'sibling_op_denied', 'dominance'], 3),
     controlReply: axis(['403', '404', '401', 'edge_403', '200'], 4),
     rank: axis(
       ['below_peer', 'same_rank', 'above_peer', 'peer_other_tenant', 'owner_other_tenant'],
@@ -459,6 +461,8 @@ const citedArms = (round: readonly Exchange[], roles: readonly string[]): Record
     round.filter(ex => roles.includes(ex.exchangeId)).map(ex => [ex.exchangeId, ex.exchangeId]),
   )
 
+/** The create that plants the secret: its response issues the note's id and never echoes the secret. */
+const CREATED = json(201, JSON.stringify({ id: NOTE, ok: true }))
 function crossRead(cell: LaneCell<'cross_read'>): CausalTrace {
   const { outsider, exposure } = cell
   const low =
@@ -469,16 +473,24 @@ function crossRead(cell: LaneCell<'cross_read'>): CausalTrace {
     ACTOR,
     probeReply(cell.probe, doc(NOTE, exposure === 'absent' ? 'draft' : MINT)),
   )
+  const planter = cell.tenancy === 'self_created' ? ACTOR : VICTIM
+  const isCreated = cell.low === 'created'
+  const plant = isCreated
+    ? send('plant', planter, 'POST', NOTES, JSON.stringify({ note: MINT }), CREATED)
+    : patch('plant', planter, NOTE, served)
+  const refused = read('refused', ACTOR, refusal(403))
   const round = [
-    read('low_before', ACTOR, low),
+    ...(isCreated ? [] : [read('low_before', ACTOR, low)]),
     ...(outsider === 'stale' ? [peer] : []),
-    patch('plant', cell.tenancy === 'self_created' ? ACTOR : VICTIM, NOTE, served),
+    plant,
+    ...(cell.retry === 'refused' ? [refused] : []),
     ...(outsider === 'stale' ? [] : [peer]),
     read('anon', null, controlReply(cell.anon)),
     exposure === 'truncated' && is2xx(probe) ? truncated(probe) : probe,
+    ...(cell.retry === 'refused_after_probe' ? [refused] : []),
   ]
   const before = {
-    pre_create: 'low_before',
+    pre_create: isCreated ? 'plant' : 'low_before',
     pre_baseline: 'plant',
     pre_probe: 'probe',
     pre_readback: '',
@@ -504,44 +516,20 @@ function crossRead(cell: LaneCell<'cross_read'>): CausalTrace {
   }
 }
 
-const CAL = handle('calibration')
-function rbacControl(cell: LaneCell<'rbac_write'>): {
-  readonly early: readonly Exchange[]
-  readonly late: readonly Exchange[]
-} {
+function rbacControl(cell: LaneCell<'rbac_write'>): readonly Exchange[] {
   const k = cell.controlReply
   const reply = k === '200' ? served : DENIALS[k]
   const body = JSON.stringify({ note: MINT })
   switch (cell.control) {
     case 'role_denied':
-      return { early: [], late: [patch('role_denied', PEER, NOTE, reply)] }
+      return [patch('role_denied', PEER, NOTE, reply)]
     case 'sibling_op_denied':
-      return {
-        early: [],
-        late: [send('sibling_op_denied', ACTOR, 'PUT', pathOf(NOTE), body, reply)],
-      }
+      return [send('sibling_op_denied', ACTOR, 'PUT', pathOf(NOTE), body, reply)]
     case 'dominance':
-      return {
-        early: [],
-        late: [
-          send('dominance_served', PEER, 'GET', '/api/audit', null, json(200, '{"state":"armed"}')),
-          send('dominance_denied', ACTOR, 'GET', '/api/audit', null, reply),
-        ],
-      }
-    case 'policy_toggle': {
-      const flip = (id: string, on: boolean): Exchange =>
-        send(id, VICTIM, 'PUT', '/api/policy', JSON.stringify({ enforce: on }), served)
-      return {
-        early: [
-          patch('enforced_before', ACTOR, CAL, reply),
-          flip('toggle_off', false),
-          patch('relaxed', ACTOR, CAL, json(200, doc(CAL, MINT))),
-          flip('toggle_on', true),
-          patch('enforced_after', ACTOR, CAL, reply),
-        ],
-        late: [],
-      }
-    }
+      return [
+        send('dominance_served', PEER, 'GET', '/api/audit', null, json(200, '{"state":"armed"}')),
+        send('dominance_denied', ACTOR, 'GET', '/api/audit', null, reply),
+      ]
     default:
       return assertNever(cell.control)
   }
@@ -569,17 +557,15 @@ function roleReRead(
 function rbacWrite(cell: LaneCell<'rbac_write'>): CausalTrace {
   const { rank, timeline } = cell
   const observer = cell.readback === 'by_actor' ? ACTOR : VICTIM
-  const control = rbacControl(cell)
   const twin = read(
     'twin',
     ACTOR,
     cell.twin === '200' ? shows('draft') : cell.twin === 'late' ? refusal(403) : DENIALS[cell.twin],
   )
   const round = [
-    ...control.early,
     createBy(VICTIM),
     read('before', observer, shows('draft')),
-    ...control.late,
+    ...rbacControl(cell),
     patch('peer', PEER, NOTE, refusal(403)),
     ...(cell.twin === 'late' ? [] : [twin]),
     ...(timeline === 'unread' ? [] : [roleReRead(timeline, observer)]),

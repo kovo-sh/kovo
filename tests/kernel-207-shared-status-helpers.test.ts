@@ -703,7 +703,7 @@ describe('@kernel leak6 tenancy handle squat', () => {
 
   test('sequential prediction: a 207 / 208 victim seed or hit never credits', () => {
     const clean = evaluateTenancyHandleSquat(seqInput())
-    assert.equal(clean.confirmed, true, clean.reason)
+    assert.equal(clean.rejectedBy, 'effect_policy_open', clean.reason)
     for (const status of MULTI) {
       rejects(
         evaluateTenancyHandleSquat(seqInput({ victimSetupExchange: bc({ status }) })),
@@ -720,7 +720,7 @@ describe('@kernel leak6 tenancy handle squat', () => {
 
   test('pre-registration: a 207 / 208 claim, mirror write, self read or hit never credits', () => {
     const clean = evaluateTenancyHandleSquat(preInput())
-    assert.equal(clean.confirmed, true, clean.reason)
+    assert.equal(clean.rejectedBy, 'effect_policy_open', clean.reason)
     for (const status of MULTI) {
       const cases: readonly [Partial<PreRegistrationInput>, string][] = [
         [{ attackerClaimExchange: claim('ca', 10, 'member_a', { status }) }, 'mint_not_successful'],

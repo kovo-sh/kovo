@@ -157,8 +157,7 @@ describe('2. a multipart form', () => {
 })
 
 describe('3. opposite answers over the same lines', () => {
-  const RESTRICTED = 'same_entity_read_restricted'
-  const convicting = () => convicts(RESTRICTED, READ, SCOPED_LIST)
+  const convicting = () => convicts(READ, SCOPED_LIST)
   const acquitting = () => acquits(READ, SCOPED_LIST)
 
   test('TP: the acquittal is reviewed once more and settles on what it then answers', async t => {

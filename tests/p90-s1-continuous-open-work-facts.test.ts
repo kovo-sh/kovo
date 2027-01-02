@@ -29,6 +29,7 @@ import {
   type MinimalSwarmRuntime,
   type SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
@@ -38,6 +39,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://app-a.test'
 const NOW = 1_000_000
@@ -121,12 +123,7 @@ function harness(t: TestContext) {
   ): void => {
     const out = surface.recordProve({
       ...{ origin: ORIGIN, method, path, persona, oracle },
-      ...{
-        reasonCode: 'public_operation_veto',
-        attestedOwners: [],
-        wireObservedServedIdParams: [],
-      },
-      verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf(oracle) },
     })
     assert.equal(out.kind, 'recorded')
   }
@@ -137,6 +134,7 @@ function harness(t: TestContext) {
       { kind: 'root', brief: '', orchestrator: root },
       () => {},
       shown,
+      null,
     )
     shown = state
     const head = `[host facts] ${key}=`
@@ -144,7 +142,7 @@ function harness(t: TestContext) {
     assert.ok(lines.length <= 1, text)
     return lines[0]?.slice(head.length) ?? null
   }
-  /** Settle every family of an operation whose inputs a spec bounds. */
+  /** Settle every family of an operation whose inputs a spec declares. */
   const settle = (method: string, path: string, persona: string): void => {
     declareClosedSchema(surface, ORIGIN, `${method} ${path}`)
     for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
@@ -164,17 +162,20 @@ const finish = (root: RootOrchestrator) =>
   })
 
 describe('open claims on served operations', () => {
-  const ALL = '(authz,input_execution,header_contract) untested=anonymous'
+  const FAMILIES = '(authz,input_execution,header_contract)'
+  const ALICE = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
+  const ALL = `${FAMILIES} ${ALICE} proves=0`
 
   test('a write and each served read are named before finish_scan, whose call #1 is accepted', async t => {
     const h = harness(t)
     assert.equal(h.turn('unproved_served_claims'), null)
     for (const persona of ['alice', 'bob']) h.answer('GET', '/orders/7', persona, 200)
+    const BOTH = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous proves=0'
     h.answer('POST', '/notes', 'alice', 201)
     h.answer('GET', '/profile', 'alice', 200) // one persona alone is named too
     assert.equal(
       h.turn('unproved_served_claims'),
-      `3 [POST /notes ${ALL}; GET /orders/:id ${ALL}; GET /profile ${ALL}]`,
+      `3 [POST /notes ${ALL}; GET /orders/:id ${FAMILIES} ${BOTH}; GET /profile ${ALL}]`,
     )
     assert.equal((await finish(h.root)).kind, 'finished')
     assert.deepEqual(
@@ -192,7 +193,7 @@ describe('open claims on served operations', () => {
     assert.equal(next(), null)
     h.judge('POST', '/notes', 'alice')
     h.answer('DELETE', '/orders/7', 'alice', 204)
-    const LEFT = '(input_execution,header_contract) untested=anonymous'
+    const LEFT = `(input_execution,header_contract) ${ALICE} proves=1`
     assert.equal(next(), `3 +[POST /notes ${LEFT}; DELETE /orders/:id ${ALL}]`)
     h.settle('POST', '/notes', 'alice')
     assert.equal(next(), '2 -[POST /notes]')
@@ -241,7 +242,7 @@ async function runCommands(h: ReturnType<typeof harness>, commands: readonly str
     kernel: testKernelPort({}),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         const r = spawnSync('bash', ['-c', command], { cwd: h.repoRoot, encoding: 'utf8' })

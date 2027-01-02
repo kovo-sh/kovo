@@ -23,6 +23,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { isErr, type Result, tryResult } from '../../src/server/core/fx/result.ts'
 import { bootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import {
   type DagRunMeta,
@@ -33,6 +34,7 @@ import {
   readDagRunDir,
   readDagRuns,
 } from './dag-run-dir-reap.mts'
+import { DagRunFailure } from './dag-job-state.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -41,11 +43,11 @@ import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-d
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
+import { retiredJobKeysLine } from './kovo-dispatch-retired-job-keys.mts'
 import type { RunKernelFlags } from './kovo-dispatch-kernel-launch.mts'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { isExternalRepo } from './kovo-dispatch-repo.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
-import type { RepeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
@@ -53,7 +55,7 @@ type Env = Record<string, string | undefined>
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
 
-interface DagJob extends RepeatPatchExemptionFields {
+interface DagJob {
   stream: string
   promptFile: string
   model: string
@@ -211,6 +213,8 @@ function planAppend(
   const { baseDir, live, normalizeJob, UsageError } = o
   if (!Array.isArray(entries) || entries.length === 0)
     throw new UsageError(`${APPEND_FLAG}: need at least one job`)
+  const retired = retiredJobKeysLine(entries)
+  if (retired !== null) o.companion.say(retired)
   const nodes = entries.map((raw, i) =>
     dag.parseDagEntry(raw, `${APPEND_FLAG}[${i}]`, { baseDir, normalizeJob, UsageError }),
   )
@@ -237,14 +241,13 @@ function planAppend(
       : stub
   })
   dag.validateDag([...stubs, ...nodes], UsageError)
-  // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, repeat-patch tripwire, sign-off origin).
+  // The launch's one per-job validator (agent-docs leases, kernel lease flags, sign-off origin).
   const io = {
     readFile: o.readFile,
     UsageError,
     notice: o.companion.say,
     repoDir: o.companion.repoRoot,
     externalRepo: isExternalRepo(o.companion.repoRoot, defaultGit),
-    env: o.companion.env,
   }
   validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live, runFlags: o.kernelFlags } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
@@ -302,8 +305,8 @@ function formatAutoChain(auto: Record<string, string[]>): string {
 
 interface RunState {
   nodes: DagNode[]
-  started: ReadonlySet<string>
-  results: ReadonlyMap<string, { status: string }>
+  /** What other processes read as the node's status (dag-job-state.mts). */
+  wordOf: (id: string) => string
   pump: () => void
   isAborted: () => boolean
 }
@@ -313,8 +316,8 @@ interface LiveDagRun {
   readonly dir: string
   /** runDag hands over its live state; starts the inbox poller while the append window is open. */
   start(state: RunState): void
-  /** Persist node statuses to `meta.json` (runDag calls it after every pump). */
-  sync(): void
+  /** Persist node statuses to `meta.json` (runDag calls it after every pump, and before a parked node goes on). */
+  sync(): Result<void, DagRunFailure>
   /** Final drain right before runDag would resolve: true when late appends were ingested (pump again). */
   settle(): boolean
   /** Mark the run closed (idempotent; runs in runDagDispatch's finally, SIGINT/SIGTERM included). */
@@ -390,15 +393,11 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
     if (timer) clearInterval(timer)
     timer = null
   }
-  const statusOf = (id: string) => {
-    const r = state?.results.get(id)
-    return r ? r.status : state?.started.has(id) ? 'active' : 'pending'
-  }
-  const liveNodes = (): LiveNode[] =>
-    (state?.nodes ?? []).map(n => ({
+  const nodesOf = ({ nodes, wordOf }: RunState): LiveNode[] =>
+    nodes.map(n => ({
       id: n.id,
       stream: n.job?.stream ?? null,
-      status: statusOf(n.id),
+      status: wordOf(n.id),
       lease: n.lease ?? null,
       exclusive: n.exclusive === true,
       mode: n.job?.mode ?? null,
@@ -409,13 +408,16 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       milestoneId: n.job?.milestoneId ?? null,
     }))
   const writeMeta = () => {
-    meta.nodes = liveNodes()
-    try {
-      writeJsonAtomic(join(dir, 'meta.json'), meta)
-    } catch (err) {
-      if (!metaWarned) say(`${PRE} DAG_RUN_META_WRITE_FAILED run_id=${runId} ${errText(err)}`)
+    meta.nodes = state ? nodesOf(state) : []
+    const wrote = tryResult(
+      () => writeJsonAtomic(join(dir, 'meta.json'), meta),
+      error => DagRunFailure.NotPublished({ error }),
+    )
+    if (isErr(wrote) && !metaWarned) {
+      say(`${PRE} DAG_RUN_META_WRITE_FAILED run_id=${runId} ${errText(wrote.error.error)}`)
       metaWarned = true
     }
+    return wrote
   }
   const reject = (file: string, reason: string, entries?: unknown) => {
     say(`${PRE} DAG_APPEND_REJECTED run_id=${runId} file=${file} reason=${JSON.stringify(reason)}`)
@@ -439,7 +441,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       const { normalizeJob, UsageError } = o
       plan = planAppend(rec.entries, {
         baseDir: rec.baseDir,
-        live: liveNodes(),
+        live: nodesOf(state),
         kernelFlags: o.kernelFlags,
         autoChain: rec.autoChain,
         allowDeepDagReason: rec.allowDeepDagReason,

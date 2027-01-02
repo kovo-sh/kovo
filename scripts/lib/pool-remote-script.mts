@@ -20,6 +20,7 @@ import { remoteGateMemoPullLines, remoteGateMemoSeedLines } from './remote-gate-
 import type { RemoteGateUnit } from './remote-gate-memo.mts'
 import { remoteGateCheckoutLines, remoteGateSlotKeepLines } from './remote-gate-warm-slot.mts'
 import { remoteInBundleFetchLine, remoteSharedBuildLinkLines } from './remote-bundle-fetch.mts'
+import type { OwnerRecord } from './boot-safe-lock.mts'
 import { NODE_NAME_RE, PoolConfigError } from './pool-registry.mts'
 import type { PoolLayout } from './pool-registry.mts'
 import { STALE_JOB_REF_PRUNE_CALL, staleJobRefPruneDefinition } from './pool-stale-job-refs.mts'
@@ -31,9 +32,9 @@ import {
   remoteJobExitCode,
 } from './kovo-dispatch-timeout-rescue.mjs'
 import {
-  REMOTE_GATE_SLOT_RELEASE_LINES,
+  remoteGateSlotReleaseLines,
   REMOTE_WORKTREE_DEPS_LINES,
-  remoteGateCacheLines,
+  commandMemory,
   remoteProcessGroupRunLines,
   remoteWorktreeCleanupLines,
   remoteWorktreeLifecycle,
@@ -50,6 +51,7 @@ import {
 } from './node-boot-identity.mts'
 import { REMOTE_OUT_KEPT_FILE, remoteTmpGcLaunchSh } from './remote-tmp-gc.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import { CHECKOUT_COMPILE_CACHE_DIR } from './node-compile-cache.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, remoteGateRunLines } from './remote-gate-ceiling.mts'
 import {
   REMOTE_GATE_RUN_PHASE_LINE,
@@ -90,6 +92,7 @@ interface RemoteJobScriptArgs {
   readonly baseSha: string
   readonly branch?: string
   readonly cmd: string
+  readonly result: RemoteResultNote
   readonly hasBundle?: boolean
   readonly extraRefCount?: number
   readonly bundleSrcRef?: string | null
@@ -97,6 +100,13 @@ interface RemoteJobScriptArgs {
   readonly layout?: PoolLayout
   readonly guardianRepoDir?: string | null
   readonly tscSeedNames?: readonly string[]
+}
+/** What a finished result says of itself in `REMOTE_RESULT_FILE`; the node adds the run id and the commit. */
+interface RemoteResultNote extends OwnerRecord {
+  /** `machineId()` of the dispatcher. */
+  readonly machine: string
+  readonly branch: string
+  readonly repoDir: string
 }
 /** A node that answered the preflight with a usable checkout and a fresh remote temp dir. */
 export interface ReadyPreflight {
@@ -114,6 +124,10 @@ export const DEFAULT_REMOTE_REPO_DIR = CANONICAL_LAYOUT.repo
 export const DEFAULT_GATE_CMD = 'bash scripts/worker-gate.sh'
 export const REMOTE_OUT_SHA_MARKER = '__KOVO_REMOTE_OUT_SHA__='
 export const REMOTE_OUT_KEPT_MARKER = '__KOVO_REMOTE_OUT_KEPT__='
+/** Beside `out.bundle`: whose result it is and where it belongs (remote-job-result.mts). */
+const REMOTE_RESULT_FILE = 'out.json'
+const REMOTE_RESULT_MARKER = '__KOVO_REMOTE_RESULT__='
+const REMOTE_RESULT_END = '__KOVO_REMOTE_RESULT_END__'
 const REMOTE_PREFLIGHT_MARKER = '__KOVO_PREFLIGHT__='
 
 export const GIT_SHA_RE = /^[0-9a-f]{7,40}$/i
@@ -163,7 +177,6 @@ const REMOTE_WORKTREE_CLEANUP = remoteWorktreeCleanupLines(INFRA_FAULT_EXIT).joi
 // its lock inode lives outside the disposable tree and the kernel releases it even if the holder dies.
 // No slot count: the first unlocked slot wins, so the slot set grows to the node's peak gate concurrency (bounded by
 // physical admission, pool-admission-order). flock exit 1 = held; any other status (no flock) stops the scan.
-// `slots` (read by pool-remote-run `remoteGateCacheLines`) is the observed slot set: the scanned index + 1.
 // remoteGateSlotLines: the leased slot's checkout is disposed at lease and at exit (pool-exec adds its own).
 export function remoteGateSlotLines(): string[] {
   return gateSlotLines([`remote_worktree_dispose "$WT" 0 1 || exit ${INFRA_FAULT_EXIT}`])
@@ -177,7 +190,7 @@ function remoteWarmGateSlotLines(): string[] {
 
 function gateSlotLines(leased: readonly string[]): string[] {
   return [
-    'slot=0; SLOT_DIR=; slot_warm=0',
+    'slot=0; SLOT_DIR=; slot_warm=0; wt_reaped=0',
     'slot_root=$(cd "$KOVO_TMPDIR" && pwd -P)',
     'slot_locks="$slot_root.kovo-gate-locks"',
     'if (umask 077; mkdir -p "$slot_locks") && [ -w "$slot_locks" ]; then',
@@ -193,20 +206,9 @@ function gateSlotLines(leased: readonly string[]): string[] {
     '    exec 9>&-; [ "$slot_rc" -eq 1 ] || break; slot=$((slot + 1))',
     '  done',
     'fi',
-    'slots=$((slot + 1))',
     'if [ -z "$SLOT_DIR" ]; then echo "remote gate: using a temporary worktree (no slot acquired)" >&2; fi',
   ]
 }
-
-// Set the worker-gate default before the remote process runner can pick its smaller cache.
-export const REMOTE_COMPILE_CACHE = [
-  'case "${KOVO_FAST_TEST_COMPILE_CACHE:-}" in',
-  '  0|off) ;;',
-  '  *) if [ "${KOVO_NODE_COMPILE_CACHE:-}" != 0 ]; then',
-  '       export NODE_COMPILE_CACHE="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-$HOME/.cache/kovo/node-compile-cache}}"',
-  '     fi ;;',
-  'esac',
-].join('\n')
 
 /** Build the remote preflight POSIX sh script (checks repo + existing commits + allocates 0700 temp dir). */
 export function buildRemotePreflightScript(
@@ -239,6 +241,8 @@ export function buildRemotePreflightScript(
 }
 
 const REMOTE_TMP_RE = /^\/[A-Za-z0-9._/@+-]+(?:\/[A-Za-z0-9._/@+-]+)*$/
+export const isRemoteTmp = (dir: string) =>
+  REMOTE_TMP_RE.test(dir) && !dir.split('/').includes('..')
 /** Pool env the remote prelude owns (identity line); job/exec builders export the rest of their poolEnv. */
 export const PRELUDE_POOL_ENV = new Set([
   'KOVO_POOL_NODE',
@@ -262,7 +266,7 @@ export function parseRemotePreflight(stdout: unknown): RemotePreflight | null {
   const hasBase = parts[2] === '1'
   const remoteHead = GIT_SHA_RE.test(parts[3]) ? parts[3] : null
   const remoteTmp = parts[4]
-  if (!REMOTE_TMP_RE.test(remoteTmp) || remoteTmp.split('/').includes('..')) return null
+  if (!isRemoteTmp(remoteTmp)) return null
   return {
     ok: true,
     noRepo: false,
@@ -330,11 +334,12 @@ export function buildRemoteGateScript(
     remoteExitRecordLine(),
     remoteGateSetupFaultTrapLine(runId),
     REMOTE_WORKTREE_CLEANUP,
-    ...REMOTE_GATE_SLOT_RELEASE_LINES,
+    ...remoteGateSlotReleaseLines(),
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(baseTransferRef)} >/dev/null 2>&1 || true`,
     // KEEP_TMP=1 (green gate, tsc buildinfo staged for the pull-back): runRemoteGate removes the dir after the scp.
-    '  if [ "$KEEP_TMP" = "1" ]; then rm -f "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-*.tsbuildinfo >/dev/null 2>&1 || true',
+    `  if [ "$KEEP_TMP" = "1" ]; then rm -rf "$REMOTE_TMP/${CHECKOUT_COMPILE_CACHE_DIR}" "$REMOTE_TMP/in.bundle" \\`,
+    '    "$REMOTE_TMP"/seed-*.tsbuildinfo >/dev/null 2>&1 || true',
     '  else rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true; fi',
     '  exit "$rc"',
     '}',
@@ -365,7 +370,6 @@ export function buildRemoteGateScript(
     ...(forceFullGate ? ['export KOVO_GATE_FULL=1'] : []),
     // Fresh host tsc seeds win over the remote's stale shared caches (scripts/lib/remote-tsc-seed.mts).
     ...remoteSeedExportLines(tscSeedNames),
-    ...remoteGateCacheLines(),
     // Gate check memo PASSes for this tree ride in; this run's PASSes ride back on stderr (scripts/lib/remote-gate-memo.mts).
     ...(exchangesCaches ? remoteGateMemoSeedLines(gateMemoEntries) : []),
     // A role-dispatched gate shadows the gate unit cache: signed PASSes ride in, this run's ride back (remote-gate-memo.mts).
@@ -379,6 +383,33 @@ export function buildRemoteGateScript(
   return lines.join('\n')
 }
 
+/** POSIX sh script: print the folder and the note of every finished result on the node, then an end line. */
+export function buildRemoteResultListScript(layout: PoolLayout): string {
+  return [
+    `kt=${remoteTmpExpr(layout)}`,
+    `for j in "$kt"/kovo-remote-??????/${REMOTE_RESULT_FILE}; do`,
+    '  d=${j%/*}; [ -e "$d/out.bundle" ] || continue',
+    // Collected by somebody else just now, or unreadable: an unreadable one is listed without a note.
+    '  n=$(cat "$j" 2>/dev/null) || [ -e "$j" ] || continue',
+    `  printf '%s%s %s\\n' ${shellQuote(REMOTE_RESULT_MARKER)} "$d" "$n"`,
+    'done',
+    `echo ${shellQuote(REMOTE_RESULT_END)}`,
+  ].join('\n')
+}
+
+/** The rows of `buildRemoteResultListScript`; null when the answer is cut off or names an odd folder. */
+export function parseRemoteResultList(
+  stdout: string,
+): { readonly remoteTmp: string; readonly text: string }[] | null {
+  const lines = stdout.split(/\r?\n/)
+  if (!lines.includes(REMOTE_RESULT_END)) return null
+  const rows = lines
+    .filter(l => l.startsWith(REMOTE_RESULT_MARKER))
+    .map(l => l.slice(REMOTE_RESULT_MARKER.length))
+    .map(l => ({ remoteTmp: l.split(' ', 1)[0]!, text: l.slice(l.indexOf(' ') + 1) }))
+  return rows.every(r => isRemoteTmp(r.remoteTmp)) ? rows : null
+}
+
 /** POSIX sh script: run a job in an isolated remote worktree; bundle new commits whenever HEAD moved (any exit). */
 export function buildRemoteJobScript(
   {
@@ -388,6 +419,7 @@ export function buildRemoteJobScript(
     baseSha,
     branch,
     cmd,
+    result,
     hasBundle = true,
     extraRefCount = 0,
     bundleSrcRef = null,
@@ -408,6 +440,7 @@ export function buildRemoteJobScript(
   const outRef = `refs/kovo-out/${runId}`
   const extraRefs = extraTransferRefs(runId, hasBundle ? extraRefCount : 0)
   const jobBranch = `kovo-job-${runId}`
+  const note = JSON.stringify({ ...result, runId }).slice(0, -1) // the script adds `,"sha":"…"}`
   const job = remoteJobCmdLaunch(cmd, remoteTmp) // cmd (and its prompt) become a file, never an exec argument
   const envExports = Object.entries(poolEnv)
     .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k) && !PRELUDE_POOL_ENV.has(k))
@@ -451,7 +484,7 @@ export function buildRemoteJobScript(
     `  else printf '\\n%s%s\\n' ${shellQuote(REMOTE_OUT_KEPT_MARKER)} "$REMOTE_TMP" >&2`,
     '  fi',
     STALE_JOB_REF_PRUNE_CALL, // sweep kovo-job-* refs a killed / failed-cleanup job left behind
-    '  rm -f "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-* >/dev/null 2>&1 || true',
+    `  rm -rf "$REMOTE_TMP/${CHECKOUT_COMPILE_CACHE_DIR}" "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-* >/dev/null 2>&1 || true`,
     '  if [ "$KEEP_TMP" != "1" ] && [ "$KEEP_OUT" != "1" ]; then rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true; fi',
     '  exit "$rc"',
     '}',
@@ -475,8 +508,11 @@ export function buildRemoteJobScript(
     ...(validBranch ? [`export KOVO_REMOTE_BRANCH=${shellQuote(validBranch)}`] : []),
     // BH7-08 process group; C29 S1: the local SIGTERM rescue signals the recorded CMD_PID, then pulls back a moved HEAD.
     ...job.lines,
-    REMOTE_COMPILE_CACHE,
-    ...remoteProcessGroupRunLines(job.launch, REMOTE_CMD_PID_LINE),
+    ...remoteProcessGroupRunLines(
+      job.launch,
+      REMOTE_CMD_PID_LINE,
+      commandMemory(poolEnv.KOVO_POOL_JOB_KIND),
+    ),
     'set -e',
     'OUT_SHA=""',
     'HEAD_SHA=$(git -C "$WT" rev-parse HEAD 2>/dev/null || true)',
@@ -491,6 +527,8 @@ export function buildRemoteJobScript(
     // The kept-result marker (remote-tmp-gc `kept` state): GC and prune_stale_job_refs keep this dir and job branch.
     `  printf '%s\\n' ${shellQuote(`refs/heads/${jobBranch}`)} > "$REMOTE_TMP/${REMOTE_OUT_KEPT_FILE}"`,
     `  git -C "$REMOTE_REPO" update-ref ${shellQuote(outRef)} "$OUT_SHA"`,
+    // Before the bundle: git puts out.bundle in place whole, and with it the result is finished.
+    `  printf '%s,"sha":"%s"}\\n' ${shellQuote(note)} "$OUT_SHA" > "$REMOTE_TMP/${REMOTE_RESULT_FILE}"`,
     '  if git -C "$REMOTE_REPO" merge-base --is-ancestor "$BASE_SHA" "$OUT_SHA" 2>/dev/null; then',
     `    git -C "$REMOTE_REPO" bundle create "$REMOTE_TMP/out.bundle" "^$BASE_SHA" ${shellQuote(outRef)} >/dev/null 2>&1`,
     '  else',

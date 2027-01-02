@@ -14,6 +14,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -26,7 +27,7 @@ const ex = (over: Partial<SequentialDenialExchange>): SequentialDenialExchange =
   status: 200,
   credKey: 'owner',
   tenant: 'acme',
-  requestHeaders: { accept: 'application/json' },
+  requestHeaders: sentHeadersOf({ accept: 'application/json' }),
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify({ reports: [{ id: 1, title: 'q1' }] }),
   ...over,
@@ -39,7 +40,7 @@ test('batched GraphQL exchanges never witness; the single-operation twin pairs',
       status,
       method: 'POST',
       pathAndQuery: '/graphql',
-      requestHeaders: { 'content-type': 'application/json' },
+      requestHeaders: sentHeadersOf({ 'content-type': 'application/json' }),
       requestBody: body,
       responseBody: resp,
     })
@@ -87,6 +88,7 @@ test('PersonaRankPort exposes only outranks; rule-4 coverage gap keeps an undecl
   })
   const base = [real('rev', 'guest', '/api/a'), real('guest', 'viewer', '/api/b')]
   const port = createPersonaRankPort({
+    vetoWitnesses: [],
     rawRoleOf: () => null,
     roleOf: p => roles[p] ?? null,
     witnesses: base,
@@ -95,6 +97,7 @@ test('PersonaRankPort exposes only outranks; rule-4 coverage gap keeps an undecl
   assert.equal(port.outranks('rev', 'guest', 'acme'), false)
   assert.equal(port.outranks('rev', 'rev', 'acme'), false)
   const probed = createPersonaRankPort({
+    vetoWitnesses: [],
     rawRoleOf: () => null,
     roleOf: p => roles[p] ?? null,
     witnesses: [...base, real('rev', 'viewer', '/api/b')],

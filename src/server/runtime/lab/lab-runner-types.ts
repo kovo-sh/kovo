@@ -4,6 +4,8 @@ import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts
 import type { Store } from '../../store.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
+import type { LabRunId } from './lab-run-id.ts'
+import type { LabLaunchProfile } from './lab-launch-profile.ts'
 import type { FsSentinelSnapshot } from './fs-sentinel-snapshot.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 
@@ -109,7 +111,9 @@ export type LabRunnerOptions = LabRunnerEngine & {
 }
 
 export interface LaunchLabServiceParams {
-  runId: string
+  runId: LabRunId
+  /** The launch this service belongs to. */
+  profile: LabLaunchProfile
   networkName: string
   sanitizedRepoDir: string
   service: LabServiceSpec

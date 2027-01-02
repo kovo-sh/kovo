@@ -1,14 +1,15 @@
 /**
  * Target surface collapse watchdog (Harness Law #3: an append-only raw host fact, never a gate or cage). It folds every
- * floor send and explore-round exchange: when >= 3 distinct GET paths a persona saw answer 2xx flip, for that persona,
- * to 3xx / 403 / 404 / 5xx after an accepted (2xx / 3xx) non-GET exchange, it attributes the mutation the most flips
- * straddle: a structural wire transition, never a route, framework or wordlist read. In-memory, run-scoped state.
+ * floor send, and every explore-round exchange the live target answered: when >= 3 distinct GET paths a persona saw
+ * answer 2xx flip, for that persona, to 3xx / 403 / 404 / 5xx after an accepted (2xx / 3xx) non-GET exchange, it
+ * attributes the mutation the most flips straddle: a structural wire transition, never a route, framework or wordlist
+ * read. In-memory, run-scoped state.
  */
 import { isStrictSafeMethod } from '../../core/http/crud-methods.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RecordedExchange } from './fact-evidence-basis.ts'
-import { EXCHANGE_ID_HEADER } from './swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 
 /** One observed exchange (`exchangeId`: `null` when the host stamped none). */
@@ -169,7 +170,8 @@ export function bindTargetCollapseWatchdog(
     }
     const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async input => {
       const outcome = await k.runExploreScript(input)
-      for (const ex of outcome.exchanges) w.observe(ex)
+      // A fork is a copy of its own: what changes in it says nothing about the shared target.
+      for (const ex of outcome.exchanges) if (ex.universe.kind === 'canonical') w.observe(ex)
       return outcome
     }
     const broker = { send, factLogCount: () => b.factLogCount() }

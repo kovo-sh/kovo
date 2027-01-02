@@ -10,7 +10,7 @@ import { compareVersions } from './version.mjs'
 /**
  * @typedef {(text: string) => string[]} VersionReader the versions that the text of a file names
  * @typedef {{ file: string, version: string }} FoundVersion `file`: repo-relative POSIX path
- * @typedef {{ code: 'old_better_auth', message: string }} OldLibraryWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'old_better_auth'>} OldLibraryWarning
  */
 
 /**

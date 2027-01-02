@@ -16,6 +16,7 @@ import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { removeModelProfileRow, seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -551,7 +552,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     ])
   })
 
-  it('Journey 1: Bootstrap auth + Project creation + Inventory pre-approved seeds & Settings nav', async t => {
+  it('Journey 1: Bootstrap auth + Project creation & Settings nav', async t => {
     if (skipReason || !page || !kovo || !targetServer) {
       t.skip(skipReason ?? 'Browser setup unavailable')
       return
@@ -578,8 +579,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     // Create a Local Lab project targeting the local mock SaaS app.
     await page.getByLabel('Project name').fill('E2E Golden SaaS')
     await page.getByLabel('Sites').fill(targetServer.origin)
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.getByLabel('Target environment').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
 
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
@@ -587,26 +586,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     assert.ok(match?.[1], `Expected project URL, got ${page.url()}`)
     projectId = match[1]
 
-    // Open Inventory tab and verify seed host starts pre-approved in scope.
-    await page.getByRole('tab', { name: /^Inventory/ }).click()
-    const inventorySection = page.getByRole('region', { name: 'Project inventory' })
-    await inventorySection.waitFor({ state: 'visible', timeout: 10_000 })
-    await inventorySection.getByRole('heading', { name: /Approved in scope\s*\(1\)/ }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    assert.equal(
-      await inventorySection.getByRole('heading', { name: /Needs approval/ }).count(),
-      0,
-      'Seed host must start pre-approved, not under Needs approval',
-    )
-    const targetHost = new URL(targetServer.origin).host
-    const approveSwitch = inventorySection.getByRole('switch', {
-      name: `Remove host ${targetHost} from project scope`,
-    })
-    await approveSwitch.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.equal(await approveSwitch.getAttribute('aria-checked'), 'true')
-    await assertLayoutGates(page, { label: 'Project inventory' })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -998,19 +977,19 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     }
     assert.ok(projectId, 'Journey 1 must have created a project')
 
+    mountOpenProjectSource(kovo.dataDir, page)
     await page.getByRole('button', { name: 'New run', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible', timeout: 10_000 })
 
-    // Verify 3-card Scan mode picker exists with Passive / Supervised / Autonomous.
+    // The Scan mode picker offers exactly Passive and Supervised.
     const scanModeGroup = dialog.getByRole('radiogroup', { name: 'Scan mode' })
     await scanModeGroup.waitFor({ state: 'visible', timeout: 5_000 })
     const passiveCard = scanModeGroup.getByRole('radio', { name: /Passive Scan/ })
     const supervisedCard = scanModeGroup.getByRole('radio', { name: /Supervised Scan/ })
-    const autonomousCard = scanModeGroup.getByRole('radio', { name: /Autonomous Scan/ })
     await passiveCard.waitFor({ state: 'visible', timeout: 5_000 })
     await supervisedCard.waitFor({ state: 'visible', timeout: 5_000 })
-    await autonomousCard.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(await scanModeGroup.getByRole('radio').count(), 2)
     assert.equal(await supervisedCard.getAttribute('aria-checked'), 'true', 'Supervised Scan must be selected by default')
     await assertLayoutGates(page, { label: 'New Run dialog', cta: dialog.getByRole('button', { name: 'Start run', exact: true }) })
 
@@ -1025,7 +1004,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
       0,
       'Separate 3-card Approval Policy picker must be removed',
     )
-    assert.equal(await dialog.getByRole('radiogroup').count(), 1, 'Only the single 3-card Scan mode radiogroup should exist')
+    assert.equal(await dialog.getByRole('radiogroup').count(), 1, 'Only the single Scan mode radiogroup should exist')
 
     // Start run and verify fast navigation to /runs/:runId in Scope Review with right-hand Coordinator <aside> hidden.
     const navStartedAt = Date.now()
@@ -1040,8 +1019,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     // Journey 5 starts from an empty model pool.
     removeModelProfileRow(kovo.dataDir, fixtureModelProfileId)
 
-    // Confirm run landed in review phase and Proposed scope sheet is visible.
-    await page.getByText('Proposed scope').waitFor({ state: 'visible', timeout: 10_000 })
+    // Confirm run landed in review phase and the start sheet is visible.
+    await page.getByText('Hosts to scan').waitFor({ state: 'visible', timeout: 10_000 })
     const runRow = withSqlite(kovo.dataDir, db =>
       db.prepare('SELECT phase, status FROM runs WHERE id = ?').get(runId) as { phase: string; status: string } | undefined,
     )

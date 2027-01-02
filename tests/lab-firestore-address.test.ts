@@ -13,6 +13,8 @@ import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabGateway } from '../src/domain.ts'
 import { labBootRpc } from './helpers/lab-boot-rpc.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-firestore-address-'))
 process.env.KOVO_DATA_DIR = DATA
@@ -206,7 +208,11 @@ test('a boot names the accounts without the address, and the commands that add t
   one.account('bea', 'lab-bea-pass-1', 'login', [one.app, one.data])
   const [again, ...more] = await told(one.firestore())
   assert.deepEqual(more, [])
-  assert.ok(!again?.message.includes('bea'), 'Bea has the address')
+  assert.doesNotMatch(
+    again?.message ?? '',
+    /\bbea\b/,
+    'Bea has the address, and a project id may hold these letters',
+  )
   const [off, ...rest] = await told(NONE)
   assert.deepEqual(rest, [])
   assert.match(off?.message ?? '', /The accounts bea still name it/)
@@ -412,26 +418,27 @@ test('a renewal that answers with the token of somebody else sends none there, a
     fetchImpl: async () => Response.json({ access_token: answer, refresh_token: 'renewal-1' }),
   })
   t.after(() => manager.stopAll())
-  const signIn = () => manager.authenticatePersona(store(), one.id(), id)
+  const signIn = () => manager.authenticatePersona(store(), one.id(), id).then(succeeded)
   const ada = () => resolveRunPersonas(store(), one.id(), [id]).get('ada') ?? assert.fail()
   const goes = (persona = ada()) =>
     buildPersonaHeader(persona, requireCanonicalOrigin(one.data))?.Authorization ?? null
-  const { refresh } = await signIn()
+  const { refresh = assert.fail('the login can be renewed') } = await signIn()
+  const renew = () => refresh().then(succeeded)
   assert.deepEqual([goes(), notAtGateway(ada())], [`Bearer ${answer}`, null])
   // A worker of a scan asks with a copy of the session.
   const persona = ada()
   const pool = new PersonaSessionPool()
   const session = persona.session ?? assert.fail()
   const allowlist = persona.originAllowlist
-  pool.register('ada', { session, allowlist, refresh: async () => session })
+  pool.register('ada', { session, allowlist, refresh: async () => ok(session) })
   const copy = cloneWorkerPersona(persona, 'w1', (handle, worker) => pool.clone(handle, worker))
   assert.equal(goes(copy?.persona), `Bearer ${answer}`)
 
   answer = idToken('app-a', 'ada', { jti: 'second' })
-  await refresh?.()
+  await renew()
   assert.equal(goes(), `Bearer ${answer}`)
   answer = idToken('app-a', 'guest')
-  await refresh?.()
+  await renew()
   assert.equal(goes(), null)
   const app = buildPersonaHeader(ada(), requireCanonicalOrigin(one.app))
   assert.equal(app?.Authorization, `Bearer ${answer}`, 'the app gets what it always got')
@@ -461,7 +468,7 @@ test('a recorded request to the lab names the address of production, and one to 
   const one = lab()
   await one.boot(one.firestore())
   const { id: runId } = store().createRun({
-    ...{ requestId: randomUUID(), projectId: one.id(), goal: 'read', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId: one.id(), goal: 'read' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

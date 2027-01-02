@@ -78,6 +78,7 @@ const frozenBackend: OpaqueSiblingS0 = {
     { kind: 'volume', name: CONFIG.name, subpath: null, target: '/config', readOnly: false },
   ],
   readiness: { kind: 'process_up' },
+  volatility: { kind: 'on_disk' },
 }
 const KEY = `volume:${CONFIG.name}` as SourceKey
 /** The one copy of the volume, as every clone of the run is made from. */
@@ -284,7 +285,7 @@ test('real engine: a fork of front holds the rows of its backend, and none of it
   assert.notEqual(conn.container, backend)
   assert.equal(
     await inspect('{{.HostConfig.NetworkMode}}'),
-    `container:${await raw('inspect', '--format', '{{.Id}}', fork.containerName)}`,
+    `container:${await raw('inspect', '--format', '{{.ID}}', fork.containerName)}`,
   )
   const [cloned] = JSON.parse(await inspect('{{json .Mounts}}')) as { Name: string }[]
   assert.ok(cloned && cloned.Name !== volume)

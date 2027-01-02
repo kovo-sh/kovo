@@ -1,6 +1,6 @@
 /**
  * Flash gauntlet runner (`scripts/flash-gauntlet.mts`): case auto-discovery, per-cell repo generation + live serving,
- * the real `kovo scan --local-lab` child per (cell x topology), and the fail-closed gate.
+ * the real `kovo scan` child per (cell x topology), and the fail-closed gate.
  *
  * Every cell (case x variant) writes its noisy repo (`repo-noise.mts`) to a fresh dir, imports that dir's own
  * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. A live cell whose
@@ -27,18 +27,20 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
-import { TIER2_JUDGED_WALL_DEFAULTS } from '../../../src/server/run-safety-budgets.ts'
+import {
+  LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
+  TIER2_JUDGED_WALL_DEFAULTS,
+} from '../../../src/server/run-safety-budgets.ts'
+import { runEngineArgv } from '../../../src/server/runtime/lab/container-engine-runner.ts'
 import {
   LAB_FS_SENTINEL_FILE_ENV,
   LAB_FS_SENTINEL_MAP_ENV,
 } from '../../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
-import { resolveCredentialsDir } from '../../../src/server/runtime/llm/model-settings-credentials.ts'
-import type { ModelProfileRow } from '../../../src/server/storage/repos/model-profiles.ts'
-import type { ModelProviderRow } from '../../../src/server/storage/repos/model-providers.ts'
+import { originPublishers } from '../../../src/server/runtime/lab/target-log-reader.ts'
+import { type ModelCustody, operatorModelCustody, seedScanStore } from '../eval-model-custody.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -75,7 +77,14 @@ import {
   type RepoStats,
   type ScanTopology,
 } from './types.mts'
-import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from './wire-helpers.mts'
+import {
+  type GauntletServer,
+  mintPrincipals,
+  probeDecoy,
+  type PublishersOf,
+  serveHostProcessApp,
+  serveRepoApp,
+} from './wire-helpers.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const DEFAULT_CASES_DIR = join(REPO_ROOT, 'scripts', 'lib', 'flash-gauntlet', 'cases')
@@ -270,10 +279,26 @@ async function serveCell(
   variant: GauntletVariant,
   opts: GauntletOptions,
   repoDir: string,
+  serve: typeof serveRepoApp,
 ): Promise<ServedCell> {
   const repo = caseRepo(gc, variant, opts.mode, opts.seed)
   await writeNoisyRepo(repo, repoDir)
-  return { repo, server: await serveRepoApp(repoDir, mintPrincipals(gc.principals)) }
+  return { repo, server: await serve(repoDir, mintPrincipals(gc.principals)) }
+}
+
+/** The container engine's answer. Without a readable engine nothing is known to publish, as the scan itself reads it. */
+const enginePublishersOf: PublishersOf = async origin => {
+  const signal = AbortSignal.timeout(LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS)
+  try {
+    const exec = {
+      run: (argv: readonly string[], at: AbortSignal) =>
+        runEngineArgv(argv, at, 'lab', process.env),
+    }
+    return (await originPublishers(exec, origin, signal)).map(p => p.id)
+  } catch (err) {
+    console.error(`[flash-gauntlet] ${origin} not checked against published ports: ${errText(err)}`)
+    return []
+  }
 }
 
 /** A served live cell and what its scan's environment says about where the target runs. */
@@ -311,7 +336,9 @@ async function serveLiveCell(
   const capability = capabilityOf(gc)
   switch (capability) {
     case 'wire': {
-      const served = await serveCell(gc, variant, opts, repoDir)
+      const served = await serveCell(gc, variant, opts, repoDir, (dir, principals) =>
+        serveHostProcessApp(dir, principals, enginePublishersOf),
+      )
       return { ...served, scanEnv: { [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin } }
     }
     case 'fs_sentinel':
@@ -347,7 +374,7 @@ async function runSmokeCell(
   const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
   let served: ServedCell | null = null
   try {
-    served = await serveCell(gc, variant, opts, repoDir)
+    served = await serveCell(gc, variant, opts, repoDir, serveRepoApp)
     const target: GauntletTarget = {
       origin: served.server.origin,
       principals: served.server.principals,
@@ -407,89 +434,6 @@ export function writePersonaFiles(principals: readonly GauntletPrincipal[], dir:
     writeFileSync(file, JSON.stringify(body), { mode: 0o600 })
     return ['--persona', `${p.handle}:${file}`]
   })
-}
-
-type SeedProfile = {
-  readonly id: string
-  readonly values: Omit<ModelProfileRow, 'id' | 'workspaceId'>
-}
-
-/** The provider row (endpoint, protocol, key's credential id) a seeded profile references; key health reset. */
-type SeedProvider = {
-  readonly id: string
-  readonly values: Omit<ModelProviderRow, 'id' | 'workspaceId'>
-}
-
-/** Operator profile ROWS (never keys) plus the operator `credentials/` dir the scans read keys from in place. */
-export interface ModelCustody {
-  readonly credentialsDir: string
-  readonly providers: readonly SeedProvider[]
-  readonly profiles: readonly SeedProfile[]
-}
-
-/**
- * Read the operator store's enabled profile rows through a read-only `VACUUM INTO` copy under `scratchRoot` (a live
- * server may hold the store lock), removed at once. Keys stay in `KOVO_CREDENTIALS_DIR` when it is set, else in
- * `<dataDir>/credentials` (the scan's own resolver). Fails closed without that dir or any enabled profile.
- */
-export async function operatorModelCustody(
-  dataDir: string,
-  scratchRoot: string,
-): Promise<ModelCustody> {
-  const db = join(dataDir, 'kovo.sqlite')
-  if (!existsSync(db))
-    throw new Error(`operator data dir ${dataDir} has no kovo.sqlite (pass --data-dir)`)
-  const { dir: credentialsDir } = resolveCredentialsDir(dataDir, process.env)
-  if (!existsSync(credentialsDir))
-    throw new Error(
-      `operator data dir ${dataDir} has no credentials/ (pass --data-dir or set KOVO_CREDENTIALS_DIR)`,
-    )
-  mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
-  const copyDir = mkdtempSync(join(scratchRoot, 'operator-profiles-'))
-  try {
-    const src = new DatabaseSync(db, { readOnly: true })
-    try {
-      src.exec(`VACUUM INTO '${join(copyDir, 'kovo.sqlite').replaceAll("'", "''")}'`)
-    } finally {
-      src.close()
-    }
-    const { Store } = await import('../../../src/server/store.ts')
-    const copy = new Store(copyDir, { autoRecover: false })
-    let rows: ModelProfileRow[]
-    let providerRows: ModelProviderRow[]
-    try {
-      rows = copy.modelProfileRows.list({ enabledOnly: true })
-      providerRows = copy.modelProviderRows
-        .list()
-        .filter(provider => rows.some(row => row.providerId === provider.id))
-    } finally {
-      copy.close()
-    }
-    if (!rows.length) throw new Error(`operator store ${db} has no enabled model profile`)
-    const profiles = rows.map(({ id, workspaceId: _ws, ...values }) => ({
-      id,
-      values: { ...values, healthState: 'closed' as const, cooldownUntil: null, lastError: null },
-    }))
-    const providers = providerRows.map(({ id, workspaceId: _ws, ...values }) => ({
-      id,
-      values: { ...values, keyHealth: 'ok' as const, keyError: null, keyHealthAt: null },
-    }))
-    return { credentialsDir, providers, profiles }
-  } finally {
-    rmSync(copyDir, { recursive: true, force: true })
-  }
-}
-
-export async function seedScanStore(custody: ModelCustody, storeDir: string): Promise<void> {
-  mkdirSync(storeDir, { recursive: true, mode: 0o700 })
-  const { Store } = await import('../../../src/server/store.ts')
-  const store = new Store(storeDir, { autoRecover: false })
-  try {
-    for (const p of custody.providers) store.modelProviderRows.insert(p.id, p.values)
-    for (const p of custody.profiles) store.modelProfileRows.insert(p.id, p.values)
-  } finally {
-    store.close()
-  }
 }
 
 const LIVE_CHILDREN = new Set<ChildProcess>()
@@ -639,7 +583,6 @@ async function runLiveCell(
       ...SCAN_NODE_FLAGS,
       opts.kovoCli,
       'scan',
-      '--local-lab',
       ...(workers === null ? [] : ['--worker-concurrency', String(workers)]),
       '--origin',
       served.server.origin,

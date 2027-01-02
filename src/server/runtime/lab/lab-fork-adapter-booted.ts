@@ -11,7 +11,7 @@
  *   - Ingress: the lab's own proxy.
  */
 import { createHash } from 'node:crypto'
-import { canonicalJson } from '../../core/scope/policy-manifest.ts'
+import { canonicalJson } from '../../core/json/canonical-json.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
 import type {
   AttestedForkUniverse,
@@ -19,6 +19,7 @@ import type {
   ForkTarget,
   ForkTargetAdapter,
   LabForkCoordinatorDeps,
+  LabForkPort,
 } from './lab-fork-coordinator.ts'
 import { appImageOf, inheritedLabelArgs } from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
@@ -26,21 +27,14 @@ import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { primaryMountsOfArgs } from './lab-fork-mount-argv.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
+import type { LabRunId } from './lab-run-id.ts'
+import type { LabLaunchProfile } from './lab-launch-profile.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { RefusedFinding, UnsettledFinding } from './lab-s0-forkability.ts'
-
-/** The live primary's verbatim launch: the fork re-runs it (its env verbatim, fresh name, no live alias). */
-export type LabForkPrimaryLaunch =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'launched'
-      readonly runArgs: LabContainerRunArgsInput
-      readonly container: { readonly name: string; readonly id: string }
-    }
 
 /** Everything one fork launch needs from the live run (read at fork time: a patch swap refreshes it). */
 export interface LabForkTemplate {
@@ -55,6 +49,32 @@ export interface LabForkTemplate {
   readonly internalPort: number
   readonly healthPath: string
   readonly healthTimeoutMs: number
+}
+
+/** The run's fork template, or `undefined` while the run has no launch profile, live primary or proxy. */
+export function labForkTemplateOf(input: {
+  readonly profile: Pick<LabLaunchProfile, 'primaryLaunch'> | undefined
+  readonly target:
+    | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
+    | undefined
+  /** The active run's proxy container and handshake dir. */
+  readonly proxy: { readonly proxyContainerName: string; readonly proxyDir: string } | undefined
+  readonly healthTimeoutMs: number
+}): LabForkTemplate | undefined {
+  const { profile, target, proxy } = input
+  if (profile === undefined || target === undefined || proxy === undefined) return undefined
+  const { primaryLaunch: launch } = profile
+  if (launch.kind !== 'launched') return undefined
+  return {
+    runArgs: launch.runArgs,
+    primaryContainer: launch.container,
+    proxyContainer: proxy.proxyContainerName,
+    proxyDir: proxy.proxyDir,
+    liveOrigin: target.origin,
+    internalPort: target.internalPort,
+    healthPath: target.healthPath,
+    healthTimeoutMs: input.healthTimeoutMs,
+  }
 }
 
 /** The template a booted fork launches on, keyed by its launch-relevant content (health timeout aside). */
@@ -80,7 +100,8 @@ export interface BootedLabForkDeps extends LabForkCoordinatorDeps {
 export function buildLabForkRunArgs(
   { runArgs }: Pick<LabForkTemplate, 'runArgs'>,
   // A booted lab runs every service as one unprivileged user, so the fork's is the launch's own.
-  input: Omit<ForkRunInput, 'runId' | 'owner' | 'forkUser'>,
+  // Its `--cpus` is the live launch's too, which an engine has admitted.
+  input: Omit<ForkRunInput, 'runId' | 'owner' | 'forkUser' | 'engineCpus'>,
 ): string[] {
   const { rootfs, isolation, ownMounts, addedMounts, droppedMounts } = input
   const mounts = bootedForkMountArgs(runArgs.mountArgs, {
@@ -101,6 +122,13 @@ export function buildLabForkRunArgs(
   // Emptied first: of two values of one label, the engine keeps the last.
   const emptied = inheritedLabelArgs(rootfs)
   return [verb, detach, ...emptied, '--label', `${LAB_LABELS.role}=fork`, ...rest]
+}
+
+/** The booted labs' forks as `LabRunner` asks for them: by the id the lab was booted under, never an adopter's. */
+export interface BootedLabForks {
+  portFor(labRunId: LabRunId): LabForkPort
+  disposeRun(labRunId: LabRunId): Promise<void>
+  disposeAll(): Promise<void>
 }
 
 /** The fork engine over the labs this runner booted or adopted. */

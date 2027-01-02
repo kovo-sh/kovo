@@ -23,6 +23,7 @@ import {
   openForkLifetime,
   readForkVitality,
 } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { LabForkRssLedger, measureForkSetRss } from '../src/server/runtime/lab/lab-fork-memory.ts'
 import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
 import type {
@@ -91,7 +92,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     template: 'template-a',
     primary: 'primary-a',
     origin: 'http://127.0.0.1:3000' as string | undefined,
-    survey: { kind: 'forkable' } as S0Finding,
+    survey: { kind: 'forkable', volatileSiblings: [] } as S0Finding,
     /** Forks whose isolation no longer holds. */
     refused: new Set<string>(),
     /** How many `docker rm` calls the engine refuses next. */
@@ -384,7 +385,7 @@ test('a search for SQLite files ends with the fork, as every other call to its e
       run: async () => assert.fail('a search is no plain command'),
       listSqliteFiles: async ({ argv }, signal) => {
         await delay(60_000, null, { signal }).catch(() => ends.push(argv))
-        return signal.reason instanceof Error ? Promise.reject(signal.reason) : []
+        return signal.reason instanceof Error ? Promise.reject(signal.reason) : ok([])
       },
       readSession: HERMETIC_READS,
     },
@@ -416,7 +417,7 @@ test('a replaced primary retires its universe: S_0 is dropped and the next calle
   const refusal = { kind: 'unavailable', reason: 'fork_primary_drifted' }
   assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), refusal)
   assert.deepEqual([w.sim.starts, w.sim.drops], [1, 1])
-  w.sim.survey = { kind: 'forkable' }
+  w.sim.survey = { kind: 'forkable', volatileSiblings: [] }
   await w.pool.prewarm(RUN, never())
   // Another target: its idle standby goes with the universe, before anyone starts the next one.
   w.sim.origin = 'http://127.0.0.1:3001'
@@ -445,7 +446,7 @@ test('a retirement that fails still answers its caller, and the next disposeRun 
   // One left by a retirement is reported beside whatever the run started since leaves.
   w.sim.dropFailures = 2
   assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), drifted)
-  w.sim.survey = { kind: 'forkable' }
+  w.sim.survey = { kind: 'forkable', volatileSiblings: [] }
   await w.pool.prewarm(RUN, never())
   await assert.rejects(w.pool.disposeRun(RUN), (error: AggregateError) => error.errors.length === 2)
   await w.pool.disposeAll()

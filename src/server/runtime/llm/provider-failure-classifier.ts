@@ -5,14 +5,11 @@ import { assertNever } from '../../run-status.ts'
 import {
   BudgetExceededError,
   ProviderFailureError,
-  ProviderRequestMutationError,
-  QuotaExhaustedError,
   classifyUntypedProviderError,
   failureFromHttpStatus,
   withProviderFailureContext,
   type FailureContext,
 } from './provider-core-errors.ts'
-import { StreamFault } from './provider-stream-inbound.ts'
 
 /**
  * The failure behind an HTTP status whose meaning a provider Kovo knows by name documents, in words that name it.
@@ -29,7 +26,7 @@ export function knownProviderFailure(
     case 'refused_key':
       return new ProviderFailureError(says, { kind: 'auth', status })
     case 'no_money':
-      return new QuotaExhaustedError(says)
+      return new ProviderFailureError(says, { kind: 'quota', status: 402 })
     case 'no_model':
       return new ProviderFailureError(says, {
         kind: 'server',
@@ -80,14 +77,7 @@ export function classifyProviderFailure(
       },
     )
   }
-  if (
-    error instanceof BudgetExceededError ||
-    error instanceof EgressDeniedError ||
-    error instanceof ProviderRequestMutationError ||
-    error instanceof StreamFault
-  ) {
-    return null
-  }
+  if (error instanceof BudgetExceededError || error instanceof EgressDeniedError) return null
 
   const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   const msg = rawMessage.trim()
@@ -95,7 +85,12 @@ export function classifyProviderFailure(
   const retryAfterMs = opts.retryAfterMs
   const cause = error instanceof Error ? error : undefined
 
-  const ctx: FailureContext = { emitted, profileId, cause, retryAfterMs }
+  const ctx: FailureContext = {
+    emitted,
+    ...(profileId !== undefined ? { profileId } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  }
   if (status !== undefined) return failureFromHttpStatus(status, opts.body, msg, ctx)
   return classifyUntypedProviderError(error, msg, ctx)
 }

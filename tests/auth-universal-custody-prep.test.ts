@@ -56,6 +56,7 @@ import affordanceCatalog from '../src/server/boundary/auth/login-affordances.dat
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -904,7 +905,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     },
     finishSession: (_path: string | undefined, session: unknown) => session,
     async browserHostSafety() {
-      return { safe: true, addresses: ['127.0.0.1'] }
+      return { ok: true, value: { safe: true, addresses: ['127.0.0.1'] } }
     },
     async createFormLoopbackProxy() {
       return {
@@ -925,37 +926,39 @@ test('browser login on a single-page identifier+password form sends exactly one 
   } as unknown as ResolvedPersona
 
   const started = performance.now()
-  const result = await runSignInPair(
-    deps,
-    {
-      persona,
-      config: {
-        adapter: 'browser_session',
+  const result = succeeded(
+    await runSignInPair(
+      deps,
+      {
+        persona,
+        config: {
+          adapter: 'browser_session',
+          email: 'alice@corp.local',
+          loginUrl: `${origin}/login`,
+        },
         email: 'alice@corp.local',
-        loginUrl: `${origin}/login`,
+        password: 'correct-horse-canary',
+        targetOrigin: origin,
+        plaintext: 'https_only',
+        signIn: {
+          idpOrigins: [],
+          assetOrigins: [],
+          listedOrigins: [],
+          emailCode: { kind: 'none' },
+          vendorRoutes: { kind: 'none' },
+          publicHeaders: [],
+          gateway: { kind: 'none' },
+        },
+        afterSignIn: CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signal: undefined,
+        tenantId: null,
+        persist: false,
+        peerCredentials: () => new Set(),
       },
-      email: 'alice@corp.local',
-      password: 'correct-horse-canary',
-      targetOrigin: origin,
-      plaintext: 'https_only',
-      signIn: {
-        idpOrigins: [],
-        assetOrigins: [],
-        listedOrigins: [],
-        emailCode: { kind: 'none' },
-        vendorRoutes: { kind: 'none' },
-        publicHeaders: [],
-        gateway: { kind: 'none' },
-      },
-      afterSignIn: CLOSE_AFTER_SIGN_IN,
-      changeTurns: OUTSIDE_SCAN,
-      signal: undefined,
-      tenantId: null,
-      persist: false,
-      peerCredentials: () => new Set(),
-    },
-    { kind: 'no_run' },
-    () => {},
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
   checkPerfBudget({
     file: import.meta.filename,

@@ -10,7 +10,8 @@
  *   attested identity's password) and restores into a labelled `S_0` volume inside a hardened `--rm --network none`
  *   init container (`initdb` as the live bootstrap role, local `trust` / host `scram-sha-256` offline only, the dump's
  *   one colliding `CREATE ROLE <bootstrap>` dropped) that installs the live `pg_hba.conf`; a failed restore reaps the
- *   init container and the volume, and the host staging files never outlive the call.
+ *   init container and the volume, and the host staging files never outlive the call. A database in another encoding
+ *   is dumped as UTF-8, so no byte of it is lost.
  * - `startForkIsolation` / `stopForkIsolation`: every container / volume is named write-ahead, the ledger records
  *   each resource, and stop reaps them all (newest first) on success AND after a partial start; a bridged peer that
  *   fails to detach keeps its bridge (no `network rm`) ledgered for a retry or recovery.
@@ -25,6 +26,7 @@
  *   a mutually read-only share, the live primary itself and this run's own forks admit.
  */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -38,6 +40,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { promisify } from 'node:util'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
@@ -89,6 +92,7 @@ import { wholeInspect } from './helpers/whole-inspect.ts'
 import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -100,7 +104,7 @@ const inspectPgServerSpec = (
     readonly signal: AbortSignal
   },
 ) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
-const freezePgServerS0 = (
+const freezePgServerS0 = async (
   io: ForkIo,
   input: {
     readonly runId: string
@@ -108,7 +112,7 @@ const freezePgServerS0 = (
     readonly identities: readonly PgLiveConnection[]
     readonly signal: AbortSignal
   },
-) => freezeServerS0(PG_ADAPTER, io, input)
+) => clonedOrThrow(await freezeServerS0(PG_ADAPTER, io, input))
 
 /** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
 const ENGINE = { kind: 'engine_internal' } as const
@@ -281,6 +285,8 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
   assert.deepEqual(dump, [
     'exec',
     '--env',
+    'PGCLIENTENCODING=UTF8',
+    '--env',
     'PGPASSWORD=pw',
     LIVE.container,
     'pg_dumpall',
@@ -341,6 +347,39 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
     readdirSync(h.stateDir).filter(f => f.startsWith('pg-fork-s0-')),
     [],
     'the host dump never outlives the freeze',
+  )
+})
+
+/** `pg_dumpall` over one LATIN1 database: real bytes, in the database's encoding unless the client asks for UTF-8. */
+const LATIN1_DUMPALL = `
+const encoding = process.env.PGCLIENTENCODING === 'UTF8' ? 'UTF8' : 'LATIN1'
+const dump = ['CREATE ROLE postgres;', '\\\\connect legacy', "SET client_encoding = '" + encoding + "';",
+  "INSERT INTO t VALUES ('caf\\u00e9');", '']
+process.stdout.write(Buffer.from(dump.join('\\n'), encoding === 'UTF8' ? 'utf8' : 'latin1'))
+`
+
+test('freezePgServerS0 loses no byte of a LATIN1 database', async t => {
+  let staged: { dump: string; hba: string } | undefined
+  const h = harness(t, {
+    answer: argv => {
+      staged ??= stagedFiles(argv)
+      return undefined
+    },
+  })
+  const spec = await specOf(h)
+  const { exec } = h.io.live
+  const run: DbPlantExecutor['run'] = async (argv, s) => {
+    if (!argv.includes('pg_dumpall')) return exec.run(argv, s)
+    const env = Object.fromEntries(flagValues(argv, '--env').map(pair => pair.split('=', 2)))
+    // Decoded as the engine runner decodes every command's output.
+    return (await promisify(execFile)(process.execPath, ['-e', LATIN1_DUMPALL], { env })).stdout
+  }
+  const io: ForkIo = { ...h.io, live: { ...h.io.live, exec: { ...exec, run } } }
+  await freezePgServerS0(io, { runId: 'run-s0', spec, identities: [LIVE], signal: signal() })
+  assert.ok(staged)
+  assert.match(
+    staged.dump,
+    /^SET client_encoding = 'UTF8';\nINSERT INTO t VALUES \('caf\u00e9'\);$/m,
   )
 })
 
@@ -460,13 +499,15 @@ for (const major of [12, 13])
   test(`PostgreSQL ${major}: the clone starts with the journal settings its live server has`, async t => {
     const h = harness(t, { major })
     const s0 = await frozen(h)
-    await startForkIsolation(
-      h.io,
-      {
-        ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
-      },
-      { runId: 'run-iso', created: [] },
+    clonedOrThrow(
+      await startForkIsolation(
+        h.io,
+        {
+          ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
+          ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
+        },
+        { runId: 'run-iso', created: [] },
+      ),
     )
     const [clone = []] = h.engine.clones
     const settings = flagValues(clone, '-c')
@@ -488,18 +529,20 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
   const h = harness(t)
   const s0 = await frozen(h)
   const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-  const iso = await startForkIsolation(
-    h.io,
-    {
-      runId: 'run-iso',
-      servers: [s0],
-      peers: [],
-      resolver: ENGINE,
-      ...noSiblings(LIVE_NET),
-      readyTimeoutMs: 2_000,
-      signal: signal(),
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      h.io,
+      {
+        runId: 'run-iso',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE,
+        ...noSiblings(LIVE_NET),
+        readyTimeoutMs: 2_000,
+        signal: signal(),
+      },
+      ledger,
+    ),
   )
   assert.match(iso.network, /^kovo-lab-forknet-[0-9a-f]{12}$/)
   const create = h.calls.find(a => a[0] === 'network' && a[1] === 'create')
@@ -715,13 +758,15 @@ test('exposeFork joins the run proxy to the bridge, dials the fork address on it
   const h = harness(t)
   const s0 = await frozen(h)
   const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-  const iso = await startForkIsolation(
-    h.io,
-    {
-      ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-      ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      h.io,
+      {
+        ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
+        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
+      },
+      ledger,
+    ),
   )
   const x = await exposable(t, h, iso.network)
   const { origin } = await exposeFork(h.io, { ...x.input, peers: [] }, ledger, x.lifetime)

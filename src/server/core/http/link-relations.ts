@@ -102,10 +102,12 @@ function readLinkElement(value: string, start: number): LinkElementRead {
     while (isSpace(value[i])) i += 1
   }
   if (value[i] !== '<') return malformed()
-  const close = value.indexOf('>', i + 1)
-  if (close === -1) return malformed()
+  // No URI holds `<`: reaching one first means this element never closed and any later `>` is another link's. Stopping
+  // there also keeps the whole read linear: a search for `>` alone rescans the rest of the value for every `<`.
+  let close = i + 1
+  while (close < value.length && value[close] !== '>' && value[close] !== '<') close += 1
+  if (value[close] !== '>') return malformed()
   const href = value.slice(i + 1, close).trim()
-  if (href.includes('<')) return malformed() // no URI holds `<`: this element never closed, the `>` is a later link's
   i = close + 1
   let rel: string | null = null
   for (;;) {

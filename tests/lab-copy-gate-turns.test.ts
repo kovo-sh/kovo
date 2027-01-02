@@ -88,4 +88,9 @@ test('a request that waits for its turn is told of it only when it comes', async
   )
   assert.deepEqual(of1, ['one: 102', 'the engine answers', 'one: answer'])
   assert.deepEqual(of2, ['the engine answers', 'two: 102', 'two: answer'])
+
+  // The program that watches the gate is told to stop, and the gate then ends in order.
+  const ended = once(child, 'exit')
+  child.kill('SIGTERM')
+  assert.deepEqual(await ended, [0, null])
 })

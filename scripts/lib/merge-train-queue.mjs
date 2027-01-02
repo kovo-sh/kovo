@@ -109,7 +109,7 @@ const pidAliveIn =
     entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
 
 /**
- * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), claimed lane's pass-rate size) queued
+ * Claim up to min(`max`, SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), claimed lane's pass-rate size) queued
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
  * Oldest = `queueAgeStart` (merge-train-first-enqueue.mts): a conflict repair keeps its place, a gate failure does not.
  * Only the highest ready lane is claimed (merge-train-priority.mts lane, non-kernel fast lane + starvation rules);
@@ -167,9 +167,9 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
-      .filter(e => !joins.length || size.mayJoinRetest(e, joins))
+      .filter(e => !joins.length || size.mayJoinRetest(e, joins, dirname(file)))
     const { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready } = composeBatch(q, queued, {
-      ...{ max, now, soloSlots, env, role },
+      ...{ max, now, soloSlots, env, role, queueDir: dirname(file) },
       joined: joins.length,
     })
     if (overdue.kind === 'unreadable') log(overdue.line)
@@ -179,7 +179,8 @@ export function dequeueReadyBatch({
     } else if (ready.length) {
       if (solo.line) log(solo.line)
       q.lastLane = sel.lane
-      q.lastClaim = { lane: sel.lane, rider: lane.claimedRider(ready, sel)?.branch ?? null, at } // --status
+      const rider = lane.claimedRider(ready, sel)?.branch ?? null
+      q.lastClaim = { lane: sel.lane, rider, at, isSolo: solo.isSolo } // --status; the turn of an isolated lead
       q.consecutiveNonKernelSweeps = lane.nextNonKernelSweeps(sweeps, sel.picked, ready)
       q.consecutiveFullSweeps = gateHint.nextFullSweeps(fullSweeps, sel.picked, ready)
       if (drumLane.drumStateLine(drum)) log(drumLane.drumStateLine(drum))
@@ -209,17 +210,17 @@ export function dequeueReadyBatch({
       recordClaimStopsOnSignal(file, record, log)
     }
     // `drumLead`: a drum / non-P0 batch's lead (merge-batch-piggyback.mts ejects its piggybacked riders first).
-    const leads = size.batchLeads(ready, sel)
+    const leads = new Set(ready.filter(e => lane.isPiggybackLead(sel, e)))
     return ready.map(e => ({ ...e, drumLead: leads.has(e) }))
   })
 }
 
 /**
  * The batch a claim makes of `tickets` on `q` (claims nothing; writes only `q.batchCeiling`): the highest lane's
- * tickets, oldest first, of one class, gate lane and Docker side, cut to that pass-rate lane's own batch size and to `max`, less the
+ * tickets, oldest first, of one class and gate lane, cut to that pass-rate lane's own batch size and to `max`, less the
  * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
  */
-function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
+function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined, queueDir }) {
   const queued = [...tickets].sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
   const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
   const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
@@ -233,10 +234,10 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
       : usual
   const sweeps = lane.queueNonKernelSweeps(q) // non-kernel fast lane + its kernel starvation guard
   const fullSweeps = gateHint.queueFullSweeps(q) // gate-lane split + its FULL starvation guard
-  // One class (kernel | non-kernel), one gate lane (FULL | scoped) and one Docker side unless a P0 claim.
+  // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
   const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
   const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
-  const solo = size.isolateUnverified(claim.tickets) // at most one ticket without a check verdict is grouped
+  const solo = size.isolateUnverified(claim.tickets, q.lastClaim?.isSolo === true, queueDir)
   const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joined))
   return { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready }
 }
@@ -250,7 +251,7 @@ export function claimableCount(file = queuePath()) {
 }
 /**
  * Would ONE head claim made now take every claimable ticket (that `admit` admits)? The claim's own composition and
- * size answer it, so tickets a claim never groups (two classes, gate lanes or Docker sides, a second isolated one) do not fit.
+ * size answer it, so tickets a claim never groups (two classes or gate lanes, a second isolated one) do not fit.
  * A read: nothing is claimed or written back.
  */
 export function fitsNextBatch({
@@ -263,7 +264,15 @@ export function fitsNextBatch({
 } = {}) {
   const q = readQueue(file)
   const waiting = claimableIn(q).filter(e => admit(e))
-  const head = { max, now, soloSlots, env, role: lane.HEAD_CLAIM, joined: 0 }
+  const head = {
+    max,
+    now,
+    soloSlots,
+    env,
+    role: lane.HEAD_CLAIM,
+    joined: 0,
+    queueDir: dirname(file),
+  }
   return composeBatch(q, waiting, head).ready.length === waiting.length
 }
 /**

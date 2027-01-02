@@ -95,7 +95,7 @@ export function kernelTestVerdicts(
   if (known.length === 0) return out
   let graph: ImportGraph
   try {
-    graph = withNamedEdges(buildImportGraph(root, known, false, new Set(), true))
+    graph = withNamedEdges(buildImportGraph(root, known, new Set(), true))
   } catch (err) {
     const why = `import graph failed: ${String((err as Error)?.message ?? err).split('\n')[0]}`
     for (const t of known) out.set(t, kernel(why))

@@ -4,8 +4,9 @@
  * answers is checked to the end. The first request without an answer in time ends the check, which then names that request.
  * How far a check is, `kovo persona test` asks while it waits (`personaCheckProgress`).
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import { randomUUID } from 'node:crypto'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -42,6 +43,9 @@ export interface PendingCheck {
   /** The request the app did not answer in time, in words; null as long as it answered each. It ends the check. */
   unanswered: string | null
 }
+
+/** A sign-in check belongs to no scan: what the app answers it is kept under this key, apart from every scan's. */
+const OUTSIDE_ANY_RUN = normalizeRunKey(null)
 
 /** Everything one check asks the app with: the persona, its page, and the kill switch over it. */
 export interface CheckScope {
@@ -150,7 +154,7 @@ export async function withCheckSessions<T>(
   try {
     return await check(name)
   } finally {
-    broker.releaseRoundSessionJar(normalizeRunKey(), name)
+    broker.releaseRoundSessionJar(OUTSIDE_ANY_RUN, name)
   }
 }
 
@@ -169,11 +173,12 @@ const ranOutOfTime = (err: unknown): boolean =>
 const companions = ({ persona, origin }: CheckScope): Record<string, string> =>
   Object.fromEntries(personaCompanionHeaders(persona, new URL(origin)))
 
-export const allowsLocalLab = (project: ReturnType<Store['project']>) =>
-  project.environment === 'local-lab' && isLocalLabEnvEnabled()
+export const allowsLocalLab = (project: ReturnType<Store['project']>) => isLabProject(project)
 
-/** The broker grant of a check: this persona alone, on its own origins. */
+/** The broker grant of a check: this persona alone, on its own origins. Throws for an app outside the local labs. */
 export function checkGrant({ project, resolved, persona, origin }: CheckScope) {
+  const refusal = scanTargetRefusal([origin])
+  if (refusal !== null) throw new Error(refusal)
   return {
     origin,
     ...(project.tenantId != null ? { tenantId: project.tenantId } : {}),
@@ -270,11 +275,8 @@ export function askAgain(
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
   const { persona: real, origin, broker } = scope
   return askAs(scope, 'with a made-up credential', followed, ({ method, path }) => {
-    const made = madeUpAccountOf(
-      real,
-      origin,
-      broker.credentialPlaceAt(real, method, new URL(path, origin)),
-    )
+    const at = { runKey: OUTSIDE_ANY_RUN, persona: real, method, url: new URL(path, origin) }
+    const made = madeUpAccountOf(real, origin, broker.credentialPlaceAt(at))
     if (made === null) throw new Error('the account sends no credential Kovo could make up')
     const { persona, secrets } = made
     const grant = checkGrant(scope)
@@ -295,7 +297,10 @@ export function triedCredentials(
   path: string,
   { status, wireCredentialProvenance: wire }: BrokerExchangeResult,
 ): readonly CredentialAnswer[] {
-  const asked = broker.credentialAnswersAt(persona, new URL(path, origin))
+  const asked = broker.credentialAnswersAt({
+    ...{ runKey: OUTSIDE_ANY_RUN, persona },
+    url: new URL(path, origin),
+  })
   if (asked.length > 0) return asked
   const cookie = (wire?.cookieNames.length ?? 0) > 0
   const token = wire?.vaultHeaderNames.includes('authorization') === true

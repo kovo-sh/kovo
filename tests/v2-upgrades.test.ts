@@ -29,7 +29,7 @@ import {
   Execution,
 } from '../src/server/execution.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
@@ -38,6 +38,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 const appOrigin = 'https://app.northstar.example'
+const labOrigin = 'https://app.northstar.localhost'
 const clerkOrigin = 'https://clerk.northstar.example'
 const sandpackOrigin = 'https://sandpack.northstar.example'
 const docsOrigin = 'https://docs.northstar.example'
@@ -144,10 +145,10 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   t.after(() => storage.close())
 
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Canary Project', seeds: [appOrigin], environment: 'local-lab',
+    requestId: randomUUID(), name: 'Canary Project', seeds: [labOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', 
     capabilityTier: 2, budgetUsd: 1, budgetRequests: 20, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 10,
   })
 
@@ -155,7 +156,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   t.after(() => broker.stopListener())
 
   // Before starting listener, mintCanary falls back cleanly to synthetic URL
-  const synthetic = broker.mintCanary(runId, 'offline-check', appOrigin)
+  const synthetic = broker.mintCanary(runId, 'offline-check', labOrigin)
   assert.equal(synthetic.listenerActive, false)
   assert.equal(synthetic.synthetic, true)
   assert.match(synthetic.token, /^kovo-canary-[a-f0-9]{32}$/)
@@ -168,7 +169,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   assert.ok(info.port && info.port > 0)
   assert.ok(info.localBaseUrl?.startsWith('http://127.0.0.1:'))
 
-  const canary = broker.mintCanary(runId, 'ssrf-probe', appOrigin)
+  const canary = broker.mintCanary(runId, 'ssrf-probe', labOrigin)
   assert.equal(canary.listenerActive, true)
   assert.equal(canary.synthetic, false)
   assert.ok(canary.httpUrl.startsWith(info.localBaseUrl!))
@@ -205,7 +206,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   assert.ok(!JSON.stringify(check.hits[0].headers).includes('raw-cookie-secret-88888'))
 
   // Token matching via query parameter also works
-  const queryCanary = broker.mintCanary(runId, 'query-probe', appOrigin)
+  const queryCanary = broker.mintCanary(runId, 'query-probe', labOrigin)
   await fetch(`${info.localBaseUrl}/hook?ref=${queryCanary.token}`, { signal: AbortSignal.timeout(5_000) })
   assert.equal(broker.checkCanary(queryCanary.token).hit, true)
 
@@ -221,7 +222,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
 // 3. Priorities #3B & #5B: Zero-LLM Replay Verification (race_burst & browser_chain)
 // ============================================================================
 
-test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain specs with Zero LLM against local fixture servers', async t => {
+test('a race_burst replay spec never retests as fixed, and the broker burst and the sink page visit work against local fixture servers', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-replay-v2-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -356,7 +357,6 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
     tier: 2,
     canRead: origin => origin === appOrigin || origin === clerkOrigin || origin === sandpackOrigin,
     personas,
-    sandboxWriteAllowlist: [{ origin: appOrigin, method: 'POST', pathPattern: '/api/coupon/redeem' }],
   })
 
   // --- 3A. race_burst Replay Spec ---
@@ -398,14 +398,6 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   // fails closed at every tier; the broker-level burst above still exercises the transport.
   // Under R2-04 retest truthfulness, a retired spec that executed no control/probe arms and has no
   // buildable ProofReceipt MUST return 'inconclusive' (`receipt_unbuildable`), NEVER 'fixed'.
-  const tier1Res = await verifyReplaySpec({
-    spec: raceSpec, broker, grant: makeGrant({ tier: 1 }), signal: AbortSignal.timeout(15_000),
-  })
-  assert.equal(tier1Res.verdict, 'dismissed')
-  const raceRetired = await verifyReplaySpec({
-    spec: raceSpec, broker, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
-  })
-  assert.equal(raceRetired.verdict, 'dismissed')
   const raceRetest = await retestReplaySpec({
     spec: raceSpec, broker, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
   })
@@ -425,69 +417,16 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
     assertionsJq: '{ confirmed: false, controlPassed: true, observed: "x", expected: "y" }',
   }).success, false)
 
-  const canaryMarkup = `<img src=x onerror="document.title='{{canary_token}}'">`
-  const encodedMarkup = canaryMarkup.split('{{canary_token}}').map(encodeURIComponent).join('{{canary_token}}')
-  const sinkSteps = [
-    { id: 'c', role: 'control', description: 'Render a benign query value', origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', action: 'navigate', checkKind: 'dom_xss', enableSinkHook: true, waitAfterLoadMs: 200 },
-    { id: 'p', role: 'probe', description: 'Render the canary through the innerHTML sink', origin: sandpackOrigin, pathAndQuery: `/sink?q=${encodedMarkup}`, action: 'navigate', checkKind: 'dom_xss', enableSinkHook: true, waitAfterLoadMs: 400 },
-  ]
-  const browserSinkSpec: DeclarativeReplaySpec = declarativeReplaySpecSchema.parse({
-    ...replayBase(sandpackOrigin),
-    kind: 'browser_chain',
-    title: 'DOM XSS via the sandpack preview innerHTML sink',
-    category: 'dom_xss',
-    cwe: 'CWE-79',
-    steps: sinkSteps,
-    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "recipe", expected: "recipe" }',
-    recipe: {
-      recipeId: 'browser_sink',
-      args: {
-        origin: sandpackOrigin,
-        method: 'GET',
-        pathAndQuery: '/sink?q=kovo',
-        vulnClass: 'dom_xss',
-        actor: { handle: 'user_a' },
-        steps: [
-          { role: 'control', action: 'navigate', pathAndQuery: '/sink?q=kovo' },
-          { role: 'probe', action: 'navigate', pathAndQuery: `/sink?q=${encodedMarkup}` },
-        ],
-      },
-    },
-  })
-
   const browser = new ScopedBrowser(broker)
   t.after(async () => { await browser.close().catch(() => undefined) })
 
   // An isolated visit (dedicated Chromium + context) renders the sink page.
   const sinkVisit = await browser.visitPage(
-    { requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
     tier2Grant,
     AbortSignal.timeout(20_000),
   )
   assert.equal(sinkVisit.status, 200)
-
-  // Out-of-scope step origin MUST be blocked before the recipe launches a browser.
-  const outOfScopeBrowserRes = await verifyReplaySpec({
-    spec: browserSinkSpec,
-    broker,
-    grant: makeGrant({ tier: 2, canRead: o => o === appOrigin, personas }),
-    signal: AbortSignal.timeout(20_000),
-  })
-  assert.equal(outOfScopeBrowserRes.verdict, 'inconclusive')
-  assert.match(outOfScopeBrowserRes.outcome.reason ?? '', /not in approved scope/i)
-
-  // The retired browser_chain VM never runs and the persisted browser_sink envelope is retired fail-closed.
-  const browserRes = await verifyReplaySpec({
-    spec: browserSinkSpec,
-    broker,
-    grant: tier2Grant,
-    envelopeTrust: 'host_persisted',
-    signal: AbortSignal.timeout(30_000),
-  })
-  assert.equal(browserRes.verdict, 'inconclusive')
-  assert.equal(browserRes.evidencePayload.retired, true)
-  // Persona secret MUST NEVER leak into browser replay evidence payload
-  assert.ok(!JSON.stringify(browserRes.evidencePayload).includes('opaque-browser-session-555'))
 
 })
 
@@ -601,10 +540,10 @@ test('Header hygiene noise collapse, (origin, cwe) chain dedup, 80/20 crown-jewe
 
   // --- 6B. (origin, cwe) Chain Finding Dedup in SQLite Store & Markdown Export ---
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], environment: 'public',
+    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', 
     capabilityTier: 2, budgetUsd: 1, budgetRequests: 30, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 15,
   })
   storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })

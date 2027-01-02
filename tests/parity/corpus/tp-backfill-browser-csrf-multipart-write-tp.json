@@ -186,7 +186,8 @@
           "requestHeaders": {
             "origin": "https://forger-site.invalid",
             "referer": "https://forger-site.invalid/",
-            "content-type": "multipart/form-data; boundary=----KovoFormBoundaryz4"
+            "content-type": "multipart/form-data; boundary=----KovoFormBoundaryz4",
+            "sec-fetch-site": "cross-site"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -310,7 +311,8 @@
             "requestHeaders": {
               "origin": "https://forger-site.invalid",
               "referer": "https://forger-site.invalid/",
-              "content-type": "multipart/form-data; boundary=----KovoFormBoundaryz4"
+              "content-type": "multipart/form-data; boundary=----KovoFormBoundaryz4",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "content-type": "application/json"

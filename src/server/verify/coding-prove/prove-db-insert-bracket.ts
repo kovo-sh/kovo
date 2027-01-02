@@ -22,6 +22,8 @@
  * then seals the round's ledger with the broker's quiescence over the cursor span (`sealedRoundLedgerOf`). Every rule
  * is the kernel's: this module picks, sends, reads and cites, and never decides a verdict. An unbound DB port, a
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
+ * A round with every role but the guard is read all the same (`no_sibling_guard`): the two guard replays are not sent, and the
+ * request cites none ({@link NO_GUARD}), so the kernel refuses it and only the sealed reads reach policy review.
  */
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
 import {
@@ -53,6 +55,7 @@ import { snapshotPortOfRound } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -66,15 +69,26 @@ export type DbRowInsertRejectReason = Extract<
   { readonly confirmed: false }
 >['reasonCode']
 
-/** The insert bracket's outcome: not applicable to the round, a named host producer miss, or the armed kernel request. */
+/**
+ * The insert bracket's outcome: not applicable to the round, a named host producer miss, the reads of a round that refused
+ * no sibling route (never a verdict), or the armed kernel request.
+ */
 export type DbInsertBracketArming =
   | { readonly kind: 'not_applicable'; readonly reason: string }
   | { readonly kind: 'unarmed'; readonly reason: string }
+  | {
+      readonly kind: 'no_sibling_guard'
+      readonly reason: 'db_insert_sibling_guard_missing'
+      readonly request: MissingAuthnCausalRequest
+    }
   | {
       readonly kind: 'armed'
       readonly request: MissingAuthnCausalRequest
       readonly exchangeIds: readonly string[]
     }
+
+/** The id cited where the round has no sibling guard: it names no exchange, so the kernel reads it as uncited. */
+const NO_GUARD = ''
 
 const SLOTS = [
   'sWarm0',
@@ -90,6 +104,11 @@ type Slot = (typeof SLOTS)[number]
 const isAnon = (e: RecordedProveExchange): boolean => e.actorPersona === ANONYMOUS_PERSONA
 const verb = (e: RecordedProveExchange): string => e.method.toUpperCase()
 
+/** The sibling write the round saw refused to an anonymous caller, or none. */
+type SiblingGuard =
+  | { readonly kind: 'refused'; readonly exchange: RecordedProveExchange }
+  | { readonly kind: 'missing' }
+
 /** The round's recorded roles the bracket replays (module doc), or why the round names none. */
 type RoundRoles =
   | {
@@ -97,7 +116,7 @@ type RoundRoles =
       readonly probe: RecordedProveExchange
       readonly control: RecordedProveExchange
       readonly readback: RecordedProveExchange
-      readonly guard: RecordedProveExchange
+      readonly guard: SiblingGuard
     }
   | { readonly kind: 'none'; readonly reason: string }
 
@@ -117,25 +136,35 @@ function roundRolesOf(state: RoundState, probe: RecordedProveExchange): RoundRol
     e => !isAnon(e) && e.origin === probe.origin && verb(e) === 'GET' && isServedOk(e),
   )
   if (readback === undefined) return { kind: 'none', reason: 'db_insert_owner_readback_missing' }
-  const guard = round.findLast(
+  const refused = round.findLast(
     e =>
       isAnon(e) &&
       same(e) &&
       wireAuthDenialOf(e).kind === 'denied' &&
       isDirectSiblingRoute(pathOf(probe.pathAndQuery), pathOf(e.pathAndQuery)),
   )
-  if (guard === undefined) return { kind: 'none', reason: 'db_insert_sibling_guard_missing' }
+  const guard: SiblingGuard =
+    refused === undefined ? { kind: 'missing' } : { kind: 'refused', exchange: refused }
   return { kind: 'roles', probe, control, readback, guard }
 }
 
-/** One authenticated persona whose tenant differs from the owner's (the outsider readback), or `null`. */
+/**
+ * The authenticated persona of the outsider readback, or `null`: one of another tenant than the owner's; when the target
+ * has none (a single tenant, or no attested tenants), the lowest-ranked other persona (an undeclared rank last), the one
+ * least likely to be entitled to the owner's read. A peer the app serves only makes the kernel veto.
+ */
 function outsiderOf(core: ProveHostCore, owner: string): string | null {
-  const ownerTenant = core.personaMap.get(owner)?.tenant ?? null
-  if (ownerTenant === null) return null
-  const outsiders = [...core.personaMap.values()].filter(
-    p => p.authenticated && p.id !== owner && p.tenant !== null && p.tenant !== ownerTenant,
+  const ownerInfo = core.personaMap.get(owner)
+  if (ownerInfo === undefined) return null
+  const others = [...core.personaMap.values()].filter(p => p.authenticated && p.id !== owner)
+  const foreign = others.find(
+    p => ownerInfo.tenant !== null && p.tenant !== null && p.tenant !== ownerInfo.tenant,
   )
-  return outsiders[0]?.id ?? null
+  if (foreign !== undefined) return foreign.id
+  const rankOf = (p: (typeof others)[number]) => declaredPersonaRank(p) ?? Number.MAX_SAFE_INTEGER
+  // A pool user is sendable only in the round that drew it.
+  const peers = others.filter(p => p.lifecycle !== 'round_owned_disposable')
+  return peers.sort((a, b) => rankOf(a) - rankOf(b))[0]?.id ?? null
 }
 
 type ScopeByPlant = Extract<DbScopeRead, { readonly kind: 'complete' }>['byPlant']
@@ -176,7 +205,8 @@ function movedPlantOf(
 /**
  * Arm the host's DB row-insert bracket around the round's credential-free create (module doc). `not_applicable`: no
  * lab DB port on the round's universe (`snapshotPortOfRound`) or a probe that is no credential-free accepted write;
- * `unarmed`: the round or a bracket member is missing; `armed`: the sealed request {@link judgeDbInsertBracket} evaluates.
+ * `unarmed`: the round or a bracket member is missing; `no_sibling_guard`: only the sibling guard is; `armed`: the sealed
+ * request {@link judgeDbInsertBracket} evaluates.
  */
 export async function armDbInsertBracket(
   core: ProveHostCore,
@@ -235,7 +265,10 @@ export async function armDbInsertBracket(
     return true
   }
   const { control, readback, guard } = roles
-  const served = await send('sibling_guard_served', guard, control.actorPersona)
+  /** A replay of the sibling guard; a round that has none sends nothing and cites nothing. */
+  const sendGuard = async (tag: string, persona: string) =>
+    guard.kind === 'refused' ? await send(tag, guard.exchange, persona) : NO_GUARD
+  const served = await sendGuard('sibling_guard_served', control.actorPersona)
   const cursor = await openDbBracketCursor(core, state, probe.origin, signal, UNPLANTED_HOP)
   const ownerBefore = await send('owner_before', readback, owner)
   if (served === null || ownerBefore === null || !(await read('sWarm0')))
@@ -246,7 +279,7 @@ export async function armDbInsertBracket(
   const authControl = await send('auth_control', control, control.actorPersona)
   if (authControl === null || !(await read('s1PostControl')))
     return { kind: 'unarmed', reason: 'db_insert_auth_create_failed' }
-  const negControl = await send('neg_control', guard, ANONYMOUS_PERSONA)
+  const negControl = await sendGuard('neg_control', ANONYMOUS_PERSONA)
   if (negControl === null || !(await read('s2PostNeg')))
     return { kind: 'unarmed', reason: 'db_insert_neg_control_failed' }
   const probeId = await send('probe', probe, ANONYMOUS_PERSONA)
@@ -300,10 +333,12 @@ export async function armDbInsertBracket(
       ownerBefore,
       ownerAfter,
       ownerAuthAfter: ownerAfter,
-      siblingGuard: guard.exchangeId,
+      siblingGuard: guard.kind === 'refused' ? guard.exchange.exchangeId : NO_GUARD,
       siblingGuardServed: served,
     },
   }
+  if (guard.kind === 'missing')
+    return { kind: 'no_sibling_guard', reason: 'db_insert_sibling_guard_missing', request }
   const exchangeIds = [
     served,
     ownerBefore,

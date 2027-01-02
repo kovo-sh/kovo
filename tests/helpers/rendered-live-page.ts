@@ -1,6 +1,6 @@
 /**
- * Live `user.newPage()` leases for hermetic browser runtimes: `goto` renders through the runtime's own `visitPage` (and
- * `setInputFiles` + `click` through its `runSession`), and the REAL `LiveExecAttestation` lease seals what that render
+ * Live `user.newPage()` leases for hermetic browser runtimes: `goto` renders through the runtime's own `visitPage`, a
+ * `click` hands the page's pending actions to the fixture's `onClick` and renders the page again, and the REAL `LiveExecAttestation` lease seals what that render
  * reported: its brokered document hops, the document Chromium committed, its attested callbacks and the script taints.
  * Only the Chromium page and the attestor binding are doubles (the external browser process edge).
  */
@@ -92,7 +92,7 @@ function renderAttestor(
   return { createHostExecutionAttestor }
 }
 
-const ROOT_WINDOW = 'root'
+const ROOT_WINDOW = 'main'
 
 const unexpected = (what: string): never => {
   throw new Error(`rendered live page: unexpected ${what}`)
@@ -112,10 +112,18 @@ function responseOf(url: string, visit: Visit): ScopedLiveResponse {
   }
 }
 
-/** `runtime` with live pages that render through its own visits; `bindingOf`: the install receipt of the n-th lease. */
+/** The actions a page sends its app on one click: the files set since the last one, then the click itself. */
+export type RenderedClick = readonly Extract<
+  RuntimeBrowserStep,
+  { readonly kind: 'setInputFiles' | 'click' }
+>[]
+
+/** `runtime` with live pages that render through its own visits; `bindingOf`: the install receipt of the n-th lease;
+ * `onClick`: the app's side of a click, run before the page renders again. */
 export function withRenderedLivePages(
-  runtime: Pick<ScopedBrowserRuntime, 'visitPage' | 'runSession'>,
+  runtime: Pick<ScopedBrowserRuntime, 'visitPage'>,
   bindingOf: (lease: number) => RuntimeBrowserBindingAttachment = () => ({ kind: 'attached' }),
+  onClick: (persona: string, actions: RenderedClick) => void = () => undefined,
 ): ScopedBrowserRuntime {
   let leases = 0
   const openLivePage: ScopedBrowserRuntime['openLivePage'] = async (persona, opts) => {
@@ -206,7 +214,7 @@ export function withRenderedLivePages(
       return visit
     }
     const actions: string[] = []
-    const steps: RuntimeBrowserStep[] = []
+    const steps: RenderedClick[number][] = []
     const locatorOf = (selector: string): ScopedLiveLocator => ({
       ...factory,
       ...UNUSED_LOCATOR_MEMBERS,
@@ -215,13 +223,17 @@ export function withRenderedLivePages(
       nth: () => unexpected('locator.nth'),
       setInputFiles: async files => {
         lease.noteFiles(files)
-        steps.push({ kind: 'setInputFiles', selector, files } as RuntimeBrowserStep)
+        steps.push({ kind: 'setInputFiles', selector, files } as RenderedClick[number])
       },
       click: async () => {
         steps.push({ kind: 'click', selector })
         const run = steps.splice(0)
         const from = url
-        show(await render(from, () => runtime.runSession(persona, from, run, visitOptions)), from)
+        const reload = async () => {
+          onClick(persona, run)
+          return runtime.visitPage(persona, from, visitOptions)
+        }
+        show(await render(from, reload), from)
       },
       ...{ fill: unused, hover: unused, check: unused, press: unused, selectOption: unused },
       ...{ textContent: unused, innerText: unused, inputValue: unused, getAttribute: unused },
@@ -275,7 +287,6 @@ export function withRenderedLivePages(
   }
   return Object.freeze({
     visitPage: runtime.visitPage,
-    runSession: runtime.runSession,
     openLivePage,
   })
 }

@@ -1,8 +1,7 @@
 /**
- * Rung-1 (<5s, $0, no network): what a Tier 2 reviewer is told and shown, and what an excluded lead keeps.
- *   1. the one access-control standard puts a data scope inside one schema on equal footing with schema tenancy;
- *   2. a server-rendered page can show who the actor is, a page everyone gets and a JSON listing cannot;
- *   3. a lead excluded for state pollution keeps the code and the raw events behind it, up to the run timeline.
+ * Rung-1 (<5s, $0, no network): what a Tier 2 reviewer is shown, and what an excluded lead keeps.
+ *   1. a server-rendered page can show who the actor is, a page everyone gets and a JSON listing cannot;
+ *   2. a lead excluded for state pollution keeps the code and the raw events behind it, up to the run timeline.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -13,14 +12,12 @@ import {
   reviewEndOf,
   type LeadJudgedOutcome,
 } from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { reviewPlanOf } from '../src/server/verify/policy-corroboration/review-plan.ts'
 import {
   NO_RUN_AUTHORITY,
   PERSONA_AUTHORITY_CHANGED,
-  SEALED_GRANT_BEFORE_PROBE,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -32,6 +29,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -80,23 +78,7 @@ const attempt = (extra: readonly KisFact[] = [], at: StateUniverse = LIVE) => {
   } satisfies KernelInputSnapshotV1
 }
 
-describe('1. a data scope inside one schema is an authorization boundary', () => {
-  test('the one access-control standard says so, beside the grants that still open an exchange', () => {
-    const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
-    for (const phrase of [
-      "limits records to the actor's own organization, office, branch, department or team",
-      'is an explicit authorization boundary, on equal footing with database-schema tenancy',
-      'Serving this actor records outside a scope that (a) or (b) shows restricting its class is the violation',
-      'neither "data-scope, not tenant", nor "the application\'s tenant is a database schema"',
-      'unless an active runtime grant or the platform-global authority below covers this exchange',
-      'Platform-global authority is the one exception',
-      'A record-visibility / audience gate is an active runtime grant',
-    ])
-      assert.ok(prompt.includes(phrase), phrase)
-  })
-})
-
-describe('2. a server-rendered page can show who the actor is', () => {
+describe('1. a server-rendered page can show who the actor is', () => {
   const page = (id: string, who: string, body: string, over: Partial<KisFact> = {}): KisFact =>
     fact(id, who, 'GET', '/account', 200, {
       ...{ responseBody: body, responseHeaders: { 'content-type': 'text/html' } },
@@ -184,22 +166,29 @@ describe('2. a server-rendered page can show who the actor is', () => {
     })
     assert.equal(session.graph.trace.get('policy.review.actor_identity_reads'), 1)
     assert.match(caseFile, /GET \/account status=200/)
-    assert.ok(caseFile.includes('member_a-shown') && !caseFile.includes('owner_a-shown'))
+    const [actorPart, otherPart, ...rest] = caseFile.split('other account identity reads (')
+    assert.ok(actorPart!.includes('member_a-shown') && !actorPart!.includes('owner_a-shown'))
+    assert.ok(otherPart!.includes('owner_a-shown') && !otherPart!.includes('member_a-shown'))
+    assert.equal(rest.length, 0)
     assert.ok(!caseFile.includes('/about'))
   })
 })
 
-describe('3. an excluded lead keeps what polluted it', () => {
+describe('2. an excluded lead keeps what polluted it', () => {
   const LEAD = {
     ...{ id: 'lead-1', origin: ORIGIN, method: 'GET', pathTemplate: '/api/docs/{id}' },
     ...{ operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
     ...{ rejectCode: 'missing_role_restriction_premise', admitClass: 'premise_gap' },
     kisSnapshotId: 'kis-0',
   } as StoredVerificationLead
+  /** A share across which the actor's own request was refused, then served. */
   const sharedOn = (at: StateUniverse, path = `${DOC}/shares`): KernelInputSnapshotV1 =>
-    attempt(
-      [fact('g', OWNER, 'POST', path, 201, { requestBody: { to: ACTOR }, stateUniverse: at })],
-      at,
+    withProvenFlip(
+      attempt(
+        [fact('g', OWNER, 'POST', path, 201, { requestBody: { to: ACTOR }, stateUniverse: at })],
+        at,
+      ),
+      'g',
     )
   const SHARED = `POST ${DOC}/shares -> 201`
 
@@ -234,12 +223,12 @@ describe('3. an excluded lead keeps what polluted it', () => {
     const { entry, pollution, decision } = pollutionOf([sharedOn(LIVE)])
     assert.deepEqual(pollution, [
       {
-        ...{ code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED], forkScope: ['live_target'] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [SHARED] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['g'] },
       },
     ])
-    const detail = `${SEALED_GRANT_BEFORE_PROBE}: ${SHARED} (live_target)`
+    const detail = `${PERSONA_AUTHORITY_CHANGED}: ${SHARED}`
     assert.deepEqual(decision, { kind: 'skipped', reason: 'state_pollution', detail })
     const outcome: LeadJudgedOutcome = {
       ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
@@ -263,7 +252,7 @@ describe('3. an excluded lead keeps what polluted it', () => {
     const { pollution } = pollutionOf([attempt()], authority)
     assert.deepEqual(pollution, [
       {
-        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['w'] },
       },
@@ -280,9 +269,7 @@ describe('3. an excluded lead keeps what polluted it', () => {
     assert.ok(decision?.kind === 'skipped')
     assert.equal(
       decision.detail,
-      [SHARED, `POST ${members} -> 201`]
-        .map(e => `${SEALED_GRANT_BEFORE_PROBE}: ${e} (same_fork)`)
-        .join(' | '),
+      [SHARED, `POST ${members} -> 201`].map(e => `${PERSONA_AUTHORITY_CHANGED}: ${e}`).join(' | '),
     )
   })
 

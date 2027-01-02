@@ -1,6 +1,6 @@
 /**
  * Swarm session-kind routing contract: the worker loop renders `buildWorkerSystemPrompt(rt, target, sessionKindOf(role))`;
- * a Root-spawned sub-worker gets the head of its duty, the Root its own.
+ * a Root-spawned sub-worker gets the head of its duty, the Root the one of the topology its run booted with.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -20,7 +20,6 @@ const oracleNames = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 const rt: WorkerPromptRuntime = {
   allowedOrigins: ['http://127.0.0.1:9'],
   personas: [{ id: 'first', authenticated: true, tenant: 'tenant-a', role: 'member' }],
-  repo: null,
   // One kernel gap so the verify prompt renders a run-facts oracle line.
   kernel: { listOracles: () => oracleNames.slice(1) },
   telemetry: { recordCounter: () => {} },
@@ -49,14 +48,20 @@ test('an auditor gets the child_auditor prompt, which says nothing of proving', 
   assert.match(SESSION_OPENING_TAIL.child_auditor, /read your area depth first and post each lead/)
 })
 
-test('the Root routes to the root head', () => {
-  assert.equal(sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }), 'root')
+test('the Root routes to the root head, and to the root_solo head when the run booted without sub-workers', () => {
+  const rootOf = (maxChildren: number): SwarmSessionRole => ({
+    ...{ kind: 'root', brief: '' },
+    orchestrator: { topology: { maxChildren } } as never,
+  })
+  assert.equal(sessionKindOf(rootOf(4)), 'root')
+  assert.equal(sessionKindOf(rootOf(1)), 'root')
+  assert.equal(sessionKindOf(rootOf(0)), 'root_solo')
 })
 
 test('the opening tail follows the session kind', () => {
-  assert.match(
+  assert.equal(
     SESSION_OPENING_TAIL[sessionKindOf(child)],
-    /settle its lead live, then the related open ones/,
+    'Act on your brief now: settle its lead live.',
   )
   assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_prover)
   assert.match(

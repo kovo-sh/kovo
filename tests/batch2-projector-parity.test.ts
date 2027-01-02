@@ -93,17 +93,16 @@ function answer(
     case 'POST /entries':
       state.entries.push(String(body['reference']))
       return [201, { saved: true }]
-    // field_scope_rls: `?notes=` filters every document (vuln) or only the caller's own (clean).
+    // field_scope_rls: `/docs/activity` shows every document's notes (vuln) or only the caller's own (clean).
     case 'POST /docs': {
       const doc = { id: `d${state.docs.length + 1}`, owner: user, notes: String(body['notes']) }
       state.docs.push(doc)
       return [201, { id: doc.id }]
     }
-    case 'GET /docs': {
-      const q = url.searchParams.get('notes')
-      const scope = q === null || vuln ? state.docs : state.docs.filter(d => d.owner === user)
-      const rows = q === null ? scope : scope.filter(d => d.notes === q)
-      return [200, rows.map(d => (d.owner === user ? { id: d.id, notes: d.notes } : { id: d.id }))]
+    case 'GET /docs':
+    case 'GET /docs/activity': {
+      const open = (d: { owner: User }) => d.owner === user || (vuln && path !== '/docs')
+      return [200, state.docs.map(d => ({ id: d.id, notes: open(d) ? d.notes : null }))]
     }
   }
   return [404, { error: 'not_found' }]
@@ -188,22 +187,21 @@ const CASES: readonly Case[] = [
     `,
   },
   {
-    name: 'field_scope_rls membership',
+    name: 'field_scope_rls differential mask',
     arm: 'field_scope_rls',
     oracle: 'field_scope_rls',
-    mode: 'membership',
-    cleanReasons: ['membership_reflection_only'],
+    mode: 'differential_mask',
+    cleanReasons: ['witness_no_canary'],
     script: `
-      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
-      const ids = []
-      for (const notes of c)
-        ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
-      for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
-      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
-      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
-      for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
-      await kovo.probe(() => list('none'), { params: { objectIds: ids } })
+      const made = await kovo.control('victimSetup', () =>
+        kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
+      const objectId = String((await made.json()).id)
+      await kovo.control(() => kovo.user('alice').fetch(at('/docs')))
+      await kovo.probe(() => kovo.user('bob').fetch(at('/docs/activity')), {
+        observe: () => kovo.user('bob').fetch(at('/docs')),
+        params: { objectId, fieldPath: 'notes' },
+        witness: 'field_scope',
+      })
     `,
   },
   {
@@ -374,6 +372,7 @@ async function settleRecorded(
     getRoleDenialWitnesses: {
       kind: 'bound',
       witnesses: () => [MANAGER_OVER_MEMBER],
+      vetoWitnesses: () => [],
       dispatchOrderOf: () => null,
     } as unknown as ProveRoleWitnessPort,
     kernelSnapshots: boundKernelSnapshotTestPort({

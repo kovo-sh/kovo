@@ -5,7 +5,8 @@
  * Nothing of an early review is recorded while the scan runs. The pass plans its cases on the final evidence and claims the
  * early review of each; what the wire no longer argues is never claimed, so it settles nothing. A claimed answer
  * (`resumeFirstReview`) counts only for the probe it argued: a case that now argues another witness is argued like one never
- * reviewed. On the same probe:
+ * reviewed, and so is one whose write was only accepted in one of the two cases and shown to have had an effect in the other.
+ * On the same probe:
  *   - an acquittal stands, unless its case now shows a sibling fact its reviewer never saw: then it is held for the one second
  *     review of `sibling-policy-reopen.ts`, as it is when a sibling cited lines it did not read;
  *   - any other answer is settled again by the host gate on the final facts. A conviction that would now show a further
@@ -17,7 +18,8 @@ import {
   adjudicate,
   type Adjudication,
   type ConversationPass,
-  type ReviewTally,
+  type FaultSink,
+  type ReviewableCase,
 } from './attorney-conversation.ts'
 import {
   leadFaulted,
@@ -41,22 +43,22 @@ export interface UnassessedReview {
  * What the host makes of a conversation that ended just now. Nothing is recorded here. Once the pass aborted, its lead was
  * already reported unsettled: a late verdict is never persisted behind the summary.
  */
-export const assessedReviewOf = (
+const assessedReviewOf = (
   pass: ConversationPass,
-  c: BriefedCase,
+  c: ReviewableCase,
   outcome: Adjudication,
-  tally: ReviewTally,
+  onFault: FaultSink,
 ): AssessedReview | UnassessedReview =>
   pass.signal.aborted
     ? { kind: 'unassessed', outcome: WALL_EXHAUSTED }
-    : settledAnswerOf(pass, c, outcome, tally)
+    : settledAnswerOf(pass, c, outcome, onFault)
 
 /** The same for an answer whenever it was given: one the scan already had stands however the pass ends. */
 function settledAnswerOf(
   pass: Pick<ConversationPass, 'repo'>,
-  { lead, brief, packetSha256, effect, bearing, entry }: BriefedCase,
+  { lead, brief, packetSha256, effect, bearing, entry, probe }: ReviewableCase,
   outcome: Adjudication,
-  { checked }: ReviewTally,
+  onFault: FaultSink,
 ): AssessedReview | UnassessedReview {
   const unassessed = (end: LeadJudgedOutcome): UnassessedReview => ({
     kind: 'unassessed',
@@ -65,7 +67,7 @@ function settledAnswerOf(
   if (outcome.kind === 'wall_exhausted') return unassessed(WALL_EXHAUSTED)
   if (outcome.kind === 'not_paid') return unassessed(NOT_PAID)
   if (outcome.kind === 'host_fault') {
-    checked(outcome)
+    onFault(outcome)
     const { stage, detail } = outcome
     return unassessed(leadFaulted({ leadId: lead.id, stage, detail }))
   }
@@ -77,6 +79,7 @@ function settledAnswerOf(
     intakeCommitSha: pass.repo.intakeHeadSha,
     thinWire: { kind: 'live_effect', effect, bearing },
     preWriteOwner: entry.case.doc.preWriteOwner,
+    probeResponse: probe.response,
   })
   return outcome.kind === 'replied'
     ? {
@@ -89,13 +92,27 @@ function settledAnswerOf(
     : { kind: 'assessed', verdict, reply: null, retrievedExchangeIds: null, inspected: [] }
 }
 
+/** One conversation of a case, and what the host settled it as. */
+export interface CaseReview {
+  readonly review: AssessedReview | UnassessedReview
+  readonly outcome: Adjudication
+}
+
+/** One briefed case to its settled outcome: every review goes through here, the offline eval's too. It records nothing. */
+export async function reviewCase(
+  pass: ConversationPass,
+  c: ReviewableCase,
+  onFault: FaultSink,
+): Promise<CaseReview> {
+  const outcome = await adjudicate(pass, c)
+  return { review: assessedReviewOf(pass, c, outcome, onFault), outcome }
+}
+
 /** One early review that ended with an answer. */
 export interface AnsweredFirstReview {
   readonly review: AssessedReview
   /** What its conversation concluded, for the host gate to settle again on the final facts. */
   readonly outcome: Adjudication
-  /** Adds what its conversation counted to the pass that uses it. */
-  readonly countInto: (tally: ReviewTally) => void
 }
 
 export interface EarlyFirstReview {
@@ -124,23 +141,9 @@ export async function argueFirstReview(
   pass: ConversationPass,
   sealed: BriefedCase,
 ): Promise<AnsweredFirstReview | null> {
-  const counts: ((tally: ReviewTally) => void)[] = []
-  const tally: ReviewTally = {
-    checked: outcome => void counts.push(t => t.checked(outcome)),
-    sentBack: () => void counts.push(t => t.sentBack()),
-    clarified: () => void counts.push(t => t.clarified()),
-    retried: () => void counts.push(t => t.retried()),
-  }
-  const outcome = await adjudicate(pass, sealed, tally)
-  const review = assessedReviewOf(pass, sealed, outcome, tally)
-  if (review.kind === 'unassessed') return null
-  return {
-    review,
-    outcome,
-    countInto: t => {
-      for (const count of counts) count(t)
-    },
-  }
+  // A fault leaves no answer, so the pass argues the case again and counts what ends that review.
+  const { review, outcome } = await reviewCase(pass, sealed, () => undefined)
+  return review.kind === 'unassessed' ? null : { review, outcome }
 }
 
 type ResumedFirstReview =
@@ -156,10 +159,14 @@ export function resumeFirstReview(
   c: BriefedCase,
   sealed: BriefedCase,
   { review, outcome }: AnsweredFirstReview,
-  tally: ReviewTally,
+  onFault: FaultSink,
 ): ResumedFirstReview {
   // An answer, an acquittal included, is about the one probe its reviewer was shown.
   if (termsOf(c) !== termsOf(sealed) || c.effect.probeExchangeId !== sealed.effect.probeExchangeId)
+    return { kind: 'argue_again' }
+  // Its reviewer was told that nobody saw the write change anything and the wire now shows what it did, or it was told of an
+  // effect that the final facts no longer show.
+  if ((sealed.effect.kind === 'accepted_write') !== (c.effect.kind === 'accepted_write'))
     return { kind: 'argue_again' }
   const seen = new Set(sealed.shownDenials)
   const factsAdded = c.shownDenials.some(key => !seen.has(key))
@@ -168,7 +175,12 @@ export function resumeFirstReview(
   const identityAdded = c.shownIdentityKeys.some(key => !seenIdentity.has(key))
   if (review.verdict.tier === 'judged' ? identityAdded : factsAdded) return { kind: 'argue_again' }
   // The packet its reviewer read, under the effect and premise the final evidence settles.
-  const settled = settledAnswerOf(pass, { ...c, packetSha256: sealed.packetSha256 }, outcome, tally)
+  const settled = settledAnswerOf(
+    pass,
+    { ...c, packetSha256: sealed.packetSha256 },
+    outcome,
+    onFault,
+  )
   return settled.kind === 'assessed'
     ? { kind: 'stands', review: settled, factsAdded: false }
     : { kind: 'argue_again' }

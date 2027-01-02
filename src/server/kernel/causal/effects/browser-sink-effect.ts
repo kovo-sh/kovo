@@ -33,6 +33,7 @@
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { pageOfHttpUrl } from '../../support/browser-page-route.ts'
+import { isPathInputTwin } from '../../support/browser-path-input-twin.ts'
 import { bindEvidence } from '../../support/evidence-binding.ts'
 import { sealedPersonaSession, sharesSealedLineage } from '../../support/evidence-binding-types.ts'
 import {
@@ -41,9 +42,8 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
-import { namedCharRefAt } from '../../../core/http/html-char-refs.ts'
+import { cssUnescaped, sinkNonceTexts } from '../../../core/http/sink-nonce-plane.ts'
 import { credentialHeaderEntries, hasNoCredential } from '../../support/request-credentials.ts'
-import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import {
   canonicalizeReflectionText,
   threeAlignmentBase64Cores,
@@ -118,8 +118,14 @@ const pageOf = (arm: CustodyArm) =>
  * The clean twin renders the probe's page: one origin (bound, `bindEvidence`), one HTTP method and one `pageRoute`
  * (the `:id` fold extended to an id segment with a literal extension: `/f/<uuidA>.svg` and `/f/<uuidB>.svg` are one
  * page; `.svg` vs `.png`, or another directory, are not). An unparseable or non-origin-form target fails closed.
+ * An input in the path itself is one page too when the server sent one document for both values (`isPathInputTwin`).
  */
-function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
+function samePageRoute(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  nonce: string,
+): boolean {
   const a = pageOf(probe)
   const b = pageOf(twin)
   if (a === null || b === null) return false
@@ -132,7 +138,7 @@ function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
     bindEvidence([origin]).bound &&
     probe.fact.method === twin.fact.method &&
     a.origin === b.origin &&
-    a.pathTemplate === b.pathTemplate
+    (a.pathTemplate === b.pathTemplate || isPathInputTwin(p.view, probe, twin, nonce))
   )
 }
 
@@ -164,200 +170,6 @@ function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: str
   return !('kind' in body) && p.view.read(body).includes(token)
 }
 
-const isHex = (c: number): boolean =>
-  (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
-
-/**
- * CSS Syntax 4.3.7 escapes decoded (a backslash + 1-6 hex digits + one optional whitespace, else a backslash + the char
- * itself), the way a stored style sheet / attribute renders them; an escaped newline or a trailing backslash stays verbatim.
- */
-function cssUnescaped(t: string): string {
-  let out = ''
-  for (let i = 0; i < t.length; i += 1) {
-    const next = t[i + 1]
-    if (t[i] !== '\\' || next === undefined || next === '\n') {
-      out += t[i]
-      continue
-    }
-    let j = i + 1
-    while (j < t.length && j < i + 7 && isHex(t.charCodeAt(j))) j += 1
-    if (j === i + 1) {
-      out += next
-      i += 1
-      continue
-    }
-    const cp = Number.parseInt(t.slice(i + 1, j), 16)
-    out +=
-      cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)
-        ? '\uFFFD'
-        : String.fromCodePoint(cp)
-    i = t[j] === ' ' || t[j] === '\t' || t[j] === '\n' ? j : j - 1
-  }
-  return out
-}
-
-/** The `n` hex digits at `t[i]` as a number (`null`: fewer than `n`, or a non-hex digit). */
-function hexAt(t: string, i: number, n: number): number | null {
-  if (i + n > t.length) return null
-  for (let k = i; k < i + n; k += 1) if (!isHex(t.charCodeAt(k))) return null
-  return Number.parseInt(t.slice(i, i + n), 16)
-}
-/** The run of characters at `t[i]` passing `ok` (its end index). */
-function runEnd(t: string, i: number, ok: (c: number) => boolean): number {
-  let j = i
-  while (j < t.length && ok(t.charCodeAt(j))) j += 1
-  return j
-}
-const isDigit = (c: number): boolean => c >= 48 && c <= 57
-const isOctal = (c: number): boolean => c >= 48 && c <= 55
-/** An HTML character reference's code point as the parser maps it (`0`, a surrogate or past U+10FFFF: U+FFFD). */
-const htmlCodePoint = (cp: number): string =>
-  cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp)
-/** A JS `SingleEscapeCharacter`'s value; any other non-escape character is an identity escape (`\p` reads `p`). */
-function jsSingleEscape(c: string): string {
-  switch (c) {
-    case 'b':
-      return '\b'
-    case 'f':
-      return '\f'
-    case 'n':
-      return '\n'
-    case 'r':
-      return '\r'
-    case 't':
-      return '\t'
-    case 'v':
-      return '\v'
-    default:
-      return c
-  }
-}
-
-type Pass = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'opaque' }
-type Step = readonly [out: string, end: number] | 'opaque' | null
-
-/**
- * `%XX` runs (UTF-8: a malformed run is opaque) and the legacy `unescape` `%uHHHH`; a `%` before anything else stays
- * literal (WHATWG percent-decode leaves it).
- */
-function percentStep(t: string, i: number): Step {
-  if (t[i + 1] === 'u' || t[i + 1] === 'U') {
-    const cp = hexAt(t, i + 2, 4)
-    return cp === null ? null : [String.fromCharCode(cp), i + 6]
-  }
-  let j = i
-  while (t[j] === '%' && hexAt(t, j + 1, 2) !== null) j += 3
-  if (j === i) return null
-  const run = decodeComponentOrNull(t.slice(i, j))
-  return run === null ? 'opaque' : [run, j]
-}
-
-/**
- * A JS / JSON string-literal escape (ECMA-262 sloppy mode): `\xHH`, `\uHHHH`, ES6 `\u{H...}`, a legacy octal `\NNN`, a
- * single-character escape, a line continuation (dropped) and an identity escape (`\p` reads `p`). A malformed
- * `\x` / `\u` (a SyntaxError in JS, never a character) and a trailing backslash stay literal.
- */
-function backslashStep(t: string, i: number): Step {
-  const c = t[i + 1]
-  if (c === undefined) return null
-  if (c === 'x') {
-    const cp = hexAt(t, i + 2, 2)
-    return cp === null ? null : [String.fromCharCode(cp), i + 4]
-  }
-  if (c === 'u' && t[i + 2] === '{') {
-    const end = runEnd(t, i + 3, isHex)
-    const cp = end > i + 3 && t[end] === '}' ? Number.parseInt(t.slice(i + 3, end), 16) : NaN
-    return cp <= 0x10ffff ? [String.fromCodePoint(cp), end + 1] : null
-  }
-  if (c === 'u') {
-    const cp = hexAt(t, i + 2, 4)
-    return cp === null ? null : [String.fromCharCode(cp), i + 6]
-  }
-  if (isOctal(c.charCodeAt(0))) {
-    // At most three digits and never past `\377` (a fourth digit, or `\400`, reads as a literal after the escape).
-    const max = c <= '3' ? 3 : 2
-    const end = runEnd(t.slice(0, i + 1 + max), i + 1, isOctal)
-    return [String.fromCharCode(Number.parseInt(t.slice(i + 1, end), 8)), end]
-  }
-  if (c === '\r') return ['', t[i + 2] === '\n' ? i + 3 : i + 2]
-  if (c === '\n' || c === '\u2028' || c === '\u2029') return ['', i + 2]
-  return [jsSingleEscape(c), i + 2]
-}
-
-/** An HTML numeric reference (`&#D...` / `&#xH...`, `;` optional) or a named one (the canonical WHATWG table; else literal). */
-function ampStep(t: string, i: number): Step {
-  if (t[i + 1] === '#') {
-    const hex = t[i + 2] === 'x' || t[i + 2] === 'X'
-    const from = hex ? i + 3 : i + 2
-    const end = runEnd(t, from, hex ? isHex : isDigit)
-    if (end === from) return null
-    const cp = Number.parseInt(t.slice(from, end), hex ? 16 : 10)
-    return [htmlCodePoint(cp), t[end] === ';' ? end + 1 : end]
-  }
-  const named = namedCharRefAt(t, i)
-  return named === null ? null : [named.text, named.end]
-}
-
-/** A codec a render or the app may decode: WHATWG percent, a JS / JSON string literal, HTML character references. */
-type Codec = 'percent' | 'js' | 'html'
-/**
- * The decoders a request plane may meet (P0 a748735136): each codec alone (the browser's HTML-only parse, a JSON parse,
- * a URL decode) and all three in one pass. The combined pass alone is unsound: a JS introducer before a nonce whose
- * first character is a single / octal escape letter consumes it there, while the HTML-only decode still spells it.
- */
-const DECODERS: readonly (readonly Codec[])[] = [
-  ['percent', 'js', 'html'],
-  ['percent'],
-  ['js'],
-  ['html'],
-]
-
-/** One left-to-right pass of `codecs` (each decode strictly shortens the text; another introducer stays literal). */
-function decodePass(t: string, codecs: readonly Codec[]): Pass {
-  let out = ''
-  let i = 0
-  while (i < t.length) {
-    const c = t[i]
-    const step =
-      c === '%' && codecs.includes('percent')
-        ? percentStep(t, i)
-        : c === '\\' && codecs.includes('js')
-          ? backslashStep(t, i)
-          : c === '&' && codecs.includes('html')
-            ? ampStep(t, i)
-            : null
-    if (step === 'opaque') return { kind: 'opaque' }
-    if (step === null) {
-      out += c
-      i += 1
-    } else [out, i] = [out + step[0], step[1]]
-  }
-  return { kind: 'text', text: out }
-}
-
-/**
- * S1-RK7: the raw plane and every text any sequence of `DECODERS` passes reaches (a superset of each single-codec
- * fixpoint and of every interleaving of them). Each changing pass strictly shortens the text and a reached text is
- * expanded once, so the closure is finite; a pass that does not shorten (never expected) or an opaque spelling (a
- * malformed `%XX` run) yields `null`.
- */
-function decodedLayers(raw: string): readonly string[] | null {
-  const seen = new Set([raw])
-  const layers = [raw]
-  for (let k = 0; k < layers.length; k += 1) {
-    const cur = layers[k]!
-    for (const codecs of DECODERS) {
-      const next = decodePass(cur, codecs)
-      if (next.kind === 'opaque') return null
-      if (next.text === cur || seen.has(next.text)) continue
-      if (next.text.length >= cur.length) return null
-      seen.add(next.text)
-      layers.push(next.text)
-    }
-  }
-  return layers
-}
-
 /**
  * Custody holds no single reading of the request's header plane: it was never recorded (an empty stand-in, not a request
  * that sent no header), or a name repeats, so the server may have read another copy.
@@ -374,7 +186,7 @@ function headerPlaneUnread(p: FactEvidenceProjection, arm: CustodyArm): boolean 
 /**
  * The sealed request may carry `nonce` (a5a9, S1-RK7): `requestCarries` sees it (verbatim, percent-decoded or in the
  * decoded JSON tree), or a request plane carries it under a codec the browser or the app may decode on render: any layer
- * of its decode closure (`decodedLayers`: percent, JS / JSON string escapes, HTML references, alone or combined, at any
+ * of its decode closure (`sinkNonceTexts`: percent, JS / JSON string escapes, HTML references, alone or combined, at any
  * nesting), canonical reflection text included, spells it verbatim, as CSS escapes, or as a Base64 / Base64URL core at
  * any byte alignment (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body, an unread
  * header plane (`headerPlaneUnread`) or an opaque plane fails closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
@@ -387,7 +199,7 @@ function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: stri
   if (!('kind' in body)) planes.push(p.view.read(body))
   const cores = threeAlignmentBase64Cores(nonce)
   return planes.some(raw => {
-    const layers = decodedLayers(raw)
+    const layers = sinkNonceTexts(raw, { kind: 'render_closure', nonUtf8Percent: 'refuse' })
     if (layers === null) return true
     return layers
       .flatMap(t => [t, canonicalizeReflectionText(t).text])
@@ -679,7 +491,7 @@ function evaluateBrowserSinkEffect(
   const delivery = deliveryGate(p, probe, twin, write, c)
   if (delivery !== null) return delivery
   // Judged last, so this reason names a round whose every other seal held: only the twin's page is unproven.
-  if (!samePageRoute(probe, twin))
+  if (!samePageRoute(p, probe, twin, nonce))
     return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
 }

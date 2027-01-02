@@ -25,11 +25,13 @@ import {
   isRunMutationExchange,
   type RunWriteExchangeRow,
 } from '../src/server/boundary/auth/run-modified-paths.ts'
-import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { insertWorker } from './helpers/place-worker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
-const ORIGIN_A = 'https://app.alpha.example'
-const ORIGIN_B = 'https://api.beta.example'
+const ORIGIN_A = 'https://app.alpha.localhost'
+const ORIGIN_B = 'https://api.beta.localhost'
 
 function row(origin: string, method: string, pathAndQuery: string, status: number): RunWriteExchangeRow {
   return { origin, method, pathAndQuery, status }
@@ -107,7 +109,7 @@ function makeStubBrowser(capture: { launches: number }) {
         }),
         storageState: async () => ({
           cookies: [{
-            name: 'app_session', value: 'rotated_cookie_c7b', domain: 'app.alpha.example', path: '/',
+            name: 'app_session', value: 'rotated_cookie_c7b', domain: 'app.alpha.localhost', path: '/',
             expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const,
           }],
           origins: [],
@@ -130,7 +132,6 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
       requestId: randomUUID(),
       name: 'C7-B Refresh Scope App',
       seeds: [ORIGIN_A, ORIGIN_B],
-      environment: 'public',
     })
     const persona = registerBrowserSessionPersonaFromAction(store, {
       requestId: randomUUID(),
@@ -141,29 +142,28 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
       verifyPath: '/',
       storageState: {
         cookies: [{
-          name: 'app_session', value: 'seed_cookie_c7b', domain: 'app.alpha.example', path: '/',
+          name: 'app_session', value: 'seed_cookie_c7b', domain: 'app.alpha.localhost', path: '/',
           expires: -1, httpOnly: true, secure: true, sameSite: 'Lax',
         }],
         origins: [],
       },
     })
-    const run = store.setEnvironmentMode(
-      store.run(store.createRun(newRun.parse({
+    const run = store.run(
+      store.createRun(newRun.parse({
         requestId: randomUUID(),
         projectId: project.id,
         goal: 'Verify origin-scoped refresh guard',
         capabilityTier: 2,
         approvedPersonaIds: [persona.id],
-      })).id),
-      'staging_isolated',
+      })).id,
     )
     const assignmentId = randomUUID()
-    store.db.insert(assignments).values({
+    insertWorker(store, {
       id: assignmentId, runId: run.id, phase: 'investigation', status: 'running',
       scopeRevision: run.scopeRevision, goalRevision: run.goalRevision, sessionId: 'sess-c7b',
       attempt: 1, maxTurns: 5, turnsUsed: 1, requestsUsed: 1, parentFactIds: [],
       sourceOrigins: [ORIGIN_A, ORIGIN_B], title: 'Multi-origin writes', objective: 'Test', createdAt: Date.now(),
-    }).run()
+    })
     const insertExchange = (origin: string, finalOrigin: string, method: string, pathAndQuery: string, status: number) => {
       store.db.insert(brokerExchanges).values({
         id: randomUUID(), runId: run.id, assignmentId, scopeRevision: run.scopeRevision,
@@ -182,20 +182,20 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
     const capture = { launches: 0 }
     const authManager = new PersonaAuthManager({
       launchBrowserSession: makeStubBrowser(capture),
-      resolveHost: async () => ['93.184.216.34'],
+      resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => authManager.stopAll())
 
-    const first = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const first = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(first.adapterUsed, 'browser_session')
-    const second = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const second = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(second.adapterUsed, 'browser_session')
     assert.ok(capture.launches >= 1, 'refresh must proceed when "/" on the auth origin was never modified')
 
     // A real, successful same-origin write to "/" still blocks (stored-content guard preserved).
     insertExchange(ORIGIN_A, ORIGIN_A, 'POST', '/', 201)
     await assert.rejects(
-      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id),
+      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id).then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
   })

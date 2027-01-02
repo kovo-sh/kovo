@@ -222,7 +222,11 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
           forkability: noLabForkPort().forkability,
         },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,

@@ -20,6 +20,7 @@
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, isOk } from '../../core/fx/result.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
 import type {
@@ -48,10 +49,10 @@ import {
   LAB_MOUNT_CLONE_ROOT,
   atVolumeSubpath,
   copyMountIntoLabVolumeClone,
-  isCloneSourceDenied,
   isMountField,
   mountCloneValue,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { copyRootOnlyVolume } from './lab-volume-tar-stream.ts'
 import { checkMount } from './sandbox-rule-mounts.ts'
@@ -288,6 +289,8 @@ export async function planStackMounts(
 export type StackSourceCopy =
   | { readonly kind: 'copied'; readonly s0Volume: S0VolumeName }
   | StackMountRefusal
+  /** The engine made no copy this time. */
+  | VolumeCloneFault
 
 /**
  * Copy one planned source into a fresh `S_0` volume its clones' user owns; every container that writes the source is
@@ -311,23 +314,32 @@ export async function copyStackSource(
     ...({ kind: 'volume', volumeName, volumeNonce: '', baselineVolume: null } as const),
     ...{ dataDir: LAB_MOUNT_CLONE_ROOT, user },
   }
-  const labels = await createForkCloneVolume(io, { runId, into }, held, signal)
+  const made = await createForkCloneVolume(io, { runId, into }, held, signal)
+  if (isErr(made)) return made.error
   const from =
     source.kind === 'copied_volume'
       ? `type=volume,source=${source.liveVolume}`
       : `type=bind,source=${source.canonicalSource}`
   const context = `lab stack freeze of ${key}`
-  const copy = { volumeName, user, source: from, imageName, labels, context }
-  try {
-    await copyMountIntoLabVolumeClone(endingItsHelper(io.docker), copy, signal)
-  } catch (err) {
-    if (!isCloneSourceDenied(err)) throw err
-    if (source.kind === 'copied_bind' || !source.allHoldersRoot)
-      return refused('sibling_multi_uid', `${key} holds an entry ${user} may not read`)
-    // It ends its own helpers on an abort.
-    await copyRootOnlyVolume(io.docker, { ...copy, volume: source.liveVolume }, signal)
+  const copy = { volumeName, user, source: from, imageName, labels: made.value, context }
+  const copied = { kind: 'copied', s0Volume: volumeName as S0VolumeName } as const
+  const byUser = await copyMountIntoLabVolumeClone(endingItsHelper(io.docker), copy, signal)
+  if (isOk(byUser)) return copied
+  const { because } = byUser.error
+  switch (because) {
+    case 'engine_failed':
+      return byUser.error
+    case 'source_denied': {
+      if (source.kind === 'copied_bind' || !source.allHoldersRoot)
+        return refused('sibling_multi_uid', `${key} holds an entry ${user} may not read`)
+      // It ends its own helpers on an abort.
+      const from = { ...copy, volume: source.liveVolume }
+      const byRoot = await copyRootOnlyVolume(io.docker, from, signal)
+      return isErr(byRoot) ? byRoot.error : copied
+    }
+    default:
+      return assertNever(because)
   }
-  return { kind: 'copied', s0Volume: volumeName as S0VolumeName }
 }
 
 /** Mount `live` of the primary as the engine attested it among `held`, or `undefined` when it holds none like it. */

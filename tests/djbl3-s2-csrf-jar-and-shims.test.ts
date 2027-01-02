@@ -34,6 +34,7 @@ import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-t
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createHash } from 'node:crypto'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'https://app-a.test'
 const placeholder = (session: string, name: string, value: string): string =>
@@ -52,7 +53,7 @@ function jarOf(session: string, key: string, token: StoredCsrfToken): SessionJar
     },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
-    ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
+    ...{ lifecycle: { kind: 'live' }, vaultRefreshedAt: 0, lastUsedAt: Date.now() },
   }
   jar.csrfTokens.set(key, token)
   return jar
@@ -274,7 +275,11 @@ describe('DJ-BL3 S2 clean_twin_negative_control (CT-2): a literal peer placehold
     const { wireRequest } = responseWireRequestAttestationOf(
       {},
       { csrfBind: true },
-      { reqHeaders: {}, csrfWireCarriers: bound.carriers, csrfWireBinding: bound.wireBinding },
+      {
+        reqHeaders: sentHeadersOf({}),
+        csrfWireCarriers: bound.carriers,
+        csrfWireBinding: bound.wireBinding,
+      },
     )
     assert.deepEqual(wireRequest.literalPlaceholderCarriers, ['form_nonce'])
     assert.deepEqual(settlePeerHopCustody({ kind: 'form_submission' }, { wireRequest }), {

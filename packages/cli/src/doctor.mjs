@@ -3,8 +3,8 @@
 import { existsSync } from 'node:fs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import {
-  buildxCheck, copyGateChecks, engineProcessChecks, halfLabChecks, localLabCheck, nodeCheck, parseJson, reusedNote, serverImageCheck,
-  stackFilesCheck, TITLES, wslKeeperChecks,
+  buildxCheck, copyGateChecks, engineProcessChecks, halfLabChecks, lostKeyCheck, nodeCheck, parseJson, reusedNote, serverImageCheck,
+  stackFilesCheck, standingLabChecks, TITLES, wslKeeperChecks,
 } from './doctor-checks.mjs'
 import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
 import { doctorRuntimeProfile, selinuxHoldsProxy } from './doctor-engine-profile.mjs'
@@ -12,6 +12,7 @@ import { describeStackSocket, evaluateComposeIsolation, evaluateRuntimeIsolation
 import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
+import { labEngine } from './lab-engine.mjs'
 import { emitWithNews } from './lab-news.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
@@ -22,16 +23,17 @@ import { ENGINE_VERSION_ARGS, engineAnswer } from './runtime/docker-answer.mjs'
 import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
 import { keeperState } from './runtime/wsl-guest.mjs'
 import { offText } from './sandbox-stop.mjs'
+import { jobDeps } from './setup-jobs.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import {
-  checkChromiumSandbox, checkDockerApiVersion, compose, localLabConsent, maybePrintUpdateHint, resolveStackConfig, runCompose,
+  checkChromiumSandbox, checkDockerApiVersion, compose, maybePrintUpdateHint, resolveStackConfig, runCompose,
   runStackDocker, stackPaths, stackRuntime,
 } from './stack.mjs'
 import { printedCommand } from './user-command.mjs'
 import { CliError, isQuestion, table } from './util.mjs'
 import { compareVersions } from './version.mjs'
 
-export { evaluateComposeIsolation, evaluateRuntimeIsolation, localLabCheck }
+export { evaluateComposeIsolation, evaluateRuntimeIsolation }
 
 /** Those of `TITLES` that Kovo needs whether or not its server runs. */
 const ALWAYS_REQUIRED = new Set(['docker', 'docker-api', 'compose', 'buildx', 'container-limits'])
@@ -134,15 +136,13 @@ async function doctorWhileOff(ctx, flags) {
   const rows = await Promise.all([
     timed(ctx, async () => nodeCheck(ctx)),
     timed(ctx, async () => stackFilesCheck(home, stackPaths(home))),
-    timed(ctx, async () => localLabCheck(home)),
   ])
   const unchecked = Object.entries(TITLES).map(([id, title]) =>
     ({ ...check(id, title, ALWAYS_REQUIRED.has(id), WARN, 'not checked: Kovo is off'), durationMs: 0 }))
   const more = keptDataChecks(await keptData(ctx))
   const checks = [...rows, ...unchecked, ...more.map(row => ({ ...row, durationMs: 0 }))]
   const allPassed = `kovo doctor: ${offText(ctx)} That is no fault. ${on} What needs Kovo on was not checked.`
-  const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1' || localLabConsent(home).kind === 'enabled'
-  const runtimeProfile = { status: 'unavailable', allowLocalLab, detail: offText(ctx), hint: on }
+  const runtimeProfile = { status: 'unavailable', detail: offText(ctx), hint: on }
   return reportDoctor(ctx, flags, { started, home, checks, where, runtimeProfile, tag: config.tag, allPassed })
 }
 
@@ -303,10 +303,8 @@ export async function runDoctor(ctx, flags) {
         `Run \`kovo up --pull\` (or \`${printedCommand('docker', ['pull', config.workerImage])}\`).`)
     }),
 
-    // 8. Local-lab consent (informational: the server refuses lab origins until the user chooses an app in a lab)
-    timed(ctx, async () => localLabCheck(home)),
 
-    // 9. The running server is the image this CLI pins (the CLI and its server move together)
+    // 8. The running server is the image this CLI pins (the CLI and its server move together)
     timed(ctx, async () => serverImageCheck(config, await idsP, await kovoInspectedP, flags.dir)),
 
     // 10. One real scan worker, with the limits a scan gives it
@@ -314,11 +312,13 @@ export async function runDoctor(ctx, flags) {
   ])
 
   // After the Docker probes: resolving the runtime may just have started the engine.
+  const look = { engineOf: () => ({ ...labEngine(ctx, home, config), docker: probes.docker }), labLive: jobDeps.labLive }
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
-      ...((await dockerOkP) ? await halfLabChecks(ctx, home, probes.docker) : []), ...(await foldersCheck(ctx, config)),
-      ...keptDataChecks(await keptData(ctx))],
+      ...((await dockerOkP) ? await halfLabChecks(ctx, home, look) : []),
+      ...((await dockerOkP) ? await standingLabChecks(ctx, home, probes.docker, config.project) : []), ...(await foldersCheck(ctx, config)),
+      ...(await lostKeyCheck(ctx, home, flags, await healthP)), ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)

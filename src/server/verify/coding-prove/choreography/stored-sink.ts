@@ -3,16 +3,19 @@
  * committed write carried a host-minted handle (`browserExecNonce` / `oobCanary`) is re-armed by the host with the
  * second principal the kernel asked for, instead of relaying a reject the script could not have avoided.
  *
- *   - `frame_is_writer_self_render` (and a manual probe's `binding_not_invoked` / `browser_exec_clean_twin_missing`,
- *     which bypassed the host render sweep and its pre-write twins):
+ *   - `frame_is_writer_self_render` (and, on a page the script itself opened, `binding_not_invoked` /
+ *     `browser_exec_clean_twin_missing`: that page bypassed the host render sweep and its pre-write twins):
  *     `render_as` each configured persona that is a host-attested distinct principal (`principal_b`); the sweep
  *     also renders the write's created `Location` document and parent collection.
  *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` each declared `anon` / `low`
  *     persona with a fresh host-minted nonce, only when the write carries no other run persona's seed marker (a replay
- *     would otherwise touch that persona's planted state).
+ *     would otherwise touch that persona's planted state). A `low` account is always another principal than a write sent as
+ *     the anonymous visitor.
  *   - `clean_twin_not_viewer` / `writer_viewer_persona_unattested` on a view the broker attests carried no credential (an
  *     app that signs in by a request header sends none on a page navigation): `revisit_as_visitor` opens the same page as
  *     the credential-free visitor, paired with that visitor's own pre-write render of the clean page. Nothing is re-sent.
+ *     Beside a write no persona is bound to either, the visitor is no second principal: the write is replanted as a `low`
+ *     persona, and that sub-round is judged on the visitor's view of the page the replant created.
  *   - `trigger_is_actor` / `oob_control_trigger_missing`: `retrigger_as` `principal_b` (the OOB host arms run it).
  *
  * Personas of the write's own tenant come first: another tenant's viewer or writer often cannot reach the stored
@@ -24,10 +27,11 @@
  * trigger to the `low` / `principal_b` persona the host sends it as.
  *
  * Planning is pure. `armStoredSink` runs each step on an isolated sub-round (`withHostSendScope`) and seals it; the
- * `browser_exec` builder adopts one only on a kernel confirmation (`auto-armer/families/stored-sink.ts`). Telemetry and
+ * `browser_exec` builder adopts one only on a kernel confirmation (`projector/stored-sink-adopt.ts`). Telemetry and
  * notes never carry nonce or marker plaintext.
  */
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
+import { WS_EXCHANGE_METHOD } from '../../../core/http/request-method.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   browserPrincipalOf,
@@ -40,9 +44,12 @@ import {
   type DeclaredPersonaPrivilege,
   type PrivilegePersona,
 } from '../prove-persona-privilege.ts'
-import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
-import type { SealedBrowserExecRound } from '../prove-causal-browser-exec-producer.ts'
+import type {
+  BrowserProbeSource,
+  SealedBrowserExecRound,
+} from '../prove-causal-browser-exec-producer.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
@@ -52,12 +59,14 @@ import type {
 } from '../prove-round-state.ts'
 import { recordProveNote, type ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
+import { createdPageUrlOf } from '../prove-stored-created-id-remap.ts'
 import { withHostSendScope } from './host-send-scope.ts'
 import {
   confirmsPlannedWrite,
   STORED_SINK_COUNTER,
+  type StoredSinkAdoption,
   type StoredSinkAttempt,
-} from '../auto-armer/families/stored-sink.ts'
+} from '../projector/stored-sink-adopt.ts'
 
 export type StoredSinkStep =
   | { readonly kind: 'render_as'; readonly persona: string }
@@ -73,9 +82,13 @@ export interface BareView {
   readonly twinUrl: string
 }
 
-/** Who the broker attests opened the judged view: nobody it can name (`bare`), or anyone else. */
+/**
+ * Who the broker attests opened the judged view: nobody it can name, beside a write a persona's credential rode (`bare`)
+ * or one no persona is bound to either (`bare_beside_unbound_write`), or anyone else.
+ */
 export type StoredSinkView =
   | ({ readonly kind: 'bare' } & BareView)
+  | ({ readonly kind: 'bare_beside_unbound_write' } & BareView)
   | { readonly kind: 'credentialed_or_unattested' }
 
 export type StoredSinkDecline =
@@ -86,6 +99,8 @@ export type StoredSinkDecline =
   | 'writer_not_low'
   | 'write_carries_foreign_seed_marker'
   | 'write_carries_caller_auth_headers'
+  | 'write_not_http_replayable'
+  | 'write_has_no_http_status'
   | 'reject_not_rearmable'
 
 export type StoredSinkPlan =
@@ -108,12 +123,19 @@ export interface StoredSinkPersona {
   readonly seedMarkers: readonly string[]
 }
 
+/** A judged view no persona's credential rode. */
+type UncredentialedView = Exclude<StoredSinkView, { readonly kind: 'credentialed_or_unattested' }>
+
 /**
- * The settled surface: a `browser_exec` round (did a manual probe bypass the render sweep?) or an OOB stored flow with
+ * The settled surface: a `browser_exec` round (`probeSource`: did a script page bypass the render sweep?) or an OOB stored flow with
  * the recorded trigger hops a `retrigger_as` would re-send as `principal_b`.
  */
 export type StoredSinkSurface =
-  | { readonly kind: 'browser'; readonly manualProbe: boolean; readonly view: StoredSinkView }
+  | {
+      readonly kind: 'browser'
+      readonly probeSource: BrowserProbeSource
+      readonly view: StoredSinkView
+    }
   | { readonly kind: 'oob'; readonly triggers: readonly RecordedProveExchange[] }
 
 export interface StoredSinkPlanInput {
@@ -158,6 +180,9 @@ export function storedSinkPersonasOf(
   }))
 }
 
+const isAnonymousWrite = (write: RecordedProveExchange): boolean =>
+  canonicalPersonaId(write.actorPersona) === ANONYMOUS_PERSONA
+
 const isCredentialHeaderName = (name: string): boolean =>
   CREDENTIAL_HEADERS.has(name.trim().toLowerCase())
 
@@ -191,7 +216,8 @@ function tenantMatchedFirst(
 
 /**
  * The write's own tenant first; within a tenant tier `anon` (wire-attested credential-free), then distinct `low`
- * writers by ascending declared rank. A candidate the write would make touch another persona's seed is skipped.
+ * writers by ascending declared rank. A candidate the write would make touch another persona's seed is skipped. An
+ * anonymous write has no principal to compare: every `low` account is distinct from it, and no `anon` one is.
  */
 function replantPlan(
   write: RecordedProveExchange,
@@ -199,13 +225,13 @@ function replantPlan(
 ): StoredSinkPlan {
   const order = (p: StoredSinkPersona): number =>
     p.privilege === 'anon' ? -1 : (p.rank ?? Number.MAX_SAFE_INTEGER)
+  const anonymous = isAnonymousWrite(write)
+  const isOtherWriter = (p: StoredSinkPersona): boolean =>
+    anonymous
+      ? p.privilege === 'low'
+      : p.privilege === 'anon' || (p.privilege === 'low' && p.distinctFromActor)
   const writers = personas
-    .filter(
-      p =>
-        p.roundVisible &&
-        p.id !== write.actorPersona &&
-        (p.privilege === 'anon' || (p.privilege === 'low' && p.distinctFromActor)),
-    )
+    .filter(p => p.roundVisible && p.id !== write.actorPersona && isOtherWriter(p))
     .sort((a, b) => order(a) - order(b))
   if (writers.length === 0) return declined('no_low_or_anon_writer')
   const planes = planesOf(write)
@@ -220,15 +246,35 @@ function replantPlan(
     : { kind: 'steps', steps }
 }
 
+/** Refusals to bind the viewer of a stored view to a principal. */
+const isViewerUnbound = (code: string): boolean =>
+  code === 'clean_twin_not_viewer' || code === 'writer_viewer_persona_unattested'
+
+/** A replay is an HTTP send: a WebSocket conversation's frames cannot be re-sent through it. */
+const rodeWebsocket = (write: RecordedProveExchange): boolean => write.method === WS_EXCHANGE_METHOD
+
+/** The script's own credential would ride every replay: such a write is never replanted, nor is a WebSocket one. */
+const guardedReplantPlan = (
+  write: RecordedProveExchange,
+  personas: readonly StoredSinkPersona[],
+): StoredSinkPlan => {
+  if (rodeWebsocket(write)) return declined('write_not_http_replayable')
+  return hasCallerAuthHeaders(write)
+    ? declined('write_carries_caller_auth_headers')
+    : replantPlan(write, personas)
+}
+
 /** The visitor is a second principal only beside a signed-in writer of declared low privilege. */
 function visitorPlan(
   write: RecordedProveExchange,
   personas: readonly StoredSinkPersona[],
-  view: StoredSinkView,
+  view: UncredentialedView,
 ): StoredSinkPlan {
   switch (view.kind) {
-    case 'credentialed_or_unattested':
-      return declined('reject_not_rearmable')
+    case 'bare_beside_unbound_write':
+      return isAnonymousWrite(write)
+        ? guardedReplantPlan(write, personas)
+        : declined('writer_not_low')
     case 'bare': {
       const writer = personas.find(p => p.id === write.actorPersona)
       if (writer?.privilege !== 'low') return declined('writer_not_low')
@@ -237,50 +283,80 @@ function visitorPlan(
       return { kind: 'steps', steps: [{ kind, persona: ANONYMOUS_PERSONA, probeUrl, twinUrl }] }
     }
     default:
-      return assertNever(view, 'StoredSinkView')
+      return assertNever(view, 'UncredentialedView')
   }
 }
 
-/** Plan the host re-arm of an unconfirmed stored round (pure). */
-export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
-  const code = input.rejectCode
-  if (code === null) return declined('round_confirmed')
-  const write = input.write
-  if (write === null) return declined('no_host_minted_committed_write')
-  const viewers = tenantMatchedFirst(
-    write,
-    input.personas.filter(
-      p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona,
-    ),
-  )
-  const asPrincipalB = (kind: 'render_as' | 'retrigger_as'): StoredSinkPlan =>
-    viewers.length === 0
-      ? declined('no_distinct_principal')
-      : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
-  const surface = input.surface
+/** An outbound-callback rejection that a second principal's trigger could answer. */
+export const asksForPrincipalBTrigger = (code: string): boolean =>
+  code === 'trigger_is_actor' || code === 'oob_control_trigger_missing'
+
+/** The re-arm a reject code asks for on its surface, before the round's write is read. */
+type StoredSinkRearm =
+  | { readonly kind: 'not_rearmable' }
+  | { readonly kind: 'render_as' }
+  | { readonly kind: 'replant_as' }
+  | { readonly kind: 'visitor'; readonly view: UncredentialedView }
+  | { readonly kind: 'retrigger_as'; readonly triggers: readonly RecordedProveExchange[] }
+
+function rearmOf(code: string, surface: StoredSinkSurface): StoredSinkRearm {
   switch (surface.kind) {
-    case 'browser':
-      if (code === 'frame_is_writer_self_render') return asPrincipalB('render_as')
-      // A manual probe bypassed the host sweep (and its pre-write twins): render the created document / parent
+    case 'browser': {
+      if (code === 'frame_is_writer_self_render') return { kind: 'render_as' }
+      // A script page bypassed the host sweep (and its pre-write twins): render the created document / parent
       // collection as `principal_b`, the sweep pairing it with that viewer's own pre-write clean twin.
       const sweepable = code === 'binding_not_invoked' || code === 'browser_exec_clean_twin_missing'
-      if (sweepable && surface.manualProbe) return asPrincipalB('render_as')
-      if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared') {
-        if (hasCallerAuthHeaders(write)) return declined('write_carries_caller_auth_headers')
-        return replantPlan(write, input.personas)
-      }
-      if (code === 'clean_twin_not_viewer' || code === 'writer_viewer_persona_unattested')
-        return visitorPlan(write, input.personas, surface.view)
-      return declined('reject_not_rearmable')
+      if (sweepable && surface.probeSource === 'script_page') return { kind: 'render_as' }
+      if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared')
+        return { kind: 'replant_as' }
+      const { view } = surface
+      return isViewerUnbound(code) && view.kind !== 'credentialed_or_unattested'
+        ? { kind: 'visitor', view }
+        : { kind: 'not_rearmable' }
+    }
     case 'oob':
-      if (code === 'trigger_is_actor' || code === 'oob_control_trigger_missing') {
-        if ([write, ...surface.triggers].some(hasCallerAuthHeaders))
-          return declined('write_carries_caller_auth_headers')
-        return asPrincipalB('retrigger_as')
-      }
-      return declined('reject_not_rearmable')
+      return asksForPrincipalBTrigger(code)
+        ? { kind: 'retrigger_as', triggers: surface.triggers }
+        : { kind: 'not_rearmable' }
     default:
       return assertNever(surface, 'StoredSinkSurface')
+  }
+}
+
+/**
+ * Plan the host re-arm of an unconfirmed stored round (pure). The reject code is read first: a round no re-arm answers is
+ * never counted as one that lacks a committed write.
+ */
+export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
+  const { rejectCode, write, personas, surface } = input
+  if (rejectCode === null) return declined('round_confirmed')
+  const rearm = rearmOf(rejectCode, surface)
+  if (rearm.kind === 'not_rearmable') return declined('reject_not_rearmable')
+  if (write === null) return declined('no_host_minted_committed_write')
+  const asPrincipalB = (kind: 'render_as' | 'retrigger_as'): StoredSinkPlan => {
+    const viewers = tenantMatchedFirst(
+      write,
+      personas.filter(p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona),
+    )
+    return viewers.length === 0
+      ? declined('no_distinct_principal')
+      : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
+  }
+  switch (rearm.kind) {
+    case 'render_as':
+      // The kernel reads a stored write's HTTP status, and a WebSocket conversation has none: no render could confirm it.
+      return rodeWebsocket(write) ? declined('write_has_no_http_status') : asPrincipalB('render_as')
+    case 'replant_as':
+      return guardedReplantPlan(write, personas)
+    case 'visitor':
+      return visitorPlan(write, personas, rearm.view)
+    case 'retrigger_as':
+      if (rodeWebsocket(write)) return declined('write_not_http_replayable')
+      return [write, ...rearm.triggers].some(hasCallerAuthHeaders)
+        ? declined('write_carries_caller_auth_headers')
+        : asPrincipalB('retrigger_as')
+    default:
+      return assertNever(rearm, 'StoredSinkRearm')
   }
 }
 
@@ -294,6 +370,8 @@ export interface SweptPair {
 export interface StoredSinkPort {
   /** The planned committed write (`StoredSinkPlanInput.write`). */
   readonly write: RecordedProveExchange | null
+  /** The parent round's judged view (the planned surface's). */
+  readonly view: StoredSinkView
   /**
    * The parent round's host render sweep (`sweptNavigationsOf`) with `principal_b` pinned to `persona`, paired with
    * its pre-write twins; `null` = no browser, no write, or nothing rendered.
@@ -345,8 +423,52 @@ function replantRequest(write: RecordedProveExchange, from: string, to: string):
 interface ArmedStep {
   readonly sealed: SealedBrowserExecRound | null
   readonly committed: boolean
+  readonly adopts: StoredSinkAdoption
 }
-const NOTHING_ARMED: ArmedStep = Object.freeze({ sealed: null, committed: false })
+const NOTHING_ARMED: ArmedStep = Object.freeze({
+  sealed: null,
+  committed: false,
+  adopts: 'confirmation',
+})
+
+/** `sub` sealed on `persona`'s own view of the bare page; `null` = that view could not be rendered or paired. */
+async function sealVisitorView(
+  sub: RoundState,
+  state: RoundState,
+  persona: string,
+  view: BareView,
+  port: StoredSinkPort,
+): Promise<ArmedStep | null> {
+  const pair = await port.revisitAs(state, persona, view)
+  if (pair === null) return null
+  sub.browserAttestations.push(pair.probe, ...(pair.twin === null ? [] : [pair.twin]))
+  const adopts = 'confirmation_or_twin_page_unproven'
+  return { sealed: await port.seal(sub), committed: false, adopts }
+}
+
+/**
+ * The replant of a write no persona is bound to, settled as the visitor: that visitor is a second principal beside the
+ * `low` account that now wrote it. The page under test is the one the replant's own answer names where the script's write
+ * named the judged page. `null` = the sub-round settles as any other replant.
+ */
+async function settleAsVisitor(
+  sub: RoundState,
+  write: RecordedProveExchange,
+  sent: RecordedProveExchange,
+  port: StoredSinkPort,
+): Promise<ArmedStep | null> {
+  const { view } = port
+  if (view.kind !== 'bare_beside_unbound_write') return null
+  const probeUrl = createdPageUrlOf(write, sent, view.probeUrl)
+  if (probeUrl === null) return null
+  recordProveNote(
+    sub.notes,
+    NOTE_LABEL,
+    `host re-armed the stored write: replant_as ${sent.actorPersona}, its page opened as the visitor`,
+  )
+  const page = { probeUrl, twinUrl: view.twinUrl }
+  return sealVisitorView(sub, sub, ANONYMOUS_PERSONA, page, port)
+}
 
 /** One browser step on the isolated sub-round. */
 async function armStep(
@@ -356,24 +478,34 @@ async function armStep(
   port: StoredSinkPort,
 ): Promise<ArmedStep> {
   switch (step.kind) {
-    case 'render_as':
-    case 'revisit_as_visitor': {
-      const pair =
-        step.kind === 'render_as'
-          ? await port.sweepAs(state, step.persona)
-          : await port.revisitAs(state, step.persona, step)
+    case 'render_as': {
+      const pair = await port.sweepAs(state, step.persona)
       if (pair === null) return NOTHING_ARMED
       sub.browserAttestations.push(pair.probe, ...(pair.twin === null ? [] : [pair.twin]))
-      return { sealed: await port.seal(sub), committed: false }
+      return { sealed: await port.seal(sub), committed: false, adopts: 'confirmation' }
     }
+    case 'revisit_as_visitor':
+      return (await sealVisitorView(sub, state, step.persona, step, port)) ?? NOTHING_ARMED
     case 'replant_as': {
       const write = state.exchanges.find(e => e.exchangeId === step.writeExchangeId)
       const from = state.browserExecNonces.find(m => write?.usedHandles.includes(m.handle))
       if (write === undefined || from === undefined) return NOTHING_ARMED
+      // The account may not have sent anything yet: one read of the clean page lets the broker attest who it is, so the
+      // replant's own pre-write twins are rendered for every viewer distinct from it.
+      if (port.view.kind === 'bare_beside_unbound_write')
+        await port.dispatch(sub, step.persona, {
+          method: 'GET',
+          url: port.view.twinUrl,
+          role: 'setup',
+        })
       const fresh = port.mintNonce(sub)
       const req = replantRequest(write, from.handle, fresh.handle)
       const sent = await port.dispatch(sub, step.persona, req)
-      return { sealed: await port.seal(sub), committed: plantingWriteCommitOf(sent) !== null }
+      const committed = plantingWriteCommitOf(sent) !== null
+      const visited = committed ? await settleAsVisitor(sub, write, sent, port) : null
+      return visited === null
+        ? { sealed: await port.seal(sub), committed, adopts: 'confirmation' }
+        : { ...visited, committed }
     }
     case 'retrigger_as':
       // An outbound-callback trigger: the OOB host arms own it (`oob/host-arms.ts`), never a browser round.
@@ -413,10 +545,6 @@ export async function armStoredSink(
         ...(await armStep(state, sub, step, port)),
         write,
         exchanges: sub.exchanges,
-        adopts:
-          step.kind === 'revisit_as_visitor'
-            ? ('confirmation_or_twin_page_unproven' as const)
-            : ('confirmation' as const),
       }),
     )
     attempts.push(attempt)

@@ -8,7 +8,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { ownWitnessRefOf } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
@@ -177,7 +176,7 @@ describe('1. one settlement per lead', () => {
     s.seal(probedBy(stripped(), 'viewer_a'))
     s.seal({ ...probedBy(stripped(), 'viewer_a'), oracle: 'bola' })
     s.seal({ ...stripped(), oracle: 'tenancy_canary' })
-    await s.close(s.open(), 'complete')
+    await s.closePaused(s.open())
     const open = s.leads()
     assert.equal(open.length, 3)
 
@@ -228,7 +227,6 @@ describe('1. one settlement per lead', () => {
             briefs.push(brief)
             return { kind: 'no_verdict', detail: 'scripted abstain' }
           },
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
         },
         ...{ record: () => undefined, onAbstain: () => undefined, secrets: [], lanes: 1 },
         ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 3 } },
@@ -257,7 +255,7 @@ describe('1. one settlement per lead', () => {
         bound
           ? {
               ...{ kind: 'bound', model: 'scripted', spendUsd: () => 0 },
-              port: { argue, spanClaims: SCRIPTED_SPAN_CLAIMS },
+              port: { argue },
               close: async () => undefined,
             }
           : { kind: 'unavailable', reason: 'attorney_off' },
@@ -393,7 +391,7 @@ test('3. an exchange and a capsule are read once until `release`, and again afte
   }
   const [id] = s.record([hit])
   s.seal(stripped())
-  await s.close(s.open(), 'complete')
+  await s.closePaused(s.open())
   const session = s.open()
   const { storage } = session.graph
   const seen = { exchanges: 0, readers: 0, open: 0 }

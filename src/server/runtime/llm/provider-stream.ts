@@ -5,7 +5,9 @@
  */
 import type { ProviderSettings } from '../../../domain.ts'
 import { redactSecrets } from '../../boundary/egress/sanitizer.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { isSensitiveCredentialKey, type NamedSecret } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   createInboundScrubHooks,
   isContentBlockType,
@@ -17,7 +19,7 @@ import {
   sanitizeInboundDelta,
   sanitizeInboundErrorObject,
   sanitizeInboundResponseObject,
-  StreamFault,
+  type StreamFault,
   type DecodedSseFrame,
 } from './provider-stream-inbound.ts'
 import {
@@ -68,6 +70,8 @@ export interface StreamSanitizeOptions {
    * accounting even when a consumer aborts mid-stream before a terminal event).
    */
   onFrame?: (data: Record<string, unknown> | '[DONE]') => void
+  /** Called once when Kovo refuses the stream, before it ends with a plain error of the same message. */
+  onFault?: (fault: StreamFault) => void
 }
 
 /**
@@ -371,7 +375,7 @@ function isSecretSource(value: SecretSource | StreamSanitizeOptions): value is S
 /**
  * Buffers one turn, redacts it as a whole (so secrets split across frames and JSON-scoped cookies are caught), and
  * releases it at the terminal frame. The terminal frame also closes the stream: anything the upstream sends or does
- * afterwards (extra frames, a socket reset) cannot discard a finished turn. Local refusals throw `StreamFault`.
+ * afterwards (extra frames, a socket reset) cannot discard a finished turn. A refusal of our own goes to `onFault`.
  */
 export function sanitizeProviderStream(
   body: ReadableStream<Uint8Array>,
@@ -383,7 +387,7 @@ export function sanitizeProviderStream(
   const secretSource: SecretSource = isSecretSource(secretsOrOptions)
     ? secretsOrOptions
     : (secretsOrOptions.secrets ?? [])
-  const onFrame = isSecretSource(secretsOrOptions) ? undefined : secretsOrOptions.onFrame
+  const { onFrame, onFault }: StreamSanitizeOptions = isSecretSource(secretsOrOptions) ? {} : secretsOrOptions
   const requestedLimit = isSecretSource(secretsOrOptions)
     ? (responseLimitArg ?? defaultStreamResponseLimit)
     : (secretsOrOptions.responseLimit ?? responseLimitArg ?? defaultStreamResponseLimit)
@@ -397,6 +401,12 @@ export function sanitizeProviderStream(
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   type Output = TransformStreamDefaultController<Uint8Array>
+
+  /** A stream can only end in an error, so the fault is told by name first. */
+  function refuse(fault: StreamFault, cause?: unknown): never {
+    onFault?.(fault)
+    throw new Error(fault.message, { cause })
+  }
 
   function sanitizeNonDataSseLine(line: string, secrets: readonly NamedSecret[]): string {
     // R4-H-17: NEVER scrub SSE protocol control lines (`event:`, `id:`, `retry:`) or empty lines.
@@ -423,10 +433,10 @@ export function sanitizeProviderStream(
           ? verifyInboundProviderFrameIntegrity(frame.data, sanitizedRecord)
           : 'frame'
         if (violation) {
-          throw new StreamFault(
-            'integrity_violation',
-            `Inbound provider stream integrity violation at ${violation}: local sanitizer mutated protocol structure.`,
-          )
+          refuse({
+            kind: 'integrity_violation',
+            message: `Inbound provider stream integrity violation at ${violation}: local sanitizer mutated protocol structure.`,
+          })
         }
         safe = JSON.stringify(sanitized)
       } else {
@@ -445,8 +455,12 @@ export function sanitizeProviderStream(
   function push(frame: DecodedSseFrame, controller: Output) {
     frames.push(frame)
     if (frame.kind !== 'control') {
-      if (onFrame) {
-        try { onFrame(frame.kind === 'done' ? '[DONE]' : frame.data) } catch { /* frame observer must never break the stream */ }
+      try {
+        onFrame?.(frame.kind === 'done' ? '[DONE]' : frame.data)
+      } catch (cause) {
+        // Named, so the transport never takes our own error for a dropped connection and pays for the turn again.
+        const name = cause instanceof Error ? cause.name : typeof cause
+        refuse({ kind: 'frame_observer_failed', message: `Kovo could not read a model stream frame (${name}).` }, cause)
       }
     }
     if (frame.kind === 'done' || (frame.kind === 'event' && frame.terminal)) {
@@ -458,13 +472,18 @@ export function sanitizeProviderStream(
 
   /** The unterminated last frame of a body that ended: a cut-off payload is a dropped connection, not a bad frame. */
   function decodeTail(text: string): DecodedSseFrame {
-    try {
-      return decodeSseFrame(text, protocol)
-    } catch (error) {
-      if (error instanceof StreamFault && error.code === 'invalid_frame') {
-        throw new Error('The model stream ended in the middle of a frame.', { cause: error })
+    const frame = decodeSseFrame(text, protocol)
+    if (!isErr(frame)) return frame.value
+    switch (frame.error.kind) {
+      case 'invalid_frame': {
+        // The code says in the attempt's telemetry where the connection was cut.
+        const cause = Object.assign(new Error(frame.error.message), { code: frame.error.kind })
+        throw new Error('The model stream ended in the middle of a frame.', { cause })
       }
-      throw error
+      case 'event_mismatch':
+        return refuse(frame.error)
+      default:
+        return assertNever(frame.error.kind, 'FrameFault')
     }
   }
 
@@ -474,16 +493,16 @@ export function sanitizeProviderStream(
     pending += (trailingCr ? text.slice(0, -1) : text).replace(/\r\n?/g, '\n')
     let boundary: number
     while (!finished && (boundary = pending.indexOf('\n\n')) !== -1) {
-      const frame = pending.slice(0, boundary)
+      const frame = decodeSseFrame(pending.slice(0, boundary), protocol)
       pending = pending.slice(boundary + 2)
-      push(decodeSseFrame(frame, protocol), controller)
+      push(isErr(frame) ? refuse(frame.error) : frame.value, controller)
     }
   }
 
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       size += chunk.byteLength
-      if (size > responseLimit) throw new StreamFault('response_limit', 'The model response exceeded Kovo’s size limit.')
+      if (size > responseLimit) refuse({ kind: 'response_limit', message: 'The model response exceeded Kovo’s size limit.' })
       append(decoder.decode(chunk, { stream: true }), controller)
     },
     flush(controller) {

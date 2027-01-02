@@ -1,9 +1,8 @@
 /**
  * The C103 recall regressions in one table: every `(seed, mutation stack)` a recall lane once lost and won back, run
  * over the real `RequestBroker` -> prove host -> untouched kernel on one shared `in_process_only` seam pool per shard (no
- * TCP listener). A `pinned` scenario holds `assertPinnedRecall`: the vuln twin keeps its settled
- * verdict (confirmed, or its Tier 2 lead) and the clean twin is rejected. A `left_family` scenario never returns to its
- * reported reject code. In both, the stack must fire on BOTH twins, so no clean rejection is vacuous.
+ * TCP listener). Every scenario holds `assertPinnedRecall`: the vuln twin keeps its settled verdict (confirmed, or its
+ * Tier 2 lead) and the clean twin is rejected. The stack must fire on BOTH twins, so no clean rejection is vacuous.
  *
  * The table keeps every reported unit. A unit runs through its class representative: the first table unit with the same
  * stack and the same seed traits the prove host / kernel branch on ({@link seedClass}). Each representative runs once,
@@ -26,7 +25,6 @@ import {
   settledTcpHandleLeaks,
   tcpHandleCounts,
 } from '../quirk-kit/seam-pool.ts'
-import { assertNever } from '../quirk-kit/types.ts'
 import { loadExpandedRecallSeeds } from './recall-fuzzer-seeds.ts'
 import {
   fuzzRecallKillers,
@@ -42,9 +40,6 @@ import { recipeOf, type ScenarioEntry } from './record-cell.ts'
 
 interface RecallScenario {
   readonly name: string
-  readonly expect:
-    | { readonly kind: 'pinned' }
-    | { readonly kind: 'left_family'; readonly rejectCode: string }
   /** Every stack of a pin applies to every seed of it. */
   readonly pins: readonly {
     readonly seeds: readonly string[]
@@ -93,7 +88,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // A write's anonymous `400` proves nothing by status: the host's `V` keeps `M`'s mint layout, so the state witness reads it.
   {
     name: 'http 400 body denials keep the anonymous control',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['009ac57cb69e9e71'],
@@ -120,7 +114,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // An empty `201` naming its object only in `Location` still carries the created id (`owner-canary-binding.ts`).
   {
     name: 'empty-body 201 create acks',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['08144ba0d6c0d439'],
@@ -141,7 +134,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // The host-brokered never-issued-int control admits a small-int path id (`prove-tenancy-path-int-control.ts`).
   {
     name: 'empty-body 201 create + HTML readback',
-    expect: { kind: 'pinned' },
     pins: [
       { seeds: ['2a18aa3520193086'], stacks: ['http_201_empty_write_ack+html_ssr_table_wrapper'] },
     ],
@@ -149,7 +141,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // The retest prove hop records the pre-redaction capture, so a CSRF page never reads as a cut one (hop unit tests below).
   {
     name: 'CSRF-scrubbed owner page keeps the PRG create binding',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['8fe892267efa9311'],
@@ -166,7 +157,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // `double_submit_xsrf_header` appends its cookie; `multi_hop_nested_parent_path` re-mounts only the collection.
   {
     name: 'stacked CSRF bootstraps stay satisfiable',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['009ac57cb69e9e71'],
@@ -180,7 +170,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // The whole reported carrier cross-product; the nested-tenant seed has no second parent path to nest under.
   {
     name: 'CSRF carriers keep the created-object binding',
-    expect: { kind: 'pinned' },
     pins: [
       { seeds: ['8fe892267efa9311', 'd84ca95224423413'], stacks: CSRF_CARRIER_STACKS },
       {
@@ -194,7 +183,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // `prefixed_opaque_record_id` dresses CSV cells too: one record has one name on every wire surface.
   {
     name: 'CSV export under opaque ids',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['009ac57cb69e9e71', '05474dae757a4116'],
@@ -205,7 +193,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // No read reshaper may re-dress an enveloped denial as a served record (`compositionOrder`).
   {
     name: '200 error envelopes compose outermost',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['08144ba0d6c0d439'],
@@ -225,10 +212,9 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
-  // Reads keep the `victim_object_binding_missing` residual (id nested under `/data/node`); writes stay Tier 2 leads.
+  // Once reported as `sandbox_api_misuse`, then (reads, id nested under `/data/node`) as `victim_object_binding_missing`.
   {
     name: 'GraphQL envelope + 303 create ack is not a sandbox misuse',
-    expect: { kind: 'left_family', rejectCode: 'sandbox_api_misuse' },
     pins: [
       {
         seeds: [
@@ -291,10 +277,9 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
-  // Same residual as above.
+  // Once reported as `probe_not_ok_or_empty_data`, then as the same binding miss as above.
   {
     name: 'GraphQL envelope + 303 create ack is not a non-ok probe',
-    expect: { kind: 'left_family', rejectCode: 'probe_not_ok_or_empty_data' },
     pins: [
       {
         seeds: [
@@ -311,7 +296,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // Once reported as `canary_provenance_tainted`.
   {
     name: 'nested parent path under opaque ids',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['84ed884fbfcd7c4c'],
@@ -322,7 +306,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // Once reported as `canary_provenance_tainted`.
   {
     name: 'opaque ids under snake/camel key drift',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['bab35ce302ef1521'],
@@ -330,10 +313,19 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
+  // Once reported as `canary_entropy_insufficient`.
+  {
+    name: 'paginated reads under a top-level JSON array',
+    pins: [
+      {
+        seeds: ['1313a6eef328fdc2'],
+        stacks: ['nested_pagination_envelope+top_level_json_array_read'],
+      },
+    ],
+  },
   // The first same-credential read after the redirect binds the seed (`prove-redirect-create.ts` slot 0).
   {
     name: 'PRG 303 see-other create acks',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['009ac57cb69e9e71'],
@@ -369,7 +361,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // The plan follows the created `Location` first, and the slot-0 "never sent the minted id" test is exact-value.
   {
     name: 'PRG Location-echo creates under non-JSON readbacks and short ids',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['34b2bf045c514c5f', 'f9fd416f90bef3e4'],
@@ -396,7 +387,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // `prefixed_opaque_record_id` treats an integer JSON id as an id.
   {
     name: 'short integer ids under opaque ids',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['34b2bf045c514c5f', 'f9fd416f90bef3e4'],
@@ -407,7 +397,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // 303 acks and CSV exports once reported as `victim_anchor_unverified`.
   {
     name: 'victim anchor stays verified',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['08144ba0d6c0d439'],
@@ -444,7 +433,6 @@ const SCENARIOS: readonly RecallScenario[] = [
   // CSV / HTML readbacks, opaque ids and short query ids once reported as `victim_object_binding_missing`.
   {
     name: 'victim object stays bound',
-    expect: { kind: 'pinned' },
     pins: [
       {
         seeds: ['009ac57cb69e9e71'],
@@ -493,6 +481,145 @@ const SCENARIOS: readonly RecallScenario[] = [
           'short_int_and_query_pk+rate_limit_302_login_denial',
         ],
       },
+      {
+        seeds: ['0bb8f0c4698a0446', '96d6ecd8b2f2ae33', 'b2cca39d30793671'],
+        stacks: [
+          'bearer_plus_csrf_cookie_419+graphql_200_errors_envelope',
+          'csv_export_body',
+          'graphql_200_errors_envelope',
+          'nested_pagination_envelope',
+          'short_int_and_query_pk',
+          'top_level_json_array_read',
+          'xml_envelope_body',
+        ],
+      },
+      {
+        seeds: ['b2cca39d30793671'],
+        stacks: ['snake_camel_field_key_drift'],
+      },
+    ],
+  },
+  // Batched JSON-RPC and nested GraphQL reads, `400` denials and `200` error envelopes once reported as
+  // `missing_same_object_anon_control`. The last pin holds one seed per body codec and id echo.
+  {
+    name: 'the anonymous control stays on the same object',
+    pins: [
+      {
+        seeds: [
+          '09206a368ec1ccdb',
+          '14e4d646dfd655b7',
+          '1984516b544dedba',
+          '1e571ed873c1b5bb',
+          '401f8aa21fc90465',
+          '5dd00216930c239b',
+          '7d4ad3994581d513',
+          '96f120c42c69adf6',
+          '9e5ef43c4c2f38dd',
+          'cdb2a627cf269048',
+          'd02b703a6a3f3703',
+          'facb21db78c301ea',
+        ],
+        stacks: [
+          'jsonrpc_batched_record_call',
+          'graphql_200_errors_envelope+graphql_nested_record_query',
+        ],
+      },
+      {
+        seeds: ['09206a368ec1ccdb'],
+        stacks: [
+          'bearer_plus_csrf_cookie_419+jsonrpc_batched_record_call',
+          'compound_tenant_and_parent_prefix+jsonrpc_batched_record_call',
+          'custom_auth_header_variant+jsonrpc_batched_record_call',
+          'double_submit_xsrf_header+jsonrpc_batched_record_call',
+          'empty_200_selector_denial+jsonrpc_batched_record_call',
+          'fixture_table_600_rows+jsonrpc_batched_record_call',
+          'http200_error_envelope_with_trace_id+jsonrpc_batched_record_call',
+          'http_204_no_content_write+jsonrpc_batched_record_call',
+          'http_400_body_denial+jsonrpc_batched_record_call',
+          'live_session_401_denial+jsonrpc_batched_record_call',
+          'multi_hop_nested_parent_path+jsonrpc_batched_record_call',
+          'nested_pagination_envelope+jsonrpc_batched_record_call',
+          'prg_303_cookie_context_switch+jsonrpc_batched_record_call',
+          'rate_limit_302_login_denial+jsonrpc_batched_record_call',
+          'snake_camel_field_key_drift+jsonrpc_batched_record_call',
+        ],
+      },
+      {
+        seeds: ['0ff590108c22c51c', '2ccf95c638b6f19a', '3541f99b077e9628'],
+        stacks: [
+          'empty_200_selector_denial+http_400_body_denial',
+          'http200_error_envelope_with_trace_id',
+          'http200_error_envelope_with_trace_id+custom_auth_header_variant',
+          'http200_error_envelope_with_trace_id+empty_200_selector_denial',
+          'http200_error_envelope_with_trace_id+etag_and_noisy_trace_headers',
+          'http200_error_envelope_with_trace_id+http_204_no_content_write',
+          'http200_error_envelope_with_trace_id+prg_303_cookie_context_switch',
+          'http_204_no_content_write+http_400_body_denial',
+          'http_400_body_denial',
+          'http_400_body_denial+etag_and_noisy_trace_headers',
+          'http_400_body_denial+masked_sibling_field_disclosure',
+          'http_400_body_denial+multi_hop_nested_parent_path',
+          'prg_302_redirect_write+http_400_body_denial',
+        ],
+      },
+      {
+        seeds: [
+          '00ddd93c87e49a32',
+          '09206a368ec1ccdb',
+          '0bae22b9d2eca453',
+          '0bb8f0c4698a0446',
+          '0ff590108c22c51c',
+          '14b6c7c3b7a88bdc',
+        ],
+        stacks: [
+          'http200_error_envelope_with_trace_id+http_400_body_denial',
+          'short_int_and_query_pk+http_400_body_denial',
+        ],
+      },
+    ],
+  },
+  // A `200` error envelope is the write's only refusal, once reported as `missing_same_operation_denied_control`. The
+  // second pin holds one seed per id kind, id echo and denial shape the family was reported on.
+  {
+    name: 'a 200 error envelope refuses the same operation',
+    pins: [
+      {
+        seeds: ['009ac57cb69e9e71'],
+        stacks: [
+          'bearer_plus_csrf_cookie_419+graphql_200_errors_envelope',
+          'empty_200_selector_denial+graphql_200_errors_envelope',
+          'graphql_200_errors_envelope+etag_and_noisy_trace_headers',
+          'graphql_200_errors_envelope+masked_sibling_field_disclosure',
+          'graphql_200_errors_envelope+prg_303_cookie_context_switch',
+          'graphql_200_errors_envelope+snake_camel_field_key_drift',
+          'http200_error_envelope_with_trace_id+custom_auth_header_variant',
+          'http200_error_envelope_with_trace_id+empty_200_selector_denial',
+          'http200_error_envelope_with_trace_id+etag_and_noisy_trace_headers',
+          'http200_error_envelope_with_trace_id+http_201_empty_write_ack',
+          'http200_error_envelope_with_trace_id+http_204_no_content_write',
+          'http200_error_envelope_with_trace_id+http_400_body_denial',
+          'http200_error_envelope_with_trace_id+prg_303_cookie_context_switch',
+          'http200_error_envelope_with_trace_id+top_level_json_array_read',
+          'http200_error_envelope_with_trace_id+xml_envelope_body',
+          'live_session_401_denial+graphql_200_errors_envelope',
+        ],
+      },
+      {
+        seeds: [
+          '009ac57cb69e9e71',
+          '05474dae757a4116',
+          '08f0ef9ff2dcae17',
+          '0c4df11e663f9a22',
+          '2e667c1d030f936e',
+          '34b2bf045c514c5f',
+          '6db95e4975efdc94',
+        ],
+        stacks: ['graphql_200_errors_envelope', 'http200_error_envelope_with_trace_id'],
+      },
+      {
+        seeds: ['34b2bf045c514c5f'],
+        stacks: ['graphql_200_errors_envelope+html_ssr_table_wrapper'],
+      },
     ],
   },
 ]
@@ -504,13 +631,13 @@ export interface Unit {
 
 export const unitKey = (u: Unit): string => `${u.entry.stem} ${u.stack}`
 
-/** The seed traits the created-id binding, anon-control and write/read legs branch on. */
+/** The seed traits the created-id binding (`pk`: the id's shape), anon-control and write/read legs branch on. */
 function seedClass(entry: ScenarioEntry): string {
   const r = recipeOf(entry)
   if (r.kind !== 'runnable') throw new Error(`${entry.stem} not runnable: ${r.reason}`)
-  const { oracle, bodyCodec, wire } = r.recipe
+  const { oracle, bodyCodec, wire, pk } = r.recipe
   const denial = wire.denialShape?.startsWith('ok-') ? 'soft_denial' : 'status_denial'
-  return [oracle, bodyCodec, wire.idEcho, denial].join('|')
+  return [oracle, bodyCodec, wire.idEcho, denial, pk].join('|')
 }
 
 export interface TablePlan {
@@ -583,37 +710,8 @@ function subReport(report: RecallFuzzReport, stacks: ReadonlySet<string>): Recal
   return { ...report, mutations: [...stacks], cells, ...summarize(cells) }
 }
 
-/** The `left_family` contract: the vuln twin never rejects with the reported code; clean twins stay rejected. */
-function assertLeftFamily(report: RecallFuzzReport, rejectCode: string): void {
-  assert.deepEqual(report.baselineMisses, [])
-  assert.deepEqual(report.invalid, [])
-  assert.deepEqual(report.cleanTwinFps, [])
-  assert.deepEqual(report.unscored, [])
-  for (const c of report.cells) {
-    const at = `${c.seed} ${c.mutation} ${c.mode}: ${JSON.stringify(c.verdict)}`
-    if (c.mode === 'clean') {
-      assert.equal(c.verdict.kind, 'rejected', at)
-      assert.equal(c.confirmedKis, 0, at)
-    } else assert.ok(!(c.verdict.kind === 'rejected' && c.verdict.rejectCode === rejectCode), at)
-  }
-}
-
-function assertScenario(
-  scenario: RecallScenario,
-  entry: ScenarioEntry,
-  report: RecallFuzzReport,
-): void {
-  const { expect } = scenario
-  switch (expect.kind) {
-    case 'pinned':
-      assertPinnedRecall(report, [entry], report.mutations.map(parseMutation))
-      break
-    case 'left_family':
-      assertLeftFamily(report, expect.rejectCode)
-      break
-    default:
-      assertNever(expect)
-  }
+function assertScenario(entry: ScenarioEntry, report: RecallFuzzReport): void {
+  assertPinnedRecall(report, [entry], report.mutations.map(parseMutation))
   assert.equal(report.cells.length, report.mutations.length * 2, `${entry.stem}: a twin is missing`)
   for (const c of report.cells)
     assert.ok(c.fired > 0, `${c.mutation} never fired on ${c.seed} ${c.mode}`)
@@ -657,7 +755,7 @@ export function defineRecallStackShard(plan: TablePlan, shard: number): readonly
       test(scenario.name, async () => {
         for (const entry of new Set(units.map(u => u.entry))) {
           const stacks = new Set(units.filter(u => u.entry === entry).map(u => u.stack))
-          assertScenario(scenario, entry, subReport(await reportOf(entry, stacks), stacks))
+          assertScenario(entry, subReport(await reportOf(entry, stacks), stacks))
         }
       })
     }

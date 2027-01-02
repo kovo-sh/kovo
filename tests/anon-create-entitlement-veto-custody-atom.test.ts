@@ -17,6 +17,7 @@ import type {
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'https://app.example.invalid'
@@ -106,7 +107,7 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
 
 function verdict(read: Ex | null) {
   seq = 0
-  const exchanges: Ex[] = [
+  const exchanges: Ex[] = withRefusedVisitorReads([
     ex({
       exchangeId: 'ex-guard',
       status: 401,
@@ -122,7 +123,7 @@ function verdict(read: Ex | null) {
     owner({ exchangeId: 'ex-ctl', status: 201, body: '{"id":"cm_7f3a91","text":"nice post"}' }),
     ex({ exchangeId: 'ex-prb', status: 201, body: '{"id":"cm_c02e44","text":"nice post"}' }),
     ...(read ? [read] : []),
-  ]
+  ])
   const built = buildAgentScriptReceipt({
     origin: ORIGIN,
     title: 'Anonymous comment create (CWE-306)',

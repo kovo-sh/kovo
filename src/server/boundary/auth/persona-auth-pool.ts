@@ -18,6 +18,7 @@ import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   CredentialGeneration,
   PersonaPoolRotation,
+  RenewalError,
   PersonaSessionClone,
   PersonaSessionPoolOptions,
   PersonaSessionRefreshOptions,
@@ -28,10 +29,10 @@ import type {
 import {
   asksForRequest,
   credentialGeneration,
-  PersonaRateLimitedError,
-  PersonaUnreachableError,
   UNATTRIBUTED_GENERATION,
 } from './persona-auth-types.ts'
+import type { SignInFailure } from './sign-in-failure.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { untilSettledOrDetached } from '../../core/async/ref-counted-flight.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { frameForSessionOrigin, isSessionExpired } from '../custody/vault.ts'
@@ -102,7 +103,7 @@ interface PersonaSessionPoolEntry {
   allowlist: string[]
   generation: number
   refresh?: NonNullable<PersonaSessionRegistration['refresh']>
-  onRefreshError?: (error: unknown) => void
+  onRefreshError?: (why: RenewalError) => void
   /** The renewal in progress (`null` = none). */
   renewing: Promise<PersonaSessionRefreshOutcome> | null
   /** Of the last renewal: whether a request waits for it. */
@@ -147,7 +148,7 @@ type ClonePhase =
 export class PersonaSessionCloneImpl implements PersonaSessionClone {
   readonly id: string
   readonly handle: string
-  readonly runId?: string
+  readonly runId: string | null
   private state: ClonePhase
   private seenGeneration: number
   private lastServedGeneration: number
@@ -156,7 +157,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
   constructor(handle: string, entry: PersonaSessionPoolEntry, id?: string) {
     this.id = id ?? `clone-${handle}-${Math.random().toString(36).slice(2, 10)}`
     this.handle = handle
-    if (entry.runId !== undefined) this.runId = entry.runId
+    this.runId = entry.runId ?? null
     this.entry = entry
     this.seenGeneration = entry.generation
     this.lastServedGeneration = entry.generation
@@ -531,21 +532,47 @@ export class PersonaSessionPool {
     return PersonaSessionPool.refreshEntry(entry, trigger, options)
   }
 
+  /** What a failure with a name costs the entry. */
+  private static recordNamedFailure(entry: PersonaSessionPoolEntry, failure: SignInFailure): void {
+    switch (failure.kind) {
+      // An open page that reached nobody started no sign-in: the first request after that renews the session.
+      case 'unreachable':
+        if (failure.observation === null) return
+        return PersonaSessionPool.pauseSignIns(entry)
+      case 'no_turn':
+      case 'session_unchecked':
+        return PersonaSessionPool.pauseSignIns(entry)
+      // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
+      case 'rate_limited': {
+        const askedMs = (failure.retryAfterSec ?? 0) * 1_000
+        const waitMs = Math.max(entry.policy.failureBackoffBaseMs, askedMs)
+        entry.nextRetryAt = entry.policy.now() + waitMs
+        entry.throttledUntil = entry.nextRetryAt
+        return
+      }
+      case 'credentials_refused':
+      case 'blocked':
+      case 'origin_refused':
+      case 'headers_unproven':
+      case 'not_completed':
+      case 'session_ended':
+      case 'session_undecided':
+        return PersonaSessionPool.recordRefreshFailure(entry)
+      default:
+        return assertNever(failure)
+    }
+  }
+
+  /** A whole sign-in that nobody judged: the next one waits a moment, and it counts as no failure of the account. */
+  private static pauseSignIns(entry: PersonaSessionPoolEntry): void {
+    entry.nextRetryAt = entry.policy.now() + entry.policy.failureBackoffBaseMs
+  }
+
   private static recordRefreshFailure(
     entry: PersonaSessionPoolEntry,
     now = entry.policy.now(),
-    error?: unknown,
   ): void {
     const policy = entry.policy
-    // Nobody was there to refuse it: the first request after the address is back renews the session.
-    if (error instanceof PersonaUnreachableError) return
-    // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
-    if (error instanceof PersonaRateLimitedError) {
-      const askedMs = (error.retryAfterSec ?? 0) * 1_000
-      entry.nextRetryAt = now + Math.max(policy.failureBackoffBaseMs, askedMs)
-      entry.throttledUntil = entry.nextRetryAt
-      return
-    }
     entry.consecutiveFailures += 1
     const exp = Math.min(10, Math.max(0, entry.consecutiveFailures - 1))
     const backoffMs = Math.min(policy.failureBackoffMaxMs, policy.failureBackoffBaseMs * 2 ** exp)
@@ -636,6 +663,13 @@ export class PersonaSessionPool {
     // result (or failure) belongs to a dead generation and must neither overwrite the newer credential nor charge it.
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
+    const tellListener = (why: RenewalError): void => {
+      try {
+        entry.onRefreshError?.(why)
+      } catch (listenerErr) {
+        reportCustodyFailure('refresh_listener')(listenerErr)
+      }
+    }
     let next: MintedPersonaSession
     try {
       if (trigger.kind === 'forced_remint' && trigger.reason === 'periodic_cadence') {
@@ -643,9 +677,15 @@ export class PersonaSessionPool {
         const replaced = superseded()
         if (replaced) return replaced
       }
-      const minted = await refresh(trigger, entry.requestAsks.signal)
+      const renewed = await refresh(trigger, entry.requestAsks.signal)
       const stale = superseded()
+      if (isErr(renewed)) {
+        if (!stale) PersonaSessionPool.recordNamedFailure(entry, renewed.error)
+        tellListener(renewed.error)
+        return stale ?? 'failed'
+      }
       if (stale) return stale
+      const minted = renewed.value
       if (minted === 'unchanged') return 'unchanged'
       if (!minted) {
         PersonaSessionPool.recordRefreshFailure(entry)
@@ -656,12 +696,8 @@ export class PersonaSessionPool {
       if (err instanceof KillSwitchTrippedError) throw err
       if (isPersonaRefreshCancellation(err)) return 'aborted' // cancellation: no backoff, no warning
       const stale = superseded()
-      if (!stale) PersonaSessionPool.recordRefreshFailure(entry, policy.now(), err)
-      try {
-        entry.onRefreshError?.(err)
-      } catch (listenerErr) {
-        reportCustodyFailure('refresh_listener')(listenerErr)
-      }
+      if (!stale) PersonaSessionPool.recordRefreshFailure(entry)
+      tellListener({ kind: 'threw', error: err })
       return stale ?? 'failed'
     }
     // The streak survives a refresh that replaced a never-successful refreshed generation.

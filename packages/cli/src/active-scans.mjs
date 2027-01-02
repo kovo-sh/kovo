@@ -1,24 +1,37 @@
-// Which scans the running Kovo server has not finished: an upgrade and a restart of the sandbox would end them.
+// Which scans the running Kovo server has not finished, and which of them an upgrade would interrupt.
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
 import { databaseWork } from './server-refusal.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
+import { isScanAtWork } from './scan-record.mjs'
 import {
   engineHome, ManagedEngineError, readContainerSessionToken, runStackDocker, stackRuntime, UsersDockerDownError,
 } from './stack-engine.mjs'
 import { stackServer } from './stack-owner.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { assertNever, CliError, isNonTerminalRunStatus, isQuestion } from './util.mjs'
+
+/**
+ * @typedef {{ id: string, status: string, work: 'under_way' | 'none' | 'untold' }} OpenRun `work`: what a restart of the server cuts off.
+ *   `under_way`: also the last work of a scan that is paused, and a retest of one that has ended; `none`: the scan only waits for a
+ *   person, and is the same after a restart; `untold`: an older server, which says "paused" in both cases
+ */
 
 /**
  * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
  * stop every first upgrade from it: there its newest runs must do. A run they leave out is interrupted, never misdirected.
+ * @returns {OpenRun[]}
  */
 export function activeRuns(workspace) {
-  if (workspace.openRuns !== null) return workspace.openRuns.map(({ id, status }) => ({ id, status }))
+  if (workspace.openRuns !== null) {
+    return workspace.openRuns.map(({ id, status, sendsRequests }) =>
+      ({ id, status, work: sendsRequests === false && isNonTerminalRunStatus(status) ? 'none' : 'under_way' }))
+  }
   const seen = new Map()
   for (const run of [...workspace.recentRuns, ...workspace.projects.map(p => p?.latestRun)]) {
-    if (run && typeof run.id === 'string' && isNonTerminalRunStatus(run.status)) seen.set(run.id, { id: run.id, status: run.status })
+    if (!run || typeof run.id !== 'string' || !isNonTerminalRunStatus(run.status)) continue
+    seen.set(run.id, { id: run.id, status: run.status, work: run.status === 'running' ? 'under_way' : 'untold' })
   }
   return [...seen.values()]
 }
@@ -129,10 +142,15 @@ export async function detectActiveScans(ctx, config, flags = {}) {
 }
 
 /**
- * @typedef {{ checked: true, active: { id: string, status: string }[] }
+ * @typedef {{ checked: true, active: OpenRun[] }
  *   | { checked: false, reason: string, wantsSignIn: boolean, docker: string | null, active: [] }} ScansSeen
  *   `checked: false`: nobody could say, so a scan may run; `reason`: a clause without its period; `wantsSignIn`: the server answers, and
  *   a sign-in is what it lacks; `docker`: what Docker says about a server that does not answer, as a sentence
+ */
+
+/**
+ * @typedef {ScansSeen & { kept: import('./lab-news.mjs').LabNews[] }} ScansRefused `active`: without the scans that the command keeps;
+ *   `kept`: what its answer says of those
  */
 
 /** @type {ScansSeen} */
@@ -157,35 +175,88 @@ export async function listActiveScans(ctx, conn, token) {
   }
 }
 
+/** Nobody could say whether a scan runs, so the command did nothing. */
+export class UncheckedScansError extends CliError {}
+
+/** The command that goes on with a scan that waits for a person. @param {OpenRun} run @returns {string[]} */
+function goOnWith({ id, status }) {
+  switch (status) {
+    case 'paused':
+      return ['runs', 'resume', id]
+    case 'budget_paused':
+      return ['runs', 'inspect', id] // names the line that raises its budget
+    case 'waiting':
+    case 'queued':
+      return ['login', '--run', id] // the dashboard, where a person approves what it may scan
+    default:
+      return assertNever(/** @type {never} */ (status), 'state of a scan that waits')
+  }
+}
+
+/** Why this scan stops the command, and how that ends. @param {OpenRun} run @param {(args: string[]) => string} line */
+function whyInTheWay({ id, status, work }, line) {
+  switch (work) {
+    case 'under_way':
+      return status === 'running' || status === 'waiting'
+        ? `Wait for ${id} with ${line(['wait', id])}.`
+        : `The last work of ${id} ends by itself: try again in a moment.`
+    case 'untold':
+      return `This older server does not say whether ${id} still has work under way.`
+    case 'none':
+      return `Going back can put back an older copy of the database, without what ${id} did since.`
+    default:
+      return assertNever(work, 'work of a scan')
+  }
+}
+
 /**
  * Refuse a command that would end scans at work, unless `--force`. A server that nobody could ask counts as one with scans, but for
  * one that says it is still changing its database: no scan runs before that is over.
- * @param {object} ctx @param {object} config @param {{ url?: string, force?: boolean }} flags
- * @param {{ verb: string, doing: string, does: string, say: (line: string) => void }} words the command, as in "upgrade", "upgrading"
- *   and "Upgrading restarts Kovo"
- * @returns {Promise<ScansSeen>}
+ * @param {object} ctx @param {object} config @param {{ url?: string, dir?: string, json?: boolean, force?: boolean }} flags
+ * @param {{ verb: string, doing: string, does: string, keeps: boolean, say: (line: string) => void }} words the command, as in "upgrade",
+ *   "upgrading" and "Upgrading restarts Kovo"; `keeps`: a scan that only waits is the same afterwards, so it does not stop the command
+ * @param {ScansRefused | null} [earlier] what this said before a download: a scan can have started or gone on since. It stands when the
+ *   server cannot be asked now, as one that the download has just started with its Docker
+ * @returns {Promise<ScansRefused>}
  */
-export async function refuseWhileScanning(ctx, config, flags, { verb, doing, does, say }) {
-  const scans = await detectActiveScans(ctx, config, flags)
+export async function refuseWhileScanning(ctx, config, flags, { verb, doing, does, keeps, say }, earlier = null) {
+  const now = await detectActiveScans(ctx, config, flags)
+  if (earlier?.checked && !now.checked) return earlier
+  // A `kovo scan` that has made its run approves the scope itself, in a moment.
+  const isStarting = (/** @type {OpenRun} */ { id, status }) => status === 'waiting' && isScanAtWork(config.home, id)
+  const seen = now.checked
+    ? { ...now, active: now.active.map(run => (isStarting(run) ? { ...run, work: /** @type {const} */ ('under_way') } : run)) }
+    : now
+  const isKept = (/** @type {OpenRun} */ run) => keeps && run.work === 'none'
+  const scans = seen.checked ? { ...seen, active: seen.active.filter(run => !isKept(run)) } : seen
+  const here = [...['dir', 'url'].flatMap(name => (flags[name] ? [`--${name}`, flags[name]] : [])), ...(flags.json ? ['--json'] : [])]
+  const line = (/** @type {string[]} */ args) => `\`${kovoCommand([...args, ...here], ctx)}\``
+  const named = (/** @type {OpenRun} */ { id, status }) => `${id} (${status})`
   if (scans.active.length) {
     if (!flags.force) {
-      throw new CliError('Active scan(s) in progress — wait until they finish or re-run with --force', {
-        hint: `${scans.active.length} run(s) ${scans.active.map(r => `${r.id} (${r.status})`).join(', ')}. ${does} and interrupts them.`,
+      const what = scans.active.some(run => run.work !== 'none')
+        ? 'Active scan(s) in progress — wait until they finish or re-run with --force, which interrupts them'
+        : `Unfinished scan(s) — to ${verb} all the same, re-run with --force`
+      throw new CliError(what, {
+        hint: `${scans.active.length} run(s) ${scans.active.map(named).join(', ')}. ${does}. ` +
+          scans.active.map(run => whyInTheWay(run, line)).join(' '),
       })
     }
     say(`[kovo] --force: ${doing} with ${scans.active.length} active scan(s); they will be interrupted.`)
   } else if (!scans.checked) {
     const { kind } = await databaseWork(ctx, config)
-    if (kind === 'at_work' || kind === 'tries_again') return { checked: true, active: [] }
+    if (kind === 'at_work' || kind === 'tries_again') return { checked: true, active: [], kept: [] }
     if (!flags.force) {
       const fix = scans.wantsSignIn
         ? 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check'
         : `${scans.docker === null ? '' : `${scans.docker} `}Run the same command again in a moment`
-      throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
+      throw new UncheckedScansError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
         hint: `${fix}, or re-run with --force to ${verb} anyway.`,
       })
     }
     say(`[kovo] --force: ${doing} without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
   }
-  return scans
+  const ways = seen.active.filter(isKept).map(run => `${named(run)} with ${line(goOnWith(run))}`).join(', ')
+  const kept = ways ? [{ code: 'scans_kept', message: `Kovo keeps each scan that only waits: go on afterwards with ${ways}.` }] : []
+  return { ...scans, kept }
 }

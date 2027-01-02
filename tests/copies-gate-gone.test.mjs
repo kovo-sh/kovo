@@ -11,8 +11,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { runCli } from '../packages/cli/src/cli.mjs'
+import { standingLabChecks } from '../packages/cli/src/doctor-checks.mjs'
 import { takeLabOut } from '../packages/cli/src/lab-copy-gate.mjs'
 import { labDown } from '../packages/cli/src/lab-down.mjs'
+import { endStandstill } from '../packages/cli/src/lab-standstill.mjs'
 import { compose, resolveStackConfig } from '../packages/cli/src/stack-engine.mjs'
 import {
   materializeStack,
@@ -21,7 +24,7 @@ import {
   writeAtomic,
   writeState,
 } from '../packages/cli/src/stack-files.mjs'
-import { cmdLogs, enableLocalLab } from '../packages/cli/src/stack.mjs'
+import { cmdLogs, restartServer } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { DEFAULT_IMAGE_TAG } from '../packages/cli/src/version.mjs'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
@@ -446,6 +449,56 @@ test('a lab that is taken out or down while its gate is gone goes on, and loses 
   )
 })
 
+test('a lab that stands still is named and let go on only once its gate is gone', async t => {
+  const engine = fakeEngine()
+  const own = kovo(t, engine, { copies: true, labs: [LAB] })
+  const asked = []
+  const docker = async args => {
+    asked.push(args[0])
+    return engine.docker(args)
+  }
+  const engineOf = () => ({ docker, kovoProject: 'kovo' })
+  const rows = () => standingLabChecks(own.ctx, own.home, docker, 'kovo')
+  addStack(engine, own.home)
+  addLab(engine, LAB, 'paused')
+  addLab(engine, 'my-app', 'paused')
+  assert.deepEqual([await rows(), await endStandstill(own.ctx, engineOf, own.home)], [[], []])
+  assert.equal(engine.state(`${LAB}-web-1`), 'paused', 'the gate works on it')
+
+  engine.has.container.find(({ name }) => name === 'kovo-lab-copy-gate-1').state = 'exited'
+  const [row, ...more] = await rows()
+  assert.deepEqual([row.status, row.required, more], ['WARN', false, []])
+  assert.match(row.detail, new RegExp(`the lab of ${LAB} stands still`))
+  assert.match(row.hint, /`kovo setup --json` lets it go on/)
+  const [said] = await endStandstill(own.ctx, engineOf, own.home)
+  assert.match(said, new RegExp(`Kovo let the lab of ${LAB} go on`))
+  for (const service of ['web', 'db']) assert.equal(engine.state(`${LAB}-${service}-1`), 'running')
+  assert.equal(engine.state('my-app-web-1'), 'paused', 'a container of the user stays as it is')
+  assert.deepEqual(await rows(), [])
+
+  engine.seen.broken = 'ps --no-trunc'
+  assert.match((await rows())[0].detail, /could not check whether a lab stands still: disk is full/)
+  asked.length = 0
+  const without = kovo(t, engine, { labs: [LAB] })
+  await standingLabChecks(without.ctx, without.home, docker, 'kovo')
+  assert.deepEqual(asked, [], 'a Kovo that never had a gate asks nothing')
+})
+
+test('the help of `kovo up` names the switch for private copies in one line, where there are any', async t => {
+  const helpOf = async copies => {
+    const { home } = kovo(t, fakeEngine(), { copies })
+    const out = []
+    const given = { env: { KOVO_HOME: home }, homedir: home, stdout: text => out.push(text) }
+    assert.equal(await runCli(['up', '--help'], given), 0)
+    return out.join('').trim().split('\n')
+  }
+  const [without, with_] = [await helpOf(false), await helpOf(true)]
+  assert.deepEqual(with_.slice(0, without.length), without)
+  const more = with_.slice(without.length).filter(line => line !== '')
+  assert.equal(more.length, 1)
+  assert.match(more[0], /KOVO_LAB_COPIES=0/)
+})
+
 test('the restart a lab boot needs turns private copies neither on nor off', async t => {
   for (const [had, env] of [
     [true, {}],
@@ -476,7 +529,7 @@ test('the restart a lab boot needs turns private copies neither on nor off', asy
       dockerArgv: args => ['docker', ...args],
       composeArgv: args => ['docker', 'compose', ...args],
     }
-    assert.deepEqual(await enableLocalLab(ctx, home), { kind: 'enabled' })
+    assert.deepEqual(await restartServer(ctx, home), { kind: 'started' })
     assert.deepEqual(ups, [had])
   }
 })

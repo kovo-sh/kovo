@@ -12,12 +12,12 @@ import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 
@@ -51,7 +51,7 @@ const capsuleWith = (w: KisFact, probeId: string): KernelInputSnapshotV1 => {
   const s = exportSnapshotOf([w, fact(probeId)], probeId)
   return { ...s, claims: { ...s.claims, transcript: [probeId], priorRunGrants: [w.exchangeId] } }
 }
-const pollutionOf = (s: KernelInputSnapshotV1) => statePollutionOf(s, NO_RUN_AUTHORITY)
+const pollutionOf = (s: KernelInputSnapshotV1) => grantFactOf(s, NO_RUN_AUTHORITY)
 
 describe('state pollution reads each recorded fact once', () => {
   test('a repeated fact is hydrated once and answers the same', () => {

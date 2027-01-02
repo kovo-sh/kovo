@@ -3,11 +3,7 @@
  * `sdk-docs-pages.ts` lists them in file order.
  */
 import { fence, memberOf, mintEntry, modeOf, paramLines, prose } from './sdk-docs-page-kit.ts'
-import {
-  CROSS_USER_STORED_BROWSER_RECIPE,
-  LIST_ROLE_PROBE_RECIPE,
-  QUEUED_JOB_RECIPE,
-} from './sdk-docs-recipes.ts'
+import { LIST_ROLE_PROBE_RECIPE, QUEUED_JOB_RECIPE } from './sdk-docs-recipes.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 export const quickstart = (): readonly string[] =>
@@ -98,14 +94,18 @@ export const usersAndFetch = (): readonly string[] =>
     'steps })` sends script-built SSO steps, with `user.secret(slot)` standing in for a vault value the script never sees.',
     '`owner.freshSession()` repeats the own login of `owner` once and never again: read as that user around a probe that may',
     "end its session, and a killed session answers with the target's own 401.",
+    'A step `request` takes `query` and one of `json` / `form` / `body` as `user.fetch` does: `json` and `form` set their',
+    'own `Content-Type`, a string `body` needs the header written out. A sign-in step answered 4xx / 5xx rejects with',
+    '`login_rejected`, whatever cookie it sets.',
     '',
     ...fence(
       'const fresh = await anon.loginAs(owner)',
       "const password = owner.secret('password')",
-      'const body = JSON.stringify({ user: owner.id, password })',
+      "const json = { email: owner.secret('email'), password }",
       "const sso = await anon.loginAs({ label: 'sso', steps: [",
-      "  { request: { method: 'POST', url: '/login', body }, capture: { kind: 'set_cookie' } },",
+      "  { request: { method: 'POST', url: '/login', json }, capture: { kind: 'set_cookie' } },",
       '] })',
+      '// An HTML form login posts the same fields as `form: { email, password }` in place of `json`.',
       "console.log(fresh.id, sso.tenant, (await sso.fetch('/api/me')).status)",
     ),
     '',
@@ -150,7 +150,7 @@ export const usersAndFetch = (): readonly string[] =>
       "const password = owner.secret('password')",
       "await kovo.control('enrollmentWitness', () => owner.fetch(me))",
       'const wrongJar = kovo.jar()',
-      "const decoy = kovo.mint('stepUpFactor', { persona: owner.id, decoy: true })",
+      "const decoy = kovo.mint('stepUpFactor', { persona: owner, decoy: true })",
       'const wrong = { user, password, otp: decoy }',
       "await kovo.control('wrongFactor', () => wrongJar.fetch(login, { method: 'POST', json: wrong }))",
       "await kovo.control('wrongFactorReadback', () => wrongJar.fetch(me))",
@@ -162,7 +162,7 @@ export const usersAndFetch = (): readonly string[] =>
       '})',
       'const validJar = kovo.jar()',
       'await validJar.fetch(me)',
-      "const right = { user, password, otp: kovo.mint('stepUpFactor', { persona: owner.id }) }",
+      "const right = { user, password, otp: kovo.mint('stepUpFactor', { persona: owner }) }",
       "await validJar.fetch(login, { method: 'POST', json: right })",
       'await validJar.fetch(me)',
     ),
@@ -170,6 +170,10 @@ export const usersAndFetch = (): readonly string[] =>
     'The `validJar` lines show that `otp` is a factor: the host has the wrong code refused above and the valid one accepted',
     'here. Send the valid code in no other request, and nothing else on `validJar`. Only a refusal that names the field in',
     'a response header (`otp: required`) needs no such sign-in.',
+    '',
+    'When the target hands the code out itself (the answer to `POST /api/otp/send` holds it), keep the round and send that',
+    'code as `otp` in the probe. Request it with `kovo.users.anon` before `beforeRead`: send the account alone, in the',
+    'field where `wrong` names it, and set no headers.',
     '',
     'JSON token logins: the host sends the token, so no request here sets `Authorization`:',
     '',
@@ -192,7 +196,7 @@ export const usersAndFetch = (): readonly string[] =>
     ...fence(
       "const web = kovo.jar({ bearer: '/token' })",
       "await web.fetch('/login', { method: 'POST', json: { password: owner.secret('password') } })",
-      "const code = kovo.mint('stepUpFactor', { persona: owner.id, decoy: true })",
+      "const code = kovo.mint('stepUpFactor', { persona: owner, decoy: true })",
       "await web.fetch('/login/totp', { method: 'POST', json: { code } })",
     ),
     '',
@@ -314,13 +318,6 @@ export const mintAndHandles = (): readonly string[] =>
     '`kovo.probe(() => extract(bad.id))`, snapshot. Never put both uploads in `kovo.setup`. Send the archive as',
     'text (base64 in JSON): raw archive bytes in a multipart upload reject with `request_unrecorded`. Worked script:',
     '`/kovo-sdk/oracles/file_boundary.md` (`archive_slip`).',
-    '',
-    '## Stored payload, another user views it (`xss_stored`)',
-    '',
-    'Both users read the clean page before the write, so the host can render the clean twin itself. Never send',
-    '`browserExecNonce` in `kovo.setup`:',
-    '',
-    ...fence(...CROSS_USER_STORED_BROWSER_RECIPE),
     '',
     '## Stored `compute_expr` order',
     '',

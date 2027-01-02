@@ -21,6 +21,7 @@ import {
   type LeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { pairedDenials } from './helpers/paired-denials.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
@@ -36,12 +37,12 @@ import {
   NO_RUN_AUTHORITY,
   RUN_CAPSULE_UNREADABLE,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { reviewedWitness, sealRecordedRound } from './helpers/lead-witness.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -122,7 +123,7 @@ async function recordedRun(t: TestContext, hits: readonly Hit[]) {
         pathAndQuery: h.path,
         personaHandle: h.who,
         status: h.status,
-        reqHeaders: brokerHeaderFields(JSON_TYPE),
+        reqHeaders: sentHeadersOf(JSON_TYPE),
         respHeaders: brokerHeaderFields(JSON_TYPE),
         mediaType: 'application/json',
         body: h.response,
@@ -177,7 +178,7 @@ async function recordedRead(
   damage(storage, ids)
   const rows = [...streamRunWireSummaries(storage, run.id, () => undefined)]
   const snapshot = recordedReadsCapsuleOf(id => hydrateWireFact(storage, run.id, id), rows, [read])
-  return { snapshot, ids, pollution: statePollutionOf(snapshot, NO_RUN_AUTHORITY) }
+  return { snapshot, ids, pollution: grantFactOf(snapshot, NO_RUN_AUTHORITY) }
 }
 
 describe('operation identity', () => {

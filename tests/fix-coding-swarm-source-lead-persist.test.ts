@@ -43,6 +43,7 @@ import { Store } from '../src/server/store.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -78,13 +79,11 @@ function storeWithRun(t: TestContext): { store: Store; runId: string } {
     requestId: randomUUID(),
     name: 'Source lead persistence',
     seeds: [STORE_ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Persist worker source leads.',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 200,
@@ -157,7 +156,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
@@ -229,6 +228,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       const seam = createTestExecutionSeam({
         storage: {
           event: (_r, kind) => void events.push(kind),
+          recordProofAttempt: () => {},
           run: () => assert.fail('no run read'),
         },
         ...(swarmRuntime ? { swarmRuntime } : {}),
@@ -262,7 +262,11 @@ describe('coding-swarm source leads persist at emission time', () => {
     const { store, runId } = storeWithRun(t)
     const bumps: string[] = []
     const seam = createTestExecutionSeam({
-      storage: { event: () => {}, run: () => assert.fail('no run read') },
+      storage: {
+        event: () => {},
+        recordProofAttempt: () => {},
+        run: () => assert.fail('no run read'),
+      },
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
     })
     const kernel = createSeamKernelPort(
@@ -409,7 +413,11 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
   it('quoted unregistered credential shapes in an emitted lead are redacted before markup encoding', t => {
     const { store, runId } = storeWithRun(t)
     const seam = createTestExecutionSeam({
-      storage: { event: () => {}, run: () => assert.fail('no run read') },
+      storage: {
+        event: () => {},
+        recordProofAttempt: () => {},
+        run: () => assert.fail('no run read'),
+      },
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
     })
     const kernel = createSeamKernelPort(

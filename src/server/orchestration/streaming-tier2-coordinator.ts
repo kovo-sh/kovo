@@ -18,12 +18,15 @@
  * One pass over the open leads runs at a time, on the evidence as it began: it lets the event loop turn between capsules,
  * witnesses, operations and briefs, so the scan's own streams are served. An attempt sealed meanwhile gets the next pass.
  *
+ * What each early review is at any moment, and whether money is kept for it, is the one state of `early-reviews.ts`.
  * An early answer is held in memory and never recorded before the close: what the run refuted, polluted or confirmed later
  * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
+import { publishDroppedCase } from '../engine/coding-swarm/dropped-cases.ts'
 import { withoutObjectSelector } from '../core/url/lead-operation-key.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
+import { err, ok, type Result } from '../core/fx/result.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import { judgingAccount, type JudgingAccount } from '../engine/llm-spend-ledger.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
@@ -39,11 +42,6 @@ import {
   type AttorneyBurstPacer,
 } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { BriefedCase } from '../verify/policy-corroboration/attorney-runner.ts'
-import {
-  argueFirstReview,
-  type AnsweredFirstReview,
-  type FirstReviews,
-} from '../verify/policy-corroboration/first-review.ts'
 import { hostDrawOf } from '../verify/policy-corroboration/host-draw.ts'
 import {
   pinRepoIntake,
@@ -51,10 +49,16 @@ import {
   type PinnedRepo,
   type RepoIntakePin,
 } from '../verify/policy-corroboration/intake-pin.ts'
-import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { prepare } from '../verify/policy-corroboration/prepared-pass.ts'
 import { canonicalSealedEffectKeyOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
 import type { SettledChoice } from '../verify/policy-corroboration/unified-intake.ts'
+import { droppedCasesOf } from './dropped-cases.ts'
+import {
+  createEarlyReviews,
+  type BoundAttorney,
+  type NoReviewer,
+  type Reviewer,
+} from './early-reviews.ts'
 import { judgingPricesOf, judgingRequestBytes, seriousnessOf } from './judging-money.ts'
 import type { ReviewerProviderHealth } from './pinned-repo-reviewer.ts'
 import { reviewChoicesByOperation } from './review-choices-by-operation.ts'
@@ -113,42 +117,15 @@ export interface StreamingTier2Coordinator {
   readonly dispose: () => Promise<void>
 }
 
-type BoundAttorney = Extract<Tier2AttorneyBinding, { readonly kind: 'bound' }>
-
 /** Binds the run's reviewer: during the scan on the scan's own provider health, at the close on a fresh one. */
 export type StreamingAttorneyBinder = (
   input: Tier2AttorneyBindInput,
   providerHealth: ReviewerProviderHealth,
 ) => Tier2AttorneyBinding
 
-interface StreamedReview {
-  readonly sealed: BriefedCase
-  /** The sealed effect it argues (`canonicalSealedEffectKeyOf`): no other lead opens a review of it. */
-  readonly canonicalEffectKey: string
-  readonly cut: AbortController
-  readonly ended: Promise<AnsweredFirstReview | null>
-  /** `void`: cut, failed or superseded, so it answers nothing. `convicted`: it answered, with a conviction. */
-  state: 'open' | 'answered' | 'convicted' | 'void'
-  /** The close pass uses it, and records how its case ended. */
-  claimed: boolean
-}
-
 type ReviewedLead = Pick<StoredVerificationLead, 'origin' | 'operationKey'>
 const operationIdOf = ({ origin, operationKey }: ReviewedLead): string =>
   JSON.stringify([leadOrigin(origin), withoutObjectSelector(operationKey)])
-
-/** `null` once `signal` aborts, whatever `work` does then. */
-async function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T | null> {
-  if (signal.aborted) return null
-  const aborted = Promise.withResolvers<null>()
-  const onAbort = (): void => aborted.resolve(null)
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
-    return await Promise.race([work, aborted.promise])
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
-}
 
 /** Abort `target` with `source`; returns the unlink. */
 function abortWith(source: AbortSignal, target: AbortController): () => void {
@@ -207,7 +184,7 @@ type PassState =
 /** When the scan's passes over the open leads run: one at a time, until `stop`. `passOver` never rejects. */
 function createPasses(
   { runtime }: Pick<RunSession['graph'], 'runtime'>,
-  money: JudgingAccount,
+  money: Pick<JudgingAccount, 'setOpening'>,
   passOver: (pinned: PinnedRepo) => Promise<void>,
 ) {
   let state: PassState = { kind: 'unpinned' }
@@ -276,12 +253,6 @@ function createPasses(
   }
 }
 
-/** The reviewer of the whole run, and how many of its early conversations are open at once. */
-interface Reviewer {
-  readonly attorney: BoundAttorney
-  readonly lanes: AttorneyBurstPacer
-}
-
 /** What the stream must still release. The close takes the pin first, then the attorney; the early reviews keep their lanes. */
 type Held =
   | { readonly kind: 'nothing' }
@@ -305,9 +276,9 @@ export function createStreamingTier2Coordinator(
   const timeline = session.closeTimeline.review
   /** Every early conversation answers to it; Phase 1's own signal ends with a deadline stop the review outlives. */
   const stream = new AbortController()
-  const reviews = new Map<string, StreamedReview>()
-  /** The money of the cases: kept back while they wait, theirs while they are open. */
-  const money = judgingAccount(storage, run.id)
+  const account = judgingAccount(storage, run.id)
+  /** The money of the cases that wait; `reviews` alone pays for one and gives it back. */
+  const money: Omit<JudgingAccount, 'tryOpen' | 'open' | 'ended'> = account
   const detach: (() => void)[] = []
   let life: Life = { kind: 'scanning', held: { kind: 'nothing' } }
   const hold = (held: Held): void => {
@@ -322,8 +293,7 @@ export function createStreamingTier2Coordinator(
     expireWallIfDue: () => undefined,
   }
   /** What every reading of the scan took in, until the close takes it over. */
-  let history = createRunEvidenceHistory()
-  let queued = 0
+  let history = createRunEvidenceHistory(session.secrets)
 
   const fault = (step: string, error: unknown): void => reportReviewFault(session, step, error)
   /** Leads whose own step threw: no pass reads them again, and the close settles them. */
@@ -347,6 +317,10 @@ export function createStreamingTier2Coordinator(
   }
 
   const passes = createPasses(graph, money, passOver)
+  const reviews = createEarlyReviews({
+    ...{ money: account, timeline, trace, stream: stream.signal, onEnded: passes.reviewEnded },
+    onFault: error => fault('review', error),
+  })
 
   /** The reviewer, bound by the first case. `null`: none can run, and the close records why. */
   const reviewerOver = (repo: PinnedRepo): Reviewer | null => {
@@ -397,56 +371,13 @@ export function createStreamingTier2Coordinator(
     return { attorney, lanes }
   }
 
-  const argue = async (
-    sealed: BriefedCase,
-    signal: AbortSignal,
-    repoOfRun: PinnedRepo,
-    { attorney: { port }, lanes }: Reviewer,
-  ): Promise<AnsweredFirstReview | null> => {
-    if (!(await lanes.admit(queued++))) return null
-    let answered: AnsweredFirstReview | null = null
+  const bindOver = (repo: PinnedRepo): Result<Reviewer, NoReviewer> => {
     try {
-      if (signal.aborted) return null
-      timeline.opened(sealed)
-      trace.count('policy.review.streamed.opened')
-      const pass = {
-        ...{ repo: repoOfRun, attorney: port, liveness: LEXICAL_SPAN_LIVENESS, timeline, signal },
-      }
-      answered = await untilAborted(signal, argueFirstReview(pass, sealed))
-      return answered
-    } finally {
-      lanes.release(answered === null ? 'neutral' : 'healthy')
+      const reviewer = reviewerOver(repo)
+      return reviewer === null ? err({ kind: 'unavailable' }) : ok(reviewer)
+    } catch (error) {
+      return err({ kind: 'failed', error })
     }
-  }
-
-  const open = (sealed: BriefedCase, pinned: PinnedRepo, reviewer: Reviewer): void => {
-    const cut = new AbortController()
-    const signal = AbortSignal.any([stream.signal, cut.signal])
-    const ended = argue(sealed, signal, pinned, reviewer)
-      .catch((error: unknown) => {
-        timeline.threw(sealed, error)
-        fault('review', error)
-        return null
-      })
-      .then(answered => {
-        const isJudged = answered?.review.verdict.tier === 'judged'
-        if (review.state === 'open')
-          review.state = answered === null ? 'void' : isJudged ? 'convicted' : 'answered'
-        if (review.state === 'void' && !review.claimed)
-          timeline.settled(
-            sealed,
-            signal.aborted ? { kind: 'aborted', reason: signal.reason } : { kind: 'faulted' },
-          )
-        passes.reviewEnded() // first: the main part waits for the case this one makes room for
-        money.ended(sealed.leadId)
-        return answered
-      })
-    const { lead, effect, entry } = sealed
-    const canonicalEffectKey = canonicalSealedEffectKeyOf(lead, effect, entry.storedSink)
-    const review: StreamedReview = {
-      ...{ sealed, canonicalEffectKey, cut, ended, state: 'open', claimed: false },
-    }
-    reviews.set(sealed.leadId, review)
   }
 
   /** What is left of the operator's budget. */
@@ -484,10 +415,11 @@ export function createStreamingTier2Coordinator(
         pinned.intakeHeadSha,
         onLeadFault,
       )
+      for (const c of droppedCasesOf(settledChoices, evidence)) publishDroppedCase(run.id, c)
       const { next, busy } = unreviewedOf(leads, settledChoices)
       /** What the case of each lead sends first; one that waits for its operation is taken to be as large as the case there. */
       const keepFor = (cases: readonly BriefedCase[]): void => {
-        const known = [...cases, ...[...reviews.values()].map(r => r.sealed)]
+        const known = [...cases, ...reviews.all().map(r => r.review.sealed)]
         const sizes = new Map(known.map(c => [operationIdOf(c.lead), sizeOf(c)]))
         const behind = busy.map(l => [l.id, sizes.get(operationIdOf(l)) ?? 0] as const)
         money.setWaiting(new Map([...behind, ...cases.map(c => [c.leadId, sizeOf(c)] as const)]))
@@ -523,19 +455,25 @@ export function createStreamingTier2Coordinator(
         yield
         const { lead } = sealed
         if (isConfirmed(lead, session.confirmedOperations.operations())) {
-          money.ended(sealed.leadId)
+          reviews.notNeeded(sealed)
           // Another question about the operation may have waited for this review.
           passes.reviewEnded()
           continue
         }
-        // Short beside the scan's own calls: the end of a review, or the close, asks again.
-        if (!money.tryOpen(sealed.leadId, sizeOf(sealed))) {
-          passes.leadWaits()
-          continue
+        const opened = reviews.open(sealed, sizeOf(sealed), pinned, () => bindOver(pinned))
+        switch (opened.kind) {
+          case 'under_review':
+            break
+          case 'not_paid': // short beside the scan's own calls: the end of a review, or the close, asks again
+            passes.leadWaits()
+            break
+          case 'unavailable':
+            return
+          case 'failed':
+            return fault('review_open_leads', opened.error)
+          default:
+            assertNever(opened)
         }
-        const reviewer = reviewerOver(pinned)
-        if (reviewer === null) return
-        open(sealed, pinned, reviewer)
       }
     } finally {
       evidence.release()
@@ -554,12 +492,12 @@ export function createStreamingTier2Coordinator(
     readonly busy: readonly StoredVerificationLead[]
   } => {
     const confirmed = session.confirmedOperations.operations()
-    const known = [...reviews.values()]
+    const known = reviews.all()
     const taken = new Set(
-      known.flatMap(r => (r.state === 'open' ? [operationIdOf(r.sealed.lead)] : [])),
+      known.flatMap(r => (r.kind === 'Reviewing' ? [operationIdOf(r.review.sealed.lead)] : [])),
     )
     const busy: StoredVerificationLead[] = []
-    const argued = new Set(known.map(r => r.canonicalEffectKey))
+    const argued = new Set(known.map(r => r.review.canonicalEffectKey))
     const next = leads.filter(lead => {
       const choice = settledChoices.get(lead)
       const key = choice === undefined ? null : effectKeyOf(lead, choice)
@@ -580,7 +518,7 @@ export function createStreamingTier2Coordinator(
   /** Whether every operation a sealed attempt can name has had its review: a repeat proves nothing new to it. */
   const isReviewed = (opId: string | null): boolean => {
     if (opId === null) return false
-    const known = new Set([...reviews.values()].map(r => operationIdOf(r.sealed.lead)))
+    const known = new Set(reviews.all().map(r => operationIdOf(r.review.sealed.lead)))
     return session.approvedOrigins.every(origin =>
       known.has(operationIdOf({ origin, operationKey: opId })),
     )
@@ -589,7 +527,7 @@ export function createStreamingTier2Coordinator(
   /** What the scan read, for one owner: the stream holds none of it any more. */
   const takeHistory = (): RunEvidenceHistory => {
     const taken = history
-    history = createRunEvidenceHistory()
+    history = createRunEvidenceHistory(session.secrets)
     return taken
   }
 
@@ -600,33 +538,13 @@ export function createStreamingTier2Coordinator(
     return passing
   }
 
-  const firstReviews: FirstReviews = {
-    claim: ({ lead }) => {
-      const review = reviews.get(lead.id)
-      if (review === undefined || review.state === 'void') return null
-      const { sealed } = review
-      const askedAgain =
-        lead.operatorDisposition === 'reverify_requested' &&
-        sealed.lead.operatorDisposition !== 'reverify_requested'
-      if (askedAgain) return null
-      review.claimed = true
-      trace.count('policy.review.streamed.claimed')
-      return { sealed, ended: review.ended }
-    },
-    releaseUnclaimed: () => {
-      for (const { claimed, cut } of reviews.values())
-        if (!claimed) cut.abort(new Error('The final evidence argues this case no more'))
-    },
-  }
-
   const release = async (): Promise<void> => {
     const passing = stopListening()
     money.stop()
     stream.abort(new Error('Streaming Tier 2 review ended'))
     await passing // it opens nothing more, and lets go of the store
     takeHistory()
-    await Promise.all([...reviews.values()].map(r => r.ended))
-    reviews.clear()
+    await reviews.end()
     faulted.clear()
     const { held } = life
     hold({ kind: 'nothing' })
@@ -710,12 +628,7 @@ export function createStreamingTier2Coordinator(
     },
     onConfirmedOperation: () => {
       const confirmed = session.confirmedOperations.operations()
-      for (const review of reviews.values()) {
-        if (review.state === 'void' || !isConfirmed(review.sealed.lead, confirmed)) continue
-        review.state = 'void'
-        trace.count('policy.review.streamed.superseded')
-        review.cut.abort(new Error('Tier 1 confirmed the operation'))
-      }
+      reviews.supersede(({ sealed }) => isConfirmed(sealed.lead, confirmed))
     },
     handOverHistory: () => {
       const passing = passes.stop()
@@ -743,7 +656,7 @@ export function createStreamingTier2Coordinator(
             return attorney
           }
           try {
-            await startTier2JudgedPass(s, plan, intake, wall, handOver, firstReviews)
+            await startTier2JudgedPass(s, plan, intake, wall, handOver, reviews.firstReviews)
           } finally {
             unlinkWall()
           }
@@ -752,7 +665,7 @@ export function createStreamingTier2Coordinator(
         targetsReleased,
         repoDir => takePin() ?? pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
         // A cut close still records these; its aborted wall opens no conversation.
-        () => [...reviews.values()].some(r => r.state === 'convicted'),
+        () => reviews.all().some(r => r.kind === 'Convicted'),
       )
       const end = (): Promise<void> => {
         unlinkParent()

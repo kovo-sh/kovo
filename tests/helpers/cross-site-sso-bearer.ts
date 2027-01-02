@@ -188,7 +188,7 @@ function bearerBrokerFor(app: BearerApp) {
   })
   const broker = new SealedRunBroker({
     storage,
-    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     transport: async (url, _addr, signal, req) => {
       const res = await fetch(url.href, {
         method: req?.method ?? 'GET',
@@ -250,7 +250,7 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
   }
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',

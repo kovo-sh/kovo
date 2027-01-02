@@ -6,7 +6,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import type { ProbedInput } from '../src/server/core/coverage/surface-ledger-types.ts'
+import type {
+  AnonymousCarrierFootprint,
+  ProbedInput,
+  ProofSettlementState,
+} from '../src/server/core/coverage/surface-ledger-types.ts'
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
@@ -14,7 +18,9 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
+import { accessFactsOn } from './helpers/open-rows.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { verdictRecorder } from './helpers/verdict-recorder.ts'
 
 const A = 'http://app-a.test'
 const ROSTER = ['member', 'delegated_admin']
@@ -100,20 +106,20 @@ describe('refuting one field of an operation', () => {
     assert.equal(owes(s), true, 'tags, body or metadataUrl may still be read')
   })
 
-  it('clean twin: closes it under a schema of that one field, and never under one of two', () => {
+  it('leaves it open under a schema too, however many of its fields were refuted', () => {
     const one = surface()
     one.declare(OP, 'name')
     one.send(OP, 'member', 201, { fields: { name: 'v' } })
     assert.equal(owes(one), true)
     one.refute(OP, 'name')
-    assert.equal(owes(one), false)
+    assert.equal(owes(one), true, 'its other sinks are untried')
     const two = surface()
     two.declare(OP, 'name', 'metadataUrl')
     two.send(OP, 'member', 201, { fields: { name: 'v' } })
     two.refute(OP, 'name')
     assert.equal(owes(two), true)
     two.refute(OP, 'metadataUrl')
-    assert.equal(owes(two), false, 'each declared field was tested')
+    assert.equal(owes(two), true, 'each declared field was tested, for one sink')
   })
 })
 
@@ -186,7 +192,7 @@ describe('an operation answered only by a redirect', () => {
 describe('a route only exploration found', () => {
   const OP = 'GET /admin/api-keys'
   const untested = (s: ReturnType<typeof surface>) =>
-    s.adapter.frontier().flatMap(i => (i.kind === 'operation' ? [i.untestedPersonas] : []))
+    s.adapter.frontier().flatMap(i => (i.kind === 'operation' ? [i.row.untestedPersonas] : []))
 
   for (const status of [400, 401, 403, 404, 405, 422])
     it(`stays open after a ${status}, naming who has not been tried`, () => {
@@ -220,5 +226,130 @@ describe('a route only exploration found', () => {
     assert.deepEqual(s.ops(), [])
     s.send(OP, 'member', 403)
     assert.deepEqual(s.ops(), [OP])
+  })
+})
+
+describe('an access-control verdict settles its operation, and names whom it did not judge', () => {
+  const OP = 'GET /api/export'
+  const BARE: AnonymousCarrierFootprint = { kind: 'bare' }
+  const KEYED: AnonymousCarrierFootprint = { kind: 'presented', carrierNames: ['x-app-key'] }
+  const REFUTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
+  const sealedOn = (...claims: string[]): ProofSettlementState => ({
+    ...{ kind: 'policy_sealed', outcome: 'open' },
+    ...{ sealed: { kind: 'named', claims }, rounds: [] },
+  })
+
+  function access() {
+    const s = surface()
+    let n = 0
+    return {
+      ...s,
+      get: (persona: string, status: number, headers: Record<string, string> = {}) =>
+        s.adapter.recordHop(
+          tappedHop({
+            ...{ url: `${A}/api/export`, method: 'GET', persona, status, exchangeId: `k${++n}` },
+            req: { headers },
+          }),
+        ),
+      judge: (
+        persona: string,
+        oracle: string,
+        verdict: ProofSettlementState,
+        scope: {
+          readonly anonymousCarriers?: AnonymousCarrierFootprint
+        },
+      ) => {
+        const sealed = verdict.kind === 'policy_sealed'
+        const out = s.ledger.recordProve({
+          ...{ origin: A, method: 'GET', path: '/api/export', oracle, persona, verdict },
+          ...{ attestedOwners: [], wireObservedServedIdParams: [], ...scope },
+          reasonCode: sealed ? 'effect_policy_open' : 'public_operation_veto',
+        })
+        assert.equal(out.kind, 'recorded')
+      },
+      facts: () => accessFactsOn(s.open(), OP),
+      /** Whether access control is owed there, live and read back from a checkpoint alike. */
+      owesAuthz: (): boolean => {
+        const resumed = surface()
+        resumed.ledger.restore(reloaded(s.ledger))
+        const [live, read] = [s, resumed].map(run =>
+          run.open().some(r => r.outstandingProofFamilies.includes('authz')),
+        )
+        assert.equal(read, live)
+        return live === true
+      },
+    }
+  }
+
+  it('a bare signed-out refusal closes the row, and the 2xx a key drew stays a fact', () => {
+    const s = access()
+    s.get('anonymous', 401)
+    s.get('anonymous', 200, { 'x-app-key': 'k-1' })
+    s.judge('anonymous', 'missing_authentication', REFUTED, { anonymousCarriers: BARE })
+    assert.deepEqual([s.owesAuthz(), s.facts()], [false, ['anonymous:anonymous_untested']])
+    // A verdict that does not say what it presented does not speak for the key either.
+    s.judge('anonymous', 'missing_authentication', REFUTED, {})
+    assert.deepEqual(s.facts(), ['anonymous:anonymous_untested'])
+    assert.deepEqual(s.ops(), [OP])
+  })
+
+  it('clean twin: a verdict with the same carriers closes it, and a bare one closes a bare 2xx', () => {
+    const keyed = access()
+    keyed.get('anonymous', 200, { 'X-App-Key': 'k-1' })
+    keyed.judge('anonymous', 'missing_authentication', REFUTED, { anonymousCarriers: KEYED })
+    assert.equal(keyed.owesAuthz(), false)
+    const bare = access()
+    bare.get('anonymous', 200)
+    bare.judge('anonymous', 'missing_authentication', REFUTED, { anonymousCarriers: BARE })
+    assert.equal(bare.owesAuthz(), false)
+  })
+
+  it('TP: a seal on one access-control claim closes it, and the persona it did not judge stays a fact', () => {
+    const s = access()
+    s.get('member', 200)
+    s.get('delegated_admin', 200)
+    s.judge('member', 'cross_tenant_read', sealedOn('tenancy_canary'), {})
+    assert.deepEqual([s.owesAuthz(), s.facts()], [false, ['delegated_admin:unjudged']])
+    s.judge('delegated_admin', 'universal', sealedOn('access_control'), {})
+    assert.deepEqual([s.owesAuthz(), s.facts()], [false, []])
+  })
+
+  it('clean twin: a seal that names no access-control claim leaves it open until a verdict on it', () => {
+    for (const sealedClaims of [[], ['xss_stored']]) {
+      const s = access()
+      s.get('member', 200)
+      s.judge('member', 'cross_tenant_read', sealedOn(...sealedClaims), {})
+      assert.equal(s.owesAuthz(), true)
+      s.judge('member', 'intra_tenant_rbac', REFUTED, {})
+      assert.equal(s.owesAuthz(), false)
+    }
+  })
+
+  it('the recorder keeps what a signed-out probe presented and the claims the host sealed', () => {
+    const fact = {
+      ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
+      sealedClaims: ['tenancy_canary'],
+    }
+    const outcome = (facts: Record<string, unknown>) => ({
+      ...{ confirmed: false, oracle: 'cross_tenant_read', round: 1 as const },
+      reasonCode: 'effect_policy_open',
+      rejectionFacts: {
+        ...{ witness: { kind: 'typed_fact', fact: facts }, contractGaps: [] },
+        truncation: { truncated: false as const },
+      },
+    })
+    const requestHeaders = { 'X-App-Key': 'k-1', accept: '*/*' }
+    const signedOut = verdictRecorder({ origin: A, actor: 'anonymous', n: 2, requestHeaders })
+    signedOut.record(outcome(fact), 0)
+    const [proof] = signedOut.proofsOf(0)
+    assert.deepEqual(proof?.anonymousCarriers, KEYED)
+    const sealedIn = (p = proof) => (p?.verdict.kind === 'policy_sealed' ? p.verdict.sealed : null)
+    assert.deepEqual(sealedIn(), { kind: 'named', claims: ['tenancy_canary'] })
+    const { sealedClaims: _, ...unnamed } = fact
+    signedOut.record(outcome(unnamed), 1)
+    assert.deepEqual(sealedIn(signedOut.proofsOf(1)[0]), { kind: 'unnamed' })
+    const member = verdictRecorder({ origin: A, actor: 'member', n: 1, requestHeaders })
+    member.record(outcome(fact), 0)
+    assert.equal(member.proofsOf(0)[0]?.anonymousCarriers, undefined)
   })
 })

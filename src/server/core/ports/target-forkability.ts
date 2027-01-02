@@ -39,6 +39,8 @@ export type TransientForkFaultReason =
   /** A peer could not be inspected, or no uncarriable peer is a service of the target's own compose project. */
   | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
+  /** The image Kovo's own copy helpers run is not on the engine, and pulling it failed. */
+  | 'fork_helper_image_missing'
   /**
    * A live sibling was not frozen into `S_0` (`FreezeRefusalReason` leads the detail: it runs as root, binds a host path,
    * or this host cannot pause it). It is about Kovo's reach, not the target's, so the live target stays closed.
@@ -46,6 +48,8 @@ export type TransientForkFaultReason =
   | 's0_freeze_refused'
   /** A live container was restarted, stopped, unpaused or started while `S_0` was frozen: the next freeze may hold. */
   | 's0_quiesce_broken'
+  /** The first clone of `S_0` answers safe reads as another app than the live target: no proof on a fork of it counts. */
+  | 'fork_state_diverged'
   | 'db_discovery_incomplete'
   | 'db_sibling_discovery_gap'
   | 'not_started'
@@ -100,9 +104,26 @@ export interface StandingTopologyByReason {
   readonly fork_peers_unreachable: PrimaryWithPeersTopology
 }
 
+/**
+ * A live sibling some or all of whose state is not in `S_0`, so its clone starts without it. Sessions kept there are gone in
+ * every fork, which then answers `401` where the live target does not.
+ */
+export interface VolatileSibling {
+  readonly name: string
+  /** Where it has a tmpfs: what is there is never copied. */
+  readonly tmpfs: readonly string[]
+  /** `empty`: it had written nothing to its rootfs or its volumes, so all it holds is in memory. */
+  readonly disk: 'holds_state' | 'empty'
+}
+
 /** The immutable (deep-frozen) `S_0` fact: only the `S_0` attestation mints one. */
 export type TargetForkability =
-  | { readonly kind: 'forkable'; readonly s0Epoch: string; readonly [S0_ATTESTED]: true }
+  | {
+      readonly kind: 'forkable'
+      readonly s0Epoch: string
+      readonly volatileSiblings: readonly VolatileSibling[]
+      readonly [S0_ATTESTED]: true
+    }
   | {
       readonly [R in StandingUnforkableReason]: {
         readonly kind: 'permanently_unforkable'

@@ -38,8 +38,6 @@ export {
 export type {
   AgentScriptProofRecord,
   AppendTenantAuditLogInput,
-  ApprovalLeaseRow,
-  ApprovalRequest,
   Assignment,
   BenchmarkRunRow,
   BoardMemberRow,
@@ -80,6 +78,7 @@ export type {
   ResourceSampleTableRow,
   RetestRun,
   Run,
+  RunMissing,
   RunDetailOptions,
   RunEventPayload,
   RunShellIndexEntry,
@@ -107,7 +106,6 @@ export {
 export {
   assessmentAssignments,
   dataDirectory,
-  evidenceTitle,
   inconclusiveReasons,
   inventoryTitle,
   normalizeFactKind,
@@ -119,8 +117,8 @@ export {
   artifactBucket,
   artifactShardFile,
   capUtf8Bytes,
-  cleanupRunFilesOnDisk,
-  removeFromDisk,
+  filesOfRun,
+  removeBlobFiles,
   isSafePathSegment,
   readArtifactFileOnDisk,
   safeFileSize,
@@ -130,7 +128,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 18
+export const STORE_SCHEMA_VERSION = 24
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -595,6 +593,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   } {
     const runTenant = this.effectiveRunTenant(runId) ?? 'default'
     const { sessionIds, artifactIds } = this.collectRunCleanupFiles(runId)
+    this.forgetUnsettledEnd(runId)
 
     // Note: tenant_audit_log is an append-only immutable audit table with a BEFORE DELETE trigger
     // and no FK to runs, so it is intentionally preserved on both cascade and legacy paths.
@@ -610,7 +609,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'replay_specs',
         'facts',
         'broker_exchanges',
-        'approval_requests',
         'evidence',
         'endpoint_params',
         'api_dependencies',
@@ -622,7 +620,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'board_members',
         'resource_samples',
         'second_order_canaries',
-        'approval_leases',
         'patch_proposals',
         'findings',
         'coverage_entries',

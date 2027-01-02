@@ -1,10 +1,12 @@
 /**
- * Waiting `--after-branch` dispatchers cost almost nothing (real processes, real git, loopback bare origin):
+ * Waiting `--after-branch` dispatchers cost almost nothing (real git, loopback bare origin; the 20 idle ones wait in this
+ * process on timers that the test moves, the others are processes):
  *  - 20 idle waiters share one `git fetch` per window and ask git nothing else while no ref moves;
  *  - a landing wakes the waiter of that branch within 2 s although its poll is a minute away, and no other one;
  *  - a SIGKILLed holder of the shared fetch lock never blocks the next fetch;
  *  - a landing verdict is judged again exactly when one of its refs names another sha.
  */
+// @watches-folder: a landing wakes its waiter through a watched folder, long before the next poll
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
@@ -21,7 +23,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it, type TestContext } from 'node:test'
-import { QUEUE_WAIT_TIMEOUT_EXIT_CODE } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
+import {
+  awaitDispatchQueue,
+  QUEUE_WAIT_TIMEOUT_EXIT_CODE,
+} from '../scripts/lib/kovo-dispatch-lease-queue.mts'
+import { failFastDispatchQueue } from '../scripts/lib/kovo-dispatch-resume.mts'
 import { spawnGitRun } from '../scripts/lib/landed-on-main.mts'
 import { createLandingMemo } from '../scripts/lib/landing-judge-memo.mts'
 import { JITTER_FLOOR } from '../scripts/lib/path-wake.mts'
@@ -73,7 +79,7 @@ function sandbox(name: string) {
   writeFileSync(
     shim,
     `#!/bin/sh
-printf '%s\\t%s\\t%s\\n' "$(date +%s%3N)" "$(cat '${state}'/main-fetch/*.json 2>/dev/null)" "$*" >> '${gitLog}'
+printf '%s\\t%s\\t%s\\n' "$NOW" "$(cat '${state}'/main-fetch/*.json 2>/dev/null)" "$*" >> '${gitLog}'
 exec '${realGit}' "$@"
 `,
   )
@@ -81,7 +87,7 @@ exec '${realGit}' "$@"
   writeFileSync(gitLog, '')
   const env: Record<string, string | undefined> = {
     HOME: dir,
-    // Bytecode only: 22 waiters otherwise compile the same modules from source, most of this file's CPU.
+    // Bytecode only: every waiter otherwise compiles the same modules from source.
     NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || join(root, 'compile-cache'),
     KOVO_STATE_DIR: state,
     PATH: `${bin}:${process.env.PATH ?? ''}`,
@@ -103,7 +109,7 @@ process.exit(await failFastDispatchQueue([branch], deps, s => awaitDispatchQueue
     const run = startForTest(t, process.execPath, args, { cwd: dir, env: env as NodeJS.ProcessEnv })
     return { ...run, parked: () => run.output().includes('QUEUE_WAIT') }
   }
-  /** Every git call: when it ran, and the shared fetch stamp it saw on disk (the previous fetch's, for a fetch). */
+  /** Every git call: when it ran (`NOW`, the clock of the 20 idle waiters), and the shared fetch stamp it saw on disk (the previous fetch's, for a fetch). */
   const calls = () =>
     readFileSync(gitLog, 'utf8')
       .split('\n')
@@ -119,17 +125,45 @@ describe('idle --after-branch waiters', () => {
   it('20 waiters: one fetch per window, no other git call while nothing moves', async t => {
     const s = sandbox('idle')
     const pollMs = 2_000
-    const waiters = Array.from({ length: 20 }, () => s.start(t, 'agents/a', pollMs))
-    await until('20 parked waiters', 60_000, () => waiters.every(w => w.parked()))
+    const own = process.env
+    t.after(() => void (process.env = own))
+    process.env = { ...own, ...s.env }
+    const listeners = process.getMaxListeners()
+    process.setMaxListeners(0) // each waiter releases its place at exit
+    t.after(() => process.setMaxListeners(listeners))
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+    const out = Array.from({ length: 20 }, () => '')
+    const ended = out.map((_, i) => {
+      const say = (line: string) => void (out[i] += line)
+      const at = { repoDir: s.repo, stateDir: join(s.state, 'dag-runs'), say }
+      const opts = {
+        ...{ jobs: [{ stream: `w${i}` }], afterBranches: ['agents/a'] },
+        ...{ queuePollMs: pollMs, queueMaxWaitSec: 600 },
+      }
+      const now = Date.now
+      const onDropped = () => assert.fail('no producer failed')
+      const deps = { ...at, env: process.env, pollMs, now, onDropped, failedExit: 1 }
+      return failFastDispatchQueue(['agents/a'], deps, stop => awaitDispatchQueue(opts, at, stop))
+    })
+    /** Moves the clock in small steps, and lets everybody who woke finish their look, until `ok`. */
+    const pass = async (what: string, ok: () => boolean) => {
+      for (let moved = 0; !ok(); moved += 20) {
+        assert.ok(moved < 60_000, `timed out: ${what}`)
+        process.env.NOW = String(Date.now())
+        t.mock.timers.tick(0)
+        for (let i = 0; i < 5; i++) await new Promise(setImmediate)
+        t.mock.timers.tick(20)
+      }
+    }
+    await pass('20 parked waiters', () => out.every(o => o.includes('QUEUE_WAIT')))
     // Every waiter judges twice, the second time with the tip it saw off main. The ancestry read ends a judgment, so the
-    // quiet window opens after the last one, however late a loaded host lets a waiter poll.
+    // quiet window opens after the last one.
     const judged = () => s.calls().filter(c => c.line.includes('merge-base ')).length
-    await until('every waiter has judged twice', 60_000, () => judged() >= 2 * waiters.length)
+    await pass('every waiter has judged twice', () => judged() >= 2 * out.length)
     writeFileSync(s.gitLog, '')
-    // The window closes on the fourth safety fetch, not on a clock: a loaded host may stall every waiter, or one fetch,
-    // for longer than any fixed sleep. Four fetches span three windows, longer than every waiter's longest poll.
+    // The window closes on the fourth safety fetch: four span three windows, longer than every waiter's longest poll.
     const fetches = () => s.calls().filter(c => c.fetch)
-    await until('the safety fetch keeps running', 60_000, () => fetches().length >= 4)
+    await pass('the safety fetch keeps running', () => fetches().length >= 4)
     assert.deepEqual(
       s
         .calls()
@@ -138,7 +172,7 @@ describe('idle --after-branch waiters', () => {
       [],
       'nothing moved: git is asked nothing',
     )
-    // Measured from the start the previous fetch recorded, so a slowly spawned git child never shortens a window.
+    // Measured from the start the previous fetch recorded.
     const windowMs = pollMs * JITTER_FLOOR
     const seen = fetches()
     const ages = seen.map(c => c.at - (JSON.parse(c.stamp) as { startedAt: number }).startedAt)
@@ -147,6 +181,8 @@ describe('idle --after-branch waiters', () => {
       `one fetch per ${windowMs} ms window: stamp ages ${ages.join(',')}`,
     )
     assert.equal(new Set(seen.map(c => c.stamp)).size, seen.length, 'one fetch per expired stamp')
+    t.mock.timers.tick(600_000)
+    assert.deepEqual(new Set(await Promise.all(ended)), new Set([QUEUE_WAIT_TIMEOUT_EXIT_CODE]))
   })
 
   it('a landing wakes its waiter within 2 s of a one-minute poll, and only that one', async t => {

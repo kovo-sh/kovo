@@ -7,8 +7,8 @@ import { request, type IncomingMessage } from 'node:http'
 import { after, describe, test } from 'node:test'
 import {
   labAssetOrigin,
-  parseSeedOrigin,
-  supportOriginForEnvironment,
+  parseLabOrigin,
+  supportOriginForProject,
 } from '../src/domain/project-inputs.ts'
 import {
   createLoopbackProxy,
@@ -32,7 +32,7 @@ const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
 after(() => env[Symbol.dispose]())
 
 const PUBLIC = '93.184.216.34'
-const lab = (input: string) => parseSeedOrigin(input, 'local-lab', true)
+const lab = parseLabOrigin
 
 describe('lab target origins', () => {
   test('loopback, .localhost names and lab container names are accepted', () => {
@@ -66,10 +66,16 @@ describe('lab target origins', () => {
 
   test('a real sign-in provider is accepted for sign-in only', () => {
     const provider = 'https://app-a.accounts.example.com'
-    assert.equal(supportOriginForEnvironment('local-lab').parse(provider), provider)
+    assert.equal(
+      supportOriginForProject({ seeds: ['http://127.0.0.1:3000'] }).parse(provider),
+      provider,
+    )
     assert.equal(labAssetOrigin.safeParse(provider).success, false)
     for (const refused of ['http://app-a.accounts.example.com', 'http://10.0.0.5'])
-      assert.equal(supportOriginForEnvironment('local-lab').safeParse(refused).success, false)
+      assert.equal(
+        supportOriginForProject({ seeds: ['http://127.0.0.1:3000'] }).safeParse(refused).success,
+        false,
+      )
   })
 })
 
@@ -128,7 +134,6 @@ describe('lab target egress', () => {
       mode: 'ephemeral_lab',
       targetOrigins: [origin],
       authOrigins,
-      routeDenylist: [],
     },
     audit: () => {},
   })
@@ -186,7 +191,6 @@ describe('lab target egress', () => {
       mode: 'ephemeral_lab' as const,
       targetOrigins: [origin],
       authOrigins: [provider],
-      routeDenylist: [],
     }
     const allowLocalLab = true
     const refresh = refreshPolicy({ targetUrl: new URL(origin), allowLocalLab, scopePolicy })

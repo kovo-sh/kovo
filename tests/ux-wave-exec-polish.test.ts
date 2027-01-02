@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,9 +12,11 @@ import { Execution } from '../src/server/execution.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
-const APP_ORIGIN = 'https://app.example.test'
-const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
+const APP_ORIGIN = 'http://app.localhost:3000'
+const LAB_ADDRESS = { address: '127.0.0.1', family: 4 }
 
 /**
  * One Store per file (opening one runs every migration): each test still creates its own project + run and reads only
@@ -35,7 +38,7 @@ function makeStorage(): Store {
 
 function makeStubBroker(calls: Array<{ method: string; url: string; ts: number }>): RequestBroker {
   return new RequestBroker({
-    resolve: async () => [PUBLIC_ADDRESS],
+    resolve: async () => [LAB_ADDRESS],
     transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { method?: string }) => {
       calls.push({ method: options?.method ?? 'GET', url: url.href, ts: Date.now() })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
@@ -57,13 +60,11 @@ function createAndApproveRun(
     requestId: randomUUID(),
     name: `UX Exec Polish ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify live maxRpsPerOrigin and BrokerDenied diagnostic metadata',
-    sourceMode: 'public',
     capabilityTier: opts.tier ?? 2,
     ...(opts.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: opts.maxRpsPerOrigin } : {}),
   } as Parameters<Store['createRun']>[0])
@@ -79,7 +80,7 @@ function createAndApproveRun(
     consent: true,
     ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return { projectId: project.id, runId, origin }
 }
 
@@ -93,7 +94,7 @@ function buildExecutionGrant(
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'Polish worker', 'Verify grant contract', {
     sourceOrigins: [origin],
   })
-  const assignment = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
   const priv = execution as unknown as Record<string, any>
   const built = priv.buildGrant(job, run, new Set([origin])) as { grant: Grant }
@@ -219,7 +220,6 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     requestId: randomUUID(),
     name: 'UX Denied Meta Project',
     seeds: [APP_ORIGIN],
-    environment: 'public',
   })
   const createdPersona = createProjectPersona(storage, createPersona.parse({
     requestId: randomUUID(),
@@ -235,7 +235,6 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify diagnostic BrokerDenied metadata',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
   storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
@@ -249,7 +248,7 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     consent: true,
     approvedPersonaIds: [createdPersona.id],
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
 
   const calls: Array<{ method: string; url: string; ts: number }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
@@ -257,13 +256,13 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
 
   const { grant, assignmentId } = buildExecutionGrant(execution, storage, runId)
 
-  // Case 1: Tier-2 disallowed POST with approved persona + secret token echoed in query string
+  // Case 1: Tier-2 disallowed DELETE with approved persona + secret token echoed in query string
   await assert.rejects(
     execution.broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN,
-      method: 'POST',
+      method: 'DELETE',
       pathAndQuery: `/api/admin/delete?token=${secretToken}`,
       persona: 'alice',
       headers: { 'Content-Type': 'application/json' },
@@ -272,37 +271,37 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     BrokerDenied,
   )
 
-  const deniedAfterPost = storage.eventsAfter(runId, 0).filter(e => e.kind === 'broker.denied')
-  assert.equal(deniedAfterPost.length, 1)
-  const postEv = deniedAfterPost[0]!
-  assert.equal(postEv.detail.assignmentId, assignmentId)
-  assert.equal(postEv.detail.origin, APP_ORIGIN)
-  assert.equal(postEv.detail.method, 'POST')
-  assert.equal(postEv.detail.persona, 'alice')
-  assert.equal(typeof postEv.detail.reason, 'string')
+  const deniedAfterDelete = storage.eventsAfter(runId, 0).filter(e => e.kind === 'broker.denied')
+  assert.equal(deniedAfterDelete.length, 1)
+  const deleteEv = deniedAfterDelete[0]!
+  assert.equal(deleteEv.detail.assignmentId, assignmentId)
+  assert.equal(deleteEv.detail.origin, APP_ORIGIN)
+  assert.equal(deleteEv.detail.method, 'DELETE')
+  assert.equal(deleteEv.detail.persona, 'alice')
+  assert.equal(typeof deleteEv.detail.reason, 'string')
   assert.ok(
-    /Tier 3|read-only|not permitted|POST/i.test(String(postEv.detail.reason)),
-    `expected descriptive reason, got: ${postEv.detail.reason}`,
+    /Tier 3|read-only|not permitted|DELETE/i.test(String(deleteEv.detail.reason)),
+    `expected descriptive reason, got: ${deleteEv.detail.reason}`,
   )
   assert.ok(
-    String(postEv.detail.path).startsWith('/api/admin/delete?'),
-    `expected path to be recorded, got: ${postEv.detail.path}`,
+    String(deleteEv.detail.path).startsWith('/api/admin/delete?'),
+    `expected path to be recorded, got: ${deleteEv.detail.path}`,
   )
   assert.ok(
-    String(postEv.detail.path).includes('[redacted]'),
-    `expected secret query parameter to be redacted, got: ${postEv.detail.path}`,
+    String(deleteEv.detail.path).includes('[redacted]'),
+    `expected secret query parameter to be redacted, got: ${deleteEv.detail.path}`,
   )
   assert.ok(
-    !String(postEv.detail.path).includes(secretToken),
+    !String(deleteEv.detail.path).includes(secretToken),
     'secret token in query string must be redacted from broker.denied detail.path',
   )
   assert.ok(
-    !postEv.message.includes(secretToken),
+    !deleteEv.message.includes(secretToken),
     'secret token must be redacted from broker.denied message',
   )
   assert.ok(
-    postEv.message.includes('Broker denied POST ') && postEv.message.includes('app.example.test'),
-    `expected descriptive broker.denied message, got: ${postEv.message}`,
+    deleteEv.message.includes('Broker denied DELETE ') && deleteEv.message.includes('app.localhost'),
+    `expected descriptive broker.denied message, got: ${deleteEv.message}`,
   )
 
   // Case 2: Out-of-scope anonymous GET
@@ -334,20 +333,21 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
   grant.audit('denied', APP_ORIGIN)
   const deniedAfterLegacy = storage.eventsAfter(runId, 0).filter(e => e.kind === 'broker.denied')
   assert.equal(deniedAfterLegacy.length, 3)
-  assert.equal(deniedAfterLegacy[2]!.message, 'Broker denied for app.example.test.')
+  assert.equal(deniedAfterLegacy[2]!.message, 'Broker denied for app.localhost.')
 })
 
 test('RequestBroker passes diagnostic meta on WebSocket and forbidden-header denials', async () => {
+  const origin = requireCanonicalOrigin('https://app.example.test')
   const broker = new RequestBroker({
-    resolve: async () => [PUBLIC_ADDRESS],
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => ({ status: 200, headers: {}, body: '' }),
   })
   const audits: Array<{ outcome: string; origin: string; meta?: BrokerAuditMeta }> = []
   const grant: Grant = {
     tier: 2,
-    canRead: origin => origin === APP_ORIGIN,
-    audit: (outcome, origin, _status, meta) => {
-      audits.push({ outcome, origin, meta })
+    canRead: asked => asked === origin,
+    audit: (outcome, auditedOrigin, _status, meta) => {
+      audits.push({ outcome, origin: auditedOrigin, meta })
     },
   }
 
@@ -356,7 +356,7 @@ test('RequestBroker passes diagnostic meta on WebSocket and forbidden-header den
     broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
-      origin: APP_ORIGIN,
+      origin,
       method: 'GET',
       pathAndQuery: '/api/profile',
       headers: { Authorization: 'Bearer should-not-be-set' },

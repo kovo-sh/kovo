@@ -18,10 +18,7 @@ import {
   createRoleWitnessPort,
 } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import {
-  forkHopDialOf,
-  type RoundForkLedger,
-} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { type RoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
   OriginStateEpochLedger,
   roundEpochLedgerOf,
@@ -29,7 +26,9 @@ import {
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_IDLE, FRESH_FORK_POD, OWN_BOOT } from './helpers/fork-db-ports.ts'
+import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
+import { settlingForkLedger } from './helpers/round-universes.ts'
+import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { realGrant } from './helpers/real-grant.ts'
@@ -278,19 +277,11 @@ describe('the epoch filter reads one universe', () => {
   const core = { roleWitnesses: witnesses, onCounter: undefined }
   const forkOf = (forkId: string): Pick<RoundForkLedger, 'universe'> => {
     const fork = {
-      ...{ forkId, origin: 'http://127.0.0.1:4101', entropy: OWN_BOOT },
-    } as ProveForkUniverse
-    return {
-      universe: {
-        kind: 'fork_settling',
-        entry: 'auto',
-        fork,
-        dial: forkHopDialOf('probe', fork, ORIGIN, null),
-        installedAt: 0,
-        roles: { witnesses, close: () => undefined },
-        epochs: new OriginStateEpochLedger(() => undefined),
-      },
-    }
+      ...{ forkId, origin: 'http://127.0.0.1:4101', dbSnapshots: NO_FORK_DB },
+      ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
+      dispose: async () => undefined,
+    } satisfies ProveForkUniverse
+    return settlingForkLedger(fork, ORIGIN, null, 0, witnesses)
   }
   const kept = (fork: Pick<RoundForkLedger, 'universe'>): number => {
     const port = epochFilteredRoleWitnesses(core, fork)
@@ -300,7 +291,7 @@ describe('the epoch filter reads one universe', () => {
 
   it("an open epoch drops the grantee's denials on its own universe and on no other", () => {
     const [granted, sibling] = [forkOf('f1'), forkOf('f2')]
-    const live: Pick<RoundForkLedger, 'universe'> = { universe: { kind: 'live' } }
+    const live: Pick<RoundForkLedger, 'universe'> = { universe: LIVE_UNIVERSE }
     roundEpochLedgerOf(core, granted).open(ORIGIN, 'mia', null, 'x-m')
     assert.deepEqual([granted, sibling, live].map(kept), [0, 1, 1])
     roundEpochLedgerOf(core, live).open(ORIGIN, 'mia', null, 'x-live')

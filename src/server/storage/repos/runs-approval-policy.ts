@@ -1,259 +1,17 @@
 /**
- * Runs repository, layer 7 of the class chain behind `RunsRepository` (`./runs.ts`): approval policy,
- * similar-endpoint / bulk approvals, approved-pattern removal, and candidate-host / dynamic-origin
- * admission.
+ * Runs repository, layer 6 of the class chain behind `RunsRepository` (`./runs.ts`): candidate-host and
+ * dynamic-origin admission.
  */
 import { eq } from 'drizzle-orm'
-import {
-  assetOriginForEnvironment,
-  type ApprovalPolicy,
-  type ApprovedEndpointPattern,
-  type Candidate,
-  type DnsSource,
-} from '../../../domain.ts'
+import { assetOriginForProject, isLabProject, type Candidate } from '../../../domain.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { Run } from '../store-session.ts'
-import {
-  commitStaleApprovalCancelOnThrow,
-  grantUnscopedRouteLease,
-} from './runs-approval-decisions.ts'
-import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsSurfaceRepository } from './runs-surface.ts'
 
 export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository {
-  setApprovalPolicy(run: Run, approvalPolicy: ApprovalPolicy) {
-    this.session.transaction(
-      () => {
-        const currentRun = this.run(run.id)
-        if (['complete', 'stopped', 'failed'].includes(currentRun.status)) {
-          throw new Error('Cannot change approval policy after a run has ended.')
-        }
-        const previous = currentRun.approvalPolicy ?? 'auto_review'
-        const project = this.projects.project(currentRun.projectId)
-        const derivedEnvironmentMode = !this.hasExplicitEnvironmentMode(currentRun.id)
-          ? deriveDefaultEnvironmentMode(
-              project.environment,
-              currentRun.capabilityTier,
-              approvalPolicy,
-            )
-          : undefined
-        this.updateRun(currentRun.id, {
-          approvalPolicy,
-          ...(derivedEnvironmentMode !== undefined &&
-          derivedEnvironmentMode !== currentRun.environmentMode
-            ? { environmentMode: derivedEnvironmentMode }
-            : {}),
-        })
-        let autoApprovedCount = 0
-        if (approvalPolicy === 'yolo') {
-          const now = Date.now()
-          const pending = this.listApprovalRequests(currentRun.id, 'pending')
-          for (const req of pending) {
-            if (req.scopeRevision !== currentRun.scopeRevision) {
-              this.session.db
-                .update(tables.approvalRequests)
-                .set({ status: 'canceled', decidedAt: now })
-                .where(eq(tables.approvalRequests.id, req.id))
-                .run()
-              continue
-            }
-            this.session.db
-              .update(tables.approvalRequests)
-              .set({
-                status: 'approved',
-                decidedBy: 'auto-yolo',
-                decidedAt: now,
-                riskLevel: 'low',
-                policyNote:
-                  'Auto-approved when operator switched Tier 3 policy to YOLO autonomous mode.',
-              })
-              .where(eq(tables.approvalRequests.id, req.id))
-              .run()
-            autoApprovedCount += 1
-            // kovo-cap: render:event-message path preview
-            this.session.event(
-              currentRun.id,
-              'approval.auto_approved',
-              `Auto-approved ${req.method} ${req.origin}${req.pathAndQuery.slice(0, 80)} via YOLO policy switch.`,
-              {
-                approvalId: req.id,
-                assignmentId: req.assignmentId,
-                decidedBy: 'auto-yolo',
-              },
-            )
-          }
-        }
-        this.session.event(
-          currentRun.id,
-          'approval.policy_changed',
-          `Tier 3 approval policy switched from ${previous} to ${approvalPolicy}.`,
-          {
-            previous,
-            approvalPolicy,
-            autoApprovedCount,
-          },
-        )
-        this.session.message(
-          currentRun.id,
-          currentRun.coordinatorId,
-          'kovo',
-          `Tier 3 approval policy updated to ${approvalPolicy}${autoApprovedCount > 0 ? ` (${autoApprovedCount} pending ${autoApprovedCount === 1 ? 'request' : 'requests'} auto-approved)` : ''}.`,
-        )
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
-  approveSimilarEndpoint(run: Run, approvalId: string) {
-    const staleHost = {
-      session: this.session,
-      run: (id: string) => this.run(id),
-      getApprovalRequest: (runId: string, id: string) => this.getApprovalRequest(runId, id),
-    }
-    commitStaleApprovalCancelOnThrow(staleHost, () =>
-      this.session.transaction(
-        () => {
-          const currentRun = this.run(run.id)
-          const existing = this.getApprovalRequest(currentRun.id, approvalId)
-          this.applyRouteOrPrefixApproval(currentRun, existing, {
-            mode: 'route',
-            allowAlreadyApproved: true,
-            now: Date.now(),
-          })
-        },
-        { behavior: 'immediate' },
-      ),
-    )
-  }
-
-  /**
-   * Operator "Approve all pending": acts ONLY on `approvalIds` (the cards the operator saw). Rows created
-   * after the client's snapshot are left pending, and a listed row already past `expiresAt` is skipped
-   * (the run actor settles it to `expired`) — the bulk action never widens beyond the visible set.
-   */
-  approveAllPending(run: Run, approvalIds: readonly string[]): number {
-    return this.session.transaction(
-      () => {
-        const currentRun = this.run(run.id)
-        const now = Date.now()
-        const visible = new Set(approvalIds)
-        const pending = this.listApprovalRequests(currentRun.id, 'pending').filter(req =>
-          visible.has(req.id),
-        )
-        let approvedCount = 0
-        let leaseWithheldCount = 0
-        let lapsedCount = 0
-        for (const req of pending) {
-          if (req.scopeRevision !== currentRun.scopeRevision) {
-            this.session.db
-              .update(tables.approvalRequests)
-              .set({ status: 'canceled', decidedAt: now })
-              .where(eq(tables.approvalRequests.id, req.id))
-              .run()
-            continue
-          }
-          if (req.expiresAt <= now) {
-            lapsedCount += 1
-            continue
-          }
-          // Same fail-closed lease gate as unscoped `decide_approval`: ineligible cards approve once.
-          const leaseWithheld = grantUnscopedRouteLease(this, currentRun, req)
-          if (leaseWithheld) leaseWithheldCount += 1
-          this.session.db
-            .update(tables.approvalRequests)
-            .set({
-              status: 'approved',
-              decidedBy: 'operator',
-              decidedAt: now,
-              policyNote: `Batch-approved by operator (Approve all pending)${leaseWithheld ? `; no route lease (${leaseWithheld})` : ''}.`,
-            })
-            .where(eq(tables.approvalRequests.id, req.id))
-            .run()
-          approvedCount += 1
-        }
-        this.session.event(
-          currentRun.id,
-          'approval.batch_approved',
-          `Operator batch-approved ${approvedCount} pending Tier 3 ${approvedCount === 1 ? 'request' : 'requests'}` +
-            (lapsedCount > 0 ? ` (${lapsedCount} past expiry left for settlement).` : '.'),
-          { approvedCount, leaseWithheldCount },
-        )
-        if (approvedCount > 0) {
-          this.session.message(
-            currentRun.id,
-            currentRun.coordinatorId,
-            'kovo',
-            `Batch-approved ${approvedCount} pending Tier 3 ${approvedCount === 1 ? 'probe' : 'probes'}.`,
-          )
-        }
-        return approvedCount
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
-  removeApprovedPattern(
-    run: Run,
-    input: {
-      origin: string
-      method: string
-      pathPattern: string
-      scopeRevision?: number | undefined
-    },
-  ): ApprovedEndpointPattern[] {
-    return this.session.transaction(
-      () => {
-        const currentRun = this.run(run.id)
-        const normalizedOrigin = normalizeScopeOrigin(input.origin) ?? input.origin.trim()
-        const normalizedMethod = input.method.trim().toUpperCase()
-        const normalizedPattern = input.pathPattern.trim()
-        const targetScopeRevision = input.scopeRevision ?? currentRun.scopeRevision
-
-        const matchingLeases = this.listApprovalLeases(currentRun.id, 'active').filter(
-          lease =>
-            (normalizeScopeOrigin(lease.origin) ?? lease.origin.trim()) === normalizedOrigin &&
-            lease.method.trim().toUpperCase() === normalizedMethod &&
-            lease.routePattern.trim() === normalizedPattern &&
-            lease.scopeRevision === targetScopeRevision,
-        )
-        for (const lease of matchingLeases) {
-          this.revokeApprovalLease(
-            currentRun,
-            lease.id,
-            'Approved endpoint pattern removed by operator.',
-          )
-        }
-
-        if (matchingLeases.length === 0) {
-          throw new Error('Approved endpoint pattern not found.')
-        }
-        const remaining = this.syncProjectedPatterns(currentRun.id, currentRun.scopeRevision)
-        this.session.event(
-          currentRun.id,
-          'approval.pattern_removed',
-          `Removed approved endpoint pattern ${normalizedMethod} ${normalizedOrigin}${normalizedPattern}.`,
-          {
-            origin: normalizedOrigin,
-            method: normalizedMethod,
-            pathPattern: normalizedPattern,
-            removedCount: matchingLeases.length,
-          },
-        )
-        return remaining
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
-  suggestCandidateHost(
-    run: Run,
-    origin: string,
-    source: string,
-    thirdParty = false,
-    dnsSource?: DnsSource | null,
-  ) {
+  suggestCandidateHost(run: Run, origin: string, source: string, thirdParty = false) {
     return this.session.transaction(
       () => {
         const currentRun = this.run(run.id)
@@ -266,7 +24,6 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
             origin,
             source: redact(source),
             thirdParty,
-            ...(dnsSource !== undefined ? { dnsSource } : {}),
           },
           false,
         )
@@ -324,7 +81,6 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
     origin: string
     source: string
     thirdParty?: boolean
-    dnsSource?: DnsSource | null
     anchor?: string | null
     reason?: string
   }): {
@@ -352,25 +108,16 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
         }
         const project = this.projects.project(run.projectId)
         // A faked vendor page of the project's lab is navigable through the lab gate, never a scan target.
-        if (
-          project.environment === 'local-lab' &&
-          this.isLabVendorOrigin(project.id, normalizedOrigin)
-        ) {
+        if (isLabProject(project) && this.isLabVendorOrigin(project.id, normalizedOrigin)) {
           return { admitted: false, reason: 'lab_vendor_host', scopeRevision: run.scopeRevision }
         }
         try {
-          assetOriginForEnvironment(project.environment).parse(normalizedOrigin)
+          assetOriginForProject(project).parse(normalizedOrigin)
         } catch {
           return { admitted: false, reason: 'invalid_origin', scopeRevision: run.scopeRevision }
         }
 
-        this.suggestCandidateHost(
-          run,
-          normalizedOrigin,
-          input.source,
-          Boolean(input.thirdParty),
-          input.dnsSource,
-        )
+        this.suggestCandidateHost(run, normalizedOrigin, input.source, Boolean(input.thirdParty))
         const withCand = this.run(run.id)
         const cand = withCand.candidates.find(
           c => (normalizeScopeOrigin(c.origin) ?? c.origin) === normalizedOrigin,

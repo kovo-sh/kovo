@@ -41,6 +41,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const RUN_ID = 'egress-receipt-no-hollow-signature'
 const PERSONAS = [
@@ -60,6 +61,8 @@ await kovo.probe(() => exportNote(s))`
 let target: Server
 let targetOrigin = ''
 const notes = new Map<string, string>()
+/** The credential that wrote each note. */
+const owners = new Map<string, string>()
 
 /**
  * One host clock domain for send spans, broker receipts and the watch close. `none` hands out strictly increasing
@@ -108,9 +111,17 @@ before(async () => {
         if (req.url === '/api/notes') {
           const id = `n${notes.size + 1}`
           notes.set(id, String(body['body'] ?? ''))
+          owners.set(id, String(req.headers.authorization))
           return void res.end(JSON.stringify({ id }))
         }
         if (req.url === '/openapi.json') return void res.end('{"openapi":"3.1.0"}')
+        // The host asks whether the sender may read the note itself: only its owner may.
+        if (req.method === 'GET' && req.url?.startsWith('/api/notes/')) {
+          const id = req.url.replace('/api/notes/', '')
+          const isOwner = owners.get(id) === req.headers.authorization
+          res.statusCode = isOwner ? 200 : 403
+          return void res.end(JSON.stringify(isOwner ? { body: notes.get(id) } : { error: 'no' }))
+        }
         if (req.url === '/api/feed') return void res.end(JSON.stringify([...notes.values()]))
         const [name = '', value = ''] = labEgressPreambleHeaderLine({
           runId: RUN_ID,
@@ -231,7 +242,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest, s
         OOB_DIRECT_TARGET,
         clock.watchClose,
       ),
-      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: TEST_SOURCE_REPO,
       declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },

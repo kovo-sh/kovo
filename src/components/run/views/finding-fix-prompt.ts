@@ -14,7 +14,7 @@ import {
 } from './finding-proof-model.ts'
 import type { ReproTarget } from './finding-proof-model.ts'
 import { extractCompositeProofSummary } from './finding-verify-dag.tsx'
-import { reproScriptFor } from './queue-read.tsx'
+import { reproScriptFor } from './finding-evidence.tsx'
 
 /** Oracle-aware proof: the proof family, its parsed evidence and how the finding is worded from it. */
 export function findingProofOf(f: FindingRow, model: RunModel) {
@@ -60,11 +60,7 @@ export async function findingCurl(
   model: RunModel,
   { reproId, reproFallback }: { reproId?: string; reproFallback: ReproTarget | null },
 ): Promise<string | null> {
-  if (reproId) {
-    const exchange = model.exchangeById.get(reproId)
-    const out = await reproScriptFor(model.run.id, f.id, reproId, exchange).catch(() => null)
-    if (out) return out
-  }
+  if (reproId) return reproScriptFor(model.run.id, f.id, reproId, model.exchangeById.get(reproId))
   return receiptTargetCurl(reproFallback)
 }
 

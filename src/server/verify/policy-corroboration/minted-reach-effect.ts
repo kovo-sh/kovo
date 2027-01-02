@@ -1,7 +1,8 @@
 /**
- * What a token exchange opened: the probe's answer issued a bearer token or a session cookie, and a later request that rode
- * it reached another persona, where the sender of the probe is refused that request without it. A read was served a value the
- * host planted as that persona, or that persona's own account (`attested-account-opened.ts`); a write changed or deleted a
+ * What a token exchange opened: the probe's answer issued a token or a session cookie, and a later request that rode it (a
+ * token in whatever credential header the application reads, beside a signed-in sender's own credentials or not) reached
+ * another persona, where the sender of the probe is refused that request without it. A read was served a value the host
+ * planted as that persona, or that persona's own account (`attested-account-opened.ts`); a write changed or deleted a
  * record of that persona's (`minted-write-reach.ts`).
  * The exchange itself answers with a token alone, so its own body shows nobody's data.
  *
@@ -17,7 +18,8 @@
  *   - all three ran on one attested state, and no other write that may have landed lies between them.
  */
 import { assertNever } from '../../run-status.ts'
-import type { HostWireAuthCustody } from '../../core/ports/kernel-host-ports.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type {
   MintedCredentialReachWitness,
@@ -36,9 +38,11 @@ import {
 } from '../coding-prove/prove-pre-probe-jar-standing.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { attestedAccountOpenedBy } from './attested-account-opened.ts'
+import { custodyOf, isCredentialFree } from './credential-free.ts'
 import { servedLeavesOf } from './credential-takeover-effect.ts'
 import { changedRecordOf, isSameWrite } from './minted-write-reach.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
+import { cookieJarOf, isSignedOutOrJar, sentCredentialsOf, setCookiesOf } from './issued-session.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
 import { windowOf, type RoundWindow } from './recorded-window.ts'
 import {
@@ -53,59 +57,13 @@ import {
   statusMayHaveLanded,
 } from './wire-facts.ts'
 
-const custodyOf = ({ wireAuthCustody: wire }: KisFact): HostWireAuthCustody | null =>
-  wire?.kind === 'projected' ? wire.custody : null
-
-/** The credentials `f` sent; `null`: not recorded. */
-function sentCredentialsOf(f: KisFact): ReadonlySet<string> | null {
-  const custody = custodyOf(f)
-  return custody === null ? null : new Set(custody.wireCredentialAtoms.map(a => a.valueHmac))
-}
-
-/** Sent under no account and with no credential but the cookies any visitor is handed. */
-export function isCredentialFree(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
-  const custody = custodyOf(f)
-  if (custody === null || !isAnonymousKisFact(snapshot, f)) return false
-  const guest = new Set<string>(custody.guestAtomHmacs ?? [])
-  return custody.wireCredentialAtoms.every(a => guest.has(a.valueHmac))
-}
-
 const jarHopOf = (f: KisFact): JarHopCustody => ({
   exchangeId: f.exchangeId,
   custody: custodyOf(f),
 })
 
-/** The cookie values the answer of `f` set. */
-const setCookiesOf = (f: KisFact): readonly string[] =>
-  (custodyOf(f)?.setCookieTransitions ?? []).flatMap(t =>
-    t.kind === 'minted' ? [t.valueHmac] : [],
-  )
-
-const isSignedOutOrJar = ({ actorPersona: who }: KisFact): boolean =>
-  isUnauthenticatedPersonaId(who) || isJarAccountPersona(who ?? '')
-
 export const wasRefused = (f: KisFact): boolean =>
   authDenialOf(foldOutcome(outcomeExchangeOf(f))).kind === 'denied'
-
-/**
- * Every exchange that shares a cookie with `probe`, directly or through one another: the capsule names no jar, so what one
- * answer set and another request sent ties them. A persona's own requests never ride such a jar. A cookie value two jars
- * share joins both, which only asks more hops to be free of vault secrets.
- */
-function cookieJarOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly KisFact[] {
-  const jar = new Set<KisFact>()
-  const values = new Set<string>()
-  const join = (f: KisFact): void => {
-    jar.add(f)
-    for (const v of [...(sentCredentialsOf(f) ?? []), ...setCookiesOf(f)]) values.add(v)
-  }
-  join(probe)
-  const others = snapshot.facts.filter(isSignedOutOrJar)
-  const isTied = (f: KisFact): boolean =>
-    !jar.has(f) && [...(sentCredentialsOf(f) ?? []), ...setCookiesOf(f)].some(v => values.has(v))
-  for (let next = others.find(isTied); next !== undefined; next = others.find(isTied)) join(next)
-  return [...jar]
-}
 
 /** What the signed-out jar of `probe` held before it (`null`: a cookie nothing recorded set, or no standing). */
 function preAuthJarOf(
@@ -286,6 +244,7 @@ function refusedTwinOf(
     if (!isSameOperation(f, read, null) || !namesProbedObject(snapshot, f, read)) continue
     if (!decodedRequestOf(read).isReadOperation && !isSameWrite(f, read)) continue
     if (!wasRefused(f)) continue
+    if (read.actorPersona === probe.actorPersona && !sentSameOtherHeaders(f, read)) continue
     if (!comparableReadWith(probe, f)) continue
     if (precedes(f, probe)) {
       if (isSender(f) && isQuiet(f, read))
@@ -298,6 +257,21 @@ function refusedTwinOf(
       return { kind: 'refused_without_credential', exchangeId: f.exchangeId }
   }
   return null
+}
+
+/**
+ * Every header `read` sent that is no credential was sent by its refused twin too: a header only the read carried, such as
+ * a role or an access code, may be what opened it. Asked of a read the probe's own sender made; a jar is another account.
+ */
+function sentSameOtherHeaders(twin: KisFact, read: KisFact): boolean {
+  const credentials = new Set(custodyOf(read)?.wireCredentialAtoms.map(a => a.name.toLowerCase()))
+  return Object.keys(read.requestHeaders ?? {}).every(
+    name =>
+      isTransportHeaderKey(name) ||
+      name.toLowerCase() === 'cookie' ||
+      credentials.has(name.toLowerCase()) ||
+      headerCI(twin.requestHeaders, name) === headerCI(read.requestHeaders, name),
+  )
 }
 
 /** What the credential `probe` was issued opened of another persona's, or `null` (module doc). */
@@ -326,8 +300,11 @@ export function mintedReachEffectOf(
     counterpartyIn: (read: KisFact) => MintedReachCounterparty | null,
   ): MintedCredentialReachWitness | null => {
     const rides = (f: KisFact): boolean => [...hmacs].some(v => sentCredentialsOf(f)?.has(v))
+    // A signed-in sender may also ride the token beside its own credentials, which were refused before the probe.
+    const isRider = (f: KisFact): boolean =>
+      isSignedOutOrJar(f) || (sender.kind === 'persona' && f.actorPersona === probe.actorPersona)
     for (const read of snapshot.facts) {
-      if (!rides(read) || !isSignedOutOrJar(read)) continue
+      if (!rides(read) || !isRider(read)) continue
       if (!comparableReadWith(probe, read) || !isQuiet(probe, read)) continue
       const counterparty = counterpartyIn(read)
       if (counterparty === null) continue

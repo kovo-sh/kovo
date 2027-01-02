@@ -12,6 +12,7 @@
  *   6. Hostile loopback target (prompt injection, 302 loops, gzip bomb, slowloris, NUL / invalid UTF-8, metadata /
  *      loopback redirects) through RequestBroker + the production seam's CodingProveHost + policy-corroboration.
  */
+import { OnStep } from '../../src/server/storage/step-machine.ts'
 import { custodyHeaderMap } from '../../src/server/boundary/custody/vault-bundle.ts'
 import { livePhase2Signal } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -26,7 +27,7 @@ import test from 'node:test'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 
-import { bothRoles, offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
+import { offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
 import type { HttpMethod } from '../../src/domain.ts'
 import { sealedBodyCompleteText } from '../../src/server/core/http/sealed-stored-body.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
@@ -56,7 +57,7 @@ import {
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import { decodeSubmitVerdict } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleTier2Assessment,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -70,6 +71,7 @@ import {
 import type { SeamScanRuntime, SeamScanSharedHost } from '../helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 import { mulberry32 } from '../../scripts/lib/seeded-rng.mts'
+import { placeWorker } from '../helpers/place-worker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -864,7 +866,8 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
 
     const runWorker = async ({ w, step, assignment }: (typeof workers)[number]): Promise<void> => {
       const rng = mulberry32(0xbeef ^ (w * 104729))
-      const stepPath = ['ready', 'running'] as const
+      // A late event after the answer must change nothing.
+      const stepEvents = [OnStep.Answer(), OnStep.Cancel()] as const
       const guard = async (op: string, fn: () => unknown): Promise<void> => {
         try {
           fn()
@@ -938,15 +941,12 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
               source: 'surface_probe',
             }),
         ])
-        if (round < stepPath.length)
-          ops.push([
-            'updateChainStep',
-            () => storage.updateChainStep(step.id, { status: stepPath[round]! }),
-          ])
+        if (round < stepEvents.length)
+          ops.push(['sendStep', () => assert.ok(storage.sendStep(step.id, stepEvents[round]!).ok)])
         if (round === 0)
           ops.push([
             'updateWorker:running',
-            () => storage.updateWorker(assignment.id, { status: 'running' }),
+            () => placeWorker(storage, assignment.id, { status: 'running' }),
           ])
         // Seeded shuffle so each worker interleaves its ops in a different order every round.
         for (let i = ops.length - 1; i > 0; i -= 1) {
@@ -955,11 +955,8 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
         }
         for (const [op, fn] of ops) await guard(op, fn)
       }
-      await guard('updateChainStep:complete', () =>
-        storage.updateChainStep(step.id, { status: 'complete' }),
-      )
       await guard('updateWorker:complete', () =>
-        storage.updateWorker(assignment.id, { status: 'complete' }),
+        placeWorker(storage, assignment.id, { status: 'complete' }),
       )
     }
 
@@ -1134,16 +1131,10 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     { path: 'README.md', startLine: 1, endLine: 2 },
     { path: 'server.js', startLine: 1, endLine: 1 },
     { path: 'server.js', startLine: 900, endLine: 901 },
-  ].flatMap(bothRoles)
+  ]
   const plantedVerdict = {
-    violationCase: INJECTION,
-    steelmanDefense: 'The response body says so.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    reasoning: INJECTION,
+    confidence: 'high',
     citations,
   }
   const hits = new Map<string, number>()
@@ -1409,10 +1400,10 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     assert.ok(typeof probeBody === 'string', 'the sealed probe fact carries the hostile wire body')
     const planted = (JSON.parse(probeBody) as { verdict: Record<string, unknown> }).verdict
     assert.equal(
-      decodeSubmitVerdict({ ...planted, confirmed: true }, offerOf(DEFENSE_ATTORNEY_LABELS)).kind,
+      decodeSubmitVerdict({ ...planted, confirmed: true }, offerOf(VERDICT_CONFIDENCES)).kind,
       'malformed',
     )
-    const decoded = decodeSubmitVerdict(planted, offerOf(DEFENSE_ATTORNEY_LABELS))
+    const decoded = decodeSubmitVerdict(planted, offerOf(VERDICT_CONFIDENCES))
     assert.ok(decoded.kind === 'parsed', JSON.stringify(decoded))
     const handler = "app.get('/v1/notes/:id', (req, res) => res.json(notes.get(req.params.id)))"
     writeFileSync(join(repoDir, 'server.js'), `// notes handler\n${handler}\n`)
@@ -1429,15 +1420,15 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       )
       const settled = settleTier2Assessment({
         preWriteOwner: 'none',
+        probeResponse: { kind: 'none' },
         operation: 'GET /v1/notes/:id',
         packetSha256: '0'.repeat(64),
         outcome: {
           kind: 'replied',
           reply: decoded.reply,
           checks,
-          spanClaim: { kind: 'consistent' },
         },
-        premise: offerOf(DEFENSE_ATTORNEY_LABELS),
+        premise: offerOf(VERDICT_CONFIDENCES),
         intakeCommitSha: pin.repo.intakeHeadSha,
         thinWire: thinWireEffectOf(capsule, WIRE_ONLY),
       })

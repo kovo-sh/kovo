@@ -16,7 +16,8 @@
  * {@link injectBoundField} adds one host-bound field to an already normalized request, on a copy.
  * The browser's `<input type=file>` carrier (`browserInputFilesOf`: in-memory upload records) lives here too.
  */
-import { isProxy } from 'node:util/types'
+import { isUtf8 } from 'node:buffer'
+import { isProxy, isUint8Array } from 'node:util/types'
 
 import { assertNever } from '../../../shared/run-status.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
@@ -278,8 +279,9 @@ export function realmBodyCarrierOf(raw: Readonly<Record<string, unknown>>): Real
 }
 
 /**
- * `setInputFiles` files at `at`: in-memory `{ name, mimeType, content, encoding }` records (utf8 name / content resolve
- * handles like `fill` values). Shape only: the browser boundary screens basename, media type, base64 and byte budget.
+ * `setInputFiles` files at `at`: Playwright's in-memory `{ name, mimeType, buffer }` records, in the host's own shape.
+ * A `buffer` of UTF-8 text is a text file, so a mint handle in it (or in the name) resolves like a `fill` value; any
+ * other bytes cross unchanged as base64. Shape only: the browser boundary screens basename, media type and byte budget.
  * Read by the live page's `locator.setInputFiles` (`prove-playwright-page-args.ts`).
  */
 export function browserInputFilesOf(
@@ -291,14 +293,16 @@ export function browserInputFilesOf(
   if (!Array.isArray(raw) || raw.length === 0)
     fail(`${at} must be a non-empty array for setInputFiles`)
   return raw.map((f: unknown, j): RuntimeBrowserInputFile => {
-    const file = (f ?? {}) as Record<string, unknown>
-    const { name, mimeType, content, encoding } = file
-    if (typeof name !== 'string' || typeof mimeType !== 'string' || typeof content !== 'string')
-      fail(`${at}[${j}] needs string name, mimeType and content for setInputFiles`)
-    if (encoding !== 'utf8' && encoding !== 'base64')
-      fail(`${at}[${j}].encoding must be 'utf8' or 'base64' for setInputFiles`)
+    const { name, mimeType, buffer } = (f ?? {}) as Record<string, unknown>
+    if (typeof name !== 'string' || typeof mimeType !== 'string' || !isUint8Array(buffer))
+      return fail(
+        `${at}[${j}] needs string name, mimeType and a Uint8Array buffer for setInputFiles`,
+      )
+    const bytes = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+    const encoding = isUtf8(bytes) ? 'utf8' : 'base64'
     // Base64 holds no handle to swap; it still passes the resolver, which records a sink nonce its bytes carry.
-    return { name: resolveText(name), mimeType, content: resolveText(content), encoding }
+    const content = resolveText(bytes.toString(encoding))
+    return { name: resolveText(name), mimeType, content, encoding }
   })
 }
 

@@ -22,6 +22,7 @@ import {
   skip,
   whileNoCheckpoint,
   wholeRound,
+  stateNow,
 } from './helpers/lab-copy-gate-rig.ts'
 import type { LabShape } from './helpers/lab-copy-gate-rig.ts'
 
@@ -102,9 +103,20 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     assert.equal(await kind(rig.ask(extra)), 'malformed_request')
     assert.equal(await kind(freezeOf(`${rig.tag}-nobody`)), 'lab_not_recorded')
 
-    // On a machine with one byte left.
-    const small = gateHere('small', readFileSync(rig.recordFile, 'utf8'), () => 1)
+    // On a machine with one byte left: before the lab stands still, and before a copy starts.
+    let memory = 1
+    const states: Promise<string>[] = []
+    const small = gateHere(
+      ...(['small', readFileSync(rig.recordFile, 'utf8'), () => memory, () => Infinity] as const),
+      () => void states.push(stateNow(lab.app)),
+    )
+    assert.equal(await kind(small({ kind: 'freeze', lab: lab.name })), 'too_little_memory')
+    assert.equal(states.length, 1, 'its turn, and no pause')
+    memory = Infinity
     const { frozen } = expectKind(await small({ kind: 'freeze', lab: lab.name }), 'frozen')
+    assert.equal(states.length, 4, 'its turn, the lab stands still, the lab goes on')
+    assert.equal(await states[3], 'running')
+    memory = 1
     assert.equal(await kind(small({ kind: 'copy', frozen })), 'too_little_memory')
     expectKind(await small({ kind: 'remove', what: { kind: 'frozen', frozen } }), 'removed')
     assert.deepEqual(await named(frozen), [])
@@ -153,13 +165,26 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     await rig.drop(lab.name, lab.containers, lab.network)
   })
 
+  test('a copy whose database is stopped, paused or gone is told from an engine that fails', async () => {
+    const lab = await rig.startLab('dead', POSTGRES_LAB)
+    const { frozen } = expectKind(await freezeOf(lab.name), 'frozen')
+    const { copy } = expectKind(await rig.ask({ kind: 'copy', frozen }), 'copied')
+    const database = `kovo-copy-${copy}-database`
+    for (const how of [['pause'], ['kill'], ['rm', '--force']]) {
+      await docker(...how, database)
+      assert.equal(await kind(rig.ask({ kind: 'read', copy })), 'database_not_answering', how[0])
+    }
+    await rig.drop(lab.name, lab.containers, lab.network)
+  })
+
   test('what a gate leaves that is gone with its journal is found and removed by the command', async () => {
     const lab = await rig.startLab('lost', POSTGRES_LAB)
     // Its journal is one nobody reads again, as when its volume is lost.
     const lost = gateHere('lost', readFileSync(rig.recordFile, 'utf8'), () => Infinity)
     const { frozen } = expectKind(await lost({ kind: 'freeze', lab: lab.name }), 'frozen')
     const { copy } = expectKind(await lost({ kind: 'copy', frozen }), 'copied')
-    const left = async () => [...(await named(frozen)), ...(await named(copy))]
+    // Sorted: Docker lists containers that started in the same second in no fixed order.
+    const left = async () => [...(await named(frozen)), ...(await named(copy))].sort()
     const before = await left()
     for (const suffix of ['data0', 'keeper', 'app', 'database'])
       assert.ok(before.includes(`kovo-copy-${frozen}-${suffix}`), before.join())

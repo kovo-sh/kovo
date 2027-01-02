@@ -8,7 +8,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
+import {
+  viewportPoint,
+  type CrossSiteDispatchedClick,
+} from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import type { CrossSiteWsRecord } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../src/server/verify/coding-prove/persona-aliases.ts'
@@ -58,7 +62,9 @@ import {
   crossSiteClaimOf,
   roundMintKindsOf,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import { pageSessionStandIn, witnessStandIn } from './helpers/real-browser-ports.ts'
 
 const TARGET = 'http://app-a.test'
 const XS = 'http://xs.test'
@@ -99,7 +105,9 @@ interface Hop {
   readonly redirectFollowUp?: boolean
 }
 let tick = 0
+let chain = 0
 const hopOf = ({ url, status = 200, location, initiator = XS, redirectFollowUp = false }: Hop) => ({
+  requestId: `chain-${redirectFollowUp ? chain : ++chain}`,
   redirectFollowUp,
   exchange: {
     sealed: true,
@@ -124,25 +132,52 @@ interface PageOpts {
   readonly socketFrom?: string
   readonly clicksFrame?: boolean
 }
-function page(authenticated: boolean, hops: readonly Hop[], opts: PageOpts = {}) {
-  const top = { contentFrameId: 'F0' }
-  const clicks = opts.clicksFrame
-    ? [{ hitTest: { kind: 'hit', top }, hostSpan: { sent: 1e9, done: 1e9 } }]
-    : []
-  const capture = { wsUrl: TARGET.replace('http', 'ws'), initiatorOrigin: opts.socketFrom }
-  const witness = {
+/** A click of the host, after every load, that hit a button in the target's frame. */
+const FRAMED_CLICK: CrossSiteDispatchedClick = {
+  hitTest: {
+    kind: 'hit',
+    controlComputed: { nodeName: 'IFRAME', frameId: 'F0' },
+    iframeComputed: { nodeName: 'BUTTON', elementId: null },
+    top: { hitNodeId: 41, iframeOwnerNodeId: 41, contentFrameId: 'F0' },
+    child: { frameId: 'F0', hitNodeId: 77, controlNodeId: 77 },
+    controlRendering: { kind: 'computed', opacity: 1 },
+  },
+  ...{ dispatchedClicksInContext: 1, point: viewportPoint(200, 80), embedderUrl: `${XS}/` },
+  ...{ hostSpan: { sent: 1e9, done: 1e9 }, preClickAttachedFrameId: 'F0' },
+  ...{ embedderNavigationsAtClick: 0, clickAction: () => null },
+}
+/** A socket to the target that a page of `initiatorOrigin` opened. */
+const socketFrom = (initiatorOrigin: string, browserContextId: string): CrossSiteWsRecord => ({
+  kind: 'settled',
+  capture: {
+    ...{ requestId: 'ws-1', browserContextId, initiatorOrigin, initiator: { kind: 'unattested' } },
+    wsUrl: TARGET.replace('http', 'ws'),
+    handshakeHeaders: { kind: 'lossless', lines: [] },
+    attachedCookies: { kind: 'lossless', cookies: [] },
+    handshake: { kind: 'upgraded', status: 101, acceptVerified: true },
+    ...{ handshakeSpan: { sent: 1, done: 2 }, frames: [], omitted: 0, end: { kind: 'open' } },
+  },
+})
+function page(
+  authenticated: boolean,
+  hops: readonly Hop[],
+  opts: PageOpts = {},
+): CrossSitePageRecord {
+  const witness = witnessStandIn({
     messageLog: () => ({ kind: 'complete', messages: [] }),
-    dispatchedClicks: () => clicks,
-  }
-  const session = {
-    browserContextId: `ctx-${++tick}`,
-    authenticated,
-    webSockets: () => (opts.socketFrom === undefined ? [] : [{ kind: 'settled', capture }]),
+    dispatchedClicks: () => (opts.clicksFrame ? [FRAMED_CLICK] : []),
+  })
+  const browserContextId = `ctx-${++tick}`
+  const session = pageSessionStandIn({
+    ...{ browserContextId, authenticated, witness, witnesses: rootWitness(witness) },
+    webSockets: () =>
+      opts.socketFrom === undefined ? [] : [socketFrom(opts.socketFrom, browserContextId)],
     wireLog: losslessWire(hops.map(hopOf)),
-    witness,
-    witnesses: rootWitness(witness),
-  } as unknown as CrossSiteOriginPageSession
-  return { origin: XS, targetOrigin: TARGET, session } as unknown as CrossSitePageRecord
+  })
+  return {
+    ...{ origin: XS, targetOrigin: TARGET, dial: CANONICAL_DIAL, session, actions: () => [] },
+    twinReplay: { routes: new Map(), replay: async () => assert.fail('no page is replayed') },
+  }
 }
 
 /** The relying party redirected `CODE` to the cross-site origin. */
@@ -349,6 +384,7 @@ function spineOf() {
   const log: string[] = []
   const spine: PhaseSpine<PhaseRun> = {
     ledger: newRoundPhaseLedger(),
+    isStagedProbe: () => false,
     misuse: problem => new Error(problem),
     attribute: (label, run) => {
       const ex = run.recorded.at(-1)

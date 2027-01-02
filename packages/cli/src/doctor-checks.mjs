@@ -4,16 +4,20 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { check, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE, WARN } from './doctor-scan-checks.mjs'
 import { inspectGate } from './lab-copy-gate.mjs'
-import { halfLabs } from './labs-after-restart.mjs'
-import { resolveHome } from './rpc.mjs'
+import { labsStandingStill } from './lab-standstill.mjs'
+import { labFaults } from './lab-now.mjs'
+import { listSavedKeys, listSavedModels } from './model-in-use.mjs'
+import { resolveConnection, resolveHome } from './rpc.mjs'
 import { checkBuildx, updateDockerTool } from './runtime/docker-tools.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { engineInUse, reusedDockerNote } from './runtime/reused-docker.mjs'
 import { KEEPER_BY_HAND, keepWslUp } from './runtime/wsl-guest.mjs'
 import { checkServer, describePin, describeRunning, nearestImageWarning, runningFromLabels, serverFixCommand } from './server-pin.mjs'
 import { setupLogFile } from './setup-log.mjs'
-import { selectedLinuxEngine } from './setup-state.mjs'
-import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, localLabConsent, MIN_DOCKER_API_VERSION } from './stack.mjs'
+import { KEY_IN_DASHBOARD, keyStanding } from './setup-kept-key.mjs'
+import { personFix } from './setup-person.mjs'
+import { loadSetupState, selectedLinuxEngine } from './setup-state.mjs'
+import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION } from './stack.mjs'
 import { compareVersions, MIN_NODE_VERSION, nodeRuntimeLabel } from './version.mjs'
 
 /** The checks that ask Docker or the Kovo server. */
@@ -39,20 +43,39 @@ export function parseJson(text) {
   }
 }
 
+/**
+ * The keys in use that the server has lost or that their provider refuses; no row when there is none, or the server does not say.
+ * @param {object} ctx @param {string} home @param {{ json?: boolean, url?: string }} flags @param {{ ok: boolean }} health
+ */
+export async function lostKeyCheck(ctx, home, flags, health) {
+  if (!health.ok) return []
+  let conn
+  let keys
+  try {
+    conn = resolveConnection(ctx, { url: flags.url, home })
+    keys = await keyStanding(ctx, conn, loadSetupState(home, ctx.now()), { listSavedModels, listSavedKeys })
+  } catch (error) {
+    // The row of the scan worker says why that server cannot be asked.
+    if (!isProbeFailure(error)) throw error
+    return []
+  }
+  if (keys.kind === 'fine') return []
+  const works = keys.kind === 'named' && keys.works
+  // `kovo setup` is about the Kovo in its own folder only.
+  const isOfSetup = conn.setupHome !== null && conn.setupHome === resolveHome(ctx)
+  const fixes = isOfSetup ? keys.fixes : []
+  const ways = flags.json ? fixes : fixes.map(personFix).toReversed()
+  const hint = ways.length === 0 ? KEY_IN_DASHBOARD : `${ways.map(({ text, command }) => `${text}: \`${command}\``).join('. ')}.`
+  const row = check('model-key', 'Key of the AI model', !works, works ? WARN : FAIL, keys.said, hint)
+  return [{ ...row, ...(ways.length === 0 ? {} : { remediation: [ways[0]] }) }]
+}
+
 /** @param {object} ctx */
 export function nodeCheck(ctx) {
   const nodeOk = compareVersions(ctx.nodeVersion, MIN_NODE_VERSION) >= 0
   return check('node', 'Node.js runtime', true, nodeOk ? PASS : FAIL,
     `v${ctx.nodeVersion} ${nodeRuntimeLabel(ctx)}, need >= ${MIN_NODE_VERSION}`,
     `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org).`)
-}
-
-/** Local-lab targets are a consent state, never a failure: `kovo lab boot` writes the overlay when it is needed. */
-export function localLabCheck(home) {
-  const consent = localLabConsent(home)
-  return check('local-lab', 'Local lab targets', false, PASS, consent.kind === 'enabled'
-    ? `enabled by consent (${consent.file})`
-    : 'not enabled (`kovo lab boot` enables it when you test an app in a local lab)')
 }
 
 /** The lab copy gate; no row while this Kovo has none. */
@@ -139,12 +162,20 @@ export async function wslKeeperChecks(ctx, before, engineRuns) {
 }
 
 /**
- * The labs that run without what Kovo adds to them: a row for each. @param {Parameters<typeof halfLabs>[0]} ctx @param {string} home
- * @param {import('./lab-network.mjs').LabEngine['docker']} docker
+ * The labs that run without what Kovo adds to them, or that Kovo cannot use: a row for each.
+ * @param {Parameters<typeof labFaults>[0]} ctx @param {string} home @param {import('./lab-now.mjs').Look} look
  */
-export const halfLabChecks = async (ctx, home, docker) =>
-  (await halfLabs(ctx, () => ({ docker }), home, null)).map(({ what, next }) =>
+export const halfLabChecks = async (ctx, home, look) =>
+  (await labFaults(ctx, look, home)).map(({ what, next }) =>
     check('lab-part-off', 'Labs run with all their parts', false, WARN, what, next))
+
+/**
+ * The labs that stand still with nobody at work on them: a row for each. @param {Parameters<typeof labsStandingStill>[0]} ctx
+ * @param {string} home @param {import('./lab-network.mjs').LabEngine['docker']} docker @param {string} kovoProject
+ */
+export const standingLabChecks = async (ctx, home, docker, kovoProject) =>
+  (await labsStandingStill(ctx, () => ({ docker, kovoProject }), home)).map(({ what, next }) =>
+    check('lab-stands-still', 'No lab stands still', false, WARN, what, next))
 
 /** Whose Docker answers, for a Kovo that is on this Linux computer and not in its VM. @param {boolean} inUse */
 export async function reusedNote(ctx, home, inUse, probes) {

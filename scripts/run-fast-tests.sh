@@ -11,13 +11,15 @@
 #      Node flags, with TAP per-case drift detection and 2-pass stale-entry verification.
 #
 # UI tier (Test-Suite v2 Move 2a): real Playwright/Chromium suites live in tests/ui/*.test.ts and are
-# NOT part of the default backend fast gate (zero Chromium launches there). `--ui-only` runs just the
+# NOT part of the default backend fast gate (no Chromium there unless asked for, see below). `--ui-only` runs just the
 # UI tier and `--include-ui` runs both; UI suites never share a process (always isolated) and at most
 # KOVO_UI_TEST_JOBS (default 4, also capped by --jobs) run concurrently so Chromium never stampedes.
 # UI_TIER_PINNED lists top-level real-Chromium suites that belong to the UI tier but cannot be git mv'd
-# yet. Backend suites run with PLAYWRIGHT_BROWSERS_PATH pointed at a missing sentinel, so any backend
-# Chromium launch fails loudly (CI fast-tests installs no browser); KOVO_FAST_TEST_ALLOW_CHROMIUM=1
-# opts out. tests/t2-ui-tier-split.test.ts guards that no top-level suite imports Playwright again.
+# yet. Backend suites run with PLAYWRIGHT_BROWSERS_PATH pointed at a missing sentinel, so a backend case that
+# needs Chromium skips itself here; KOVO_FAST_TEST_ALLOW_CHROMIUM=1 lets it find the host's browser. GitHub has a
+# browser in fast-tests and e2e-ui and says so with KOVO_REQUIRE_BROWSER_TESTS=1: backend suites find it, and a case that
+# skips for want of a browser fails its file (scripts/lib/fast-test-required-browser.mts).
+# tests/t2-ui-tier-split.test.ts guards that no top-level suite imports Playwright again.
 #
 # Scheduling: CPU/memory-aware default concurrency (4..24 from os.availableParallelism());
 # longest-expected-first (LPT) ordering from per-file timing history; shared NODE_COMPILE_CACHE for
@@ -41,8 +43,9 @@
 # default 0.75, or a >= 5s host test-slot wait), each re-runs once at concurrency=1; all pass ->
 # CONTENTION_FLAKE_CLEARED + a `contention_flake` row in the same flake ledger,
 # any retry failing or timing out again stays a hard FAIL. Same opt-out. An overloaded host (dual-horizon CPU
-# load per core > OVERLOAD_LOAD_PER_CORE) never re-runs them here: CONTENDED_RETRY_CROSS_HOST, the files stay FAIL
-# and a sharded gate re-runs them on another node (scripts/lib/sharded-gate-cross-host-retry.mts). Every file that stays
+# load per core > OVERLOAD_LOAD_PER_CORE) that is a shard of a split gate never re-runs a timed-out file, by this retry,
+# the flake retry or the warm fallback: CONTENDED_RETRY_CROSS_HOST, the files stay FAIL and the gate re-runs them on
+# another node (scripts/lib/sharded-gate-cross-host-retry.mts). Every file that stays
 # FAIL prints one GATE_FILE_FAIL_CAUSE line (timeout | failure, lib/flake-ledger-sink.mts), typed over all of its runs. A file killed
 # as stuck (lib/fast-test-stuck-watch.mts) or at the outer wall cap is a TEST_TIMEOUT FAIL even when a case failed first (classifyFileRun).
 #
@@ -58,6 +61,7 @@
 #   bash scripts/run-fast-tests.sh --suites-only --include-ui --quarantine tests/QUARANTINE.json
 #   KOVO_UI_TEST_JOBS=2 ...                 # max concurrent tests/ui Chromium suites (default 4)
 #   KOVO_FAST_TEST_ALLOW_CHROMIUM=1 ...     # let backend suites find the host Playwright Chromium
+#   KOVO_REQUIRE_BROWSER_TESTS=1 ...        # the same, and a case that skips for want of a browser fails its file
 #   KOVO_FAST_TEST_JOBS=12 bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json
 #   KOVO_FAST_TEST_COMPILE_CACHE=0 ...      # disable the shared V8/TS compile cache
 #   KOVO_FAST_TEST_TIMINGS=0 ...            # ignore/skip updating host timing history (seed only)
@@ -175,10 +179,16 @@ if (( BATCH_RECEIPTS == 1 )) && [[ -z "$FILES_STREAM" || "$JSON_OUT" != 1 ]]; th
   exit 2
 fi
 
+# Neither the scoped runner nor another machine applies KOVO_REQUIRE_BROWSER_TESTS, so they refuse it.
+if [[ "${KOVO_REQUIRE_BROWSER_TESTS:-}" == 1 ]] && (( SCOPED_MODE == 1 || POOL_MODE == 1 )); then
+  echo "FAIL: KOVO_REQUIRE_BROWSER_TESTS=1 cannot be combined with --files or --pool (use --file)" >&2
+  exit 2
+fi
+
 # Share one V8 cache with hermetic children in EVERY run mode, so this sits above the scoped exec: it exports or unsets
 # NODE_COMPILE_CACHE, and buildHermeticTestEnv (runtime-profile.ts) hands that to each child. When over budget, evict the
 # least recently accessed bytecode files first so a cold checkout does not flush the warm dependency cache.
-# ONE cache dir for workers, fast tests, gates and remote runs: $HOME/.cache/kovo/node-compile-cache (node-compile-cache.mts).
+# A checkout on a pool machine brings its own folder in NODE_COMPILE_CACHE; everything else shares one (node-compile-cache.mts).
 FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${HOME:-/tmp}/.cache/kovo/node-compile-cache}}"
 if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == off || "${KOVO_NODE_COMPILE_CACHE:-}" == 0 ]] ||
   ! mkdir -p "$FAST_TEST_COMPILE_CACHE_DIR"; then
@@ -186,28 +196,19 @@ if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == o
 else
   export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
   # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
-  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. Victims go to
-  # batched `xargs rm`. A runner nested in a `node --test` suite never prunes a cache dir it only inherited.
-  (( CHECK_ONLY == 1 )) || [[ -n "${NODE_TEST_CONTEXT:-}" && -z "${KOVO_FAST_TEST_COMPILE_CACHE:-}" ]] || (
+  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. A runner
+  # nested in a `node --test` suite never prunes a cache dir it only inherited. A gate slot's folder is trimmed when the
+  # slot is given back (pool-remote-run.mts), never while tests run.
+  (( CHECK_ONLY == 1 )) || [[ "$NODE_COMPILE_CACHE" == */kovo-gate-slot-*/node-compile-cache ]] ||
+    [[ -n "${NODE_TEST_CONTEXT:-}" && -z "${KOVO_FAST_TEST_COMPILE_CACHE:-}" ]] || (
     flock -n 9 || exit 0
     stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
     [[ -n "$(find "$stamp" -maxdepth 0 -mmin -30 2>/dev/null)" ]] && exit 0
     touch -- "$stamp" 2>/dev/null || true
     limit_mb="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-2048}"
-    floor_mb="${KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB:-0}"
-    [[ "$limit_mb" =~ ^[0-9]+$ && "$floor_mb" =~ ^[0-9]+$ ]] || exit 0
-    limit_kb=$(( (10#$limit_mb > 10#$floor_mb ? 10#$limit_mb : 10#$floor_mb) * 1024 ))
-    used_kb=$(du -skH -- "$NODE_COMPILE_CACHE" | cut -f1) || exit 0
-    (( used_kb > limit_kb )) || exit 0
-    find -H "$NODE_COMPILE_CACHE" -regextype posix-extended -type f -regex '.*/[[:xdigit:]]{8}' \
-      -printf '%A@ %k %p\0' | LC_ALL=C sort -zn | {
-      remaining_kb=$used_kb
-      while (( remaining_kb > limit_kb )) && IFS= read -r -d '' entry; do
-        entry=${entry#* }; (( remaining_kb -= ${entry%% *} ))
-        printf '%s\0' "${entry#* }"
-      done
-      echo "node-compile-cache: evicting $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
-    } | xargs -0 -r rm -f --
+    [[ "$limit_mb" =~ ^[0-9]+$ ]] || exit 0
+    . scripts/lib/node-compile-cache-prune.sh
+    kovo_prune_compile_cache "$NODE_COMPILE_CACHE" "$((10#$limit_mb * 1024))"
   ) 9>>"$NODE_COMPILE_CACHE/.kovo-prune.lock"
 fi
 
@@ -313,7 +314,6 @@ UI_TIER_PINNED=(
   "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on its QUARANTINE.json entry"
   "ui-pinned|tests/v4-m2-broker-browser-probes.test.ts|real Chromium ScopedBrowser sessions; git mv blocked on QUARANTINE.json entries"
   "ui-pinned|tests/v3-protocol-browser.test.ts|real Chromium ScopedBrowser/browser_chain sessions (indirect launch via src/server, no Playwright import so tests/ui/ Playwright-suite guard blocks git mv)"
-  "ui-pinned|tests/v7-cut3e-retire.test.ts|real Chromium browser_sink confirm/retest (indirect launch via src/server floor-recipe browserSessionSeam, no Playwright import so tests/ui/ guard blocks git mv)"
 )
 
 gate_fail=0
@@ -441,6 +441,7 @@ const {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
   prepareHermeticTestDir,
+  testSandboxRoot,
   parseTapOutput,
   skippedCaseNames,
 } = profileMod
@@ -459,9 +460,13 @@ const jobs = Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8)
 const uiMode = ['only', 'include'].includes(process.env.FAST_TEST_UI_MODE || '') ? process.env.FAST_TEST_UI_MODE : 'exclude'
 // Max concurrent tests/ui Chromium suites (never above the overall job count).
 const uiJobs = Math.max(1, Math.min(jobs, Number(process.env.FAST_TEST_UI_JOBS) || 4))
-// Backend suites get a missing Playwright browsers dir so a leaked Chromium launch fails loudly
-// (parity with CI fast-tests, which installs no browser). UI-tier suites keep the real browsers.
-const allowBackendChromium = process.env.FAST_TEST_ALLOW_CHROMIUM === '1'
+// A run that must have a browser turns a skip for want of one into a failure (null: such a skip stays a skip).
+const requiredBrowser = process.env.KOVO_REQUIRE_BROWSER_TESTS === '1'
+  ? await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-required-browser.mts')).href)
+  : null
+// Backend suites get a missing Playwright browsers dir, so a node with a browser runs the same cases as one without.
+// UI-tier suites keep the real browsers, and so does every suite of a run that allows or requires one.
+const allowBackendChromium = requiredBrowser !== null || process.env.FAST_TEST_ALLOW_CHROMIUM === '1'
 const NO_CHROMIUM_SENTINEL = '/nonexistent/kovo-backend-fast-gate-has-no-chromium--move-real-browser-suites-to-tests-ui'
 // GHA runners are ~2x slower than dev hosts: CI gets 2x the stuck limit and the UI case timeout so a
 // slow shared runner never red-locks main on a test that passes locally.
@@ -469,7 +474,9 @@ const IS_CI = process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true'
 const CI_TIMEOUT_SCALE = IS_CI ? 2 : 1
 // A backend file is stopped after this much wall time, less the time it waited for a core (lib/fast-test-stuck-watch.mts),
 // so a loaded host does not use up its limit; its cases have no timeout of the runner's own.
-const FILE_STUCK_MS = 55_000 * CI_TIMEOUT_SCALE
+// The pre-queue check refuses a changed file that needs more processor time than this (lib/pre-enqueue-test-cpu.mts).
+const FILE_LIMIT_MS = 55_000
+const FILE_STUCK_MS = FILE_LIMIT_MS * CI_TIMEOUT_SCALE
 // UI suites drive real Chromium (20-80s per file), and keep a plain wall clock: a case timeout and the wall stop.
 const UI_TEST_TIMEOUT_MS = 180_000 * CI_TIMEOUT_SCALE
 const FILE_WALL_MS = 600_000 // the outer wall stop of every file, UI or backend
@@ -1073,14 +1080,15 @@ const testChildJobsEnv = file => flakeMod?.testChildJobsEnv(testWeight(file)) ??
 // `host` (lib/flake-ledger-sink.mts FlakeRowHost via run-fast-tests.mjs sampleFlakeRowHost): this host, its load1 when
 // the child finished, and the child's slot wait / host-wide slots held / slot total at spawn -- the block every
 // flake-ledger row of this file carries. A checkout without the helper writes no flake rows, so `host` is null there.
+const childHostOf = slot =>
+  flakeMod ? flakeMod.sampleFlakeRowHost(slot ?? { slotWaitMs: 0, slotsHeld: 0, slotsTotal: 0 }) : null
 async function runTestChild(cmd, env, maxOutputBytes, stuckMs, weight) {
   const slot = testSlots ? await testSlots.acquire(weight) : null
   try {
     const out = spawnMod
       ? await spawnMod.spawnTestChild(cmd.file, cmd.args, { env, timeoutMs: cmd.timeoutMs, maxOutputBytes, stuckMs })
       : await runPlainChild(cmd, env, maxOutputBytes)
-    const host = flakeMod ? flakeMod.sampleFlakeRowHost(slot ?? { slotWaitMs: 0, slotsHeld: 0, slotsTotal: 0 }) : null
-    return { ...out, host }
+    return { ...out, host: childHostOf(slot) }
   } finally {
     slot?.release()
   }
@@ -1235,6 +1243,7 @@ function failRun(err) {
   } else console.error(`FAIL: fast-test pool: ${err?.message ?? err}`)
   process.exit(1)
 }
+streamBundle?.dropForeignBundle(repoRoot)
 await buildFor(orderedRunFiles).catch(failRun)
 
 const qBanner = quarantinePath
@@ -1443,6 +1452,7 @@ function evaluateFileExecution(file, execRes) {
       unlistedFailures.push(c)
     }
   }
+  unlistedFailures.push(...(requiredBrowser?.missingBrowserFailures(parsed.cases, file) ?? []))
 
   // A kill at a limit (stuck, or the outer wall cap) is a timing verdict (classifyFileRun), first in the FAIL reason even
   // when a case failed before it: a starved child's assertion (`null !== 0`) never names the timeout, so the verdict line
@@ -1510,6 +1520,7 @@ function evaluateFileExecution(file, execRes) {
     ms,
     cpuMs,
     timedOut,
+    killed: timedOut && failingCases.length === 0 ? { cpuMs: execRes.stuck?.cpuMs ?? null } : null,
     tests: parsed.cases.length || parsed.summary.tests,
     pass: passingCases.length,
     fail: unlistedFailures.length,
@@ -1540,7 +1551,7 @@ function unitCacheHitResult(file) {
 // a base re-run sees the paths the gate saw. The runner's own bookkeeping (flake ledger) keeps the real state dir.
 function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
-  const sandboxDir = prepareHermeticTestDir(preferredTmpRoot, 'kf-')
+  const sandboxDir = prepareHermeticTestDir(testSandboxRoot(absFile, preferredTmpRoot), 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
   const extraEnv = { ...testChildJobsEnv(file) }
@@ -1636,7 +1647,19 @@ async function runWarmUnit(unit, slot) {
   }
   let v = warmMod.warmVerdict(warm)
   // The warm run's failing cases, for a flake row's cause: a lost runner process or a file error names no case.
-  let failures = [{ failureType: warm.kind === 'worker_lost' && warm.reason === 'timeout' ? 'timeout' : 'processError' }]
+  const handOffWarm = r => {
+    Object.assign(r, { mode: 'warm', overlapped: slot.overlapped, host: childHostOf(lease) })
+    noteAffectedFailure(r)
+    return { results: [r], requeue: [] }
+  }
+  const warmTimedOut = warm.kind === 'worker_lost' && warm.reason === 'timeout'
+  let failures = [{ failureType: warmTimedOut ? 'timeout' : 'processError' }]
+  if (warmTimedOut && handedOff({ unlistedFailures: failures })) {
+    const stuck = { limitMs: FILE_STUCK_MS, text: `file limit of its warm run: ${warm.detail}` }
+    return handOffWarm(evaluateFileExecution(file, {
+      parsed: parseTapOutput('', repoRoot), tapText: '', err: null, ms: warm.wallMs, cpuMs: null, timedOut: true, stuck, stderrSnippet: '',
+    }))
+  }
   if (v.kind === 'attributed') {
     const r = judgeWarm(file, v)
     if (warmPasses(r)) {
@@ -1645,6 +1668,7 @@ async function runWarmUnit(unit, slot) {
       r.overlapped = slot.overlapped
       return { results: [r], requeue: [] }
     }
+    if (!r.ok && handedOff(r)) return handOffWarm(r)
     v = { kind: 'warm_failed', why: r.reason || 'missing quarantined case' }
     failures = r.unlistedFailures
   }
@@ -1672,6 +1696,12 @@ async function runPoolUnit(unit, slot) {
   noteAffectedFailure(r)
   return { results: [r], requeue: [] }
 }
+const hostLoad = () => ({
+  host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
+  slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env),
+})
+// A file that timed out on an overloaded shard of a split gate gets no second run here: another node's run decides it.
+const handedOff = r => contendedMod !== null && contendedMod.overloadedHandOff(r, hostLoad(), process.env)
 const flakeRetryEnabled = flakeMod ? !flakeMod.flakeRetryDisabled({ env: process.env }) : false
 // Contended-timeout retry over the failures the overlap retry left (see lib/contended-timeout-retry.mts). Every
 // considered result is remembered (one retry per file, ever); cleared files are swapped in after the pool drains.
@@ -1693,8 +1723,7 @@ async function retryContendedTimeouts(failed) {
   const out = await contendedMod.retryContendedTimeouts(failed, {
     enabled: flakeRetryEnabled,
     isolated: new Set(failed.filter(r => r.isolatedRetry === 'failed')),
-    load: { host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
-      slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env) },
+    load: hostLoad(),
     rerun: rerunAs('contended_timeout_retry'),
     nowMs: () => Date.now(),
     nowIso: () => new Date().toISOString(),
@@ -1705,12 +1734,15 @@ async function retryContendedTimeouts(failed) {
   return out.ok
 }
 // The report's row of a result. limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by
-// lib/pre-enqueue-slow-tests.mts.
+// lib/pre-enqueue-slow-tests.mts. cpuLimitMs (null: a browser suite), killed (null: not stopped at a limit, or a case
+// failed before; its cpuMs is the CPU time the stop saw, or null): read by lib/pre-enqueue-test-cpu.mts.
 const fileRowOf = r => ({
   file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
   skippedNames: r.skippedNames ?? null,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
+  cpuLimitMs: isUiTierFile(r.file) ? null : FILE_LIMIT_MS,
+  killed: r.killed ?? null,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
 })
 const writeMarker = jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line)
@@ -1773,7 +1805,7 @@ try {
       ? { kind: 'settle', after: jsonOut ? 'delivered' : 'in-flight', settle: async failed => {
           const retry = flakeMod
             ? await flakeMod.runIsolatedFlakeRetries(failed, {
-                concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: rerunAs('overlap_flake_retry'),
+                concurrency: effectiveJobs, enabled: flakeRetryEnabled, handedOff, rerun: rerunAs('overlap_flake_retry'),
               })
             : { concurrency: effectiveJobs, skipped: 'helper_missing', candidates: 0, flaky: [], failedAgain: [] }
           streamRetries.push({ failed, retry })
@@ -1802,6 +1834,7 @@ const finalRetry = flakeMod
   ? await flakeMod.runIsolatedFlakeRetries(results.filter(r => !streamRetried.has(r)), {
       concurrency: effectiveJobs,
       enabled: flakeRetryEnabled,
+      handedOff,
       rerun: rerunAs('overlap_flake_retry'),
     })
   : {
@@ -2070,7 +2103,7 @@ if (jsonOut) {
   if (slowPassLines.length > 0) console.log(slowPassLines.join('\n'))
   if (warmFileCount > 0) {
     const ranWarm = results.filter(r => r.mode === 'warm').length
-    console.log(`Warm pool: ${ranWarm} file(s) passed warm, ${results.length - ranWarm} ran isolated`)
+    console.log(`Warm pool: ${ranWarm} file(s) ran warm, ${results.length - ranWarm} ran isolated`)
   }
   const unitCacheHits = results.filter(r => r.mode === 'unit-cache-hit').length
   if (unitCacheHits > 0) console.log(`Gate unit cache: ${unitCacheHits} file(s) skipped on an enforced hit (GATE_UNIT outcome=hit)`)

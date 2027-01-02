@@ -28,6 +28,7 @@ import { recordWrite } from './helpers/refresher-inputs-store.ts'
 import { scriptedFirebase } from './helpers/scripted-firebase-service.ts'
 import { ScriptedSignInManager, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const PROVIDER = 'https://idp.example.test'
 const PASSWORD = 'signed-in-page-pass-51c9'
@@ -47,6 +48,10 @@ interface App {
   readonly keeps?: 'cookie' | 'storage'
   /** The lab's gateway, which takes the provider's tokens for this audience: the app's own. */
   readonly gateway?: { readonly origin: string; readonly audience: string }
+  /** An API origin of the app that its page has not called yet. */
+  readonly api?: string
+  /** What the browser holds beside the token when the sign-in ends. */
+  readonly cookies?: readonly { readonly name: string; readonly value: string }[]
 }
 
 interface OpenPage {
@@ -56,6 +61,8 @@ interface OpenPage {
   /** Another account's token stands in the page from now on. */
   subject: string
   crashed: boolean
+  /** The cookies beside its token. */
+  cookies: readonly { readonly name: string; readonly value: string }[]
   /** What the page is answered with when Kovo opens it again. */
   answer: ReturnType<Page['openedAgain']>
   /** Its server cannot renew either, as it asks the same provider. */
@@ -121,6 +128,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     }
     const page: OpenPage = {
       ...{ account: '', open: true, openings: 0, subject: '', crashed: false },
+      cookies: app.cookies ?? [],
       ...{ answer: { status: 200 }, asks: () => {}, providerDown: false },
       ...{ tell: () => assert.fail('no browser yet'), lose: () => assert.fail('no browser yet') },
     }
@@ -148,7 +156,10 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
         pages.push(page)
         if (inStorage) await send('GET', '/api/me', { authorization: `Bearer ${token}` })
       },
-      cookies: () => (inStorage ? [] : [{ name: '__session', value: current() }]),
+      cookies: () => [
+        ...page.cookies,
+        ...(inStorage ? [] : [{ name: '__session', value: current() }]),
+      ],
       storage: () =>
         inStorage
           ? [{ origin, localStorage: [{ name: 'auth', value: JSON.stringify({ t: current() }) }] }]
@@ -177,7 +188,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     }
     override async authenticatePersona(
       ...args: Parameters<ScriptedSignInManager['authenticatePersona']>
-    ): Promise<AuthenticateResult> {
+    ): ReturnType<ScriptedSignInManager['authenticatePersona']> {
       signingIn += 1
       try {
         return await super.authenticatePersona(...args)
@@ -197,10 +208,13 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     store.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const origins = [origin, ...(app.gateway ? [app.gateway.origin] : [])]
+  const origins = [
+    origin,
+    ...(app.gateway ? [app.gateway.origin] : []),
+    ...(app.api ? [app.api] : []),
+  ]
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'Pages stay open', seeds: origins },
-    environment: 'local-lab',
   })
   if (app.gateway) {
     const { origin: at, audience } = app.gateway
@@ -225,7 +239,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
       }).id,
   )
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Pages stay open', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Pages stay open' },
     ...{ capabilityTier: 2, approvedPersonaIds: personaIds, budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -614,7 +628,7 @@ test('an account whose session does not end, and any other sign-in, closes its b
   const scan = await scanOf(t, { ...CLERK_LIKE, lifeMs: HOUR })
   const { manager, store, projectId, personaIds } = scan
   const [ada = ''] = personaIds
-  const result = await manager.authenticatePersona(store, projectId, ada)
+  const result = succeeded(await manager.authenticatePersona(store, projectId, ada))
   await scan.settled()
   assert.deepEqual([scan.pages[0]?.open, result.refresh], [false, undefined])
 })
@@ -644,4 +658,47 @@ test("after an hour the lab's gateway gets the renewed token of each account, an
   }
   assert.equal(scan.signIns.length, 2)
   scan.assertNothingLeaked()
+})
+
+/** The bearer that a request of the run to `api` carries now, and whether the page renewed the session by then. */
+async function sentToApi(
+  t: TestContext,
+  cookies: App['cookies'],
+  during: (page: OpenPage) => void,
+) {
+  const api = 'http://app-a-api:8080'
+  const scan = await scanOf(t, { ...CLERK_LIKE, keeps: 'storage', api, cookies: cookies ?? [] })
+  await scan.start()
+  const sentTo = (to: string) => {
+    const [persona] = resolveRunPersonas(scan.store, scan.projectId, scan.personaIds).values()
+    const headers = buildPersonaHeader(persona ?? assert.fail(), requireCanonicalOrigin(to))
+    return headers?.Authorization ?? null
+  }
+  const read = () => ({ app: sentTo(scan.origin), api: sentTo(api) })
+  const first = read()
+  during(scan.pages[0] ?? assert.fail('no page'))
+  await scan.pass(2 * MINUTE, false)
+  const later = read()
+  assert.ok(first.app !== null && later.app !== null)
+  assert.notEqual(later.app, first.app, 'the page renewed the token')
+  assert.equal(scan.signIns.length, 1, 'with no new sign-in')
+  scan.assertNothingLeaked()
+  return { first, later }
+}
+
+const THEME = [{ name: 'theme', value: 'dark' }]
+
+for (const [name, during] of [
+  ['no cookie', () => {}],
+  ['a cookie that came after the sign-in', (page: OpenPage) => void (page.cookies = THEME)],
+] as const)
+  test(`a renewed lone bearer still goes to the API the page never called: ${name}`, async t => {
+    const { first, later } = await sentToApi(t, [], during)
+    assert.equal(first.api, first.app, 'the sign-in gave it to the API')
+    assert.equal(later.api, later.app, 'and so does the renewal')
+  })
+
+test('a bearer beside a cookie of the sign-in never goes to an API the page did not call', async t => {
+  const { first, later } = await sentToApi(t, THEME, () => {})
+  assert.deepEqual([first.api, later.api], [null, null])
 })

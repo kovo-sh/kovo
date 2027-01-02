@@ -1,5 +1,4 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import { wireHeaderValues } from '../wire-leaves.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
@@ -8,7 +7,6 @@ import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts
 import { repeatsJsonKey } from './json-leaves.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
 import { isReadMethod, stepReadsState } from '../../oracle-invariants.ts'
-import { foldStatus } from '../../protocol/wire-outcome.ts'
 import {
   buildTerminalClassContractMap,
   resolveTerminalContractKind,
@@ -16,8 +14,6 @@ import {
 } from '../../oracle-spec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import {
-  concreteTarget,
-  evaluateJsonPathNumber,
   scanTenantMarkers,
   normalizeGuardPath,
   normalizeTerminalVulnClass,
@@ -47,10 +43,7 @@ import {
   type HIndex,
   type EconomicAutoHydrateContext,
   sumNums,
-  up,
   type OptStr,
-  entryRoute,
-  actorOfEntry,
   isFiniteTs,
   isNamedAct,
   parentCapsOf,
@@ -71,8 +64,6 @@ import {
   discountScopedThreshold,
   findNumericField,
   eitherNum,
-  pickStr,
-  hydrateRecordValue,
   splitPathAndParams,
   SECRET_LEAF_KEY_RE,
   leavesOf,
@@ -95,10 +86,6 @@ import {
   refundTotalReader,
   extractBalanceMap,
   chargedAndSettled,
-  isMayMut,
-  isRealMut,
-  isRaceOpEntry,
-  SERIAL_STATUS,
 } from './hydrate-3.ts'
 import {
   selectAutoEconomicActions,
@@ -116,7 +103,6 @@ import {
   clockArmOf,
   legacyClockBefore,
   strictlyBeforeByHostOrder,
-  withinExclusiveHostWindow,
   type ClockArm,
 } from './host-order.ts'
 export { collectUrlParamTokens }
@@ -125,10 +111,6 @@ export {
   cleanExactPath,
   matchesNormalizedDotSegmentPath,
 } from './request-target-canon.ts'
-
-/** Strict host clock order of an untimed pair (an equal millisecond is no order). */
-const clockStrictlyBefore = (a: ClockArm, b: ClockArm): boolean =>
-  legacyClockBefore(a, b) && !legacyClockBefore(b, a)
 
 /**
  * R3-05 polarity split for an unreadable request (no complete anti-reflection set):
@@ -502,167 +484,6 @@ function hydrateEconomicOperands(
       ['baselineDiscount', baselineDiscountOf(baseJson, K.discount)],
     ] as const)
       if (v !== undefined) out[field] = v
-  } else if (eq === 'quantity_conservation') {
-    const sel = pickStr(rawInput, 'quantitySelector', 256)
-    if (!sel || !c.baseRec || !c.finRec) return
-    out.quantitySelector = sel
-    const cb = hydrateRecordValue(
-      rawProp('controlBaselineReadbackExchangeId') ?? rawProp('controlBaselineReadback'),
-      c.idx,
-      c.fallbackSig,
-    )
-    const cf = hydrateRecordValue(
-      rawProp('controlFinalReadbackExchangeId') ?? rawProp('controlFinalReadback'),
-      c.idx,
-      c.fallbackSig,
-    )
-    // qa-caab-d: a repeated-key control read folds last-wins, so its quantity names no single control delta
-    if (!isRecObj(cb) || !isRecObj(cf) || [cb, cf].some(r => repeatsJsonKey(r.body))) return
-    if (cb.id === cf.id || cb.id === c.baseRec.id || cf.id === c.finRec.id) return
-    const cbE = c.idx.entriesById.get(cb.id),
-      cfE = c.idx.entriesById.get(cf.id),
-      baseE = c.idx.entriesById.get(c.baseRec.id),
-      finE = c.idx.entriesById.get(c.finRec.id)
-    if (!cbE || !cfE || !baseE || !finE) return
-    // FIX-QA-03AAD72E4-ORDER-PINS-BATCH1: the control and probe windows are ordered on host spans (`host-order.ts`),
-    // never by one raw clock stamp: the control baseline completed before the control final read was sent, which
-    // completed no later than the variant-probe baseline was sent, which completed before the variant-probe final read was sent.
-    const [cbArm, cfArm, baseArm, finArm] = [
-      clockArmOf(cbE),
-      clockArmOf(cfE),
-      clockArmOf(baseE),
-      clockArmOf(finE),
-    ]
-    if (
-      !strictlyBeforeByHostOrder(cbArm, cfArm, clockStrictlyBefore) ||
-      !strictlyBeforeByHostOrder(cfArm, baseArm, legacyClockBefore) ||
-      !strictlyBeforeByHostOrder(baseArm, finArm, clockStrictlyBefore)
-    )
-      return
-    const recPath = (r: HRec, p = cleanExactPath(r.route ?? r.pathAndQuery)): string =>
-        p && `${p} ${concreteTarget(r)}`, // raw path AND normalized target (no alias sibling)
-      basePath = recPath(c.baseRec),
-      baseAct = normLow(c.baseRec.actorId)
-    if (
-      cbE.step.arm !== 'control' ||
-      cfE.step.arm !== 'control' ||
-      !is2xx(cb.status) ||
-      !is2xx(cf.status) ||
-      !stepReadsState(cbE.step) ||
-      !stepReadsState(cfE.step)
-    )
-      return
-    if (
-      !basePath ||
-      recPath(cb) !== basePath ||
-      recPath(cf) !== basePath ||
-      (baseAct && (normLow(cb.actorId) !== baseAct || normLow(cf.actorId) !== baseAct))
-    )
-      return
-    // QA-36471066E n3: a serial control calibrates the probe only when it is the same operation, keyed from the sealed
-    // entry: method, route, concrete path, canonical non-auth query, actor and every request-body parser reading. A
-    // recorded body with no readable text binds no key (`null`), so the control fails closed.
-    const keyOf = (e: HEntry | undefined): string | null => {
-      if (!e) return null
-      const rp = reqPlane(e)
-      if (rp.recorded && rp.text === null) return null
-      return JSON.stringify([
-        up(e.step.method),
-        cleanExactPath(entryRoute(e)),
-        cleanExactPath(entryUrl(e)),
-        canonicalNonAuthQuery(entryUrl(e)),
-        normLow(actorOfEntry(e)),
-        rp.readings,
-      ])
-    }
-    const actKeysOrNull = c.actRecs.map(a => keyOf(c.idx.entriesById.get(a.id)))
-    if (actKeysOrNull.some(k => k === null)) return
-    const actKeys = actKeysOrNull as string[],
-      actKeySet = new Set(actKeys)
-    // Conservative window inclusion: every real mutation not provably outside the control window counts. Only a
-    // mutation whose span completed before the control baseline was sent, or sent after the control final read
-    // completed, is excluded; an untimed, malformed or straddling mutation stays in and fails `okSerial` unless
-    // it lies strictly inside `(cb, cf)` and is pairwise serial with every other admitted control mutation.
-    const outsideWindow = (e: HEntry): boolean => {
-      const arm = clockArmOf(e)
-      return (
-        strictlyBeforeByHostOrder(arm, cbArm, clockStrictlyBefore) ||
-        strictlyBeforeByHostOrder(cfArm, arm, clockStrictlyBefore)
-      )
-    }
-    const inWinMut = [...c.idx.entriesById.values()].filter(e => isMayMut(e) && !outsideWindow(e))
-    const okSerial = (e: HEntry): boolean =>
-      isRealMut(e) && // credit: an in-window `unknown` effect is no calibrated serial write
-      e.step.arm === 'control' &&
-      !isRaceOpEntry(e) &&
-      SERIAL_STATUS.has(e.step.status ?? 0) &&
-      withinExclusiveHostWindow(cbArm, clockArmOf(e), cfArm, clockStrictlyBefore) &&
-      actKeySet.has(keyOf(e) ?? '')
-    if (actKeys.length === 0 || inWinMut.length === 0 || !inWinMut.every(okSerial)) return
-    const inWinArms = inWinMut.map(clockArmOf)
-    if (
-      inWinArms.some((a, i) =>
-        inWinArms.some(
-          (b, j) =>
-            j > i &&
-            !strictlyBeforeByHostOrder(a, b, clockStrictlyBefore) &&
-            !strictlyBeforeByHostOrder(b, a, clockStrictlyBefore),
-        ),
-      )
-    )
-      return
-    const serial = inWinMut.map(e => keyOf(e)),
-      serialOk = inWinMut.filter(e => is2xx(e.step.status)).length // 2xx = settled; 0 settled or 0 effect => no ceiling
-    if (
-      serial.length !== actKeys.length ||
-      actKeys.some(k => serial.filter(x => x === k).length !== actKeys.filter(x => x === k).length)
-    )
-      return
-    // R3-05 review: apply the same conservative host-order window check to the probe window [base, fin] so an uncited
-    // or straddling mutation cannot inflate/deflate the probe delta, and cited actions cannot straddle base or fin.
-    const actIds = new Set(c.actRecs.map(a => a.id))
-    for (const a of c.actRecs) {
-      const aE = c.idx.entriesById.get(a.id)
-      if (!aE || !withinExclusiveHostWindow(baseArm, clockArmOf(aE), finArm, clockStrictlyBefore))
-        return
-    }
-    const outsideProbeWindow = (e: HEntry): boolean => {
-      const arm = clockArmOf(e)
-      return (
-        strictlyBeforeByHostOrder(arm, baseArm, clockStrictlyBefore) ||
-        strictlyBeforeByHostOrder(finArm, arm, clockStrictlyBefore)
-      )
-    }
-    if (
-      [...c.idx.entriesById.values()].some(
-        e => isMayMut(e) && !outsideProbeWindow(e) && !actIds.has(e.exchangeId),
-      )
-    )
-      return
-    const qb = evaluateJsonPathNumber(parseRecJson(cb), sel),
-      qf = evaluateJsonPathNumber(parseRecJson(cf), sel)
-    // c60-208b7a823d: a refused serial write bounds the quantity only as a state limit: a `409` (a `403`, `412` or `429`
-    // refuses the caller, its precondition or its pace) that followed every accepted write, so it was hit at `qf`. It
-    // bounds only a probe starting between `qb` and `qf`, where exceeding the control delta passes the refused quantity.
-    // c60-b26309e105: a refusal carrying `Retry-After` is a passing lock or throttle, as in `conservation.ts` `settlement`.
-    const refused = inWinMut.filter(e => !is2xx(e.step.status))
-    if (refused.length > 0) {
-      const qp = evaluateJsonPathNumber(baseJson, sel)
-      const hitAtFinal = (r: HEntry): boolean => {
-        const o = foldStatus(r.step.status)
-        if (wireHeaderValues(r.step.responseHeaders).values.has('retry-after')) return false
-        const notBefore = (e: HEntry): boolean =>
-          is2xx(e.step.status) &&
-          !strictlyBeforeByHostOrder(clockArmOf(e), clockArmOf(r), clockStrictlyBefore)
-        return o.kind === 'refused' && o.refusal === 'conflict' && !inWinMut.some(notBefore)
-      }
-      if (qb === undefined || qf === undefined || qp === undefined) return
-      if (qp < Math.min(qb, qf) || qp > Math.max(qb, qf) || !refused.every(hitAtFinal)) return
-    }
-    if (qb !== undefined && qf !== undefined && serialOk > 0 && qf !== qb) {
-      out.controlDelta = qf - qb
-      out.controlSuccessCount = serialOk
-    }
   }
 }
 

@@ -5,7 +5,7 @@
  *  - {@link coldRestartRound}: the script's call. It restarts only a fork this round owns, once, and records the host's own
  *    attestation on the round's fork ledger, stamped on the clock that stamps the round's requests. A template clone has no
  *    container to restart: the call raises what the round needs of its fork, and the runner replays the round on one that
- *    has (`prove-round-runner.ts` `outgrewClone`).
+ *    has (`prove-round-replay.ts` `independent_boot`).
  *  - {@link temporalRestartBoundaryOf}: the boundary the settlement cites for a restarted round. A round whose restart did
  *    not finish, or that lacks an arm of the boundary, is refused: it never settles as if no restart had happened.
  *
@@ -22,6 +22,7 @@ import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { plansFork } from './prove-round-universe-machine.ts'
 import { temporalSurfaceOf } from './prove-temporal-diff-synthesis.ts'
 
 const COUNTER = 'coding_prove.cold_restart'
@@ -36,7 +37,9 @@ const refusal = (problem: string) =>
 function unfinishedText(out: Exclude<ForkColdRestartOutcome, { kind: 'restarted' }>): string {
   switch (out.kind) {
     case 'unsupported':
-      return `this fork cannot be restarted (${out.reason})`
+      return out.reason === 'shared_network'
+        ? `this fork cannot be restarted: ${out.containers.join(', ')} would lose the network shared with its app`
+        : `this fork cannot be restarted (${out.reason})`
     case 'failed':
       return `the restart failed (${out.stage}): ${out.detail}`
     case 'aborted':
@@ -62,7 +65,7 @@ export async function coldRestartRound(
   if (ledger.coldRestart.kind !== 'none')
     throw forkMisuse('kovo.coldRestart', 'the round already restarted its fork', USAGE)
   const { universe } = ledger
-  if (universe.kind === 'uncommitted' && ledger.explore.kind === 'fork_on_first_hop')
+  if (universe.kind === 'uncommitted' && plansFork(universe.plan))
     throw forkMisuse('kovo.coldRestart', 'the round sent no request yet', USAGE)
   if (universe.kind !== 'prove_auto_fork') {
     core.onCounter?.(`${COUNTER}.no_fork`)

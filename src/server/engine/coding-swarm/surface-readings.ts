@@ -8,18 +8,16 @@ import {
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
-import {
-  operationReachOf,
-  type MethodSiblings,
-  type OperationReachState,
-} from './method-sibling-frontier.ts'
+import { operationReachOf, type MethodSiblings, wasSent } from './method-sibling-frontier.ts'
+import { openWorkRowsOf, probedUnservedRowsOf } from './open-work-rows.ts'
 import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
 import { fileOfAnchor, type SourceReadRanges } from './source-read-ranges.ts'
-import type {
-  RouteFileRow,
-  RouteLedgerTally,
-  SurfaceCoverage,
-  SurfaceWorkCounts,
+import {
+  shownProofOf,
+  type RouteFileRow,
+  type RouteLedgerTally,
+  type SurfaceCoverage,
+  type SurfaceWorkCounts,
 } from './surface-rows.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -111,19 +109,16 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const open = openOperationsOf(operations, mounts, params, personas)
-  const reaches = operations.map(operationReachOf(mounts))
-  const reached = (state: OperationReachState): number => reaches.filter(r => r === state).length
+  const open = openWorkRowsOf(operations, mounts, params, personas)
+  const unsent = count(o => !wasSent(o))
   return {
     open,
     discovered: count(o => o.sources.length > 0),
-    wireSent: operations.length - reached('unsent'),
-    probedUnserved: reached('probed_unserved'),
-    unsent: reached('unsent'),
+    wireSent: operations.length - unsent,
+    probedUnserved: probedUnservedRowsOf(open, operations, mounts),
+    unsent,
     live: count(o => o.answers.some(a => isServedAnswer(a) || (a.status >= 300 && a.status < 400))),
     verbsSent: Object.fromEntries(verbsSent),
-    getOnlyPaths: siblings.getOnlyPaths.length,
-    unsentAllowedPaths: siblings.unsentAllowed.length,
     siblings,
     declaredSpecOps: declaredSpecOps + unplaced.length,
     unanchoredSiblingFiles: unanchoredSiblingFiles.length,
@@ -160,7 +155,7 @@ export function surfaceCoverageOf({
       sources: o.sources,
       paramSlots: o.paramSlots,
       authEvidence: o.answers,
-      proofs: declaredNamesOf(o).proofs,
+      proofs: declaredNamesOf(o).proofs.map(shownProofOf),
       liveExemplar: o.liveExemplar,
     })),
     mounts,

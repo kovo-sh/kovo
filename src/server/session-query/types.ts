@@ -5,6 +5,7 @@
  * byte reaches disk; a UI projection such as `readWorkerSession()` applies its own preview clip + run keyring).
  * Genuine absence is modelled as a tagged union, never as an optional field with a silent fallback.
  */
+import type { UsageCostSource } from '../core/ports/llm-judge.ts'
 import type {
   CounterfactualStats,
   CounterfactualUnlockSummary,
@@ -35,6 +36,9 @@ export interface SessionUsage {
   readonly reasoningTokens: number | null
   readonly totalTokens: number
   readonly costUsd: number
+  /** Where `costUsd` came from, and the upstream that served the turn; absent when the row does not say. */
+  readonly costSource?: UsageCostSource
+  readonly upstreamProvider?: string
 }
 
 /** The `toolResult` message answering one tool call, or `pending` when none was persisted. */

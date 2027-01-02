@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { OnStep } from '../src/server/storage/step-machine.ts'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -25,12 +26,12 @@ import {
   personaSecrets,
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
-import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
-import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { placeWorker } from './helpers/place-worker.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const northstar = 'https://northstar.example'
 const apiOrigin = 'https://api.northstar.example'
@@ -82,14 +83,14 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   )
   assert.equal(attempted.length, 0)
 
-  // local-lab requires BOTH grant.allowLocalLab=true AND KOVO_ALLOW_LOCAL_LAB=1
+  // A local-lab grant alone reaches this computer, and no process switch: a name that also resolves elsewhere is refused.
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
     assert.rejects(
       privateBroker.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
-      /public addresses/,
+      /resolved to public address \(93\.184\.216\.34\); a lab is only on this computer/,
     ),
   )
   {
@@ -205,7 +206,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
 // 2. Tier 0-3 Capability Enforcement & Tier 3 Blocking HITL Approve/Deny
 // ============================================================================
 
-test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async t => {
+test('enforces Tiers 1-3 capabilities and Tier 3 HITL approval requests', async t => {
   const broker = new RequestBroker({
     resolve: async () => [publicAddr],
     transport: async (_url, _addr, _sig, opts) => ({
@@ -215,12 +216,6 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
     }),
   })
   const sig = AbortSignal.timeout(5_000)
-
-  // Tier 0 blocks all live traffic
-  await assert.rejects(broker.executeHttp({
-    hopCustody: 'host_choreography',
-    egress: { plane: 'script_http', roundId: null },
-    origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
 
   // Tier 1 allows GET/HEAD/OPTIONS, blocks POST
   const t1 = await broker.executeHttp({
@@ -233,20 +228,14 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
     egress: { plane: 'script_http', roundId: null },
     origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
 
-  // Tier 2 allows an explicitly allowlisted sandbox POST,
-  // blocks non-idempotent/non-allowlisted POST. (The legacy path-substring "idempotent POST"
-  // predicate no longer bypasses authorization: a Tier-2 write needs the operator's explicit
-  // sandboxWriteAllowlist entry, which is what this regression now uses.)
-  const gqlOk = await broker.executeHttp(
-    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
-      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
-    makeGrant({
-      tier: 2,
-      sandboxWriteAllowlist: [{ origin: northstar, method: 'POST', pathPattern: '/graphql' }],
-    }),
-    sig,
+  // Outside a local lab, Tier 2 sends no write, whatever its path or body looks like.
+  await assert.rejects(
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' }, makeGrant({ tier: 2 }), sig),
+    /Tier 3/,
   )
-  assert.equal(gqlOk.status, 200)
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',
@@ -277,31 +266,6 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   )
   assert.equal(approvedRes.status, 200)
 
-  // Store-level HITL approval request lifecycle (approve + deny)
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-hitl-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const storage = openPrimedStore(dir)
-  t.after(() => storage.close())
-  const { id: projectId } = storage.createProject({ requestId: randomUUID(), name: 'HITL', seeds: [northstar], environment: 'public' })
-  const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Tier 3 test', sourceMode: 'public',
-    capabilityTier: 3, budgetUsd: 25, budgetRequests: 100, maxRpsPerOrigin: 5, workerConcurrency: 2, workerMaxTurns: 20,
-  })
-  storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
-  const asset = storage.run(runId).candidates[0]
-  storage.command({ requestId: randomUUID(), runId, action: 'scope', expectedScopeRevision: 0, assetIds: [asset.id], consent: true, capabilityTier: 3 })
-  const worker = storage.makeWorker(storage.run(runId), 'investigation', asset, 'Probe', 'Test approval')
-  const req1 = storage.createApprovalRequest(storage.run(runId), worker, {
-    origin: northstar, method: 'POST', pathAndQuery: '/eval', rationale: 'Safe dynamic math proof', requestPreview: 'POST /eval',
-  })
-  const req2 = storage.createApprovalRequest(storage.run(runId), worker, {
-    origin: northstar, method: 'POST', pathAndQuery: '/other', rationale: 'Second probe', requestPreview: 'POST /other',
-  })
-  assert.equal(storage.listApprovalRequests(runId, 'pending').length, 2)
-  storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req1.id, decision: 'approved' })
-  storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req2.id, decision: 'denied' })
-  assert.equal(storage.getApprovalRequest(runId, req1.id).status, 'approved')
-  assert.equal(storage.getApprovalRequest(runId, req2.id).status, 'denied')
 })
 
 // ============================================================================
@@ -315,7 +279,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
   t.after(() => storage.close())
 
   const rawSecret = 'super-secret-tenant-a-jwt-token-88123'
-  const { id: projectId } = storage.createProject({ requestId: randomUUID(), name: 'Vault Test', seeds: [northstar, docsOrigin], environment: 'public' })
+  const { id: projectId } = storage.createProject({ requestId: randomUUID(), name: 'Vault Test', seeds: [northstar, docsOrigin] })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
     projectId,
@@ -342,7 +306,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
   assert.equal(statSync(join(credDir, files[0])).mode & 0o777, 0o600)
 
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Persona isolation check', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Persona isolation check', 
     capabilityTier: 2, budgetUsd: 25, budgetRequests: 100, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 20,
   })
   storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
@@ -421,7 +385,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
     personaHandle: redirEx.personaHandle,
     status: redirEx.status,
     mediaType: redirEx.mediaType,
-    reqHeaders: redirEx.reqHeaders,
+    reqHeaders: sentHeaderFields(redirEx.reqHeaders),
     respHeaders: redirEx.respHeaders,
     body: redirEx.body,
     extent: 'whole',
@@ -551,57 +515,6 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
 })
 
 // ============================================================================
-// 7. Retired legacy VM kinds (dns_takeover, tls_audit, browser_dom) fail closed
-//    (the real-Chromium ScopedBrowser third-party-abort half lives in tests/boundaries-docker.test.ts)
-// ============================================================================
-
-test('retires dns_takeover, tls_audit, and browser_dom fail-closed', { timeout: 30_000 }, async () => {
-  const noopBroker = new RequestBroker({
-    resolve: async () => [publicAddr],
-    transport: async () => { throw new Error('retired legacy VM branch must never touch transport') },
-  })
-
-  for (const spec of [
-    {
-      ...replayBaseFields(northstar),
-      kind: 'dns_takeover' as const,
-      title: 'Dangling CNAME Subdomain Takeover',
-      category: 'dns-takeover-infra',
-      cwe: 'CWE-284',
-      targetOrigin: northstar,
-      probePath: '/',
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-    {
-      ...replayBaseFields(northstar),
-      kind: 'tls_audit' as const,
-      title: 'Deprecated TLSv1.1 and Expired Certificate',
-      category: 'crypto-tls-transport',
-      cwe: 'CWE-327',
-      targetOrigin: northstar,
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-    {
-      ...replayBaseFields(northstar),
-      kind: 'browser_dom' as const,
-      title: 'Unchecked postMessage Listener Accepts Untrusted Origins',
-      category: 'cors-client-side',
-      cwe: 'CWE-345',
-      targetOrigin: northstar,
-      controlPath: '/safe',
-      probePath: '/vulnerable',
-      checkKind: 'postmessage' as const,
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-  ]) {
-    const res = await verifyReplaySpec({ spec, broker: noopBroker, grant: makeGrant(), signal: AbortSignal.timeout(10_000) })
-    assert.equal(res.verdict, 'dismissed')
-    assert.equal(res.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
-    assert.equal(res.exchanges.length, 0)
-  }
-})
-
-// ============================================================================
 // 8. Zero-LLM rce_proof: dynamic_math, split_echo, oob_canary, anti-reflection, denylist & Tier 3 Gate
 // ============================================================================
 
@@ -641,10 +554,10 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
 
 
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Chain Graph Test', seeds: [northstar, apiOrigin], environment: 'public',
+    requestId: randomUUID(), name: 'Chain Graph Test', seeds: [northstar, apiOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Multi-step chain + compaction + budget test', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Multi-step chain + compaction + budget test', 
     capabilityTier: 1, budgetUsd: 1.0, budgetRequests: 10, maxRpsPerOrigin: 5, workerConcurrency: 4, workerMaxTurns: 50,
   })
   storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
@@ -661,8 +574,8 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     sourceOrigins: [northstar],
   })
   const worker1 = storage.makeWorker(run1, 'investigation', assetA, step1.title, step1.hypothesis, { stepId: step1.id })
-  storage.updateChainStep(step1.id, { status: 'complete', assignedWorkerId: worker1.id })
-  storage.updateWorker(worker1.id, { status: 'complete' })
+  assert.ok(storage.sendStep(step1.id, OnStep.Answer()).ok)
+  placeWorker(storage, worker1.id, { status: 'complete' })
   const fact1 = storage.addFact(run1, worker1, {
     kind: 'endpoint',
     origin: northstar,
@@ -681,8 +594,8 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     stepId: step2.id,
     parentFactIds: [fact1.id],
   })
-  storage.updateChainStep(step2.id, { status: 'complete', assignedWorkerId: worker2.id })
-  storage.updateWorker(worker2.id, { status: 'complete' })
+  assert.ok(storage.sendStep(step2.id, OnStep.Answer()).ok)
+  placeWorker(storage, worker2.id, { status: 'complete' })
   const fact2 = storage.addFact(run1, worker2, {
     kind: 'policy_gap',
     origin: apiOrigin,
@@ -699,7 +612,7 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
 
   // Independent completed worker & 5 facts strictly on origin B (NOT dependent on origin A) for cold-graph compaction
   const cleanWorker = storage.makeWorker(run1, 'investigation', assetB, 'Clean api recon', 'Independent api recon')
-  storage.updateWorker(cleanWorker.id, { status: 'complete' })
+  placeWorker(storage, cleanWorker.id, { status: 'complete' })
   for (let i = 0; i < 5; i += 1) {
     storage.addFact(run1, cleanWorker, {
       kind: 'header',
@@ -867,7 +780,6 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
     'src/server/app/rpc/lab.ts': 1,
     'src/server/boundary/transport/origin-recovery-probe.ts': 1,
     'src/server/orchestration/telemetry/telemetry.ts': 1,
-    'src/server/scheduler/slack-delta-alert.ts': 1,
   }
 
   const loopbackProxyAllowlist = new Set(

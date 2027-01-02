@@ -21,6 +21,7 @@ import {
   viaProxy,
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 type Moment = 'page_requested' | 'email_typed' | 'password_posted' | 'page_hangs'
 
@@ -133,10 +134,13 @@ async function signIn(t: TestContext, trip: { at: Moment; tenantId: string | nul
     }),
   })
   t.after(() => manager.stopAll())
-  const outcome: unknown = await manager.authenticatePersona(storage, projectId, personaId).then(
-    result => result.adapterUsed,
-    (error: unknown) => error,
-  )
+  const outcome: unknown = await manager
+    .authenticatePersona(storage, projectId, personaId)
+    .then(succeeded)
+    .then(
+      result => result.adapterUsed,
+      (error: unknown) => error,
+    )
   const persona = defaultCustodyVault.resolvePersonas(storage, projectId, [personaId])
   const stored = [...persona.values()][0]?.session ?? null
   return { outcome, posts, typed, stored, opened, killSwitch }

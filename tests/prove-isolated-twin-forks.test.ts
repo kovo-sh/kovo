@@ -1,11 +1,9 @@
 /**
- * Rung 1 (<5s, `$0`): the two forks of a self-grant round, and twin freshness read per universe. Real prove host, round
+ * Rung 1 (<5s, `$0`): the one fork of a self-grant round, and twin freshness read per universe. Real prove host, round
  * sandbox, broker fork dial, fact log, dispatch ledger and untouched kernel over one loopback app per universe; the lab's
  * fork checkout (the container boundary) is the one scripted edge.
- *   (1) `transitionToTwinFork` seals the main slice, awaits the main fork's disposal, then checks the twin fork out; a round
- *       it cannot move, a failed disposal and a refused checkout never reach a second or the live universe;
- *   (2) `sealForkSliceAttestation` seals each fork's slice on its own, and refuses any exchange of the other;
- *   (3) a twin that acted on another fork is fresh on this one, while on the shared origin it is still refuted. The app
+ *   (1) a settling round seals on its one fork, which is disposed once, and a stray exchange unseals it whole;
+ *   (2) a twin that acted on another fork is fresh on this one, while on the shared origin it is still refuted. The app
  *       that ignores the field never confirms (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -15,13 +13,10 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import {
   countForkIsolation,
   sealForkIsolationAttestation,
-  sealForkSliceAttestation,
-  type AttestedForkIsolation,
 } from '../src/server/verify/coding-prove/prove-fork-isolation.ts'
 import {
   enterSettlementFork,
   releaseRoundFork,
-  transitionToTwinFork,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
@@ -103,7 +98,6 @@ async function labOf(t: TestContext, app: AppTwin = 'vulnerable') {
   const live = await serveUniverse(t, app)
   const forks: Awaited<ReturnType<typeof serveUniverse>>[] = []
   const events: string[] = []
-  const fault = { refuseCheckout: false, failDispose: false }
   // One lab freezes one `S_0`: every reading names the same epoch.
   const frozen = forkableAtS0(new AbortController().signal)
   const forkUniverse: ProveForkUniversePort = {
@@ -111,7 +105,6 @@ async function labOf(t: TestContext, app: AppTwin = 'vulnerable') {
     port: {
       forkability: () => frozen,
       fork: async () => {
-        if (fault.refuseCheckout) return { kind: 'unavailable', reason: 'run_disposed' }
         const universe = await serveUniverse(t, app)
         const forkId = forkIdOf(forks.push(universe))
         events.push(`checkout ${forkId}`)
@@ -121,9 +114,7 @@ async function labOf(t: TestContext, app: AppTwin = 'vulnerable') {
             ...{ forkId, origin: universe.origin, dbSnapshots: NO_FORK_DB },
             ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
             dispose: async () => {
-              // A disposal takes a while: a transition that did not await it would check out first.
               await new Promise(resolve => setImmediate(resolve))
-              if (fault.failDispose) throw new Error('teardown failed')
               events.push(`dispose ${forkId}`)
             },
           },
@@ -131,14 +122,13 @@ async function labOf(t: TestContext, app: AppTwin = 'vulnerable') {
       },
     },
   }
-  return { live, forks, events, fault, forkUniverse }
+  return { live, forks, events, forkUniverse }
 }
 
 /** One open proof round over the lab, driven hop by hop through the run's broker. */
 async function roundOf(t: TestContext) {
   const lab = await labOf(t)
   const { origin } = lab.live
-  const counters: string[] = []
   const factLog = new HostFactLog()
   const recording = bindRecordedEvidence(
     factLog,
@@ -148,17 +138,20 @@ async function roundOf(t: TestContext) {
     ...proveHostTestPorts(recording.evidence),
     ...{ forkUniverse: lab.forkUniverse, runId: 'isolated-twin-forks', targetOrigin: origin },
     personas: loopbackPersonaInfos(PERSONAS),
-    onCounter: name => void counters.push(name),
     send: recording.send,
   })
   const io = { args: {} }
-  const { state } = openRoundSandbox(core, 1, 1, io, new Set(), new Map(), [], PROOF_ROUND_IO, null)
-  const hop = (persona: string, path: string, json?: unknown) =>
-    dispatchExchange(core, state, persona, {
-      url: `${origin}${path}`,
-      ...(json === undefined ? {} : { method: 'PATCH', json }),
-    })
-  return { ...lab, core, state, counters, factLog, hop }
+  const openRound = () => {
+    const none = new Map()
+    const { state } = openRoundSandbox(core, 1, 1, io, new Set(), none, [], PROOF_ROUND_IO, null)
+    const hop = (persona: string, path: string, json?: unknown) =>
+      dispatchExchange(core, state, persona, {
+        url: `${origin}${path}`,
+        ...(json === undefined ? {} : { method: 'PATCH', json }),
+      })
+    return { state, hop }
+  }
+  return { ...lab, core, factLog, openRound, ...openRound() }
 }
 
 type Round = Awaited<ReturnType<typeof roundOf>>
@@ -172,117 +165,31 @@ async function settlingRound(t: TestContext): Promise<Round> {
   return r
 }
 
-async function enteredTwin(r: Round): Promise<AttestedForkIsolation> {
-  const moved = await transitionToTwinFork(r.core, r.state)
-  assert.equal(moved.kind, 'entered', JSON.stringify(moved))
-  if (moved.kind !== 'entered') throw new Error('unreachable')
-  assert.equal(moved.twinForkId, F2)
-  return moved.main
-}
-
-const DISPOSED_BEFORE_TWIN = 'coding_prove.fork.self_grant_main_fork_disposed_before_twin'
-const REFUSED = /fork_scope_unsupported/
-
-describe('a self-grant round moves from its main fork to a twin fork', () => {
-  it('disposes the main fork before it checks the twin out, and seals each slice on its own fork', async t => {
+describe('a settling round seals on its one fork', () => {
+  it('reaches only its fork, which is disposed once; a later hop refuses', async t => {
     const r = await settlingRound(t)
-    const main = await enteredTwin(r)
-    assert.deepEqual(r.events, [`checkout ${F1}`, `dispose ${F1}`, `checkout ${F2}`])
-    assert.ok(r.counters.filter(n => n === DISPOSED_BEFORE_TWIN).length > 0)
-    assert.deepEqual([main.forkId, main.exchangeIds.length], [F1, 2])
-
-    // The main fork's grant never reached the twin fork.
-    assert.equal((await r.hop('mia', '/api/billing')).status, 403)
-    assert.equal((await r.hop('pat', '/api/billing')).status, 403)
-    const twin = sealForkSliceAttestation(r.state, main)
-    assert.equal(twin.kind, 'attested', JSON.stringify(twin))
-    if (twin.kind !== 'attested') return
-    assert.deepEqual([twin.forkId, twin.s0Epoch, twin.heapEpoch], [F2, main.s0Epoch, 0])
+    const sealed = sealForkIsolationAttestation(r.state)
+    assert.equal(sealed.kind, 'attested', JSON.stringify(sealed))
+    if (sealed.kind !== 'attested') return
+    assert.equal(sealed.forkId, F1)
     assert.deepEqual(
-      [...main.exchangeIds, ...twin.exchangeIds],
+      sealed.exchangeIds,
       r.state.exchanges.map(e => e.exchangeId),
     )
-    assert.deepEqual(r.live.hops, [])
-
     await releaseRoundFork(r.state, r.core)
     await new Promise(resolve => setTimeout(resolve, 20))
-    assert.equal(r.events.at(-1), `dispose ${F2}`)
-    assert.equal(r.events.filter(e => e.startsWith('dispose')).length, 2, 'each fork once')
-    await assert.rejects(r.hop('pat', '/late'), REFUSED)
+    assert.deepEqual(r.events, [`checkout ${F1}`, `dispose ${F1}`])
+    await assert.rejects(r.hop('pat', '/late'), /fork_scope_unsupported/)
+    assert.deepEqual(r.live.hops, [])
   })
 
-  it('a round on two forks is never sealed as one', async t => {
+  it('an exchange scoped again to another fork unseals the whole round', async t => {
     const r = await settlingRound(t)
-    await enteredTwin(r)
-    await r.hop('pat', '/api/billing')
+    const [first] = r.state.fork.scopes
+    r.state.fork.scopes.push({ ...first!, forkId: F2 })
     const whole = sealForkIsolationAttestation(r.state)
     assert.equal(whole.kind === 'refused' && whole.reason, 'exchange_off_fork')
     assert.equal(countForkIsolation(r.state, undefined), null)
-  })
-
-  it('a twin slice refuses the main fork, another `S_0`, an overlap and a stray exchange', async t => {
-    const r = await settlingRound(t)
-    const main = await enteredTwin(r)
-    const late = (await r.hop('pat', '/api/billing')).exchangeId
-    const reasonOf = (over: Partial<AttestedForkIsolation>) => {
-      const sealed = sealForkSliceAttestation(r.state, { ...main, ...over })
-      return sealed.kind === 'refused' ? sealed.reason : sealed.kind
-    }
-    assert.equal(reasonOf({}), 'attested')
-    assert.equal(reasonOf({ forkId: F2 }), 'twin_on_main_fork')
-    assert.equal(reasonOf({ s0Epoch: 's0-other' }), 's0_epoch_mismatch')
-    // A main exchange that ended after the twin fork was installed, and one the main slice never sealed.
-    assert.equal(reasonOf({ exchangeIds: [...main.exchangeIds, late] }), 'exchange_outside_window')
-    assert.equal(reasonOf({ exchangeIds: main.exchangeIds.slice(1) }), 'exchange_off_fork')
-    // A sealed main exchange scoped again to the twin fork.
-    const [first] = r.state.fork.scopes
-    r.state.fork.scopes.push({ ...first!, forkId: F2 })
-    assert.equal(reasonOf({}), 'exchange_off_fork')
-  })
-
-  it('a round that is not settling, or whose main slice is unsealed, stays on its main fork', async t => {
-    const early = await roundOf(t)
-    await early.hop('mia', '/api/me')
-    assert.deepEqual(await transitionToTwinFork(early.core, early.state), {
-      kind: 'main_unsealed',
-      reason: 'not_on_proof_fork',
-    })
-    const anonymous = await roundOf(t)
-    await anonymous.hop('anonymous', '/api/openapi.json')
-    enterSettlementFork(anonymous.state)
-    assert.deepEqual(await transitionToTwinFork(anonymous.core, anonymous.state), {
-      kind: 'main_unsealed',
-      reason: 'no_persona_session',
-    })
-    for (const r of [early, anonymous]) {
-      assert.deepEqual(r.events, [`checkout ${F1}`])
-      assert.equal((await r.hop('mia', '/api/me')).status, 200)
-      assert.ok(!r.counters.includes(DISPOSED_BEFORE_TWIN))
-    }
-  })
-
-  it('a refused twin checkout or a failed disposal ends the wire: no hop reaches any universe', async t => {
-    const refused = await settlingRound(t)
-    refused.fault.refuseCheckout = true
-    const moved = await transitionToTwinFork(refused.core, refused.state)
-    assert.equal(moved.kind, 'twin_unavailable')
-    const stuck = await settlingRound(t)
-    stuck.fault.failDispose = true
-    await assert.rejects(transitionToTwinFork(stuck.core, stuck.state), /teardown failed/)
-    for (const r of [refused, stuck]) {
-      await assert.rejects(r.hop('pat', '/api/billing'), REFUSED)
-      assert.deepEqual([r.forks.length, r.live.hops], [1, []])
-      assert.ok(!r.counters.includes(DISPOSED_BEFORE_TWIN))
-    }
-  })
-
-  it('a round released during the transition keeps no fork', async t => {
-    const r = await settlingRound(t)
-    const moving = transitionToTwinFork(r.core, r.state)
-    await releaseRoundFork(r.state, r.core)
-    assert.deepEqual(await moving, { kind: 'released' })
-    assert.equal(r.forks.length, 1, 'no twin fork was checked out')
-    await assert.rejects(r.hop('pat', '/api/billing'), REFUSED)
   })
 })
 
@@ -368,9 +275,13 @@ describe('twin freshness reads the universe the round ran on', () => {
       ...{ status: 200, actor: 'pat' },
     })
     assert.deepEqual(read(), [...own, 'uncovered'])
-    await enteredTwin(r)
-    // No whole-round seal on two forks: the main fork's exchanges stay in.
-    await r.hop('pat', '/api/billing')
-    assert.equal(read().length, own.length + 2)
+    // Another round's exchange, on its own fork, never touched this one; an unsealed round reads it all the same.
+    const sibling = r.openRound()
+    const foreign = (await sibling.hop('pat', '/api/billing')).exchangeId
+    assert.equal(sibling.state.fork.scopes[0]?.forkId, F2)
+    assert.deepEqual(read(), [...own, 'uncovered'])
+    const [first] = r.state.fork.scopes
+    r.state.fork.scopes.push({ ...first!, forkId: F2 })
+    assert.deepEqual(read(), [...own, 'uncovered', foreign])
   })
 })

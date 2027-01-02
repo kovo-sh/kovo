@@ -9,7 +9,7 @@
  *    that `served` shows at its sole leaf ({@link servedSecretPathsOf}).
  *  - `projection_differential`: the i-th `privileged`, `lowBefore` and `exposure` arms form target i (`>= 2` targets,
  *    equal counts); params `privilegedEntityPath`, `privilegedFieldPath`, `exposureEntityPath`, `exposureFieldPath`.
- * A cross-tenant `secret_mint` read the app never refused the viewer settles here as an open policy, never on the kernel
+ * A cross-tenant `secret_mint` read, whether or not the app ever refused the viewer, settles here as an open policy, never on the kernel
  * (`prove-unrefused-foreign-read.ts`).
  * Every producer miss is a typed host reject naming its unarmed reason; the host never judges a status or a body.
  */
@@ -31,12 +31,11 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { isAuthenticatedActor } from './prove-request-targets.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { type RoundRejectFacts, withRejectFacts } from './prove-reject-facts-types.ts'
 import { arityRoleSlotGap, roleSlotGapReject, type RoleArity } from './prove-role-arity.ts'
 import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
-import { settleUnrefusedForeignRead } from './prove-unrefused-foreign-read.ts'
+import { settleUnrefusedSecret } from './prove-unrefused-foreign-read.ts'
 import {
   SENSITIVE_DISCLOSURE_ORACLE,
   type PreparedDisclosure,
@@ -214,26 +213,6 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   }
 }
 
-/** A `secret_mint` read of another tenant the app never refused (`null`: any other claim, or no one planted mint). */
-async function settleUnrefusedSecret(
-  core: ProveHostCore,
-  state: RoundState,
-  spec: SensitiveDisclosureCausalSpec,
-  pathTemplate: string | undefined,
-): Promise<RoundExecutionResult | null> {
-  if (spec.mode !== SECRET_MINT) return null
-  const plant = state.exchanges.find(e => e.exchangeId === spec.plant)
-  const probe = state.exchanges.find(e => e.exchangeId === spec.exposure)
-  const [secret, ...others] = [...state.deltaMints.values()].flatMap(m =>
-    m.kind === 'string' && plant?.requestBody?.includes(m.value) ? [m.value] : [],
-  )
-  // The producer names an unrecorded arm, an anonymous viewer and an unbound or ambiguous mint.
-  if (plant === undefined || probe === undefined || secret === undefined || others.length > 0)
-    return null
-  if (!isAuthenticatedActor(probe)) return null
-  return settleUnrefusedForeignRead(core, state, { plant, probe, secret, pathTemplate })
-}
-
 /**
  * Everything a `sensitive_disclosure` round needs from the wire before it settles: its claim, the anonymous replay of
  * every exposure, and the citation's host binding (which may send one third-tenant control).
@@ -269,7 +248,7 @@ export async function prepareSensitiveDisclosure({
   return {
     kind: 'claimed',
     mode,
-    exposurePath: claim.exposures[0]!.path,
+    exposure: claim.exposures[0]!,
     bound: await bindSensitiveDisclosureSpec(core, state, claim.spec),
   }
 }

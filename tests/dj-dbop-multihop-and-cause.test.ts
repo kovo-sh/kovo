@@ -6,11 +6,9 @@
  *     the intermediate article) is `owner_fk_foreign` (0 FP); an owner's identity row is an `identity_row` proof;
  *   - E2: `locateDbCanaries` judges contested rows by the full live walk and refuses every multi-row set with a typed
  *     `AmbiguousCause`: a 0-FK audit copy beside the owned row stays refused (`owned_plus_no_fk_copy`, CE-12), as do
- *     `multiple_owned_rows`, `multiple_cells` and `multiple_databases`; an FK-dominant walked pair still narrows;
+ *     `multiple_owned_rows` and `multiple_databases` (several cells of ONE row name it); an FK-dominant walked pair still narrows;
  *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`;
- *   - P38 `created_wire_key`: `requestVerdict` narrows an all-owned, non-FK-dominated pair to the ONE row the create's
- *     wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a no-FK or foreign copy refuses
- *     before any key narrowing.
+ *     a copy in a composite-key or key-less table refuses too, whatever text surrounds the draw in its cell.
  * Synthetic names only (`articles`, `reviews`, `alice` / `bob` / `carol`).
  */
 import assert from 'node:assert/strict'
@@ -160,7 +158,7 @@ describe('E1: multi-hop walked LiveOwnershipProof', () => {
 
 describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', () => {
   const locate = (files: readonly string[], plaintext: string) =>
-    locateDbCanaries(files.map(plantOf), [{ owner: 'bob', plaintext }], CTX, signal(), 'one')
+    locateDbCanaries(files.map(plantOf), [{ owner: 'bob', plaintext }], CTX, signal())
   const ambiguous = (cause: string) => [{ kind: 'refused', reason: 'row_ambiguous', cause }]
 
   it('CE-12: a 0-FK audit copy beside the walked-owned row stays refused as owned_plus_no_fk_copy', async () => {
@@ -187,18 +185,70 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
     ])
   })
 
-  it('one row holding the canary in two cells refuses as multiple_cells', async () => {
+  it('one row holding the canary in two cells is located', async () => {
     const c = marker()
     const file = seedDb(
       `INSERT INTO reviews (id, article_id, title, body) VALUES (5, 10, '${c}', 'see ${c}');`,
     )
-    assert.deepEqual(await locate([file], c), ambiguous('multiple_cells'))
+    assert.deepEqual(await locate([file], c), [
+      { kind: 'row', table: 'reviews', pk: '5', plantIndex: 0 },
+    ])
   })
 
   it('rows in two databases refuse as multiple_databases', async () => {
     const c = marker()
     const sql = `INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');`
     assert.deepEqual(await locate([seedDb(sql), seedDb(sql)], c), ambiguous('multiple_databases'))
+  })
+})
+
+describe('E2: a canary in a table with no single-column key counts as a located row', () => {
+  const hex = (): string => randomBytes(16).toString('hex')
+  const PINS = `CREATE TABLE pins (user_id INTEGER NOT NULL REFERENCES users(id),
+      article_id INTEGER NOT NULL REFERENCES articles(id), label TEXT, extra TEXT,
+      PRIMARY KEY (user_id, article_id));
+    CREATE TABLE scraps (label TEXT);`
+  const locate = (sql: string, ...plaintexts: string[]) =>
+    locateDbCanaries(
+      [plantOf(seedDb(`${PINS} ${sql}`))],
+      plaintexts.map(plaintext => ({ owner: 'bob', plaintext })),
+      CTX,
+      signal(),
+    )
+  const review = (id: number, title: string): string =>
+    `INSERT INTO reviews (id, article_id, title) VALUES (${id}, 10, '${title}');`
+  const pin = (user: number, label: string, extra = ''): string =>
+    `INSERT INTO pins VALUES (${user}, 10, '${label}', '${extra}');`
+  const companion = { kind: 'refused', reason: 'row_ambiguous', cause: 'unkeyed_companion' }
+
+  const layouts: readonly (readonly [string, string])[] = [
+    ['prefixed hex', `kovo_tc_${hex()}`],
+    ['prefixed base64url', 'kovo_tc_Zk3_pQ9xR-tLw7VnYs2HgA'],
+    ['tagged', `kovo_tc_item_${hex()}`],
+    ['email', `${hex()}@kovo-mint.invalid`],
+    ['bare hex', hex()],
+  ]
+  for (const [name, c] of layouts)
+    it(`${name}: a foreign composite-key or key-less copy refuses the keyed row`, async () => {
+      assert.deepEqual(await locate(review(5, c) + pin(101, c), c), [companion])
+      assert.deepEqual(await locate(review(5, c) + pin(101, '', `see ${c}!`), c), [companion])
+      const scrap = `INSERT INTO scraps VALUES ('${c}');`
+      assert.deepEqual(await locate(review(5, c) + scrap, c), [companion])
+    })
+
+  it('a canary only such a row holds is row_unkeyed, and two such rows are ambiguous', async () => {
+    const c = marker()
+    assert.deepEqual(await locate(pin(101, c), c), [{ kind: 'refused', reason: 'row_unkeyed' }])
+    assert.deepEqual(await locate(pin(101, c) + pin(102, c), c), [companion])
+  })
+
+  it("another canary's copy, or an unrelated pin, never refuses a canary's one row", async () => {
+    const [a, b] = [marker(), marker()]
+    const sql = review(5, a) + review(6, b) + pin(101, b) + pin(102, marker())
+    assert.deepEqual(await locate(sql, a, b), [
+      { kind: 'row', table: 'reviews', pk: '5', plantIndex: 0 },
+      companion,
+    ])
   })
 })
 
@@ -253,35 +303,6 @@ describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
     )
     assert.equal(copy.kind === 'ambiguous' ? copy.cause : copy.kind, 'owned_plus_no_fk_copy')
     assert.equal(asked, 1)
-  })
-
-  it('a created wire key narrows only an all-owned set, and only to exactly one hit', async () => {
-    const narrow = (keys: readonly string[]) =>
-      ({ kind: 'created_wire_key', keys: new Set(keys) }) as const
-    const owned = [hit('1', 'owned'), hit('2', 'owned')]
-    const one = await requestVerdict(owned, [], v => v, narrow(['2', 'x']))
-    assert.equal(one.kind === 'hit' ? one.hit.ref.pk : one.kind, '2')
-    for (const keys of [['1', '2'], ['3'], []])
-      assert.equal(
-        await causeOf(requestVerdict(owned, [], v => v, narrow(keys))),
-        'multiple_owned_rows',
-      )
-    const copy = requestVerdict(
-      [hit('1', 'owned'), hit('2', 'no_owner_fk')],
-      [],
-      v => v,
-      narrow(['1']),
-    )
-    assert.equal(await causeOf(copy), 'owned_plus_no_fk_copy')
-    const foreign = requestVerdict(
-      [hit('1', 'owned'), hit('2', 'unowned')],
-      [],
-      v => v,
-      narrow(['1']),
-    )
-    assert.equal(await causeOf(foreign), 'unowned_copy')
-    const unkeyed = requestVerdict([hit('1', 'owned')], ['u'], v => v, narrow(['1']))
-    assert.equal(await causeOf(unkeyed), 'unkeyed_companion')
   })
 
   it('standingOf reads every RowOwnerCustody kind', () => {

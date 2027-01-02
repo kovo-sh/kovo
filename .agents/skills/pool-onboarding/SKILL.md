@@ -13,7 +13,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
 
 ## 1. Role Comparison: Coordinator (`local`) vs Headless Worker (`kovo-worker-N`)
 
-- **Git checkouts:** Coordinator: Full R/W checkouts (`~/guardian`, `~/foundry`, `~/dev-aux`); sole merge and `git push origin main` host. Worker: Fast-forward git-bundle mirrors under `~/guardian-lab/{repo,foundry}` (`0700`); never pushes.
+- **Git checkouts:** Coordinator: Full R/W checkouts (`~/guardian`, `~/foundry`, `~/dev-aux`); sole merge and push host. Worker: Fast-forward git-bundle mirrors under `~/guardian-lab/{repo,foundry}` (`0700`); never pushes.
 - **GitHub auth:** Coordinator: Required locally (`gh auth login` keyring helper `'!gh auth git-credential'`). Worker: **Prohibited** (`scripts/kovo-pool-sync.mjs` refuses `*.pat`, `github*`, and `~/.config/guardian-git`).
 - **Provider keys & DB:** Coordinator: Source keys (`0600`) + authoritative `$KOVO_DATA_DIR/kovo.sqlite` (`scripts/configure-model-pool.ts`). Worker: Mirrored from coordinator via `kovo-pool-sync.mjs --with-creds`; per-node `.pin` ledgers stay local.
 - **Pool registries:** Coordinator: `~/.config/kovo/compute-pool.json` (`0600`) & `~/.config/kovo/warm-farm-topology.json`. Worker: Coordinator-managed.
@@ -26,6 +26,8 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
 - **SSH / network:** Coordinator: Tailscale + `~/.ssh/config` `Host` blocks (`User <name>`; never pass `user@` to `pool-join.sh`). Worker: Tailscale joined, passwordless key (`BatchMode=yes`), SFTP subsystem enabled.
 
 ## 2. Track A — Headless Worker Onboarding (`kovo-worker-N`)
+
+Test-only machines skip this track: a `testsOnly: true` entry in `compute-pool.json` (the only kind that may be a Mac, `"os": "darwin"`) runs tests and checks, never coding jobs. `scripts/kovo-pool-sync.mjs` creates its checkout and never sends it credentials, state files, the worker image or foundry.
 
 ### Phase 0 — One-Time Root & OS Prerequisites (interactive `ssh -t <new-host>`)
 
@@ -128,7 +130,8 @@ When migrating a coordinator (`~/.gemini/antigravity-cli/brain/`), stop every `a
 Every secret file stays **outside the repo**, mode `0600` inside a `0700` directory (regular files,
 never symlinks), and is **never printed, logged, passed in argv/env, or committed**.
 
-- **Coordinator Git push auth:** `gh auth login` keyring (`'!gh auth git-credential'`). **Local only.** Used for `git push origin main` and `gh` CLI. Never synced to workers.
+- **Coordinator Git push auth:** `gh auth login` keyring (`'!gh auth git-credential'`). **Local only.** Used for closed-source pushes and `gh` CLI. Never synced to workers.
+- **Public push key:** `~/.config/kovo/public-push/`. **Local only**; used only by the merge train and `kovo-release-push`, never by a room.
 - **Legacy GitHub PAT (helper):** `~/.config/guardian-git/github.pat`. **Local only** (credential helper only). Structurally refused by `kovo-pool-sync.mjs` along with any `*.pat` or `github*` file.
 - **Kovo app GitHub vault / fixture PAT:** `$KOVO_DATA_DIR/credentials/github.pat` (vault); `~/.config/kovo-fixtures/github.pat` (opt-in legacy fixture). **Local only** (`src/server/github-auth.ts`). Fixture fallback requires `KOVO_ALLOW_FIXTURE_GITHUB_PAT=1` (override `KOVO_GITHUB_FIXTURE_PAT_PATH`). Never synced to workers.
 - **Provider source keys:** `~/.config/guardian-fixtures/{morph.key,opencode-go.key}` (legacy `openrouter.key` for `release-smoke-vm.sh`); Vercel `--vercel-key-file`. **Local only.** Consumed by `scripts/configure-model-pool.ts` to populate `$KOVO_DATA_DIR/credentials/`.

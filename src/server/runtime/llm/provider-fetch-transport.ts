@@ -4,16 +4,15 @@
 import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
-import { chargeOfStream, neverConnected } from './provider-attempt-charge.ts'
+import { chargeOfStream, estimatedOrigin, neverConnected } from './provider-attempt-charge.ts'
 import {
-  LlmCallOverBudgetError,
   ProviderFailureError,
-  ProviderRequestMutationError,
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
   failureFromFrame,
@@ -44,6 +43,7 @@ import {
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
 import { classifyProviderFailure, knownProviderFailure } from './provider-failure-classifier.ts'
+import { providerKeyHeader } from './provider-key-header.ts'
 import { attributeOpenRouterUpstream, noHostLeft, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
@@ -61,7 +61,7 @@ import { classifyStreamEnd, isDoneSentinel } from './provider-stream-end.ts'
 import {
   SseResponseSignalTracker,
   sseFrameProgress,
-  StreamFault,
+  type StreamFault,
 } from './provider-stream-inbound.ts'
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import {
@@ -86,10 +86,12 @@ export function makeFetch(
   internal: MakeFetchInternalOptions,
 ): typeof fetch {
   const runtime = options.runtime ?? liveHostRuntime
-  const { id: profileId, model, protocol } = { ...settings, id: settings.id || undefined }
+  const { model, protocol } = settings
+  /** The profile a failure, a charge and telemetry belong to; an endpoint without one names none. */
+  const ofProfile = settings.id ? { profileId: settings.id } : {}
   const { attempt, argTracker, candidatePolicy, route } = internal
   const emitTelemetry = createTelemetryEmitter(options, {
-    ...(profileId ? { profileId } : {}),
+    ...ofProfile,
     ...(settings.name ? { providerName: settings.name } : {}),
     ...(settings.model ? { model: settings.model } : {}),
     ...(internal.affinity.sessionId ? { workerId: internal.affinity.sessionId } : {}), // attested call session key
@@ -125,12 +127,11 @@ export function makeFetch(
     const inputTokens = input.mostSent(
       wirePartsOf(settings, wire.payload, Buffer.byteLength(wire.body, 'utf8')),
     )
-    try {
-      attempt.budget.hold.resize(maxCallCostUsd(settings, inputTokens, outputTokens, listed))
-    } catch (error) {
-      if (error instanceof LlmCallOverBudgetError) attempt.overBudget = error
-      throw error
-    }
+    const most = maxCallCostUsd(settings, inputTokens, outputTokens, listed)
+    const held = attempt.budget.hold.resize(most)
+    if (!isErr(held)) return
+    attempt.overBudget = held.error
+    throw new Error(held.error.message) // ends `fetch`; the caller reads the refusal off the attempt
   }
 
   /** Later calls count on the provider's count of a finished call, unless it was charged for more than it counted. */
@@ -151,7 +152,7 @@ export function makeFetch(
     if (Buffer.byteLength(body) <= maxRequestBytes) return
     const failure = new ProviderFailureError(KOVO_MSG.requestSizeLimit, {
       kind: 'request_size_limit',
-      profileId,
+      ...ofProfile,
     })
     attempt.failure = failure
     throw failure
@@ -181,15 +182,12 @@ export function makeFetch(
     headers.delete('x-api-key')
     headers.delete('api-key')
     const endpointOrigin = new URL(endpoint).origin
-    if (
-      endpointOrigin === 'https://openrouter.ai' ||
-      settings.protocol === 'responses' ||
-      settings.protocol === 'chat-completions'
-    ) {
-      headers.set('authorization', 'Bearer ' + settings.key)
-    } else {
-      headers.set('x-api-key', settings.key)
-    }
+    const keyHeader = providerKeyHeader({
+      endpoint,
+      protocol: settings.protocol,
+      key: settings.key,
+    })
+    headers.set(keyHeader.name, keyHeader.value)
     applySessionAffinityHeaders(headers, internal.affinity) // hooks already ran once in `makeCallContext`
 
     const raw = await request.text()
@@ -200,7 +198,7 @@ export function makeFetch(
     const scrubbedPayload = scrubOutboundProviderRequest(payload, settings.key, currentSecrets)
     const integrityViolation = verifyOutboundProviderRequestIntegrity(payload, scrubbedPayload)
     if (integrityViolation) {
-      throw new ProviderRequestMutationError(
+      throw new Error(
         `Local provider request integrity check failed: protected protocol field "${integrityViolation}" was corrupted before egress.`,
       )
     }
@@ -216,13 +214,15 @@ export function makeFetch(
     )
     const emitPreStreamAbortUsage = () => {
       const costUsd = estimateUsageCostUsd(settings, abortUsage)
-      hold?.settle({ kind: 'unknown', usd: costUsd, tokens: abortUsage.inputTokens })
+      const { inputTokens: tokens, cachedInputTokens } = abortUsage
+      const origin = estimatedOrigin(cachedInputTokens)
+      hold?.settle({ kind: 'unknown', usd: costUsd, tokens, origin })
       notifyUsageObserver(options.onUsage, {
         ...abortUsage,
         costUsd,
         costEstimated: true,
         costSource: 'abort_delta_estimate',
-        profileId,
+        ...ofProfile,
       })
     }
     const targetUrl = beta ? endpoint + '?beta=true' : endpoint
@@ -231,7 +231,7 @@ export function makeFetch(
       argTracker.reset()
       const attemptStartMs = runtime.monotonicNow() // TTFT origin: request send, not response headers
       attempt.telemetryRecorded = false
-      attempt.failure = attempt.egressDenied = undefined
+      attempt.failure = attempt.egressDenied = null
       const deadline = createProviderStreamDeadline(totalTimeoutMs, attemptStartMs, runtime) // extends once streaming
       const totalSignal = AbortSignal.any([
         request.signal,
@@ -246,11 +246,11 @@ export function makeFetch(
           emitted: false,
           retryable: true,
           hard: false,
-          profileId,
+          ...ofProfile,
         })
       let firstEventCleared = false
       let firstEventTimer: HostTimer | undefined
-      let onFirstEventTimeout: ((err: Error) => void) | undefined
+      let onFirstEventTimeout: ((err: ProviderFailureError) => void) | undefined
       let onTotalAbortHook: (() => void) | undefined
       const clearFirstEventTimer = () => {
         if (firstEventCleared) return
@@ -346,7 +346,11 @@ export function makeFetch(
             parseRetryAfterMs(response.headers.get('retry-after'), runtime.wallNow()) ??
             hookCooldown429?.cooldownMs
           if (errorBody.kind === 'unreadable') {
-            const context = { emitted: false, profileId, retryAfterMs }
+            const context = {
+              emitted: false,
+              ...ofProfile,
+              ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+            }
             const dropErr = unreadableErrorBodyFailure(response.status, errorBody.cause, context)
             if (dropErr) throw dropErr
           }
@@ -368,9 +372,9 @@ export function makeFetch(
             knownProviderFailure(settings.endpoint, effectiveStatus)
           const typedFailure = classifyProviderFailure(explained ?? statusMessage, {
             status: effectiveStatus,
-            retryAfterMs,
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
             emitted: false,
-            profileId,
+            ...ofProfile,
             body: errText,
           })
           const localMutationDiagnostic =
@@ -378,7 +382,7 @@ export function makeFetch(
               ? diagnoseLocalMutation400(errText, locallyMutated, settings.key, currentSecrets)
               : null
           const message = explained?.message ?? localMutationDiagnostic ?? statusMessage
-          attempt.failure = typedFailure ?? undefined
+          attempt.failure = typedFailure
           const error = JSON.stringify({ error: { message } })
           hold?.settle({ kind: 'not_charged' })
           recordResponse?.(error)
@@ -413,7 +417,7 @@ export function makeFetch(
             emitted: false,
             retryable: true,
             hard: false,
-            profileId,
+            ...ofProfile,
           })
           attempt.failure = dropErr
           throw dropErr
@@ -482,7 +486,7 @@ export function makeFetch(
             const refusedUnserved = sawErrorFrame && !attempt.outputStarted
             if (!failed) noteCounted(settlement)
             hold?.settle(chargeOfStream(settlement, { failed, refusedUnserved }))
-            if (reported) notifyUsageObserver(options.onUsage, { ...usage, profileId })
+            if (reported) notifyUsageObserver(options.onUsage, { ...usage, ...ofProfile })
             if (emitTelemetry) {
               const isStalled = stalled !== null
               const isAborted = !isStalled && streamAborted
@@ -525,7 +529,10 @@ export function makeFetch(
                 })
                 const id = failed ? null : usageAccumulator.responseIdSnapshot()
                 const lookup = [endpointOrigin, settings.key, id, wireFetch] as const
-                void attributeOpenRouterUpstream(lookup, usage, recordAttempt)
+                void attributeOpenRouterUpstream(lookup, usage, event => {
+                  recordAttempt(event)
+                  hold?.servedBy(event.upstreamProvider)
+                })
               }
             }
           }
@@ -554,7 +561,7 @@ export function makeFetch(
                 emitted: attempt.outputStarted,
                 retryable: true,
                 hard: false,
-                profileId,
+                ...ofProfile,
               })
               attempt.failure = err
               stalled = 'idle'
@@ -568,10 +575,9 @@ export function makeFetch(
         }
 
         onFirstEventTimeout = err => {
-          const typed = err instanceof ProviderFailureError ? err : firstEventTimeoutError()
-          attempt.failure = typed
+          attempt.failure = err
           stalled = 'first_event'
-          failStream(typed)
+          failStream(err)
         }
         onTotalAbortHook = () => {
           const reason = totalSignal.reason
@@ -584,13 +590,13 @@ export function makeFetch(
           if (isStallAbortReason(reason ?? err)) {
             const stallErr =
               err instanceof ProviderFailureError
-                ? withProviderFailureContext(err, { emitted: attempt.outputStarted, profileId })
+                ? withProviderFailureContext(err, { emitted: attempt.outputStarted, ...ofProfile })
                 : new ProviderFailureError(err.message, {
                     kind: 'stall',
                     emitted: attempt.outputStarted,
                     retryable: true,
                     hard: false,
-                    profileId,
+                    ...ofProfile,
                     cause: err,
                   })
             attempt.failure = stallErr
@@ -602,9 +608,13 @@ export function makeFetch(
           failStream(err)
         }
 
+        let fault: StreamFault | null = null
         const sanitized = sanitizeProviderStream(response.body, settings.key, settings.protocol, {
           secrets: getSecrets,
           responseLimit,
+          onFault: refused => {
+            fault = refused
+          },
           onFrame: data => {
             sawDone ||= isDoneSentinel(data)
             const progress = sseFrameProgress(data)
@@ -623,7 +633,7 @@ export function makeFetch(
               sawErrorFrame = true
               attempt.failure ??= failureFromFrame(data, {
                 emitted: attempt.outputStarted,
-                profileId,
+                ...ofProfile,
               })
             }
           },
@@ -668,7 +678,7 @@ export function makeFetch(
                   emitted: attempt.outputStarted,
                   retryable: true,
                   hard: false,
-                  profileId,
+                  ...ofProfile,
                 })
                 attempt.failure = dropErr
                 failStream(dropErr)
@@ -695,23 +705,23 @@ export function makeFetch(
           .pipeTo(monitor.writable, { preventAbort: true }) // source errors become a typed drop via failStream
           .catch((pipeErr: unknown) => {
             if (!errored && !stalled && !streamAborted) {
-              if (pipeErr instanceof StreamFault) {
-                // local refusal: untyped, so never re-sent
+              if (fault !== null) {
+                // local refusal: no provider failure, so never re-sent
                 recordedParts.push('') // the HTTP exchange happened: record its status, body withheld
-                return failStream(pipeErr)
+                return failStream(new Error(fault.message))
               }
               const dropErr =
                 pipeErr instanceof ProviderFailureError
                   ? withProviderFailureContext(pipeErr, {
                       emitted: attempt.outputStarted,
-                      profileId,
+                      ...ofProfile,
                     })
                   : new ProviderFailureError(KOVO_MSG.streamDropped, {
                       kind: 'stream_drop',
                       emitted: attempt.outputStarted,
                       retryable: true,
                       hard: false,
-                      profileId,
+                      ...ofProfile,
                       cause: pipeErr,
                     })
               attempt.failure = dropErr
@@ -732,7 +742,11 @@ export function makeFetch(
         if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted))
           emitPreStreamAbortUsage()
         const uncharged = answeredError || attempt.overBudget || neverConnected(error)
-        hold?.settle(uncharged ? { kind: 'not_charged' } : { kind: 'unknown', usd: 0, tokens: 0 })
+        hold?.settle(
+          uncharged
+            ? { kind: 'not_charged' }
+            : { kind: 'unknown', usd: 0, tokens: 0, origin: estimatedOrigin(0) },
+        )
         if (firstEventController.signal.aborted && !totalSignal.aborted) {
           const stallErr =
             firstEventController.signal.reason instanceof ProviderFailureError
@@ -756,7 +770,7 @@ export function makeFetch(
           else if (totalSignal.aborted) recordAttempt({ outcome: 'aborted', costUsd: 0 })
         }
         if (!totalSignal.aborted) {
-          const classified = classifyProviderFailure(error, { emitted: false, profileId })
+          const classified = classifyProviderFailure(error, { emitted: false, ...ofProfile })
           if (classified) {
             attempt.failure = classified
             throw classified

@@ -135,6 +135,7 @@ describe('(1) untrimmed, token-wide caret code frame', () => {
 
 const KINDS: Readonly<Record<ProveDispositionKind, true>> = {
   confirmed: true,
+  policy_sealed: true,
   not_applicable: true,
   no_round: true,
   host_unarmed: true,
@@ -230,7 +231,7 @@ describe('(3) compact plain text + --json v2', () => {
       truncation: { truncated: false },
     },
   }
-  const input = { oracle: 'intra_tenant_rbac', opId: 'PATCH /notes/7' }
+  const input = { oracle: 'intra_tenant_rbac' }
   const view: ProveTextView = {
     disposition: proveDispositionOf(input, outcome),
     outcome,
@@ -343,7 +344,7 @@ describe('(4) one disposition source', () => {
       reasonCode: 'not_applicable',
       unsatDiagnostic: { span: null },
     }
-    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac', opId: 'PATCH /notes/7' }, tagged)
+    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac' }, tagged)
     assert.deepEqual(Object.keys(d).sort(), [
       'kind',
       'operation',
@@ -352,6 +353,7 @@ describe('(4) one disposition source', () => {
       'reasonCode',
       'scope',
       'targetPath',
+      'tier1Reach',
     ])
     // @ts-expect-error `diagnosticClass` is deleted from `ProveDisposition`
     assert.equal(d.diagnosticClass, undefined)

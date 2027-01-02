@@ -1,8 +1,8 @@
 /**
  * NO-MODEL-SCAN-UX (a): web-UI scans fail closed without an enabled model profile.
  *
- * - RPC: `runsRpc.createRun` and `runsRpc.commandRun({ action: 'scope' | 'resume' })` reject with
- *   `MODEL_REQUIRED` until an enabled profile exists; `pause` stays available.
+ * - RPC: `runsRpc.createRun` and `runsRpc.commandRun` (`scope`, `resume`, `raise_budget` with `resume`) reject with
+ *   `MODEL_REQUIRED` until an enabled profile exists; `pause` and a plain budget change stay available.
  * - Playwright: the New Run sheet disables "Start run", offers "Configure a model", opens the
  *   quick-add `ModelProfileSheet` in place (also after "Create a key with OpenRouter" in the callout),
  *   preserves the run form, and unlocks once a model is saved;
@@ -28,12 +28,13 @@ import { createActionContext } from '../../src/server/app/action-context.ts'
 import type { ActionContext } from '../../src/server/app/action-context.ts'
 import { projectsRpc } from '../../src/server/app/rpc/projects.ts'
 import { runsRpc } from '../../src/server/app/rpc/runs.ts'
-import { DEFAULT_PROVIDER, newRun } from '../../src/domain.ts'
+import { DEFAULT_PROVIDER, newRun, runCommand } from '../../src/domain.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openrouter-stand-in.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { mountSourceRepo } from '../helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 
@@ -83,14 +84,12 @@ describe('MODEL_REQUIRED server guard (runsRpc)', () => {
       requestId: randomUUID(),
       name: 'No-model gate',
       seeds: ['http://127.0.0.1:9'],
-      environment: 'local-lab',
-      includeSubdomains: false,
     })
+    mountSourceRepo(dir, project.id)
     const runInput = () => newRun.parse({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Verify the no-model scan gate',
-      sourceMode: 'public',
       capabilityTier: 1,
       approvalPolicy: 'auto_review',
       budgetUsd: 1,
@@ -150,6 +149,56 @@ describe('MODEL_REQUIRED server guard (runsRpc)', () => {
     storage.client.prepare('UPDATE model_profiles SET enabled = 1 WHERE id = ?').run(profileId)
     await runsRpc.commandRun(ctx, { requestId: randomUUID(), runId: created.id, action: 'resume' })
     assert.equal(storage.run(created.id).status, 'running')
+  })
+
+  it('refuses "Update and resume" on a budget-paused run without a usable model, and leaves the run resumable', async () => {
+    const { ctx, wakes } = rpcContext(storage)
+    const profileId = await seedEnabledModelProfile(storage, { name: 'Budget gate fixture' })
+    const project = storage.createProject({
+      requestId: randomUUID(),
+      name: 'Budget gate',
+      seeds: ['http://127.0.0.1:9'],
+    })
+    mountSourceRepo(dir, project.id)
+    const { id: runId } = await runsRpc.createRun(ctx, newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'Verify the budget resume gate',
+      capabilityTier: 1,
+      budgetUsd: 1,
+      budgetRequests: 50,
+      maxRpsPerOrigin: 1,
+    }))
+    const command = (data: object) =>
+      runsRpc.commandRun(ctx, runCommand.parse({ requestId: randomUUID(), runId, ...data }))
+    const review = storage.run(runId)
+    await command({
+      action: 'scope',
+      assetIds: review.candidates.map(c => c.id),
+      expectedScopeRevision: review.scopeRevision,
+      consent: true,
+    })
+    storage.setStatus(storage.run(runId), 'budget_paused')
+    const before = storage.run(runId)
+    assert.equal(before.phase, 'threat_model', 'a phase that fails the run when no model can be loaded')
+    const wakesBefore = wakes()
+
+    // No profile of any earlier test may stand in for the one this run needs.
+    storage.client.prepare('UPDATE model_profiles SET enabled = 0').run()
+    await assert.rejects(command({ action: 'raise_budget', budgetUsd: 5, resume: true }), /MODEL_REQUIRED/)
+    const refused = storage.run(runId)
+    assert.deepEqual([refused.status, refused.budgetUsd], ['budget_paused', before.budgetUsd])
+    assert.equal(wakes(), wakesBefore, 'a refused command wakes nothing')
+
+    // A budget change that starts nothing needs no model.
+    await command({ action: 'raise_budget', budgetUsd: 4 })
+    const raised = storage.run(runId)
+    assert.deepEqual([raised.status, raised.budgetUsd], ['budget_paused', 4])
+
+    storage.client.prepare('UPDATE model_profiles SET enabled = 1 WHERE id = ?').run(profileId)
+    await command({ action: 'raise_budget', budgetUsd: 5, resume: true })
+    const resumed = storage.run(runId)
+    assert.deepEqual([resumed.status, resumed.budgetUsd], ['running', 5])
   })
 })
 
@@ -392,12 +441,11 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     await page.getByLabel('Project name').fill('No Model Gate Lab')
     // Local-lab loopback target: auto-discovery is skipped, so creating a run sends zero external traffic.
     await page.getByLabel('Sites').fill('http://127.0.0.1:9')
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.locator('select[name="environment"]').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
     projectId = /\/projects\/([a-f0-9-]+)/.exec(page.url())?.[1] ?? ''
     assert.ok(projectId, `Expected project URL, got ${page.url()}`)
+    mountSourceRepo(kovo.dataDir, projectId)
   })
 
   after(async () => {
@@ -559,7 +607,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     // Start the run (local-lab loopback seed, auto-discovery skipped) and land in scope review.
     await start.click()
     await page.waitForURL(/\/runs\/[a-f0-9-]+/, { timeout: 15_000 })
-    await page.getByRole('heading', { name: 'Review scope', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
+    await page.getByRole('heading', { name: 'Start the scan', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -574,7 +622,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     for (const vp of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
       await page.setViewportSize(vp)
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.getByRole('heading', { name: 'Review scope', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
+      await page.getByRole('heading', { name: 'Start the scan', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       const approve = page.getByTestId('consent-approve')
       await waitInteractive(page, page.getByTestId('consent-sticky-bar').getByRole('button', { name: 'Configure a model', exact: true }))
       await page.getByTestId('model-required-callout').waitFor({ state: 'visible', timeout: 10_000 })

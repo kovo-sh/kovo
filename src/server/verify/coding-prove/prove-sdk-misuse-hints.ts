@@ -3,6 +3,38 @@
  * drift. Text only: nothing here decides a refusal. Import-free: the preflight's worker thread loads it.
  */
 
+/** What both the phase lint (`prove-ts-phase-shape-lint.ts`) and the blocks (`prove-fork-blocks.ts`) say of a wrong place. */
+export const ONE_PROBE = 'a script proves one probe: call kovo.probe once'
+export const ONE_CONTROL = 'the unnamed control already ran: a script has one'
+export const AFTER_PROBE = 'ran after kovo.probe: the order is setup, control, probe'
+
+/** How a script sends a request, in the words of the global `fetch` the realm poisons (`prove-sandbox-realm-membrane.ts`). */
+export const KOVO_FETCH_USAGE =
+  'await owner.fetch(url, { method?, json?, form?, query?, headers? }) (const { owner } = kovo.users, or kovo.user(id))'
+
+/** The repair of a call of the global `fetch`. */
+export const AMBIENT_FETCH_HINT =
+  'the global fetch() speaks as no user and always throws here: await kovo.user(id).fetch(url)'
+
+/** The repair of a shell `$(cat <file>)` left in the script text. */
+export const SHELL_CAT_HINT =
+  'the script is JavaScript, so no shell expands $(cat <file>) in it: pass the file on the command line, ' +
+  'kovo-run --args "$(cat <file.json>)", and read kovo.args.<key>'
+
+/** The repair of a key read off `kovo.users` that is no slot (`prove-users-slot-guard.ts` words the run-time one). */
+export const USERS_HINT =
+  "kovo.users is a fixed slot map plus this run's persona ids: " +
+  'kovo.user("<id>") (one persona by id) | kovo.users.all (every persona)'
+
+/** The repair of a `hypothesis` key in the options of `kovo.probe`. */
+export const HYPOTHESIS_HINT =
+  "the hypothesis is a CLI flag, not a script key: kovo-run --hypothesis '<claimed impact>' <<'EOF' ... EOF"
+
+/** The repair of a member `name` a `user.fetch` response does not have. */
+export const responseMemberHint = (name: string): string =>
+  `a response throws on a member it lacks, even under typeof or ?. : read a body field with (await r.json()).${name}, ` +
+  `test presence with '${name}' in r`
+
 /** The option keys of `kovo.control` and `kovo.probe` (`KovoControlOptions` / `KovoProbeOptions`). */
 export const CONTROL_KEYS = ['observe'] as const
 export const PROBE_KEYS = ['observe', 'before', 'after', 'witness', 'params', 'raw429'] as const

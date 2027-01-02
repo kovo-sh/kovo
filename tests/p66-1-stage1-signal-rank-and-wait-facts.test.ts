@@ -14,6 +14,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { plainRejectHintOf } from '../src/server/verify/coding-prove/prove-reject-plain-text.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
@@ -65,13 +66,7 @@ function rootOver(dirs: readonly string[] = []) {
     assert.equal(out.kind, 'recorded')
   }
   const prove = (op: string, persona = 'mia', oracle = 'intra_tenant_rbac'): void => {
-    const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-    const by = {
-      oracle,
-      persona,
-      verdict,
-      reasonCode: 'public_operation_veto',
-    }
+    const by = { oracle, persona, ...closingVerdictOf(oracle) }
     assert.equal(
       ledger.recordProve({
         attestedOwners: [],
@@ -155,7 +150,7 @@ function rootOver(dirs: readonly string[] = []) {
       cross: crossPersonaOps(c.open_operations),
       single: singlePersonaOps(c.open_operations),
       redirect: redirectOnlyOps(c.open_operations),
-      unsent: c.unsent_mutating_ops.map(r => [r.op, r.sibling2xxPersonas]),
+      unsent: c.unsent_mutating_ops.map(r => [r.op, r.siblingActedPersonas]),
     }
   }
   return { ledger, answer, prove, source, servedAt, root, launched, call, openWork, ops }
@@ -279,11 +274,10 @@ describe('the open_work segment', () => {
     prove('POST /items')
     assert.equal(
       openWork(),
-      `unsettled_2xx_writes=1 unproved_2xx_reads=1 ${others}`,
-      'max was served and never judged there',
+      `unproved_2xx_reads=1 ${others}`,
+      'one verdict settles it, though max was served there too',
     )
-    prove('POST /items', 'max')
-    for (const p of ['mia', 'max']) prove('GET /items', p)
+    prove('GET /items')
     assert.equal(openWork(), others)
     const ops = ['GET /items', 'POST /items', 'DELETE /items/7']
     declareClosedSchema(ledger, A, ...ops)
@@ -331,6 +325,7 @@ describe('the sealed-effect reject hint', () => {
     const hint = plainRejectHintOf({
       ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
       sealedClaims: ['tenancy_canary'],
+      tier1Reach: null,
     })
     assert.match(
       hint?.diagnosis ?? '',

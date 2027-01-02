@@ -41,6 +41,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -291,7 +292,7 @@ async function runEngine(
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
@@ -346,6 +347,9 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     )
     // Delta footer: the second footer carries only the changed prove tally (confirmed is unchanged).
     assert.match(appended(seen, 2), / proves_run=2 \(authz=1 non_authz=1\)/)
+    // The open work under each footer states the same tally, off the run's own round ledger.
+    assert.match(appended(seen, 1), /\n\[host facts\] proves by class: authz=1, non_authz=0\n/)
+    assert.match(appended(seen, 2), /\n\[host facts\] proves by class: authz=1, non_authz=1(\n|$)/)
     assert.doesNotMatch(appended(seen, 2), / confirmed=/)
     assert.equal(result.confirmedCount, 1)
     assert.equal(result.nonAuthzConfirmedCount, 0)

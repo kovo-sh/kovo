@@ -20,6 +20,7 @@ import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   lintProofScriptBeforeRun,
@@ -44,7 +45,8 @@ const examples = Object.keys(KOVO_SDK_DOCS)
 
 /** A two-tenant run that can settle every oracle (topology / capability never refuse the call). */
 const ORACLES: ProvePreflightOracles = {
-  routesOracle: oracle => resolveOracleRoute(oracle) !== null,
+  // As `CodingProveHost.routesOracle`: the route table, or a kernel family the host settles.
+  routesOracle: oracle => resolveOracleRoute(oracle) !== null || v8FamilySpecOf(oracle) !== null,
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
   personas: UNBOUND_PERSONAS,
@@ -151,6 +153,12 @@ describe('/kovo-sdk/examples proof scripts', () => {
       const out = await host.runProofScript({ oracle: e.oracle, mode: e.mode, script: e.script })
       const detail = `${e.name}: ${out.reasonCode} ${out.hint}`
       assert.equal(out.confirmed, false, detail) // the stub is no vulnerable app
+      // No cross-site origin either: these two reach that exact refusal (`cross-site-transport-helpers.test.ts` runs them for real).
+      if (e.oracle === 'browser_csrf' || e.oracle === 'browser_cswsh') {
+        assert.equal(out.reasonCode, 'browser_unavailable', detail)
+        assert.match(out.hint ?? '', /cross_site_unavailable: test_no_rendered_browser/, detail)
+        continue
+      }
       // This host binds no rendered browser: kovo.browser fails closed before any visit.
       if (out.reasonCode === 'browser_unavailable') continue
       assert.equal(out.errorClass, undefined, detail)

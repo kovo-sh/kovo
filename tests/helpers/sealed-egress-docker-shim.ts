@@ -4,7 +4,9 @@
  * output shapes, after applying the armed fault. Any command, flag, filter or template it does not model exits non-zero
  * with a message, so a test can never read an invented answer (a trial `run` / `create` is refused).
  */
+import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
 import { parseArgs } from 'node:util'
+import { templateKey } from './go-json-template.ts'
 
 export type ShimMount =
   | { readonly kind: 'volume'; readonly name: string; readonly target: string }
@@ -85,6 +87,8 @@ export interface ShimState {
   readonly engine: { readonly host: string; readonly rootDir: string }
   readonly topology: ShimTopology
   readonly fault: ShimFault
+  /** The containers a `pause` of a caller holds, by id. */
+  readonly held: Set<string>
 }
 
 type Doc = Readonly<Record<string, unknown>>
@@ -120,7 +124,11 @@ const addressOf = (at: number): string => `172.28.0.${at + 2}`
 const joinsContainer = (c: ShimContainer): boolean =>
   c.networkMode?.startsWith('container:') ?? false
 
-function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc {
+function containerDoc(
+  c: ShimContainer,
+  at: number,
+  { topology, held }: Pick<ShimState, 'topology' | 'held'>,
+): Doc {
   const running = c.state === 'running'
   const restarting = c.state === 'restarting'
   const { network } = topology
@@ -146,7 +154,7 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
-      Paused: c.paused ?? false,
+      Paused: c.paused === true || held.has(c.id),
       ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
       FinishedAt: running ? '0001-01-01T00:00:00Z' : '2026-01-01T00:00:05Z',
     },
@@ -217,7 +225,8 @@ function render(template: string, doc: Doc): string {
     /\{\{(json )?\.([\w.]*)\}\}/g,
     (_all, json: string | undefined, path: string) => {
       let at: unknown = doc
-      for (const key of path.split('.').filter(k => k !== '')) {
+      for (const field of path.split('.').filter(k => k !== '')) {
+        const key = templateKey(at ?? {}, field)
         if (typeof at !== 'object' || at === null || !Object.hasOwn(at, key))
           unsupported(`template field .${path}`)
         at = (at as Doc)[key]
@@ -328,12 +337,30 @@ function answer(argv: readonly string[], state: ShimState, print: (line: string)
           c => c.name === ref || (ref.length >= 12 && c.id.startsWith(ref)),
         )
         const c = containers[at]
-        return c === undefined ? undefined : containerDoc(c, at, topology)
+        return c === undefined ? undefined : containerDoc(c, at, state)
       }
       const missing = (ref: string) => `Error response from daemon: No such container: ${ref}`
       inspect(positionals, values.format, find, missing, print)
       return
     }
+    case 'pause':
+    case 'unpause': {
+      for (const id of rest) verb === 'pause' ? state.held.add(id) : state.held.delete(id)
+      return
+    }
+    // The lab's helper image, and no other, is on the engine.
+    case 'image': {
+      const [sub, ...args] = rest
+      const { values, positionals } = parsed(args)
+      if (sub !== 'inspect' || positionals.some(ref => ref !== LAB_PROXY_IMAGE_DEFAULT))
+        unsupported(`command ${argv.join(' ')}`)
+      const find = (): Doc => ({ Id: `sha256:${'e'.repeat(64)}` })
+      inspect(positionals, values.format, find, ref => `No such image: ${ref}`, print)
+      return
+    }
+    // No container of it ever wrote to its rootfs.
+    case 'diff':
+      return
     case 'network':
     case 'volume': {
       const [sub, ...args] = rest

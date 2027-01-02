@@ -506,8 +506,16 @@ say() {
   if (( JSON_OUT == 1 || TRAIN == 1 )); then printf '%s\n' "$*" >&2; else printf '%s\n' "$*"; fi
 }
 
+# note_gate_verdict <branch> <sha> <status>: this one branch was judged here, outside the merge train
+# (lib/branch-failure-record.mts, which keeps only a gate's failure).
+note_gate_verdict() {
+  node "${SCRIPT_DIR}/lib/branch-failure-record.mts" "$@" >&2 ||
+    echo "merge-stream: warning: the verdict '$3' on '$1' was not recorded" >&2
+}
+
 emit_result() {
   local status="$1"
+  [[ "$status" != GATE_* ]] || note_gate_verdict "$STREAM_REF" "$STREAM_SHA" "$status"
   local ok="$2"
   local reason="$3"
   local old_sha="$4"
@@ -598,13 +606,18 @@ if [[ -z "$BASE_SHA" ]]; then
   exit 2
 fi
 
-if [[ -n "$STREAM_REF" ]]; then
+# read_stream_head: STREAM_SHA is the commit STREAM_REF names now.
+read_stream_head() {
   STREAM_SHA="$(git -C "$REPO_ROOT" rev-parse --verify "${STREAM_REF}^{commit}" 2>/dev/null || true)"
   if [[ -z "$STREAM_SHA" ]]; then
     elapsed=$(( $(date +%s) - t0 ))
     emit_result "FAIL" "false" "stream ref '${STREAM_REF}' not found" "$BASE_SHA" "" "$elapsed" "false"
     exit 2
   fi
+}
+
+if [[ -n "$STREAM_REF" ]]; then
+  read_stream_head
 else
   STREAM_SHA="$BASE_SHA"
 fi
@@ -1320,6 +1333,8 @@ CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
 # A pre-queue check gives way to a landing for the whole check: while a landing's suite runs or waits on the pool
 # (lib/docker-landing-stand.mts) it starts none and stops those that run, and is no verdict (75), since the landing check
 # of its own branch runs them all. A suite that failed before that keeps its failure. Landing suites never stop each other.
+# DOCKER_GAVE_WAY is 1 when that is the only reason for the 75: no suite failed, none ended without a verdict of its own, and
+# none was stopped after a first run that was no pass (its runner says so, lib/merge-docker-suite.mts `--second-run`).
 # A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
@@ -1328,6 +1343,8 @@ run_docker_fidelity() {
   # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
   local lane_job="j-$$-${RANDOM}${RANDOM}"
   DOCKER_FAILED_SUITES=()
+  # shellcheck disable=SC2034 # read by lib/pre-enqueue-docker-suites.mts
+  DOCKER_GAVE_WAY=0
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
@@ -1427,6 +1444,7 @@ run_docker_fidelity() {
       (( kvm == 0 )) || need+=(--require-kvm)
       (( podman == 0 )) || need+=(--require-podman)
       (( kvm + podman > 0 )) || need+=(${mac_args[@]+"${mac_args[@]}"})
+      [[ -z "$second_dir" ]] || need+=(--second-run "${second_dir}/$1")
       KOVO_DOCKER_LANE_JOB_ID="$lane_job" node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
         ${need[@]+"${need[@]}"} --test "$1" >&2 ||
         suite_rc=$?
@@ -1503,32 +1521,45 @@ run_docker_fidelity() {
   # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
   run_docker_suites() {
-    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=()
+    local what="$1" suite suite_rc i alive stands ended names rc=0 mac_group="" mac_dir="" mac_args=() second_dir=""
     local -A running=()
     shift
-    ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+    ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
     if (( has_docker == 0 )) && [[ -f "${SCRIPT_DIR:-}/lib/mac-docker-group.mts" ]] && mac_dir="$(mktemp -d)"; then
       node "${SCRIPT_DIR}/lib/mac-docker-group.mts" --lane "$lane" --repo "$dir" --base "$base_sha" --tip "$tip_sha" \
         --answers "$mac_dir" "$@" >&2 &
       mac_group=$!
       mac_args=(--mac-answers "$mac_dir" --mac-group "$mac_group")
     fi
+    # Only a pre-queue check gives way. Without the directory nobody can tell a second run, so no suite only gave way.
+    [[ "$lane" != pre-queue ]] || second_dir="$(mktemp -d)" || second_dir=""
     for suite in "$@"; do
       run_docker_suite "$suite" "${suite_images[$suite]}" &
       running["$!"]="$suite"
     done
     while (( ${#running[@]} > 0 )); do
+      # The landing first, then the suites: one that ended before the landing was seen has its own exit code read below.
+      stands=0
+      ! landing_stands || stands=1
       # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
       alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
       for i in "${!running[@]}"; do
         [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
       done
       if [[ -z "$ended" ]]; then
-        landing_stands || { sleep 0.1; continue; }
+        (( stands == 1 )) || { sleep 0.1; continue; }
         names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
         stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         echo "merge-stream: stopped ${names}: ${gives_way}" >&2
-        (( rc != 0 )) || rc=75
+        (( rc == 0 )) || break
+        rc=75 DOCKER_GAVE_WAY=1
+        # One that ended by itself just before the stop has an exit code of its own, not that of a stop (TERM, KILL).
+        for i in "${!running[@]}"; do
+          suite_rc=0
+          wait "$i" || suite_rc=$?
+          (( suite_rc != 0 )) || continue
+          [[ " 143 137 " == *" ${suite_rc} "* && -n "$second_dir" && ! -e "${second_dir}/${running[$i]}" ]] || DOCKER_GAVE_WAY=0
+        done
         break
       fi
       suite_rc=0
@@ -1551,6 +1582,7 @@ run_docker_fidelity() {
     done
     [[ -z "$mac_group" ]] || wait "$mac_group" || true
     [[ -z "$mac_dir" ]] || rm -rf "$mac_dir"
+    [[ -z "$second_dir" ]] || rm -rf "$second_dir"
     return "$rc"
   }
   # Per group: its suites, and the changed paths that start them.
@@ -1572,7 +1604,7 @@ run_docker_fidelity() {
   for group in "${!group_why[@]}"; do
     group_why["$group"]="$(awk '$0 != "" && !seen[$0]++' <<<"${group_why[$group]}" | paste -sd, -)"
   done
-  ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+  ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
   # A caller with no worktree of the tip defines this hook to make one and point `dir` at it, now that a suite needs it.
   ! declare -F docker_lane_checkout >/dev/null || docker_lane_checkout || return 75
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
@@ -2304,6 +2336,7 @@ if (( TRAIN == 1 )); then
     [[ -n "$TRAIN_ABORT_STATUS" ]] && return 0 # no verdict (GATE_UNAVAILABLE): never eject or bisect on it
     if (( ${#built[@]} == 1 )); then
       TRAIN_FAILED+=("${built[0]}")
+      note_gate_verdict "${built[0]}" "${REF_SHA[${built[0]}]}" FAIL
       echo "TRAIN_EJECT_FAILED ${built[0]}" >&2
       return 0
     fi
@@ -2403,6 +2436,7 @@ acquire_worktree "$BASE_SHA"
 
 # 3. Merge candidate branch/commit onto BASE_SHA inside the merge worktree.
 MERGED_SHA="$BASE_SHA"
+[[ -z "$STREAM_REF" ]] || read_stream_head # a repair may have been pushed while this run waited for the merge lock
 if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
   uu_rc=0
   uu_out="$(unlanded_upstream "$STREAM_REF" "$STREAM_SHA")" || uu_rc=$?
@@ -2413,11 +2447,12 @@ if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
     MERGED_SHA="$BASE_SHA"
   else
     merge_args_base
+    merge_stream=("${MERGE_ARGS[@]}" -m "Merge branch '${STREAM_REF}' into HEAD" "$STREAM_SHA") # exactly what is judged
     merge_ok=1
     if [[ "$JSON_OUT" -eq 1 ]]; then
-      git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" >/dev/null 2>&1 || merge_ok=0
+      git -C "$WORKTREE_DIR" "${merge_stream[@]}" >/dev/null 2>&1 || merge_ok=0
     else
-      git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" || merge_ok=0
+      git -C "$WORKTREE_DIR" "${merge_stream[@]}" || merge_ok=0
     fi
     regen_rc=0
     (( merge_ok == 1 )) || manifest_conflict_regen "$BASE_SHA" "$STREAM_REF" || regen_rc=$?

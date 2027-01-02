@@ -20,6 +20,7 @@ import type {
   HostWireAuthCustody,
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -180,6 +181,8 @@ function round(
     },
     // THE production plane: the fact log's broker custody, run-filtered (`unprojected` when none reached the fact).
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
   }
 }
 

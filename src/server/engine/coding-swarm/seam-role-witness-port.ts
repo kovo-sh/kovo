@@ -3,11 +3,8 @@
  *
  *   - `createRoleWitnessPort`  -> the run's live role-denial ledger bound as the prove host's `getRoleDenialWitnesses`.
  *                                 `bound` exposes the host-recorded same-tenant denial witnesses; a seam without
- *                                 a ledger is explicitly `unavailable` (no silent empty-ledger fallback). C105 W0: the
- *                                 ledger may also hold Phase-0 captures (`backfillRoleDenialLedgerFromPhase0`, bound to
- *                                 attested fingerprint + auth generation) whose ids the round's fact log never holds, so
- *                                 the prove host's fact-log merge refuses them (`unsequenced`); `dispatchOrderOf` stays
- *                                 the ledger's own order and never vouches for a backfilled hop's host position.
+ *                                 a ledger is explicitly `unavailable` (no silent empty-ledger fallback). Phase-0
+ *                                 captures never pair: they join the transcript only (`backfillVetoTranscriptFromPhase0`).
  *                                 DJ-SDR S2: `sameOriginExchanges` is the ledger's complete per-origin veto transcript
  *                                 (backfilled hops named veto-only; a cut body or dropped hop reads `truncated`).
  *   - `seamKernelSnapshotPort` -> the run's KIS store as the prove host's kernel-snapshot tap (every family the port
@@ -16,6 +13,7 @@
  *                                 (verdict on a probe exchange -> the `SnapshotId` of an evaluation of its own outcome;
  *                                 once the ceiling clips, an unlinked probe links as `storage_ceiling_clipped`).
  *   - `reportPreflightRefusal` -> one 0-send static refusal -> `coding_prove.preflight_refused` (never a verdict row).
+ *   - `seamVerdictPathOf`      -> whether a final verdict was judged by a kernel, or its round failed before one ran.
  *   - `reportSeamVerdict`      -> one final verdict -> `v9.option7.verify_result` + its linkage record.
  */
 import { defineContract, invariant, tokenFact } from '../../core/contracts/index.ts'
@@ -26,7 +24,9 @@ import {
   type EvaluationId,
   type SnapshotId,
 } from '../../verify/coding-prove/prove-evaluation-identity.ts'
+import type { ProveRejectionFacts } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
+import { isAuthzClaim } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type {
   ProveForkRoleWitnessPort,
   ProveRoleWitnessPort,
@@ -52,6 +52,10 @@ import { createKisSaveThread, type KisOperation } from '../../verify/replay/kis-
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
+import type {
+  ProofScriptErrorClass,
+  ProofScriptOutcome,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { recordSealedDeliveries } from '../../storage/repos/sealed-delivery-facts.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -70,6 +74,7 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
   return {
     kind: 'bound',
     witnesses: filter => ledger.witnesses(filter),
+    vetoWitnesses: () => [],
     dispatchOrderOf: ex => ledger.dispatchOrderOf(ex),
     sameOriginExchanges: origin => ledger.sameOriginExchanges(origin),
   }
@@ -90,7 +95,8 @@ function withCanonicalVetoes(
 
 /**
  * The role witnesses of one proof round's own fork: every credited denial was refused on that fork
- * (`LiveRoleDenialLedger.forks`). The live target still vetoes ({@link withCanonicalVetoes}).
+ * (`LiveRoleDenialLedger.forks`). The live target still vetoes, by its denials (`vetoWitnesses`) and its transcript
+ * ({@link withCanonicalVetoes}).
  */
 export function createForkRoleWitnessPort(
   ledger: LiveRoleDenialLedger | null,
@@ -101,15 +107,17 @@ export function createForkRoleWitnessPort(
     open: forkId => {
       const fork = ledger.forks.open(forkId)
       return {
-        witnesses: createRoleWitnessPort({
+        witnesses: {
+          kind: 'bound',
           witnesses: filter => fork.witnesses(filter),
+          vetoWitnesses: filter => ledger.witnesses(filter),
           dispatchOrderOf: ex => fork.dispatchOrderOf(ex),
           sameOriginExchanges: origin =>
             withCanonicalVetoes(
               fork.sameOriginExchanges(origin),
               ledger.sameOriginExchanges(origin),
             ),
-        }),
+        },
         close: () => ledger.forks.close(forkId),
       }
     },
@@ -118,7 +126,17 @@ export function createForkRoleWitnessPort(
 
 /** The run's emit-time verdict -> KIS linkage (read once per final verdict). */
 export interface SeamKisLinkage {
-  linkOf(probeExchangeId: string | null, confirmed: boolean): KernelVerdictLinkage
+  /** `proofExchanges`: the verdict's own exchanges, read where no kernel judged the probe itself. */
+  linkOf(
+    probeExchangeId: string | null,
+    confirmed: boolean,
+    proofExchanges: readonly string[],
+  ): KernelVerdictLinkage
+  /**
+   * Whether the run can attest that no kernel evaluation judged any of `exchangeIds`. `false` once any evaluation of the
+   * run went unfiled (no store or persona roster, a clipped capsule, an unread probe): it may have judged one of them.
+   */
+  isUnjudged(exchangeIds: readonly string[]): boolean
 }
 
 /** The prove host's KIS tap, the verdict linkage it feeds, and the round-close capture of a host-rejected round. */
@@ -128,8 +146,9 @@ export interface SeamKernelSnapshots {
   /**
    * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
    * it; `kernel_capsule_lost`: a kernel judged it, but its capsule was not saved; `host_gap`: none did), unless a kernel
-   * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it. Called once per
-   * final verdict, never from inside a settlement arm. Resolves once its capsules are saved.
+   * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it, its AuthZ
+   * ones in one capsule (`sealedClaims`) that also stands for a sibling's mere attempt defect. Called once per final
+   * verdict, never from inside a settlement arm. Resolves once its capsules are saved.
    */
   readonly captureHostGap: (round: RejectedRoundGap) => Promise<void>
   /**
@@ -202,21 +221,26 @@ export function seamKernelSnapshotPort(
   const saves = createKisSaveThread(seam.hostRuntime)
   let persistedBytes = 0
   let clipped = 0
+  const personas = seam.swarmRuntime?.personas
+  /** Whether some evaluation of the run may be missing from `evaluations`. */
+  let hasUnfiled = !personas
   const linkage: SeamKisLinkage = {
-    linkOf: (probe, confirmed) => {
+    linkOf: (probe, confirmed, proofExchanges) => {
       if (probe === null) return { kind: 'uncaptured', reason: 'no_decisive_probe' }
-      const snapshot = evaluations.snapshotOf(probe, confirmed)
+      const snapshot = evaluations.snapshotOf(probe, confirmed, proofExchanges)
       if (snapshot.kind === 'bound') return { kind: 'linked', kisId: snapshot.snapshotId }
       if (snapshot.kind === 'verdict_mismatch')
         return { kind: 'uncaptured', reason: 'snapshot_verdict_mismatch' }
+      if (snapshot.kind === 'without_codec')
+        return { kind: 'uncaptured', reason: 'kernel_without_codec' }
       // Once the ceiling clipped a capsule, an unlinked probe is never claimed as a plain capture gap.
       return {
         kind: 'uncaptured',
         reason: clipped > 0 ? 'storage_ceiling_clipped' : 'no_snapshot_for_probe',
       }
     },
+    isUnjudged: ids => !hasUnfiled && ids.every(id => evaluations.evaluationsOn(id).length === 0),
   }
-  const personas = seam.swarmRuntime?.personas
   if (!personas)
     return {
       port: { kind: 'unavailable', reason: 'seam_personas_absent' },
@@ -259,8 +283,10 @@ export function seamKernelSnapshotPort(
           const { snapshotId } = result
           if (saved?.reasonCode === EFFECT_POLICY_OPEN)
             openPolicyCapsules.set(snapshotId, claimHeldBy(saved.oracle))
-          if (probe === null) bump('kis.snapshot_probe_unreadable')
-          else if (evaluationId !== null) {
+          if (probe === null) {
+            hasUnfiled = true
+            bump('kis.snapshot_probe_unreadable')
+          } else if (evaluationId !== null) {
             const confirmed = saved?.confirmed === true
             evaluations.bindEvaluation(evaluationId, [probe], {
               kind: 'capsule',
@@ -302,13 +328,18 @@ export function seamKernelSnapshotPort(
   /** The sink of a kernel evaluation: a capsule it fails to save still leaves the probe judged. */
   const getKernelSink = (evaluationId: EvaluationId): V11KisSink | undefined => {
     const sink = getSink(evaluationId)
-    if (!sink) return undefined
+    if (!sink) {
+      hasUnfiled = true
+      return undefined
+    }
     return {
       ...sink,
       onResult: result => {
         if (!result.saved) {
-          if (result.probe === null) bump('kis.kernel_capsule_lost.probe_unknown')
-          else
+          if (result.probe === null) {
+            hasUnfiled = true
+            bump('kis.kernel_capsule_lost.probe_unknown')
+          } else
             evaluations.bindEvaluation(evaluationId, [result.probe], {
               kind: 'kernel_capsule_lost',
             })
@@ -335,27 +366,34 @@ export function seamKernelSnapshotPort(
     const { kind } = custodies.reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
-    const { openClaims, scopedVetoes, custody: sealed, deliveries, ...rejected } = round
+    const { openClaims, scopedVetoes, custody: sealed, deliveries, rejection, ...rejected } = round
     for (const { kind: veto } of scopedVetoes) {
       bump('kis.host_gap.scoped_veto_applied')
       bump(`kis.host_gap.scoped_veto_applied.${veto}`)
     }
     // Before the capsule, so whoever reviews its lead finds them.
     recordSealedDeliveries(seam.storage, runId, deliveries)
+    /** `isLinked`: the round's verdict rests on this capsule, never on one of another candidate's claim. */
     const seal = async (
       custody: keyof typeof NON_CODEC_CAPTURES,
       gap: HostGapRound,
+      isLinked: boolean,
+      sealedClaims: readonly string[] = [],
     ): Promise<void> => {
-      // The verdict links to the capsule of the claim it was attributed to, never to another candidate's.
       const captureGap = NON_CODEC_CAPTURES[custody]
-      const kisSink = (id: EvaluationId) => getSink(gap.oracle === rejected.oracle ? id : null)
+      const kisSink = (id: EvaluationId) => getSink(isLinked ? id : null)
       const ctx = { saves, kisSink, personas, operation: 'probe' } as const
       const result = await persistV11Kis(ctx, mintEvaluationId(), gap.oracle, ps =>
-        captureGap(gap, { ...sealed, personas: ps }),
+        captureGap(gap, { ...sealed, personas: ps, sealedClaims }),
       )
       bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
     }
-    if (kind !== 'capsule') await seal(kind, rejected)
+    const isOwnOpen =
+      rejected.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(rejected.oracle)
+    // A round some kernel judged keeps that judgment apart from its open claims.
+    const isDefectFolded = kind === 'host_gap' && rejection === 'folds_into_open_claim'
+    const isOwnSealed = kind !== 'capsule' && !isDefectFolded && !(kind === 'host_gap' && isOwnOpen)
+    if (isOwnSealed) await seal(kind, rejected, true)
     // A capsule of another claim never stands in for an open one: no kernel judged that policy, and its review needs it.
     // Every evaluation counts, not the strongest alone: two cores may each leave a claim of one probe open.
     const heldOpen = new Set(
@@ -364,28 +402,78 @@ export function seamKernelSnapshotPort(
         return claim === undefined ? [] : [claim]
       }),
     )
-    for (const oracle of openClaims) {
-      const isSealed =
-        heldOpen.has(oracle) ||
-        (kind !== 'capsule' &&
-          oracle === rejected.oracle &&
-          rejected.reasonCode === EFFECT_POLICY_OPEN)
-      if (!isSealed) await seal('host_gap', { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN })
+    if (isOwnSealed && isOwnOpen) heldOpen.add(rejected.oracle)
+    const unheld = openClaims.filter(oracle => !heldOpen.has(oracle))
+    // One probe is one effect: its AuthZ claims share one capsule that names them all. Every other family keeps its own.
+    const authz = unheld.filter(isAuthzClaim)
+    const own = authz.includes(rejected.oracle) ? rejected.oracle : authz[0]
+    const capsules = unheld.filter(oracle => oracle === own || !authz.includes(oracle))
+    for (const oracle of capsules) {
+      const claims = oracle === own ? authz : []
+      const isLinked = oracle === rejected.oracle || (isDefectFolded && oracle === own)
+      const gap = { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN }
+      await seal('host_gap', gap, isLinked, claims)
     }
+    const siblings = authz.filter(oracle => oracle !== own)
+    const folded = isDefectFolded ? [...siblings, rejected.oracle] : siblings
+    folded.forEach(() => bump('coding_prove.universal.authz_kis_cross_oracle_deduped'))
   }
   return { port, linkage, captureHostGap, saved: saves.drain, close: saves.close }
 }
 
 /** How a final verdict reached settlement: through a kernel evaluation, or refused before any oracle ran. */
 export type SeamVerdictPath =
-  | { readonly kind: 'kernel'; readonly probeExchangeId: string | null }
+  | {
+      readonly kind: 'kernel'
+      readonly probeExchangeId: string | null
+      /** The exchanges the verdict rests on: a confirmation's cited ones, a rejected round's own. */
+      readonly proofExchanges: readonly string[]
+    }
   | { readonly kind: 'pre_kernel'; readonly stage: PreKernelStage }
 
 const PRE_KERNEL_NEVER_CONFIRMED = defineContract(
   'engine.seam.pre_kernel_never_confirmed',
   'soundness',
 )
-const PRE_KERNEL_STAGES: readonly PreKernelStage[] = ['oracle_unroutable', 'seam_fact_log_absent']
+const PRE_KERNEL_STAGES: readonly PreKernelStage[] = [
+  'oracle_unroutable',
+  'seam_fact_log_absent',
+  'script_error',
+  'transport_error',
+  'timeout_aborted_inflight',
+]
+
+function preKernelStageOf(errorClass: ProofScriptErrorClass): PreKernelStage {
+  switch (errorClass) {
+    case 'script_error':
+      return 'script_error'
+    case 'http_error':
+      return 'transport_error'
+    case 'sandbox_timeout':
+      return 'timeout_aborted_inflight'
+    default:
+      return assertNever(errorClass, 'ProofScriptErrorClass')
+  }
+}
+
+/**
+ * How one routable proof's final verdict reached settlement. A rejection whose round failed (`errorClass`) before any
+ * kernel evaluation is `pre_kernel`. A Round 2 failure is not: the kernel confirmed Round 1. Nor is one on an exchange a
+ * kernel judged, or one the run cannot attest was unjudged.
+ */
+export function seamVerdictPathOf(
+  outcome: Pick<ProofScriptOutcome, 'confirmed' | 'errorClass' | 'round' | 'timeline'>,
+  judged: Extract<SeamVerdictPath, { readonly kind: 'kernel' }>,
+  kis: SeamKisLinkage,
+): SeamVerdictPath {
+  const { confirmed, errorClass, round, timeline = [] } = outcome
+  const { probeExchangeId, proofExchanges } = judged
+  if (confirmed || errorClass === undefined || round !== 1) return judged
+  const ids = [...timeline.map(x => x.exchangeId), ...proofExchanges]
+  return kis.isUnjudged(probeExchangeId === null ? ids : [...ids, probeExchangeId])
+    ? { kind: 'pre_kernel', stage: preKernelStageOf(errorClass) }
+    : judged
+}
 
 /**
  * Emit-time linkage of one final verdict. FP firewall: a pre-kernel path carrying a confirmed verdict is a `soundness`
@@ -398,7 +486,7 @@ export function verifyResultLinkageOf(
 ): VerifyResultLinkage {
   switch (path.kind) {
     case 'kernel':
-      return kis.linkOf(path.probeExchangeId, confirmed)
+      return kis.linkOf(path.probeExchangeId, confirmed, path.proofExchanges)
     case 'pre_kernel':
       invariant(PRE_KERNEL_NEVER_CONFIRMED, !confirmed, {
         stage: tokenFact(PRE_KERNEL_STAGES, path.stage),
@@ -439,6 +527,30 @@ export function reportPreflightRefusal(
   })
 }
 
+/** The closed codes a verdict event says of a rejection: never its message, path or any other script or target text. */
+export interface RejectTelemetry {
+  /** `rejectionFacts.witness.kind`; `null`: confirmed or no witness. */
+  readonly witnessKind: string | null
+  /** The typed fact's own `kind`; `null`: the witness carries none. */
+  readonly factKind: string | null
+  /** How the round failed before a verdict; `null`: it settled. */
+  readonly errorClass: ProofScriptErrorClass | null
+  /** The 1-based script line that threw; `null`: none attributed. */
+  readonly errorLine: number | null
+}
+
+export function rejectTelemetryOf(o: ProofScriptOutcome): RejectTelemetry {
+  if (o.confirmed) return { witnessKind: null, factKind: null, errorClass: null, errorLine: null }
+  const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
+  const fact = witness !== null && 'fact' in witness ? witness.fact : null
+  return {
+    witnessKind: witness?.kind ?? null,
+    factKind: fact?.kind ?? null,
+    errorClass: o.errorClass ?? null,
+    errorLine: o.errorLine ?? null,
+  }
+}
+
 /**
  * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
  * stream), so run forensics / recall / coverage readers see every prove-host settlement, followed by
@@ -457,8 +569,7 @@ export function reportSeamVerdict(
     readonly reasonCode: string | null
     readonly failedStage: string
     readonly findingId: string | null
-    /** A rejected two-round proof's `rejectionFacts.witness.kind`; `null`: confirmed or no witness. */
-    readonly witnessKind: string | null
+    readonly reject: RejectTelemetry
   },
   path: SeamVerdictPath,
   target: VerdictTargetRoute,
@@ -488,7 +599,7 @@ export function reportSeamVerdict(
           failedStage: v.failedStage,
           rejectedBy: v.reasonCode ?? 'kernel_rejected',
           reason: v.reasonCode ?? 'kernel_rejected',
-          witnessKind: v.witnessKind,
+          ...v.reject,
           ...route,
         },
   )
@@ -503,7 +614,8 @@ export function reportSeamVerdict(
   }
   sink.seam.onEvent?.('v9.option7.verify_result_linkage', `${v.oracle} ${linkage.kind}`, detail)
   // Final-verdict tally (the verify layer's `coding_prove.reject.witness_kind.*` counts rejected-round diagnostics).
-  if (!v.confirmed) sink.bump(`coding_prove.verify_result.witness_kind.${v.witnessKind ?? 'none'}`)
+  if (!v.confirmed)
+    sink.bump(`coding_prove.verify_result.witness_kind.${v.reject.witnessKind ?? 'none'}`)
   if (linkage.kind === 'linked') sink.bump('kis.verify_result_linked_count')
   else sink.bump(`kis.verify_result_${linkage.kind}_count`)
 }

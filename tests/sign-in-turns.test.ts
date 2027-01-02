@@ -12,15 +12,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import {
-  PersonaAuthError,
-  PersonaRateLimitedError,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
-import {
-  serverSignInTurns,
-  SignInTurns,
-  SignInTurnTimeoutError,
-} from '../src/server/boundary/auth/sign-in-turns.ts'
+import type { SignInFailure } from '../src/server/boundary/auth/sign-in-failure.ts'
+import { serverSignInTurns, SignInTurns } from '../src/server/boundary/auth/sign-in-turns.ts'
 import type { SignInEmailCode } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
 import {
   createProjectPersona,
@@ -38,6 +31,8 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
+import { err, isErr, ok, type Result } from '../src/server/core/fx/result.ts'
 
 const SECOND = 1_000
 const A = 'https://idp-a.example.test'
@@ -55,33 +50,38 @@ function lineOf() {
   const signIn = (
     name: string,
     providers: readonly string[],
-    { ends, signal }: { ends?: () => unknown; signal?: AbortSignal } = {},
+    { ends, signal }: { ends?: () => SignInFailure; signal?: AbortSignal } = {},
   ): Promise<unknown> =>
     turns
       .take({ providers, signal, killSwitch, tenantId: null }, async () => {
         say(`${name} begins`)
         await clock.sleep(10 * SECOND, signal ?? new AbortController().signal)
         const failure = ends?.()
-        if (failure !== undefined) throw failure
-        return name
+        return failure === undefined ? ok(name) : err(failure)
       })
-      .catch((error: unknown) => error)
+      .then(outcomeOf, (error: unknown) => error)
       .finally(() => say(`${name} ends`))
   /** A round's own sign-in; `answers` are its failures in order, then it works. */
-  const ownSignIn = (account: string, answers: unknown[] = [], signal?: AbortSignal) =>
+  const ownSignIn = (account: string, answers: SignInFailure[] = [], signal?: AbortSignal) =>
     turns
       .takeUntilLetIn({ account, app: APP, signal, killSwitch, tenantId: null }, async () => {
         say(`${account} tries`)
         const failure = answers.shift()
-        if (failure !== undefined) throw failure
-        return account
+        return failure === undefined ? ok(account) : err(failure)
       })
-      .catch((error: unknown) => error)
+      .then(outcomeOf, (error: unknown) => error)
   return { clock, turns, killSwitch, log, signIn, ownSignIn }
 }
 
-const throttled = (retryAfterSec: number | null) => () =>
-  new PersonaRateLimitedError('The provider is rate limiting Kovo.', retryAfterSec)
+/** What a sign-in came to, in one step: another one would move what the log says next. */
+const outcomeOf = (result: Result<unknown, SignInFailure>): unknown =>
+  isErr(result) ? new SignInFailed(result.error) : result.value
+
+const throttled = (retryAfterSec: number | null) => (): SignInFailure => ({
+  ...{ kind: 'rate_limited', message: 'The provider is rate limiting Kovo.', retryAfterSec },
+  observation: null,
+})
+const refusal: SignInFailure = { kind: 'credentials_refused', message: 'No.', observation: null }
 
 describe('the line of one provider', () => {
   test('one after the other, in the order they came; another provider and accounts without one are not held back', async () => {
@@ -113,7 +113,7 @@ describe('the line of one provider', () => {
   test('a sign-in that fails, or whose run ends meanwhile, gives its turn back', async () => {
     const { clock, log, signIn } = lineOf()
     const run = new AbortController()
-    const failed = signIn('fails', [A], { ends: () => new PersonaAuthError('AUTH_FAILED', 'No.') })
+    const failed = signIn('fails', [A], { ends: () => refusal })
     const ended = signIn('stops', [A], { signal: run.signal })
     void signIn('last', [A])
     await clock.advance(15 * SECOND)
@@ -198,7 +198,8 @@ describe('the line of one provider', () => {
     const late = signIn('bea', [A], { signal })
     await clock.advance(30 * SECOND)
     const error = await late
-    assert.ok(error instanceof SignInTurnTimeoutError, String(error))
+    assert.ok(error instanceof SignInFailed, String(error))
+    assert.equal(error.kind, 'no_turn')
     assert.match(
       error.message,
       /other accounts were signing in .*idp-a.* had asked Kovo to wait\.$/,
@@ -222,10 +223,10 @@ describe('the line of one provider', () => {
 
   test("without a named wait a round's sign-in waits as at any throttled address, and another failure ends it", async () => {
     const { clock, log, ownSignIn } = lineOf()
-    const refused = new PersonaAuthError('INVALID_CREDENTIALS', 'No.')
-    const own = ownSignIn('ada', [throttled(null)(), throttled(0)(), throttled(null)(), refused])
+    const own = ownSignIn('ada', [throttled(null)(), throttled(0)(), throttled(null)(), refusal])
     await clock.advance(20 * SECOND)
-    assert.equal(await own, refused)
+    const ended = await own
+    assert.equal(ended instanceof SignInFailed && ended.failure, refusal)
     assert.deepEqual(log, ['0 ada tries', '1 ada tries', '3 ada tries', '7 ada tries'])
   })
 
@@ -249,7 +250,6 @@ describe('the line of one provider', () => {
     )
     assert.notEqual(copy.SignInTurns, SignInTurns)
     assert.equal(copy.serverSignInTurns(), serverSignInTurns())
-    assert.ok(new copy.SignInTurnTimeoutError([A], false) instanceof SignInTurnTimeoutError)
   })
 })
 
@@ -324,7 +324,7 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Turns', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Turns', seeds: [origin] },
   })
   const accountOf = (handle: string, secret: string) => ({
     ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member' },
@@ -336,7 +336,7 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
   )
   const idOf = (handle: string): string => ids[handles.indexOf(handle)] ?? assert.fail(handle)
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Turns', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Turns' },
     ...{ capabilityTier: 2, approvedPersonaIds: ids, budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -344,14 +344,14 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
   const takeA = () => {
     const { promise, resolve: release } = Promise.withResolvers<void>()
     const request = { providers: [A], signal: undefined, killSwitch, tenantId: null }
-    return { taken: turns.take(request, () => promise), release }
+    return { taken: turns.take(request, () => promise.then(() => ok(null))), release }
   }
   return {
     ...{ clock, killSwitch, manager, seen, storage, projectId, runId, takeA },
     start: (...who: string[]) =>
       manager.startRunRefreshers(storage, runId, projectId, who.map(idOf)),
     signIn: (handle: string, signal?: AbortSignal) =>
-      manager.authenticatePersona(storage, projectId, idOf(handle), signal),
+      manager.authenticatePersona(storage, projectId, idOf(handle), signal).then(succeeded),
     /** The session a proof signs in for by itself. */
     ownSession: (handle: string) =>
       manager.mintIsolatedPersonaSession(handle, runId, {
@@ -442,7 +442,7 @@ describe('who takes a turn', () => {
     const lab = await labOf(t, ['ada', 'bea'], { providers: { ada: [A], bea: [A] }, toPassword })
     const first = lab.signIn('ada')
     const next = lab.signIn('bea')
-    await assert.rejects(first, PersonaRateLimitedError)
+    await assert.rejects(first, { kind: 'rate_limited', retryAfterSec: 7 })
     await lab.clock.advance(7 * SECOND - 1)
     assert.deepEqual(lab.seen.accounts, ['ada'])
     await lab.clock.advance(1)
@@ -602,14 +602,14 @@ describe('the answer to the one-time code', () => {
       () => assert.fail('nobody is signed in'),
       (failure: unknown) => failure,
     )
-    assert.ok(error instanceof PersonaAuthError, String(error))
+    assert.ok(error instanceof SignInFailed, String(error))
     return error
   }
 
   test('too many tries: said as that, with the wait', async t => {
     const answer = { status: 429, headers: { 'retry-after': '7' } }
     const error = await ended(t, { held, answer })
-    assert.ok(error instanceof PersonaRateLimitedError, error.message)
+    assert.equal(error.kind, 'rate_limited', error.message)
     assert.equal(error.retryAfterSec, 7)
     assert.match(
       error.message,
@@ -621,8 +621,8 @@ describe('the answer to the one-time code', () => {
   test('a wrong code, and an account without a code: a second factor is required', async t => {
     const wrong = await ended(t, { held, answer: { status: 422 } })
     const none = await ended(t, { held: { kind: 'none' }, answer: { status: 200 } })
-    for (const { code, message } of [wrong, none]) {
-      assert.equal(code, 'MFA_REQUIRED')
+    for (const { kind, by, message } of [wrong, none]) {
+      assert.deepEqual([kind, by], ['blocked', 'second_factor'])
       assert.match(message, /Multi-factor authentication .* is required for ada@app-a\.test/)
     }
     assert.deepEqual(

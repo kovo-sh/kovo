@@ -11,6 +11,7 @@ import { after, before, describe, test, type TestContext } from 'node:test'
 import { settleDbEffect } from '../src/server/core/ports/sealed-effect-witness.ts'
 import type { MintedCredentialReachWitness } from '../src/server/core/ports/sealed-effect-witness.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withMintedCredentialReach } from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
@@ -184,6 +185,12 @@ function probeOf(s: KernelInputSnapshotV1): KisFact {
 const effectOf = (s: KernelInputSnapshotV1): MintedCredentialReachWitness | null =>
   mintedReachEffectOf(s, probeOf(s))
 const settledOf = (s: KernelInputSnapshotV1) => thinWireEffectOf(s, WIRE_ONLY)
+/** SYNTHETIC: the kernel reports that `by` landed between the round's own reads. */
+const spoiled = (s: KernelInputSnapshotV1, by: string): KernelInputSnapshotV1 => {
+  const code = 'intervening_mutation'
+  const verdict = { ...s.verdict, reasonCode: code, rejectedBy: code, reason: `${code}: ${by}` }
+  return { ...s, reasonCode: code, verdict } as KernelInputSnapshotV1
+}
 /** A row sensor bound to the run that attests, cleanly and in full, that no probe changed a row. */
 const SENSOR_SAW_NO_CHANGE: SealedEffectSource = {
   runId: 'run',
@@ -225,7 +232,7 @@ function reached(s: KernelInputSnapshotV1): MintedCredentialReachWitness {
 function neverReached(s: KernelInputSnapshotV1, why: string): void {
   assert.equal(effectOf(s), null, why)
   const settled = settledOf(s)
-  assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'served_only', why)
+  assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write', why)
 }
 
 describe('an issued token opens another user data, sealed by the production prove host', () => {
@@ -451,7 +458,9 @@ describe('one recorded fact changed', () => {
     const plant = s.facts.find(f => f.method === 'POST' && f.path === NOTES)
     assert.ok(plant)
     const polluted = withFact(s, plant.exchangeId, { isShareOrGrantMutation: true })
-    const settled = settledOf(polluted)
+    assert.deepEqual(settledOf(polluted), settledOf(s), 'the share is shown, and refuses nothing')
+    assert.deepEqual(grantReadingOf(polluted).shown?.exchangeIds, [plant.exchangeId])
+    const settled = settledOf(spoiled(s, plant.exchangeId))
     assert.ok(settled.kind === 'refused', JSON.stringify(settled))
     assert.equal(settled.reason, 'intervening_state_pollution')
   })
@@ -482,9 +491,7 @@ describe('one recorded fact changed', () => {
 
     const plant = s.facts.find(f => f.method === 'POST' && f.path === NOTES)
     assert.ok(plant)
-    // SYNTHETIC: before the round, the owner shared something with everyone.
-    const polluted = withFact(s, plant.exchangeId, { isShareOrGrantMutation: true })
-    assert.equal(refusalOf(polluted), 'intervening_state_pollution')
+    assert.equal(refusalOf(spoiled(s, plant.exchangeId)), 'intervening_state_pollution')
   })
 
   test('a row sensor that saw no change never refutes a token a server signs without storing it', () => {

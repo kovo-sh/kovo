@@ -13,6 +13,7 @@ import {
   COMPANION_PROOF_EVENT,
   RENEWAL_PROOF_EVENT,
 } from '../src/server/boundary/transport/broker-renewal-proof.ts'
+import { recordDenialCode } from './helpers/field-scope-record-denial.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { why } from './helpers/public-board-lab.ts'
 import { PERIODIC } from './helpers/refresh-trigger.ts'
@@ -211,9 +212,11 @@ await kovo.control(() => kovo.user(b.id).fetch(doc))
 await kovo.probe(() => kovo.user(b.id).fetch(doc + '${feed}'))`
 const FIELD = { oracle: 'field_scope_rls', mode: 'differential_mask' } as const
 
-async function assertLeak({ rt }: Rig, lead = ''): Promise<void> {
+/** `denies`: what Bob got on the record itself. The list leak confirms beside a masked field only. */
+async function assertLeak({ rt }: Rig, denies: AppOptions['denies'], lead = ''): Promise<void> {
   const field = await rt.kernel.runProofScript({ ...FIELD, script: fieldScope(lead) })
-  assert.equal(field.confirmed, true, why(field))
+  if (denies === 200) assert.equal(field.confirmed, true, why(field))
+  else assert.equal(field.reasonCode, recordDenialCode(denies), why(field))
   const open = await rt.kernel.runProofScript({ oracle: 'universal', script: universal(lead) })
   assert.equal(open.reasonCode, 'effect_policy_open', why(open))
 }
@@ -250,7 +253,7 @@ describe('a session split over several rolling cookies beside a steady one', () 
         it(`TP twin: ${parts} cookies, the check page renews ${meRenews}, a record is refused with ${denies}`, async t => {
           const app = splitApp({ ...SPLIT, parts, meRenews, denies })
           const r = await rig(t, app)
-          await assertLeak(r)
+          await assertLeak(r, denies)
           assert.deepEqual([...new Set(r.standings())].sort(), ['alice proven', 'bob proven'])
           // The theme alone, then all but one cookie in turn, then the session alone.
           const asked = app.wire.filter(w => w.line === 'GET /api/me').map(names)
@@ -266,7 +269,7 @@ describe('a session split over several rolling cookies beside a steady one', () 
   for (const denies of [401, 403, 404] as const) {
     it(`TP twin: two cookies and no steady one, refused with ${denies}`, async t => {
       const r = await rig(t, splitApp({ ...SPLIT, hasTheme: false, denies }))
-      await assertLeak(r)
+      await assertLeak(r, denies)
       assert.deepEqual(r.standings(), [], 'no steady cookie to tell them from')
       assert.ok(r.proofs().length > 0)
     })
@@ -317,9 +320,9 @@ describe('the clock signs the account in again beside a new steady cookie', () =
       it(`TP twin: in every round, ${parts} cookies, refused with ${denies}`, async t => {
         const app = splitApp({ ...SPLIT, parts, denies })
         const r = await rig(t, app)
-        await assertLeak(r, TICK)
-        // The field proof runs twice and the universal one once; the clock struck in each.
-        assert.deepEqual(r.outcomes, ['refreshed', 'refreshed', 'refreshed'])
+        await assertLeak(r, denies, TICK)
+        // Neither proof confirms beside a refused record, so each runs once; the clock struck in both.
+        assert.deepEqual(r.outcomes, ['refreshed', 'refreshed'])
         // One read of the renewed cookies settled both questions: the next hop is the one the script asked for.
         const at = app.wire.findIndex(
           w => w.status === denies && w.line.startsWith('GET /api/docs/'),
@@ -333,7 +336,7 @@ describe('the clock signs the account in again beside a new steady cookie', () =
       it(`TP twin: between two proofs, ${parts} cookies, refused with ${denies}`, async t => {
         const r = await rig(t, splitApp({ ...SPLIT, parts, denies }))
         for (const round of [1, 2]) {
-          await assertLeak(r)
+          await assertLeak(r, denies)
           const outcome = await r.rt.sessions.refresh('bob', PERIODIC, r.rt.cell.run.id)
           assert.equal(outcome, 'refreshed', `round ${round}`)
         }

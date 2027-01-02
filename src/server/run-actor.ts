@@ -19,18 +19,16 @@
  *
  * C15 split: this file is the backward-compatible facade. The FSM + shared contracts live in
  * `orchestration/run-actor-types.ts`, the `TaskSupervisor` / rejection guard in
- * `orchestration/run-actor-state.ts`, the stateless run helpers in `orchestration/run-actor-helpers.ts`, and
- * the Tier 3 approval coordinator core in `orchestration/run-actor-handlers.ts`; every public symbol is
- * re-exported here unchanged. `RunActor` and the concrete `RunTier3ApprovalCoordinator` stay here.
+ * `orchestration/run-actor-state.ts` and the stateless run helpers in `orchestration/run-actor-helpers.ts`; every
+ * public symbol is re-exported here unchanged. `RunActor` stays here.
  */
+import { findings } from './storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
-import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
-import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
-import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
 import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
-import { approvalRequests, findings } from './storage/schema.ts'
+import { sendAsHolder } from './assignment-claim.ts'
+import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run, Store } from './store.ts'
-import { RunTier3ApprovalCoordinatorBase } from './orchestration/run-actor-handlers.ts'
+import { workerSubjectOf } from '../shared/worker-subject.ts'
 import { TaskSupervisor } from './orchestration/run-actor-state.ts'
 import {
   canTransition,
@@ -64,7 +62,6 @@ export type {
   SupervisedTask,
   TaskDrainResult,
   TerminalRunActorState,
-  Tier3ApprovalCoordinatorHost,
   TrackedActiveRunChecks,
 } from './orchestration/run-actor-types.ts'
 export {
@@ -73,16 +70,13 @@ export {
   TaskSupervisor,
 } from './orchestration/run-actor-state.ts'
 export {
-  buildWorkerApprovalRequestFacts,
   isExecutionRunTrackedActive,
   pauseRunsForKillSwitch,
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
   PHASE_A_FLOOR_MIN_WALL_CLOCK_MS,
   PHASE_A_FLOOR_WALL_CLOCK_SHARE,
-  resolveAutoApprovalDecidedBy,
   resolvePhaseAFloorWallClockMs,
   resolveRunTenantId,
-  rollbackRejectedWorkerSpawn,
 } from './orchestration/run-actor-helpers.ts'
 
 const DEFAULT_HISTORY_LIMIT = 64
@@ -310,18 +304,12 @@ export function recordVerificationOrRetestFailure(
   const isVerification = eventPrefix === 'worker' && claimed.phase === 'verification'
   const nextAttempt = (claimed.attempt ?? 0) + 1
   storage.transaction(() => {
-    const current = storage.worker(claimed.id)
-    const ownsClaim =
-      (current.status === 'running' || current.status === 'waiting_approval') && current.lease === claimed.lease
-    if (!ownsClaim) return
     if (isVerification && nextAttempt < MAX_VERIFICATION_WORKER_ATTEMPTS) {
-      storage.updateWorker(claimed.id, {
-        status: 'queued',
+      const retried = sendAsHolder(storage, claimed, OnWorker.PutBack(), {
         attempt: nextAttempt,
         outcome: `Attempt ${nextAttempt}/${MAX_VERIFICATION_WORKER_ATTEMPTS} failed (retrying): ${msg}`,
-        lease: null,
-        leaseExpiresAt: null,
       })
+      if (!retried.ok) return
       storage.event(
         run.id,
         'worker.retrying',
@@ -330,28 +318,24 @@ export function recordVerificationOrRetestFailure(
       )
       return
     }
-    storage.updateWorker(claimed.id, {
-      status: 'failed',
-      attempt: nextAttempt,
-      outcome: msg,
-      lease: null,
-      leaseExpiresAt: null,
-    })
+    const failed = sendAsHolder(storage, claimed, OnWorker.Fail(), { attempt: nextAttempt, outcome: msg })
+    if (!failed.ok) return
     storage.event(run.id, `${eventPrefix}.failed`, `${failureLabel}: ${msg}`, {
       assignmentId: claimed.id,
       attempt: nextAttempt,
     })
-    if (isVerification && claimed.stepId) {
+    const subject = workerSubjectOf(claimed)
+    if (isVerification && subject.kind === 'stored_proof') {
       const latestRun = storage.run(run.id)
       const rows = storage.db.select().from(findings).where(and(
         eq(findings.runId, run.id),
         eq(findings.goalRevision, claimed.goalRevision),
-        eq(findings.replaySpecId, claimed.stepId),
+        eq(findings.replaySpecId, subject.replaySpecId),
       )).all()
       for (const row of rows) {
         if (row.finding.status !== 'pending') continue
         storage.updateProposedFinding(latestRun, row.id, {
-          replaySpecId: claimed.stepId,
+          replaySpecId: subject.replaySpecId,
           verificationTier: null,
           finding: {
             status: 'inconclusive',
@@ -385,83 +369,5 @@ export async function drainTimedOutRunActor(
     resourcesDisposed: 0,
     resourceErrors: [],
     durationMs: drain.durationMs,
-  }
-}
-
-/**
- * Concrete per-run Tier 3 approval coordinator: the `orchestration/run-actor-handlers.ts` core plus
- * settled-worker reconciliation and the one direct approval-row write.
- */
-export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase {
-  protected settlePendingApprovalRequest(approvalId: string, status: 'expired' | 'canceled', decidedAt: number): void {
-    this.host.storage.db.update(approvalRequests).set({ status, decidedAt })
-      .where(and(eq(approvalRequests.id, approvalId), eq(approvalRequests.status, 'pending'))).run()
-  }
-
-  reconcileSettledApprovalWorkers(run: Run): void {
-    const now = Date.now()
-    const workers = this.host.storage.workerList(run.id)
-    const waitingWorkers = workers.filter(
-      w => w.status === 'waiting_approval' && !this.host.active.has(w.id) && !this.activeWaiters.has(w.id),
-    )
-    if (waitingWorkers.length > 0) {
-      const requests = this.host.storage.listApprovalRequests(run.id)
-      for (const worker of waitingWorkers) {
-        const forWorker = requests.filter(r => r.assignmentId === worker.id)
-        if (!forWorker.length) {
-          this.reconcileApprovedOrOrphanedWaiter(run.id, worker, 'no approval request')
-          continue
-        }
-        let hasLivePending = false
-        for (const req of forWorker) {
-          if (req.status !== 'pending') continue
-          if (now >= req.expiresAt) {
-            try {
-              this.settlePendingApprovalRequest(req.id, 'expired', now)
-              req.status = 'expired'
-              req.decidedAt = now
-            } catch { /* ignore */ }
-          } else {
-            hasLivePending = true
-          }
-        }
-        if (hasLivePending) continue
-        const latest = [...forWorker].sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt))[0]
-        if (!latest) continue
-        if (latest.status === 'approved') {
-          // R2-H-18 / H-28c: approved request with no active waiter must requeue/reset so runs never wedge.
-          this.reconcileApprovedOrOrphanedWaiter(run.id, worker, 'approved without active waiter')
-        } else if (latest.status === 'denied' || latest.status === 'expired' || latest.status === 'canceled') {
-          this.terminateApprovalBlockedAssignment(run.id, worker.id, latest.status)
-        }
-      }
-    }
-
-    if (run.phase === 'investigation') {
-      const workerById = new Map(this.host.storage.workerList(run.id).map(w => [w.id, w]))
-      let updatedAnyStep = false
-      for (const step of this.host.storage.listChainSteps(run.id, run.goalRevision)) {
-        if (isTerminalStepStatus(step.status) || step.status !== 'running' || !step.assignedWorkerId) continue
-        if (this.host.active.has(step.assignedWorkerId) || this.activeWaiters.has(step.assignedWorkerId)) continue
-        const assigned = workerById.get(step.assignedWorkerId)
-        if (!assigned) continue
-        let reconciledStatus: ChainStepTerminalStatus | null = null
-        if (assigned.status === 'complete') reconciledStatus = 'complete'
-        else if (assigned.status === 'failed') reconciledStatus = classifyWorkerErrorToStepStatus(assigned.outcome)
-        else if (assigned.status === 'canceled') {
-          // Operator / Tier 3 cancels persist the step's own terminal status (never `running`), so a canceled
-          // worker that still owns a `running` step was canceled out from under it: requeue the step.
-          this.host.storage.updateChainStep(step.id, { status: 'ready', assignedWorkerId: null })
-          updatedAnyStep = true
-        }
-        if (reconciledStatus && isTerminalStepStatus(reconciledStatus)) {
-          this.host.storage.updateChainStep(step.id, { status: reconciledStatus, assignedWorkerId: assigned.id })
-          updatedAnyStep = true
-        }
-      }
-      if (updatedAnyStep) {
-        try { this.host.storage.refreshReadyChainSteps(run.id, run.goalRevision) } catch { /* ignore */ }
-      }
-    }
   }
 }

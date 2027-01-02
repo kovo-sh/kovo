@@ -18,6 +18,7 @@ import type {
 import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import type { CompositeRetestClass } from '../../../shared/composite-retest-meta.ts'
 import type { PortableCoverageSummary } from '../../../shared/coverage-summary.ts'
+import type { UnfinishedChecks } from '../../../shared/unfinished-checks.ts'
 import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
@@ -86,7 +87,8 @@ export interface PortableReceiptRecord {
     vulnClass: string
     rule: string
     reason: string
-    observed: string
+    /** `null` when Kovo stored no observation of its own; the claim is in `receipt.claimedDelta`. */
+    observed: string | null
     expected: string
   }
   transcriptSlices: PortableTranscriptSlice[]
@@ -136,6 +138,15 @@ export interface UndecodableCompositeProof {
   readonly replaySpecId: string
   /** `path: message` per schema issue, unredacted: each export surface scrubs under its own policy. */
   readonly issues: readonly string[]
+}
+
+/** A retest artifact that could not be read: the composite verdict and the broken hop it may hold are missing. */
+export interface UnreadableRetestArtifact {
+  readonly findingId: string
+  readonly retestId: string
+  readonly artifactId: string
+  /** The file-system error code, such as `EACCES`. */
+  readonly code: string
 }
 
 export interface PortableCompositeHopSummary {
@@ -228,9 +239,13 @@ export interface ProofReceiptExportPayload {
   compositeReceipts?: PortableCompositeReceiptRecord[]
   /** Confirmed findings' stored composite proofs that failed to decode; omitted when none, keeping digests stable. */
   undecodableCompositeReceipts?: UndecodableCompositeProof[]
+  /** Confirmed findings' retest artifacts that could not be read; omitted when none, keeping digests stable. */
+  unreadableRetestArtifacts?: UnreadableRetestArtifact[]
   coverageGaps: CoverageGapReport
   /** C39-W0-E plain host coverage summary of the run's latest report (counts only; absent on legacy reports). */
   coverageSummary?: PortableCoverageSummary
+  /** Which checks a complete run could not finish; omitted for every other run. */
+  unfinishedChecks?: UnfinishedChecks
 }
 
 export interface SignedProofReceiptBundle {

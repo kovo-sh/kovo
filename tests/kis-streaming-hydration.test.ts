@@ -7,7 +7,6 @@
  *      references within and across capsules, and `settleRunSessionLeads` streams through it (then disposes it);
  *   3. the Tier 2 Judged pass hydrates ONLY its leads' snapshots (zero reads for an unreferenced run capsule).
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -165,7 +164,7 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
   for (const [i, sc] of scenarios.entries()) {
     const want = selectWireLeads({ rows: sc.rows(), confirmed: [] })
     assert.deepEqual(Object.fromEntries(want.drops), sc.drops, `scenario ${i}`)
-    const acc = createWireLeadAccumulator()
+    const acc = createWireLeadAccumulator([])
     for (const r of sc.rows()) {
       acc.add(r)
       // The caller releases the hydrated capsule right after `add`: nothing the selector reads may still point at it.
@@ -217,7 +216,6 @@ function storeHarness(t: TestContext) {
     requestId: randomUUID(),
     name: 'kis-stream',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const runId = store.createRun(
     newRun.parse({
@@ -411,7 +409,6 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     },
   } as unknown as JudgedPassSession
   const attorney: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief => {
       argued.push(brief.leadId)
       return Promise.resolve({ kind: 'text_only' } as unknown as Awaited<

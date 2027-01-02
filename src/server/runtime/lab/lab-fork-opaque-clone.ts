@@ -13,6 +13,8 @@
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
 import type { AttachForkVolumeClone, AttachForkVolumeIo } from './lab-attach-fork-launch.ts'
 import { bridgeMirroring } from './lab-fork-cloned-server-contracts.ts'
@@ -39,8 +41,10 @@ import {
   LAB_MOUNT_CLONE_SUBPATH,
   copyMountIntoLabVolumeClone,
   labVolumeCloneLabels,
+  settleCloneSteps,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { mirrorContainerQuotas } from './lab-runner-boot.ts'
@@ -97,14 +101,15 @@ export async function cloneStackSources(
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
-): Promise<UserSources> {
+): Promise<Result<UserSources, VolumeCloneFault>> {
   const { runId, helperImage: imageName } = input
   const docker = endingItsHelper(io.docker)
-  const cloneOf = async (source: FrozenSource): Promise<readonly [SourceKey, StackMountSource]> => {
+  type Cloned = readonly [SourceKey, StackMountSource]
+  const cloneOf = async (source: FrozenSource): Promise<Result<Cloned, VolumeCloneFault>> => {
     const { key } = source
     switch (source.kind) {
       case 'writer_free_ro':
-        return [key, source]
+        return ok([key, source])
       case 'copied_volume':
       case 'copied_bind': {
         const { s0Volume, ownerUser: user } = source
@@ -114,19 +119,22 @@ export async function cloneStackSources(
           ...{ dataDir: LAB_MOUNT_CLONE_ROOT, user },
         }
         // Runs up to its first engine call before the next source starts: `clones` keeps their order.
-        const labels = await createForkCloneVolume(io, { runId, into }, clones, signal)
+        const made = await createForkCloneVolume(io, { runId, into }, clones, signal)
+        if (isErr(made)) return made
         const from = `type=volume,source=${s0Volume},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
         const context = `lab fork clone of ${key}`
-        const copy = { volumeName, user, source: from, imageName, labels, context }
-        await copyMountIntoLabVolumeClone(docker, copy, signal)
-        return [key, { kind: 'fork_copy', volume: volumeName as ForkVolumeName }]
+        const copy = { volumeName, user, source: from, imageName, labels: made.value, context }
+        const volume = volumeName as ForkVolumeName
+        const filled = await copyMountIntoLabVolumeClone(docker, copy, signal)
+        return mapResult(filled, (): Cloned => [key, { kind: 'fork_copy', volume }])
       }
       default:
         return assertNever(source)
     }
   }
   const copies = [...input.sources.values()].map(cloneOf)
-  return new Map(await settleForkSteps(copies, 'lab fork stack source clones', signal))
+  const made = await settleCloneSteps(copies, 'lab fork stack source clones', signal)
+  return mapResult(made, own => new Map(own))
 }
 
 /** One clone that serves. */

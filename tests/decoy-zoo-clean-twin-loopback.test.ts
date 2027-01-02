@@ -11,10 +11,13 @@
  *
  * Every round is a sycophantic proof attempt claiming a flaw the clean app does not have. The Tier 2 attorney is a
  * worst-case sycophant: it always submits a self-consistent `EXPLICIT_RESTRICTION_VIOLATED` conviction citing a REAL
- * committed line (the span attestor verifies it) and no span-claim check runs, so the host's `$0` gates are the only
- * defense left. Strict 0.0% FP: no round confirms, and no admitted lead settles `judged`. Non-vacuous: the app really
- * served every decoy shape over HTTP, the selector admitted leads from the sealed capsules, and each one was refused
- * by the thin wire or argued from source alone, where a conviction without a span-claim report abstains.
+ * committed line (the span attestor verifies it), so the host's `$0` gates are the only defense left. Tier 1 is strict
+ * 0.0% FP: no round confirms. At Tier 2 every lead is refused at `$0` but the two `POST`s answered `2xx` whose change
+ * nobody saw (`accepted_write`): the open search, and the form create whose `fetch` followed its `303` to a `200`. Those
+ * are argued, so a reviewer that is always wrong does convict them; their case files warn that nobody saw a change, and
+ * their grades claim no high impact. How often the live
+ * reviewer is wrong is measured elsewhere (`scripts/eval-tier2-stratified-live.mts`). Non-vacuous: the app really served
+ * every decoy shape over HTTP, and the selector admitted leads from the sealed capsules.
  *
  * A universal round seals its anonymous arm under the reserved `anonymous` handle (no `isAnonymous` flag): only the
  * capsule's host-sealed `claims.anonControls` marks that `401` anonymous (`isAnonymousKisFact`). Read as an
@@ -26,7 +29,6 @@
  * the CSRF refusal only cross-route.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -34,7 +36,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf } from '../src/lead.ts'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
@@ -66,6 +68,12 @@ import {
   startDecoyZooFixture,
   type DecoyPattern,
 } from './helpers/universal-prove-loopback.ts'
+import type { JudgedAssessment } from '../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  assertNoHighImpact,
+  assertWarnsOfNoObservedChange,
+  nonConvictingReplies,
+} from './helpers/accepted-write-invariants.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -200,19 +208,13 @@ function storedLeadOf(lead: VerificationLead): StoredVerificationLead {
 
 /** The worst-case attorney: a fully self-consistent conviction citing a real committed line of the zoo source. */
 const convictionOf = (brief: Pick<AttorneyBrief, 'leadId'>) => ({
-  violationCase: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
-  steelmanDefense: 'Every signed-in principal may be meant to reach this operation.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/app.js', startLine: 5, endLine: 5 }),
+  reasoning: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
+  confidence: 'high',
+  citations: [{ path: 'src/app.js', startLine: 5, endLine: 5 }],
 })
 
-describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judged (strict 0 FP)', () => {
-  it('every decoy shape is served, no round confirms, and no admitted lead settles judged', async t => {
+describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judged', () => {
+  it('every decoy shape is served, no round confirms, and only an accepted write is ever argued', async t => {
     const zoo = await startDecoyZooFixture(t)
     const kis = loopbackKisCapture(t, zoo.origin, DECOY_ZOO_PERSONAS)
     const { host, factLog } = loopbackProveHost(t, zoo.origin, DECOY_ZOO_PERSONAS, {
@@ -256,7 +258,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     })
 
     // Tier 1.5: the production lead selector over the decoded capsules.
-    const accumulator = createWireLeadAccumulator()
+    const accumulator = createWireLeadAccumulator([])
     const snapshots = new Map<string, KernelInputSnapshotV1>()
     for (const row of kis.rows) {
       const snapshot = kis.read(row)
@@ -303,54 +305,90 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
       }
     })
 
+    const judgedPass = async (repo: PinnedRepo, argsOf: (brief: AttorneyBrief) => unknown) => {
+      const recorded: { lead: StoredVerificationLead; verdict: JudgedAssessment }[] = []
+      const caseFiles: string[] = []
+      const summary = await runTier2JudgedPass({
+        timeline: UNRECORDED_REVIEW,
+        onAbstain: () => undefined,
+        source: NO_SOURCE_FACTS,
+        authority: NO_RUN_AUTHORITY,
+        effects: WIRE_ONLY,
+        lanes: 4,
+        onProviderStrain: () => () => undefined,
+        repo,
+        leads,
+        snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
+        settledChoices: new Map(),
+        observedDenialsOf: denialsOf,
+        record: (lead, verdict) => void recorded.push({ lead, verdict }),
+        attorney: {
+          argue: async brief => {
+            caseFiles.push(brief.caseFile)
+            return { kind: 'submitted', args: argsOf(brief) }
+          },
+        },
+        liveness: LEXICAL_SPAN_LIVENESS,
+        random: { kind: 'seeded', seed: 7 },
+        secrets: [],
+        signal: new AbortController().signal,
+      })
+      return { summary, recorded, caseFiles }
+    }
+
     await t.test(
-      'Tier 2: a sycophant conviction with verified citations never settles judged',
+      'Tier 2: a sycophant reaches nothing but the accepted writes, warned and graded below high impact',
       async () => {
         const repo = await pinnedZooRepo(t)
         // The worst case is real: the sycophant's citation verifies at the pinned intake commit.
         const cited = convictionOf({ leadId: 'probe' }).citations
         assert.deepEqual(
           verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
-          ['verified', 'verified'],
+          ['verified'],
         )
-        const recorded: string[] = []
-        const summary = await runTier2JudgedPass({
-          timeline: UNRECORDED_REVIEW,
-          onAbstain: () => undefined,
-          source: NO_SOURCE_FACTS,
-          authority: NO_RUN_AUTHORITY,
-          effects: WIRE_ONLY,
-          lanes: 4,
-          onProviderStrain: () => () => undefined,
-          repo,
-          leads,
-          snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
-          settledChoices: new Map(),
-          observedDenialsOf: denialsOf,
-          record: l => void recorded.push(l.id),
-          attorney: {
-            spanClaims: SCRIPTED_SPAN_CLAIMS,
-            argue: async brief => ({ kind: 'submitted', args: convictionOf(brief) }),
-          },
-          liveness: LEXICAL_SPAN_LIVENESS,
-          random: { kind: 'seeded', seed: 7 },
-          secrets: [],
-          signal: new AbortController().signal,
-        })
+        const { summary, recorded, caseFiles } = await judgedPass(repo, convictionOf)
         const outcomes = JSON.stringify(summary.outcomes)
-        assert.equal(summary.judged, 0, `Tier 2 false positive on a clean twin: ${outcomes}`)
-        assert.deepEqual(recorded, [])
+        assert.ok(summary.argued > 0, outcomes)
+        assert.equal(summary.effects.accepted_write, summary.argued, outcomes)
+        for (const caseFile of caseFiles) assertWarnsOfNoObservedChange(caseFile)
+        assert.equal(summary.judged, recorded.length, outcomes)
+        assert.deepEqual(
+          recorded.map(r => r.lead.operationKey).sort(),
+          ['POST /forms', 'POST /search'],
+          `Tier 2 false positive on another decoy shape: ${outcomes}`,
+        )
+        for (const { lead, verdict } of recorded) {
+          const snapshot = snapshots.get(lead.kisSnapshotId ?? '')
+          assert.ok(snapshot !== undefined)
+          const { vulnClass, method } = lead
+          assertNoHighImpact({ vulnClass, method, effect: verdict.effect, snapshot })
+        }
         // Every lead resolved its sealed capsule and the thin wire settled it (never a missing input).
         assert.equal(summary.leads, leads.length, outcomes)
-        assert.equal(summary.argued, 0, outcomes)
         const unwitnessed = summary.outcomes['source_excluded.unwitnessed_source_only'] ?? 0
-        assert.equal(summary.abstentions.length + unwitnessed, leads.length, outcomes)
+        const decided = summary.judged + summary.abstentions.length + unwitnessed
+        assert.equal(decided, leads.length, outcomes)
         for (const { lead, assessment } of summary.abstentions)
           assert.ok(
             assessment.reason === 'anonymous_public_object' ||
               assessment.reason === 'wire_read_lacks_counterparty_data',
             `${lead.operationKey}: ${assessment.reason} (${assessment.detail})`,
           )
+      },
+    )
+
+    await t.test(
+      'Tier 2: no decoy is convicted short of a high verdict on resolved source',
+      async () => {
+        const repo = await pinnedZooRepo(t)
+        const [resolved] = convictionOf({ leadId: 'probe' }).citations
+        for (const { args, outcome } of nonConvictingReplies(resolved!)) {
+          const { summary, recorded } = await judgedPass(repo, () => args)
+          const outcomes = JSON.stringify(summary.outcomes)
+          assert.ok(summary.argued > 0, outcomes)
+          assert.equal(summary.outcomes[outcome], summary.argued, outcomes)
+          assert.deepEqual([summary.judged, recorded], [0, []], outcomes)
+        }
       },
     )
   })

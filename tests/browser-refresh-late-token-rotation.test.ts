@@ -10,13 +10,13 @@ import assert from 'node:assert/strict'
 import { before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { SessionLivenessError } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const ROTATE = '/api/auth/refresh'
 
@@ -132,6 +132,9 @@ describe('a refresh of an app that rotates its tokens late', () => {
     const { refreshed } = await refreshAgainst(t, {
       ...{ sendAfterMs: 1_000, answerAfterMs: 0, revoked: true },
     })
-    await assert.rejects(refreshed, SessionLivenessError)
+    await assert.rejects(
+      refreshed,
+      (err: unknown) => err instanceof SignInFailed && err.failure.kind === 'session_ended',
+    )
   })
 })

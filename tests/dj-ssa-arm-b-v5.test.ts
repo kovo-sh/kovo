@@ -61,6 +61,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, type SimProviderOptions } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const TARGET = 'http://app-a.test'
 const env = withEnv({ KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined })
@@ -392,7 +393,8 @@ it('on the wire: a fork reads its parent’s cache shard on its parent’s provi
     const from = wire.length
     const fork = forkedFromBranchId === undefined ? {} : { forkedFromBranchId }
     const asset = { assetId: 'coding-swarm' }
-    const actions = await driver({ asset, branchId, turn, messages, toolNames: ['bash'], ...fork })
+    const result = await driver({ asset, branchId, turn, messages, toolNames: ['bash'], ...fork })
+    const actions = await servedBy(result)
     const id = String((actions[0] as unknown as { callId: string }).callId)
     const toolCalls = [{ id, tool: 'bash', args: { command: 'ls' } }]
     const history: readonly ContextMessage[] = [
@@ -400,7 +402,7 @@ it('on the wire: a fork reads its parent’s cache shard on its parent’s provi
       { role: 'assistant', content: JSON.stringify({ text: '', toolCalls }) },
       { role: 'tool', name: id, content: 'src' },
     ]
-    return { id, history, sent: wire.slice(from), counters: readTurnLlmCounters(actions) ?? {} }
+    return { id, history, sent: wire.slice(from), counters: readTurnLlmCounters(result) ?? {} }
   }
   const opening: readonly ContextMessage[] = [
     { role: 'system', content: 'Auditor.' },
@@ -465,7 +467,7 @@ function boardHarness(t: TestContext, target = TARGET) {
   sources.bind({ repoRoot: dir, plane, routeLedger, spillRouteCoverage: () => {} })
   const readWire = (cursor: number) =>
     readLedgerRows(plane.hostDir, cursor, () => assert.fail('an unparsable ledger row'))
-  const host = boardLeadHost({ repoRoot: () => dir, readWire })
+  const host = boardLeadHost({ readWire })
   const run = (...argv: string[]) =>
     runKovoBoardCommand(board, 'w1', argv, undefined, sources, host)
   let sent = 0
@@ -476,6 +478,7 @@ function boardHarness(t: TestContext, target = TARGET) {
       const [method = '', path = ''] = op.split(' ')
       return {
         ...{ exchangeId: `e${++sent}`, persona: 'olga', method, path, status },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${sent}`, foreignCanaryHits: [] },
       }
     })
@@ -566,7 +569,7 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
     h.disclaim('/admin', '/users/7')
     assert.equal(isMatch(), true)
     const handle = (path: string, at: string) =>
-      h.ledger.recordSourceHandler({ origin: TARGET, method: 'GET', path }, at)
+      h.ledger.recordSourceHandler({ origin: TARGET, method: 'GET', path }, at, '')
     for (const [i, path] of ['/projects', '/teams'].entries()) {
       handle(path, `src/public.ts:${i + 1}`)
       handle(`/admin${path}`, `src/admin.ts:${i + 1}`)

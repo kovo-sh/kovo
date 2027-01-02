@@ -1,10 +1,13 @@
 import type { CheckCoverage } from '../../../domain.ts'
+import { isOk } from '../../core/fx/result.ts'
+import { tryRecordEvent } from '../../core/fx/try-store.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import { isWireTimeout } from '../../boundary/transport/origin-budget-breaker.ts'
 import { phase0TransportDeadReason } from '../../discovery/providers/phase0/edge-wall.ts'
 import type { Phase0DeadHostRecord } from '../../discovery/providers/phase0/types.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
 import type { ActiveJobs } from '../active-jobs.ts'
+import type { readReposMount } from '../execution-grants.ts'
 import type { ExecAdmittedJob, ExecCoordinatorTask, ExecCoreServices } from '../exec-exchange.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
@@ -23,7 +26,7 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     run: Run,
     permittedAtAdmission: ReadonlySet<string>,
   ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
-  projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
+  readReposMount: (projectId: string) => ReturnType<typeof readReposMount>
   completeWorker: (
     worker: Assignment,
     run: Run,
@@ -85,31 +88,29 @@ export function emitPreconditionUnmet(
     state.emittedPreconditionUnmet.set(runId, seen)
   }
   if (seen.has(input.dedupeKey)) return
-  seen.add(input.dedupeKey)
   const method = (input.method ?? 'ANY').toUpperCase()
   const route = input.route?.trim() || '*'
   const skippedCount = Math.max(1, Math.floor(input.skippedCount ?? 1))
-  try {
-    storage.event(
-      runId,
-      'coverage.precondition_unmet',
-      `Precondition unmet (${input.precondition}: need ${input.required}, got ${input.observed}) skipped ${input.vulnClass} on ${method} ${route}.`,
-      {
-        origin: input.origin,
-        precondition: input.precondition,
-        vulnClass: input.vulnClass,
-        class: input.vulnClass,
-        method,
-        route,
-        required: input.required,
-        observed: input.observed,
-        skippedCount,
-        source: input.source,
-      },
-    )
-  } catch {
-    /* observational telemetry is best-effort */
-  }
+  const recorded = tryRecordEvent(
+    storage,
+    runId,
+    'coverage.precondition_unmet',
+    `Precondition unmet (${input.precondition}: need ${input.required}, got ${input.observed}) skipped ${input.vulnClass} on ${method} ${route}.`,
+    {
+      origin: input.origin,
+      precondition: input.precondition,
+      vulnClass: input.vulnClass,
+      class: input.vulnClass,
+      method,
+      route,
+      required: input.required,
+      observed: input.observed,
+      skippedCount,
+      source: input.source,
+    },
+  )
+  // An event that was not stored is tried again when the gap is met again.
+  if (isOk(recorded)) seen.add(input.dedupeKey)
 }
 
 /**

@@ -13,7 +13,7 @@ export const isFkScalar = (v: unknown): v is string | number =>
   typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
 
 /** RFC 6901 array-index token (`0` or a non-zero-led decimal); `01`, `-1`, `1.5` never index an array. */
-const isArrayIndexToken = (seg: string): boolean => /^(?:0|[1-9][0-9]*)$/.test(seg)
+export const isArrayIndexToken = (seg: string): boolean => /^(?:0|[1-9][0-9]*)$/.test(seg)
 
 /**
  * `root` rebuilt with every scalar at an `fkLeafPath` match (the secondary-FK settlement's `fkLeafValuesOf` semantics) replaced by `fn(leaf)`;

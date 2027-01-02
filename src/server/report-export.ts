@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { Finding, ReportBody } from '../domain.ts'
+import { unfinishedNote } from '../shared/unfinished-checks.ts'
 import {
   capabilityTierLabel,
   checkLabels,
@@ -34,7 +35,11 @@ import {
   restoreVerifiedPatchDiffs,
 } from './app/export/report-export-appendix.ts'
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
-import { renderCompositeChainMarkdown, renderUndecodableCompositesMarkdown } from './app/export/report-export-composite.ts'
+import {
+  renderCompositeChainMarkdown,
+  renderUndecodableCompositesMarkdown,
+  renderUnreadableRetestArtifactsMarkdown,
+} from './app/export/report-export-composite.ts'
 import { loadReportExportContext, projectReportFindingsView } from './app/export/report-export-context.ts'
 import type { ReportExportContext, ReportFindingsView } from './app/export/report-export-context.ts'
 import { createReportEvidenceRegistry } from './app/export/report-export-evidence.ts'
@@ -129,7 +134,7 @@ export function snapshotReportCoverageGaps(
     now: report.createdAt,
   })
 
-  const snapshot = filterCoverageGapsAsOfReport(storage, run.id, report.createdAt, body, liveReport)
+  const snapshot = filterCoverageGapsAsOfReport(storage, run.id, report.createdAt, body, liveReport, secrets)
 
   const snapshottedOpenProofGaps = body.openProofGaps !== undefined
     ? body.openProofGaps
@@ -210,8 +215,8 @@ export function exportReportMarkdown(
   // (whose stored compositeVerification drives the Mode-A/B Verified badge); unverified leads and static
   // advisories never render a chain.
   const confirmedFindingIds = new Set(view.confirmedFindings.map(f => f.id))
-  const retestArtifactsById = loadRetestCompositeArtifacts(storage, run.id, runRetests)
-  const storeComposites = extractStoreCompositeReceipts([...runSpecs.values()], runRetests, findingsMetaById, retestArtifactsById)
+  const retestArtifacts = loadRetestCompositeArtifacts(storage, run.id, runRetests)
+  const storeComposites = extractStoreCompositeReceipts([...runSpecs.values()], runRetests, findingsMetaById, retestArtifacts.byId)
   const storeCompositeInputs = storeComposites.receipts
     .filter(item => !!item.findingId && confirmedFindingIds.has(item.findingId))
   // chainId is model-supplied and non-unique across findings: key by (findingId, chainId) like the receipt bundle.
@@ -236,6 +241,10 @@ export function exportReportMarkdown(
   const undecodableComposites = storeComposites.undecodable.filter(item => confirmedFindingIds.has(item.findingId))
   if (undecodableComposites.length > 0) {
     lines.push(renderUndecodableCompositesMarkdown(undecodableComposites, policy))
+  }
+  const unreadableRetestArtifacts = retestArtifacts.unreadable.filter(item => confirmedFindingIds.has(item.findingId))
+  if (unreadableRetestArtifacts.length > 0) {
+    lines.push(renderUnreadableRetestArtifactsMarkdown(unreadableRetestArtifacts, policy))
   }
 
   const tailInputs = { patchProposals, openProofGaps, operationalGaps }
@@ -294,6 +303,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
   const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
   const reportable = [...view.confirmedFindings, ...view.staticVerifiedFindings]
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  const lost = unfinishedNote(run)
   const threat = (body.threatModel ?? []).filter(e => approved.has(e.origin))
   const owasp = (body.owaspCoverage ?? []).filter(x => approved.has(x.origin))
   const counts = [
@@ -306,10 +316,11 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
     '',
     counts.join(' · '),
     ...(coverage ? [coverage] : []),
+    ...(lost === null ? [] : [lost]),
     '',
     body.goal,
     '',
-    reportEvidenceSource(run.sourceMode, body.selectedChecks, body.capabilityTier),
+    reportEvidenceSource(body.selectedChecks, body.capabilityTier),
     `Testing mode: ${capabilityTierLabel(body.capabilityTier)}`,
     `Scope revision ${body.scopeRevision} · Goal revision ${body.goalRevision}`,
     ...(plan ? [plan] : []),

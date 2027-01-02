@@ -5,6 +5,7 @@
  *   - a name only the wire showed may be data, so it is never printed as a parameter;
  *   - each write whose marker a later read showed is named on the Root's `[host facts]` lines, and an API echo is not.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -78,9 +79,9 @@ function surface() {
     cells(op: string): string[] {
       const found = frontierItemNamed(adapter.frontier(), op)
       assert.ok(found.kind === 'found', op)
-      return renderFrontierItem(found.item, 'open')
+      return renderFrontierItem(found.item, { kind: 'open' })
         .split('\t')
-        .filter(c => /^(params|unsentParams|unreadRequests|explored_only)=/.test(c))
+        .filter(c => /^(params|unsentParams|unreadRequests|explored_only|testedBy)=/.test(c))
     },
     knowledge: (op: string) =>
       adapter.coverage().open_operations.find(r => `${r.method} ${r.pathTemplate}` === op)?.params,
@@ -94,7 +95,7 @@ function surface() {
       ),
     /** The `traced_sinks` line of the Root's next turn (`''`: nothing changed). */
     turn(): string {
-      const now = rootOpenWorkOf(adapter.tally(), [])
+      const now = rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES)
       const lines = renderRootOpenWork(now, shown).split('\n')
       shown = now
       return lines.find(l => l.startsWith('[host facts] traced_sinks')) ?? ''
@@ -114,11 +115,13 @@ describe('what is known of an operation’s parameters', () => {
     s.answer(SENT, 'ada', ['title'])
     assert.deepEqual(s.cells(ITEM), ['unsentParams=body:note', 'explored_only=body:title'])
     s.test(SENT, paramNamesOf('body', ['title', 'note']))
-    assert.deepEqual(s.cells(ITEM), [])
+    assert.deepEqual(s.cells(ITEM), ['testedBy=xss_stored(body:title,body:note)'])
+    const testedBy = { sources: ['html_form'], testedBy: ['xss_stored'] }
     assert.deepEqual(s.knowledge(ITEM), {
       kind: 'declared',
       unsent: { names: [], unreadRequests: 0 },
       exploredOnly: [],
+      tested: paramNamesOf('body', ['title', 'note']).map(p => ({ ...p, ...testedBy })),
     })
   })
 

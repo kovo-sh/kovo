@@ -32,15 +32,15 @@ import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factor
 
 /** The scoring objective, verbatim: every session head carries it byte-for-byte. */
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
-  'can seal the live effect (`effect_policy_open`) for policy review: ' +
-  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 describe('kovo-board route in the worker tool docs; the scoring objective is untouched', () => {
   it('both session heads document kovo-board route and keep SCORING_OBJECTIVE byte-identical', () => {
     assert.match(WORKER_TOOL_DOCS, /^- kovo-board route: register each route you read in source/m)
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const { head } = sessionPromptText(kind)
       assert.ok(head.includes(WORKER_TOOL_DOCS), kind)
       assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, `${kind}: objective once, verbatim`)

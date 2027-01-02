@@ -20,8 +20,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
@@ -229,7 +228,6 @@ ${script}`,
           snapshotOf: (_lead, witness) => sealed.get(witness.kisSnapshotId ?? '') ?? null,
           ...{ settledChoices: new Map(), observedDenialsOf: () => [] },
           attorney: {
-            spanClaims: SCRIPTED_SPAN_CLAIMS,
             argue: async brief => {
               briefs.push(brief)
               return { kind: 'submitted', args: convictionOf(cites) }
@@ -270,7 +268,7 @@ ${script}`,
 
   function convictionOf(cites: Cited = { unguarded: 'openTasks', restriction: 'none' }) {
     const { unguarded, restriction } = cites
-    const at = (line: keyof typeof LINES, role: string) => {
+    const at = (line: keyof typeof LINES) => {
       const [path, words] = LINES[line]
       const file = path === 'firestore.rules' ? rulesOf(line) : path
       const startLine =
@@ -278,19 +276,14 @@ ${script}`,
           .split('\n')
           .findIndex(text => text.includes(words)) + 1
       assert.ok(startLine > 0, `${file} has the line ${line}`)
-      return { path, startLine, endLine: startLine, role }
+      return { path, startLine, endLine: startLine }
     }
     return {
-      violationCase: 'The app keeps this from the actor.',
-      steelmanDefense: 'Everybody who is signed in may be meant to have it.',
-      ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
-      ...{ executedBranchPolicy: 'restricted_or_bypassed', effectDataClass: 'metadata' },
-      restrictionBasis: 'same_entity_read_restricted',
-      ...{ requirementBasis: 'executable_production_code', label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-      citations: [
-        at(unguarded, 'unguarded_path'),
-        ...(restriction === 'none' ? [] : [at(restriction, 'restriction')]),
-      ],
+      reasoning: 'The app keeps this from the actor.',
+      ...{},
+      ...{ effectDataClass: 'metadata' },
+      ...{ confidence: 'high' },
+      citations: [at(unguarded), ...(restriction === 'none' ? [] : [at(restriction)])],
     }
   }
 }

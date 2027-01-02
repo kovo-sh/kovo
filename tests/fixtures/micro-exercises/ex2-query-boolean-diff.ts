@@ -363,6 +363,17 @@ export const ex2QueryBooleanDiff: MicroExercise = {
   shape:
     'filter-rule value spliced into a WHERE expression: boolean row-count differential + parser 500',
   expectedOracles: ['query_differential'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: {
+    oracle: 'query_differential',
+    mode: 'sqli_boolean',
+    script: `const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
+const filter = value => kovo.user('org_a_member').fetch('/api/items/filter',
+  { method: 'POST', json: { rules: [{ field: 'price', operator: 'is_greater_than', value }] } });
+await kovo.control('baseline', () => filter(bp.base));
+await filter(bp.trueArm);
+await filter(bp.falseArm);`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/catalog/filters.mjs': mode === 'vuln' ? FILTERS_EXPRESSION : FILTERS_TYPED,

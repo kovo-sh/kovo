@@ -16,8 +16,17 @@
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
  */
+import { type PolicyContext, type SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -25,6 +34,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
+import type { VerdictConfidence } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -193,25 +203,16 @@ return seen`,
 )
 
 const verdict = (facts: {
-  readonly executedBranchPolicy: string
-  readonly restrictionBasis: string
-  readonly label: string
-  readonly acquittalGrant?: { readonly claim: string; readonly decides: string }
+  readonly confidence: VerdictConfidence
   readonly citations: readonly object[]
 }): PlannedSynthReply =>
   toolReply('verdict', 'submit_verdict', {
-    violationCase: 'A report belongs to a team, and the handler refuses users of another team.',
-    steelmanDefense: 'The served user may be meant to read reports of this team.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    requirementBasis: 'executable_production_code',
+    reasoning: 'A report belongs to a team, and the handler refuses users of another team.',
     ...facts,
   })
 /** A verdict that convicts nothing. */
 const VERDICT_OPEN = verdict({
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  label: 'INSUFFICIENT_EVIDENCE',
+  confidence: 'low',
   citations: [],
 })
 /** A reviewer that convicts nothing, each reply served under `faults`. */
@@ -234,26 +235,18 @@ const reviewer: Brain = v => {
   const line = Number(/(\d+):.*user\.team !== report\.team/.exec(read)?.[1])
   assert.ok(line > 0, `the reviewer's shell serves the pinned source: ${read}`)
   const skipped = read.includes('user.team !== null &&')
-  const cite = (at: number, role: string) => ({
+  const cite = (at: number) => ({
     ...{ path: 'server.js', startLine: at, endLine: at },
-    role,
   })
   return verdict({
-    executedBranchPolicy: skipped ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
-    restrictionBasis: skipped ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
-    label: skipped ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    ...(skipped
-      ? {}
-      : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
-    citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
+    confidence: skipped ? 'high' : 'open',
+    citations: [cite(line + 1), cite(line)],
   })
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites: the claims above quote them. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', { verdict: 'consistent' })
 
 /** The Root plays `turns` in order, then `last` for as long as it is asked. */
 const rootOf =
@@ -327,7 +320,7 @@ async function writeOperatorFiles(lab: Lab, out: string, modelUrl: string) {
       ...{ name: 'loopback', endpoint: modelUrl, model: 'kovo-synth', key: 'sk-synth-0123456789' },
       ...{ protocol: 'responses', thinkingLevel: 'medium', roleAffinity: 'any' },
       ...{ priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096 },
-      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+      ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.1 },
     },
     store,
     { skipConnectionCheck: true },
@@ -349,7 +342,7 @@ interface Scan {
   readonly rootOutputs: readonly string[]
   readonly kinds: ReadonlySet<string>
   detailOf(kind: string): Readonly<Record<string, unknown>>
-  /** How long after the last `from` event the last `to` event was recorded. */
+  /** How long after the first `from` event the last `to` event was recorded. */
   msBetween(from: string, to: string): number
   /** One engine or session counter (`0`: never counted). */
   counter(name: string): number
@@ -370,9 +363,9 @@ async function scan(
 ): Promise<Scan> {
   const { lab, out, root, review, nodeArgs } = input
   let rootOutputs: readonly string[] = []
-  const plan: Brain = v => {
+  const plan: SynthPolicy['plan'] = (v, _tape, ctx) => {
     if (v.toolNames.includes('submit_verdict')) return review(v)
-    if (v.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (v.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     rootOutputs = v.results.map(r => r.output)
     return root(v)
   }
@@ -380,7 +373,7 @@ async function scan(
   t.after(() => model.close())
   const { env, personas } = await writeOperatorFiles(lab, out, model.baseUrlFor('default'))
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '60'],
     ...['--worker-concurrency', '1', '--max-rps', '20'],
   ]
@@ -420,7 +413,11 @@ async function scan(
     rootOutputs,
     kinds,
     detailOf,
-    msBetween: (from, to) => eventOf(to).createdAt - eventOf(from).createdAt,
+    msBetween: (from, to) => {
+      const first = events.find(e => e.kind === from)
+      assert.ok(first, `${from} never persisted\n${report}`)
+      return eventOf(to).createdAt - first.createdAt
+    },
     counter,
     report,
   }
@@ -459,7 +456,10 @@ async function persistedEvent(
   }
 }
 
-/** The CLI's hard-stop `stop` command saves the partial report in the turn its `engine.stop()` starts the drain in. */
+/**
+ * The CLI's hard-stop `stop` command saves the first partial report in the turn its `engine.stop()` starts the drain in.
+ * The close saves the final one.
+ */
 const DRAIN_STARTED_EVENT = 'report.partial'
 
 /**
@@ -578,10 +578,22 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
       assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
+      // The review went on after the stop, so part of its money was charged while the scan was already being exported.
+      const { spentUsd, judgingUsd } = s.store.run(s.runId)
+      assert.ok(judgingUsd > 0, s.report)
+      assert.equal(s.summary['spentUsd'], spentUsd, s.report)
       assert.deepEqual(sentDuringReview(s), [], s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       if (outlivesWindow !== null)
         assert.ok(s.msBetween(DRAIN_STARTED_EVENT, outlivesWindow) > DRAIN_WINDOW_MS, s.report)
+      const [final, early, ...others] = s.store.runDetail(s.runId).reports
+      assert.ok(final?.body.coverageSummary && early, s.report)
+      assert.deepEqual([early.body.coverageSummary, others.length], [undefined, 0], s.report)
+      const reportFile = `kovo-report-${s.runId.slice(0, 8)}-v${final.version}.md`
+      assert.deepEqual(
+        readdirSync(out).filter(name => name.endsWith('.md')),
+        [reportFile],
+      )
       assertClosedCleanly(s, 'stopped')
     })
 
@@ -637,7 +649,7 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const served = { vulnerable: /return: \[200,403,200\]/, clean: /return: \[403,403,200\]/ }
       assert.match(report!, served[twin], s.report)
       const reader = { vulnerable: 'ann', clean: 'cat' }[twin]
-      assert.match(proof!, /^REJECTED \[kernel_open\] effect_policy_open /m, s.report)
+      assert.match(proof!, /^SEALED \[policy_sealed\] effect_policy_open /m, s.report)
       assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
       // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other

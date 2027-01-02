@@ -7,12 +7,12 @@ Planning spec: [`council-plan/SKILL.md`](../../council-plan/SKILL.md) · Full-sp
 - **Default: per-family vertical slices direct to `main`**, backed by a **shrinking legacy-caller ratchet** (PR 1 migrates one family and adds a pending legacy-caller allowlist that only shrinks; each later PR migrates one more family and shrinks it; the final PR deletes the allowlist and the legacy path). **Strangler port extraction** stays an option.
 - Never plan horizontal multi-wave layer cutovers or shard one cutover into 3-wave micro-streams.
 - **Coupled subsystems: one coarse Opus vertical PR.** When files share a contract and cannot land alone, run one Opus `implement` job in one worktree over 10–15 files (optimistic git concurrency; commit WIP every ~15m). Prefer it over an integration branch.
-- **Direct to `main` by default:** disjoint vertical slices and independent unlocks land straight on `main`; the merge train batches them itself, at an adaptive size. Use `--target-branch agents/<int> --promote-main` only for a coupled cutover too large for one 10–15 file PR. Such an integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
+- **Direct to `main` by default:** disjoint vertical slices and independent unlocks land straight on `main`; the merge train batches them itself. Use `--target-branch agents/<int> --promote-main` only for a coupled cutover too large for one 10–15 file PR. Such an integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
 
 ## Fast migration playbook
 
 - **Phase 0:** land missing shared adapters and plumbing first, so slices do not bounce with `no-commits`.
-- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`; it only affects an Opus reviewer; Neon always runs high).
+- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`).
 - **Phase 2:** batch 3–4 small sibling files (≤ 200 LOC each, ≤ 600 LOC total) per PR to cut fixed review and gate overhead.
 - **Split kernel diffs:** land pure mechanical moves and adapters separately from tiny behavioral kernel diffs, so R3-05 reviews only the behavior.
 - **Generated ratchets:** baseline/ratchet JSONs in `scripts/` change only with scoped guard or parity tests, landed as companion artifacts (auto-admitted outside the lease; `scripts/lib/dispatch-lease-overrun.mts`).

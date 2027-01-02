@@ -37,6 +37,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TENANT = 'tenant-a'
@@ -121,6 +122,7 @@ describe('core role ladder: editor is a privileged mid tier', () => {
       founder: 'owner',
     }
     const port = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [
@@ -136,6 +138,7 @@ describe('core role ladder: editor is a privileged mid tier', () => {
     assert.equal(port.outranks('principal', 'teacher', TENANT), true)
     assert.equal(port.outranks('founder', 'teacher', TENANT), true)
     const inverted = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [witness('teacher', 'principal', '/api/d')],
@@ -166,7 +169,7 @@ function ledgerOf(owner: string, denied: string): LiveRoleDenialLedger {
       status: 200,
       credKey: who,
       tenant: TENANT,
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'crs-41', name: 'algebra' }),
       attestedAuthHeaders: ['cookie'],

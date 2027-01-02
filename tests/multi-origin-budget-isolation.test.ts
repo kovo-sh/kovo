@@ -3,11 +3,11 @@ import { describe, it } from 'node:test'
 import { BrokerCircuitOpen, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, Grant, Transport } from '../src/server/boundary/transport/broker.ts'
 import {
-  computeCredentialFingerprint,
   isWireTimeout,
   OriginBudgetBreaker,
   resolveRunOriginBudgetBreaker,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from '../src/server/boundary/transport/credential-fingerprint.ts'
 import type { OriginBudgetBreakerConfig } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -21,7 +21,6 @@ function brokerWith(transport: Transport, originBudgetBreaker: OriginBudgetBreak
   return new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport,
-    targetClassOverride: 'loopback',
     circuit5xxThreshold: 1_000, // prove the tarpit quarantine, not the legacy 5xx/reset breaker
     originBudgetBreaker,
     onLoadEvent: e => { events.push(e) },

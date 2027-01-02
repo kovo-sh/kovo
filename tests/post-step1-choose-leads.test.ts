@@ -20,6 +20,7 @@ import {
 import { TEXT_WITHHELD } from '../src/server/observability/step-record.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
 import {
   closeScan,
   onPath,
@@ -27,6 +28,7 @@ import {
   provenPublic,
   REVOKE,
   stripped,
+  type RunStatus,
 } from './helpers/close-scan.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { ORIGIN, rejectedAs } from './helpers/review-lead-premise-fixture.ts'
@@ -44,13 +46,13 @@ const scanWithSecret = (t: TestContext) =>
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
   })
 
-/** Closes the run for real, with no review behind it. */
-const close = (s: Scan, session = s.open()) =>
+/** Closes the run for real, with no review behind it. `budget_paused`: its budget ran out, so a resume closes it again. */
+const close = (s: Scan, session = s.open(), runStatus: RunStatus = 'complete') =>
   closeRunSession(
     session,
     {
       ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1 },
-      ...{ partialReport: true, runStatus: 'complete', threatModel: null, sweep: null },
+      ...{ partialReport: true, runStatus, threatModel: null, sweep: null },
     },
     () => undefined,
     null,
@@ -109,7 +111,7 @@ test('one close records its four steps, and the API serves each page', async t =
   const s = await scanWithSecret(t)
   s.seal(stripped())
   postBoardLead(s, 'No role check.')
-  await close(s)
+  await close(s, s.open(), 'budget_paused')
   const { timeline, phase, step, pages } = await served(s)
   assert.deepEqual([timeline.lostWrites, timeline.unreadableRecords], [0, 0])
   assert.deepEqual(
@@ -144,7 +146,7 @@ test('coverage shows every target, the quarantined one, and a failed save', asyn
   breaker.recordSuccess(ORIGIN, 5)
   for (let i = 0; i < breaker.maxConsecutiveTimeouts; i += 1)
     breaker.recordTimeout('http://127.0.0.1:4499', 'no answer')
-  await close(s, session)
+  await close(s, session, 'budget_paused')
   const { detail } = (await served(s)).page('coverage_recorded')
   assert.ok(detail)
   assert.equal(detail.saved, true)
@@ -157,6 +159,7 @@ test('coverage shows every target, the quarantined one, and a failed save', asyn
   )
   assert.equal(detail.targets[1]!.timeouts, breaker.maxConsecutiveTimeouts)
 
+  await disposeRunScope(s.runId) // as the product does between a paused session and the resumed one
   const broken = s.open()
   broken.graph.originBudgetBreaker.recordSuccess(ORIGIN, 5)
   refuseInsert(s, 'facts', 'refused')
@@ -227,14 +230,14 @@ test('every rejected attempt has its decision, and the drops equal the run’s t
 test('saving shows leads added, then the one newer evidence withdrew', async t => {
   const s = await closeScan(t)
   const snapshot = s.seal(stripped())
-  await close(s)
+  await close(s, s.open(), 'budget_paused')
   const first = (await served(s)).page('leads_saved').detail?.result
   assert.ok(first?.kind === 'saved' && first.changes.kind === 'compared')
   assert.deepEqual(
     [first.openCount, first.changes.added.map(lead => lead.kisSnapshotId), first.changes.withdrawn],
     [1, [snapshot], []],
   )
-  await close(s)
+  await close(s, s.open(), 'budget_paused')
   const same = (await served(s)).page('leads_saved').detail?.result
   assert.ok(same?.kind === 'saved' && same.changes.kind === 'compared')
   assert.deepEqual([same.openCount, same.changes.added, same.changes.withdrawn], [1, [], []])

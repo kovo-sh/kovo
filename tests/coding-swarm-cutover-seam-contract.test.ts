@@ -115,7 +115,7 @@ function scriptedLlm() {
   return { port, seen }
 }
 
-function runtime(llm: SwarmLlmPort, whitebox: boolean) {
+function runtime(llm: SwarmLlmPort) {
   const counters = new Map<string, number>()
   let receipts = 0
   const repoRoot = mkdtempSync(join(tmpdir(), 'kovo-cutover-repo-'))
@@ -158,6 +158,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
             bytes: 2,
             preview: '{}',
             bodyDigest: 'sha256:0',
+            universe: { kind: 'canonical' as const },
             foreignCanaryHits: [],
           },
         ],
@@ -175,10 +176,10 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
       read: () => ({
         templates: [],
         roleDenials: [],
-        repoTree: whitebox ? REPO_TREE : null,
+        repoTree: REPO_TREE,
       }),
     },
-    repo: whitebox ? { rootDir: repoRoot, readSlice: async () => '' } : null,
+    repo: { rootDir: repoRoot, readSlice: async () => '' },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
@@ -192,9 +193,9 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
   return { rt, counters }
 }
 
-async function liveRun(whitebox: boolean) {
+async function liveRun() {
   const llm = scriptedLlm()
-  const { rt, counters } = runtime(llm.port, whitebox)
+  const { rt, counters } = runtime(llm.port)
   const cfg: KovoEngineConfig = {
     target: TARGET,
     budgetUsd: 50,
@@ -223,8 +224,8 @@ function assertAppendOnly(seen: readonly Seen[]): void {
 }
 
 describe('coding-swarm cutover seam contract (live Root run)', () => {
-  it('white-box: shared plane pointers in the Root opening, one prompt per role', async () => {
-    const { rt, counters, seen } = await liveRun(true)
+  it('shared plane pointers in the Root opening, one prompt per role', async () => {
+    const { rt, counters, seen } = await liveRun()
     assert.equal(
       counters.get('coding_swarm.live_wire_scout.started'),
       undefined,
@@ -263,16 +264,6 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     for (const id of ['w1', 'w2'])
       assert.equal(pushed.split(`report {"workerId":"${id}"`).length, 2, `${id}: pushed once`)
 
-    assertAppendOnly(seen)
-  })
-
-  it('black-box: the shared wire-index plane is cited too (BB + WB parity), no repo topology', async () => {
-    const { seen } = await liveRun(false)
-    const { req } = seen.find(s => s.id === ROOT_ID)!
-    const opening = `${text(req, 1)}\n\n${text(req, 2)}`
-    assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
-    assert.equal(opening.includes('Repository topology'), false)
-    assert.equal(opening.includes('repo-tree.md'), false)
     assertAppendOnly(seen)
   })
 })

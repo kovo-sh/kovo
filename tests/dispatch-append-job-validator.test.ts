@@ -1,6 +1,6 @@
 /**
- * `--append` runs the launch's one per-job validator (`validateDispatchJobs`): an appended `implement` job that names an
- * emergency without its reference is rejected with the same message and code (exit 2) a launch throws, at the appender
+ * `--append` runs the launch's one per-job validator (`validateDispatchJobs`): an appended `implement` job that leases a
+ * kernel file without a kernel flag is rejected with the same message and code (exit 2) a launch throws, at the appender
  * and again at runner pickup. The retired sync-review opt-in (every kernel review now runs before landing) is accepted and
  * dropped on both paths: no reason is asked for and nothing of it reaches the job. One real `kovo-dispatch.mjs --append`
  * spawn; the rest run the exported `main` in process against a live-run descriptor; the runner side is the real `openDagRun`.
@@ -43,8 +43,9 @@ const mainRepo = resolveRepoContext(REPO).mainRepo
 const BASE_SHA = '0123456789abcdef0123456789abcdef01234567'
 const BRIEF = join(dir, 'brief.md')
 writeFileSync(BRIEF, '# Task sync-review\n\n## Goal\nAdd a small helper and one focused test.\n')
-/** An emergency exemption without the reference it needs: refused by validateDispatchJobs whatever the lease. */
-const BAD = { emergency: 'fp-p0' }
+/** A kernel lease without a kernel flag: refused by validateDispatchJobs. */
+const KERNEL_FILE = 'src/server/kernel/index.ts'
+const BAD = { lease: [KERNEL_FILE] }
 
 function manifest(name: string, job: Record<string, unknown>): string {
   const path = join(dir, name)
@@ -93,7 +94,7 @@ describe('--append runs the launch job validator', () => {
   it('an appended job a launch refuses is refused with the same message', async () => {
     descriptor('run-bad')
     const launched = launch(manifest('launch-bad.json', { stream: 'bad-job', ...BAD }))
-    assert.equal(launched.error?.code, 'REPEAT_PATCH_TRIPWIRE_TRIGGERED')
+    assert.equal(launched.error?.code, 'KERNEL_LEASE_NEEDS_FLAG')
     const message = launched.error.message
     assert.match(message, /bad-job/)
 
@@ -102,8 +103,8 @@ describe('--append runs the launch job validator', () => {
       'bad-job',
       '--prompt-file',
       BRIEF,
-      '--emergency',
-      'fp-p0',
+      '--lease',
+      KERNEL_FILE,
       '--dry-run',
     ]
     const argv = [DISPATCH, '--append', 'run-bad', ...single]
@@ -156,8 +157,7 @@ describe('--append runs the launch job validator', () => {
       const nodes: unknown[] = []
       run.start({
         nodes,
-        started: new Set(),
-        results: new Map(),
+        wordOf: () => 'pending',
         pump: () => {},
         isAborted: () => false,
       } as never)
@@ -184,7 +184,7 @@ describe('--append runs the launch job validator', () => {
       assert.equal(nodes.length, 0)
       assert.match(
         lines.join('\n'),
-        /DAG_APPEND_REJECTED run_id=\S+ file=raw\.json reason="REPEAT_PATCH_TRIPWIRE_TRIGGERED: .*bad-raw/,
+        /DAG_APPEND_REJECTED run_id=\S+ file=raw\.json reason="KERNEL_LEASE_NEEDS_FLAG: .*bad-raw/,
       )
     } finally {
       run.close()

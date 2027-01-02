@@ -109,13 +109,14 @@ test('an environment variable that changes how programs load, or is no plain nam
   }
 })
 
-test('a lab needs a local-lab project and the operator switch', async () => {
+test('a lab needs a local-lab project, and no operator switch', async () => {
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
     assert.throws(() => assertLocalLabAllowed('public'), /local-lab/i)
     assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
   })
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    assert.throws(() => assertLocalLabAllowed('public'), /local-lab/i)
+    assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
   })
 })
 
@@ -163,18 +164,9 @@ test('a trace id reaches a lab target and never a public one', async t => {
   assert.ok(names.includes('sent') && !names.includes('x-kovo-trace-id'), names.join())
 })
 
-test('kovo scan reads --local-lab, --tier and --sarif', () => {
+test('kovo scan reads --tier and --sarif', () => {
   const origin = ['--origin', 'http://127.0.0.1:3000']
-  const opts = parseCliArgs([
-    'scan',
-    '--local-lab',
-    ...origin,
-    '--tier',
-    '2',
-    '--sarif',
-    '/tmp/out.sarif',
-  ])
-  assert.equal(opts.localLab, true)
+  const opts = parseCliArgs(['scan', ...origin, '--tier', '2', '--sarif', '/tmp/out.sarif'])
   assert.equal(opts.tier, 2)
   assert.equal(opts.sarifPath, '/tmp/out.sarif')
 })

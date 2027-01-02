@@ -9,6 +9,7 @@
  *   (e) a `POST` method override is recorded under its effective verb;
  *   (f) two corroborating routes activate a mount prefix, one does not.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -75,6 +76,7 @@ function harness() {
         bytes: 2,
         preview: '{}',
         bodyDigest: `sha256:${h.exchangeId}`,
+        universe: { kind: 'canonical' as const },
         foreignCanaryHits: [],
       }
     })
@@ -98,10 +100,10 @@ function harness() {
   const settle = (oracle: string, opId: string, reasonCode: string | null) =>
     ledger.settleProve(
       proveDispositionOf(
-        { oracle, opId },
+        { oracle },
         reasonCode === null
-          ? { confirmed: true, receiptId: `rc-${oracle}` }
-          : { confirmed: false, reasonCode },
+          ? confirmedOn(opId, `rc-${oracle}`)
+          : { confirmed: false, reasonCode, ...decisiveOn(opId) },
       ),
     )
   const answered = () => answered2xxOps(ledger)

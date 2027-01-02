@@ -52,6 +52,7 @@ import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-creden
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import {
   entryIsPostRedirectGet,
@@ -60,7 +61,10 @@ import {
 } from '../support/typed-outcome.ts'
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
-import { SHA256_RE } from '../../core/receipts/host-record-hmac.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
+import { jwsIn, requestSlotJws } from '../support/jwt-wire-carrier.ts'
+import { sha256Hex } from '../support/host-record-signature.ts'
 export {
   sha256Hex,
   signHostRecord,
@@ -135,8 +139,8 @@ export const receiptTerminalExchange = (
         .map(id => byId.get(id)!)
         .find(e => e.step.arm === 'probe' && isProtocolSucceedingEntry(e))
 /**
- * `derived_crypto_binding` destination. Into the terminal hop the edge waives the clean-denied-control requirement, so
- * it binds only the context's terminal exchange; when none resolves there is no target (fail closed).
+ * `derived_crypto_binding` destination. Into the terminal hop the edge stands for the forged credential's own use, so it
+ * binds only the context's terminal exchange; when none resolves there is no target (fail closed).
  */
 export function derivedCryptoEdgeTargets(
   receipt: Pick<CompositeProofReceipt, 'terminalImpact'>,
@@ -150,8 +154,58 @@ export function derivedCryptoEdgeTargets(
 }
 
 /**
+ * Every value one header line carries: the line, each `;` / `,` part (a cookie pair, a `t=..,v1=..` signature), and what
+ * follows that part's auth scheme or `name=` (quotes dropped).
+ */
+const headerArtifacts = (line: string): readonly string[] => [
+  line,
+  ...line
+    .split(';')
+    .flatMap(part => part.split(','))
+    .map(part => part.trim())
+    .flatMap(part => [
+      part,
+      part.slice(part.indexOf(' ') + 1),
+      part.slice(part.indexOf('=') + 1).replaceAll('"', ''),
+    ]),
+]
+
+/**
+ * SHA-256 of every artifact the recorded request put on the wire: each header value, path segment, query value and body
+ * leaf, plus each compact JWS inside one. The declared `alg` never picks the carrier: a signed cookie, an opaque bearer
+ * and a signed URL carry HMAC artifacts, and `EdDSA` signs a JWS too.
+ */
+function sentArtifactDigests(entry: HostTranscriptEntry): ReadonlySet<string> {
+  const headers = entry.step.requestHeaders ?? {}
+  const pathAndQuery = entry.step.pathAndQuery ?? ''
+  const body = stepRequestBody(entry)
+  const contentType = headerCI(headers, 'content-type')
+  const lines = Object.values(headers)
+  const slots = requestSlotJws({
+    pathAndQuery,
+    mediaType: contentType.split(';', 1)[0]!.trim().toLowerCase(),
+    body,
+  })
+  const [path = '', ...rest] = pathAndQuery.split('?')
+  const query = decodeUrlencodedPlane(rest.join('?'), 'form')
+  return new Set(
+    [
+      ...lines.flatMap(headerArtifacts),
+      ...lines.flatMap(jwsIn),
+      ...path.split('/'),
+      ...(query.kind === 'pairs' ? query.pairs : query.segmentPairs).map(([, v]) => v),
+      ...extractWireLeafSet({ body, contentType }).leaves.map(l => l.value),
+      ...slots.map(j => j.token),
+    ]
+      .filter(v => v !== '')
+      .map(sha256Hex),
+  )
+}
+
+/**
  * Layer-1 `derived_crypto_binding` witness: some `toEntries` exchange carries a host attestation deriving its artifact
- * from `edge.sourceCapabilityId` (matching `derivedCapabilityId` / `alg` when declared, sha256 artifact digest), and a
+ * from `edge.sourceCapabilityId` (matching `derivedCapabilityId` / `alg` when declared; `artifactDigest` is the exact
+ * SHA-256 of an artifact that exchange sent, so attesting a token that never reached the wire binds nothing), and a
  * source emission precedes the derivation which precedes the request. QA-14E6205D7: in host order
  * (`HO.instantBetweenSpans`): the source span completed before the derivation instant, which is no later than the
  * request was sent; a derivation inside a straddling request span fails closed.
@@ -176,8 +230,8 @@ export function verifyDerivedCryptoBindingWitness(
       if (att.derivedFromCapabilityId !== edge.sourceCapabilityId) continue
       if (edge.derivedCapabilityId && att.derivedCapabilityId !== edge.derivedCapabilityId) continue
       if (edge.alg && att.alg.toLowerCase() !== edge.alg.toLowerCase()) continue
-      if (!SHA256_RE.test(att.artifactDigest.toLowerCase()) || !isFiniteTs(att.timestampMs))
-        continue
+      if (!isFiniteTs(att.timestampMs)) continue
+      if (!sentArtifactDigests(entry).has(att.artifactDigest.toLowerCase())) continue
       const src = sources.find(o =>
         HO.instantBetweenSpans(
           { span: o.span ?? 'unstamped', timestampMs: o.timestampMs },
@@ -357,14 +411,14 @@ function familyAlignedSegs(raw: string): { raw: string[]; fam: string[] } {
       .toLowerCase() || '/'
   return { raw: norm.split('/'), fam: routeFamily(path).split('/') }
 }
-/** Same concrete `:id` slot value (raw or percent-decoded); an undecodable mismatch is a conflict (fail closed). */
-const sameIdSlot = (a: string, b: string): boolean => {
+/**
+ * Same concrete `:id` slot value, raw or percent-decoded. Servers disagree on a broken escape (`%zz`, a latin1 `%e9`), so
+ * two spellings with one are the same object only to the competing-write `veto`, never to `credit` a readback.
+ */
+const sameIdSlot = (a: string, b: string, polarity: 'credit' | 'veto'): boolean => {
   if (a === b) return true
-  try {
-    return decodeURIComponent(a) === decodeURIComponent(b)
-  } catch {
-    return false
-  }
+  const [x, y] = [partReadings(a, 'literal'), partReadings(b, 'literal')]
+  return x[0] === y[0] && (polarity === 'veto' || (x.length === 1 && y.length === 1))
 }
 /** R3-05 review: a `.`/`..` segment (raw or `%2e`/`%2f`/`%5c`-encoded; segs are lowercased) re-targets the path (fail closed). */
 const hasDotSeg = (segs: readonly string[]): boolean =>
@@ -779,7 +833,7 @@ export function isBoundReadbackDelta(
       continue
     // BH38-R11: another actor's write owns the delta whatever its status (a 3xx/5xx write may persist).
     if (!tActor || normKey(actorOfEntry(w)) !== tActor) return false
-    if (isOk(w.step.status) && (routeFamilyBinds(rb, w) || isReadbackBoundToTarget(rb, w)))
+    if (isOk(w.step.status) && (routeFamilyBinds(rb, w, 'veto') || isReadbackBoundToTarget(rb, w)))
       return false
   }
   return true
@@ -834,7 +888,11 @@ export function isReadbackOfNewlyCreatedEntity(
 }
 
 /** Path-shaped binding: same origin, exact or parent/child route family, no contradicting concrete `:id` slot. */
-function routeFamilyBinds(rb: HydratableEntry, target: HydratableEntry): boolean {
+function routeFamilyBinds(
+  rb: HydratableEntry,
+  target: HydratableEntry,
+  polarity: 'credit' | 'veto',
+): boolean {
   if (!originsAgree(rb, target)) return false
   const rbRaw = rb.step.route ?? rb.step.pathAndQuery ?? ''
   const tRaw = target.step.route ?? target.step.pathAndQuery ?? ''
@@ -857,7 +915,7 @@ function routeFamilyBinds(rb: HydratableEntry, target: HydratableEntry): boolean
     const minLen = Math.min(rS.fam.length, tS.fam.length)
     for (let i = 0; !idConflict && i < minLen; i++) {
       if (rS.fam[i] !== ':id' && tS.fam[i] !== ':id') continue
-      idConflict = rS.fam[i] !== tS.fam[i] || !sameIdSlot(rS.raw[i]!, tS.raw[i]!)
+      idConflict = rS.fam[i] !== tS.fam[i] || !sameIdSlot(rS.raw[i]!, tS.raw[i]!, polarity)
     }
     return !idConflict
   }
@@ -876,7 +934,7 @@ export function isReadbackBoundToTarget(
 ): boolean {
   if (!target || !originsAgree(rb, target)) return false
   // BH50: a shared GraphQL/RPC endpoint path never addresses the object: only an exact entity id binds there.
-  if (isRestEntry(rb) && isRestEntry(target) && routeFamilyBinds(rb, target)) return true
+  if (isRestEntry(rb) && isRestEntry(target) && routeFamilyBinds(rb, target, 'credit')) return true
   return readbackRefsTargetEntity(rb, target)
 }
 

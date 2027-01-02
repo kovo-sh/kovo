@@ -1,14 +1,29 @@
 /** Capability tiers, approval policies/scopes, and browser-safe approval lease eligibility primitives. */
 import { z } from 'zod'
 
-export const capabilityTiers = [0, 1, 2, 3] as const
+export const capabilityTiers = [1, 2, 3] as const
 export type CapabilityTier = (typeof capabilityTiers)[number]
 
-export const approvalPolicies = ['auto_review', 'yolo', 'strict'] as const
+export const approvalPolicies = ['auto_review'] as const
 export type ApprovalPolicy = (typeof approvalPolicies)[number]
 
 export const approvalScopes = ['once', 'route', 'prefix', 'host_nondestructive'] as const
 export type ApprovalScope = (typeof approvalScopes)[number]
+
+/** A denial covers its one card, or with `route` also the duplicate pending cards of that route. It never leases. */
+export const denialScopes = ['once', 'route'] as const satisfies readonly ApprovalScope[]
+export type DenialScope = (typeof denialScopes)[number]
+
+/** The operator's answer to one card. An approval always names its scope, so no lease is ever implied. */
+export type ApprovalChoice =
+  | {
+      decision: 'approved'
+      scope: ApprovalScope
+      expiresInMs?: number | undefined
+      maxUses?: number | undefined
+      crossPersona?: boolean | undefined
+    }
+  | { decision: 'denied'; scope?: DenialScope | undefined }
 
 export const approvalLeaseScopes = ['route', 'prefix', 'host_nondestructive'] as const
 export type ApprovalLeaseScope = (typeof approvalLeaseScopes)[number]
@@ -270,7 +285,7 @@ function decodedPathname(pathAndQuery: string): string | null {
 }
 
 /**
- * Browser-safe normalization mirroring `normalizeApprovalPathPattern(..., { source: 'card_path' })`:
+ * Browser-safe normalization of a request path to its route:
  * collapses concrete ID segments to `*`, escapes worker `*`/`**` segments to `%2a`/`%2a%2a`, and
  * lowercases literal segments so Queue deduping and blast-radius previews match server leases 1:1.
  */
@@ -293,6 +308,16 @@ export function normalizeClientApprovalPath(pathAndQuery: string): string {
     return seg.toLowerCase()
   })
   return segments.join('/') || '/'
+}
+
+/** True when the route, as the app decodes it, or the query names a destructive action; a malformed path counts as one. */
+export function routeNamesDestructiveAction(pathAndQuery: string): boolean {
+  const pathname = decodedPathname(pathAndQuery)
+  return (
+    pathname === null ||
+    hasDestructiveActionToken(pathname) ||
+    hasDestructiveActionToken(pathAndQuery)
+  )
 }
 
 /**
@@ -376,22 +401,29 @@ const PRIVILEGE_OR_CREDENTIAL_SUBJECTS: readonly string[] = [
   ...HIGH_RISK_SUBJECT_GROUPS.credentials,
 ]
 
-/**
- * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
- * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
- * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
- * and credential routes are never disposable local-lab writes.
- */
-export function isPrivilegeOrCredentialPath(pathAndQuery: string): boolean {
+function pathAnchorsSubject(pathAndQuery: string, subjects: readonly string[]): boolean {
   const pathname = decodedPathname(pathAndQuery)
   if (pathname === null) return true
   return pathname.split('/').some(seg => {
     if (!seg) return false
     if (seg.includes('*')) return true
     const { text, boundaries } = carrierKeyWords(seg)
-    return anchorsSubject(text, boundaries, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+    return anchorsSubject(text, boundaries, subjects)
   })
 }
+
+/**
+ * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
+ * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
+ * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
+ * and credential routes are never disposable local-lab writes.
+ */
+export const isPrivilegeOrCredentialPath = (pathAndQuery: string): boolean =>
+  pathAnchorsSubject(pathAndQuery, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+
+/** {@link isPrivilegeOrCredentialPath} for the privilege subjects alone: a minted `access-token` is none. */
+export const isPrivilegePath = (pathAndQuery: string): boolean =>
+  pathAnchorsSubject(pathAndQuery, HIGH_RISK_SUBJECT_GROUPS.privilege)
 
 /**
  * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) that names a destructive verb or an
@@ -468,14 +500,8 @@ export function approvalRouteDedupeKey(ap: {
 export function defaultPrimaryApprovalScope(ap: {
   method?: string | null
   riskLevel?: string | null
-  environmentMode?: string | null
 }): 'once' | 'route' {
-  if (
-    ap.environmentMode === 'prod_readonly' ||
-    ap.riskLevel === 'high' ||
-    (ap.method ?? '').trim().toUpperCase() === 'DELETE'
-  )
-    return 'once'
+  if (ap.riskLevel === 'high' || (ap.method ?? '').trim().toUpperCase() === 'DELETE') return 'once'
   return 'route'
 }
 
@@ -495,13 +521,9 @@ export function evaluateClientApprovalLeaseEligibility(input: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
   routePattern?: string | null
 }): ApprovalScopeEligibility {
   const method = input.method.trim().toUpperCase()
-  if (input.environmentMode === 'prod_readonly') {
-    return { eligible: false, reason: 'Read-only environments never permit approval leases.' }
-  }
   if (!method) return { eligible: false, reason: 'HTTP method is required.' }
   if (input.scope === 'route') {
     const route = normalizeClientApprovalPath(input.pathAndQuery)
@@ -559,7 +581,6 @@ export function eligibleApprovalPrefixPattern(ap: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
 }): string | null {
   const res = evaluateClientApprovalLeaseEligibility({ scope: 'prefix', ...ap })
   return res.eligible ? (res.prefixPattern ?? null) : null
@@ -570,7 +591,6 @@ export function isHostNonDestructiveEligibleCard(ap: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
 }): boolean {
   return evaluateClientApprovalLeaseEligibility({ scope: 'host_nondestructive', ...ap }).eligible
 }
@@ -600,51 +620,3 @@ export function formatApprovalScopeHint(
     .filter(Boolean)
     .join(' · ')
 }
-
-export type ApprovalPathPatternSource = 'card_path' | 'operator_explicit'
-
-export interface ApprovedEndpointPattern {
-  origin: string
-  method: string
-  pathPattern: string
-  source?: ApprovalPathPatternSource
-  scopeRevision?: number
-  createdAt?: number
-}
-
-export const approvedEndpointPatternSchema = z.object({
-  origin: z.string().trim().min(1).max(253),
-  method: z.string().trim().min(1).max(16),
-  pathPattern: z.string().trim().min(1).max(512),
-  source: z.enum(['card_path', 'operator_explicit']).optional(),
-  scopeRevision: z.number().int().nonnegative().optional(),
-  createdAt: z.number().int().nonnegative().optional(),
-})
-
-export const sandboxWriteAllowlistSchema = z
-  .array(approvedEndpointPatternSchema)
-  .max(100, 'A project can have at most 100 approved write rules.')
-
-/** What an approved write rule allows; two entries with the same key are the same rule. */
-export const sandboxWriteRuleKeySchema = approvedEndpointPatternSchema.pick({
-  origin: true,
-  method: true,
-  pathPattern: true,
-})
-export type SandboxWriteRuleKey = z.output<typeof sandboxWriteRuleKeySchema>
-
-export function isSameSandboxWriteRule(a: SandboxWriteRuleKey, b: SandboxWriteRuleKey): boolean {
-  return a.origin === b.origin && a.method === b.method && a.pathPattern === b.pathPattern
-}
-
-/** One edit to a project's approved write rules, applied to the stored list (never a client's copy of it). */
-export const sandboxWriteRuleChangeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('add'), rule: sandboxWriteRuleKeySchema }),
-  z.object({
-    kind: z.literal('change'),
-    target: sandboxWriteRuleKeySchema,
-    rule: sandboxWriteRuleKeySchema,
-  }),
-  z.object({ kind: z.literal('remove'), target: sandboxWriteRuleKeySchema }),
-])
-export type SandboxWriteRuleChange = z.output<typeof sandboxWriteRuleChangeSchema>

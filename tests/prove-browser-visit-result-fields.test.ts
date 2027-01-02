@@ -65,7 +65,6 @@ function fullResult(url: string): RuntimeBrowserVisitResult {
 const port = (result: (url: string) => RuntimeBrowserVisitResult): ProveBrowserPort =>
   withRenderedLivePages({
     visitPage: async (_persona, url) => result(url),
-    runSession: async (_persona, url) => result(url),
   })
 
 const NAV = {

@@ -39,6 +39,7 @@ import { HostWireEventLog, wireDigest } from '../src/server/host-wire-event-log.
 import type { HostTick } from '../src/server/core/http/stream-horizon.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const TEST_OPTS = { timeout: 8_000 }
 
@@ -246,11 +247,12 @@ test(
     const endsAt = Date.now() + 60_000
     const signal = new AbortController().signal
     assert.equal(
-      await wsScriptStop(session, { kind: 'deadline' }, endsAt, signal),
+      valueOf(await wsScriptStop(session, { kind: 'deadline' }, endsAt, signal)),
       'duration_window',
     )
     // Clean twin: a full quiet window inside the deadline is the only settle.
-    assert.equal(await wsScriptStop(session, { kind: 'full_quiet_window' }, endsAt, signal), 'eof')
+    const quiet = await wsScriptStop(session, { kind: 'full_quiet_window' }, endsAt, signal)
+    assert.equal(valueOf(quiet), 'eof')
   },
 )
 
@@ -322,9 +324,9 @@ test(
       const { signal } = new AbortController()
       // The deadline already passed: what the closed session still holds decides, never the clock.
       const stop = () => wsScriptStop(session, { kind }, Date.now() - 1, signal)
-      assert.equal(await stop(), cut)
+      assert.equal(valueOf(await stop()), cut)
       assert.equal(session.accounting().truncatedFrames, 1)
-      assert.equal(await stop(), 'eof', 'nothing is left unread')
+      assert.equal(valueOf(await stop()), 'eof', 'nothing is left unread')
     }
   },
 )

@@ -43,6 +43,7 @@ import {
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
 import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
+import { parseWatchesFolderHeader } from '../scripts/lib/test-file-header.mts'
 import {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
@@ -463,6 +464,7 @@ describe('fast-test warm executor', { concurrency: true }, () => {
         mode: string
         ok: boolean
         limitMs: number
+        cpuLimitMs: number | null
         loadPerCore: number | null
       }>
       scheduling: {
@@ -481,9 +483,14 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       signal: t.signal,
     })
     const budgets = printed.stdout.split('\n').find(l => l.includes('"fileTimeoutMs"'))
-    const { fileTimeoutMs } = JSON.parse(budgets ?? '{}') as { fileTimeoutMs: number }
+    const { fileTimeoutMs, isCi } = JSON.parse(budgets ?? '{}') as {
+      fileTimeoutMs: number
+      isCi: boolean
+    }
     for (const f of p.files) {
       assert.equal(f.limitMs, fileTimeoutMs, f.file)
+      // What the pre-queue check allows in processor time (pre-enqueue-test-cpu.mts): without GitHub's longer time.
+      assert.equal(f.cpuLimitMs, isCi ? fileTimeoutMs / 2 : fileTimeoutMs, f.file)
       assert.ok(typeof f.loadPerCore === 'number' && f.loadPerCore >= 0, JSON.stringify(f))
     }
     // Host test slots are claimed per lane (--jobs 2) and reused across every warm, isolated and re-queued file.
@@ -726,6 +733,20 @@ describe('fast-test warm admission', () => {
     // Only the header counts: a mention deep in a test body or inside a string is not an opt-in.
     assert.equal(S.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
     assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
+  })
+
+  test('the watches-folder header needs a reason, counts only in the header, and isolates nothing', () => {
+    const mark = ['@', 'watches-folder'].join('')
+    const parse = (source: string) => parseWatchesFolderHeader(source, 'tests/w.test.ts')
+    const withReason = `// ${mark}: waits for a wake\n${PURE_SRC}`
+    assert.deepEqual(parse(withReason), { reason: 'waits for a wake' })
+    assert.deepEqual(parse(`/**\n * Suite.\n * ${mark}: waits\n */\n`), { reason: 'waits' })
+    for (const bare of [`// ${mark}\n${PURE_SRC}`, `// ${mark}:\n`, `/* ${mark} */\n`])
+      assert.throws(() => parse(bare), /tests\/w\.test\.ts: @watches-folder needs a reason/)
+    assert.equal(parse(PURE_SRC), null)
+    assert.equal(parse(`const s = '${mark}'\n`), null)
+    assert.equal(parse(`${'// filler\n'.repeat(500)}// ${mark}\n`), null)
+    assert.equal(admit('tests/w.test.ts', withReason).kind, 'warm')
   })
 })
 

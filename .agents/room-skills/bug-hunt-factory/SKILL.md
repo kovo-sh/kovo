@@ -54,7 +54,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 
 - **False-negative rows** (Lens A `delta`): every delta also reports the recall it may lose: class `over-veto` (a new or tightened veto or reject path rejects a realistic true positive) or `recall-drop` (a silent fail-closed drop, a narrowed matcher, or a dropped header, signal or param), each with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
 - **Kernel files (`scripts/kernel-manifest.json`, plus all of `src/server/kernel/` and `src/server/proof-kernel/`): changed code and real cases only.** Only Lens A reports on them; the subsystem, hotspot and sibling-sweep lenses leave them out, because live runs and the fuzzers cover unchanged kernel code. File a kernel `over-veto` or `recall-drop` row only with a recorded live-app or benchmark miss (cite the run) or a regression (it confirmed before the audited change and does not now). File a kernel false positive only with a test that fails today ([New kernel rules need a real miss](../../../AGENTS.md#engineering-defaults)).
-- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; the gate attaches `adtDebtHotspots` (the worst raw-string and loose-type clusters outside kernel files; may be empty) as its starting points; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
+- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; the gate attaches `adtDebtHotspots` (the worst raw-string and loose-type clusters outside kernel files; may be empty, and `adtDebtUnavailable` means the scan gave no answer, not zero debt) as its starting points; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
 node scripts/synth-llm.ts soak --seeds 25 --policy chaos-fuzzer --out "$SCRATCH/soak-chaos.json"
@@ -70,14 +70,15 @@ After an accepted recall council the drainer runs this sweep by itself ([proacti
 ## Step 3b — Prosecutor pass
 
 For each cluster of high-confidence P2s from Step 2, dispatch one regular `opus` `--mode research` seat tasked to build a
-concrete failing scenario, then either promote to P1 (record it, route to Step 3c) or drop it unrecorded.
+concrete failing scenario, then promote it to P1 if it is serious (record it, route to Step 3c), else drop it unrecorded.
+**Serious (P0/P1)** means only a false report, an exposed secret, lost data, a broken scan, or a missed bug with a real case. Everything else is P2.
 
 ## Step 3c — Proof-carrying lens
 
 For each P1 candidate, dispatch one `opus` `--mode implement` job with `--hold` on a throwaway `bh-proof-<sha>` branch to
 write a failing test or a base-vs-head harness. Its result decides confirmation, the test is reused by the fix stream, and
 the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-carrying-lens)).
-Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` verdict makes it P1. A kernel false-positive row needs its failing test here too; without one, drop it unrecorded.
+Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a real case with a `CONFIRMED` verdict makes it P1. A kernel false-positive row needs its failing test here too; without one, drop it unrecorded.
 
 ## Step 3d — Recurring-class escalation
 
@@ -88,22 +89,22 @@ Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` 
 ## Step 4 — Triangulate, dedup & auto-fix guardrails
 
 1. **Dedup & verify:** fingerprint (`file:symbol:class`), drop `knownOpenFingerprints` / `knownFixedFingerprints`,
-   confirm exact code path (using Steps 3b–3c for P2 promotions and P1 proofs), record confirmed P0/P1 via
+   confirm exact code path (Steps 3b–3c), record confirmed P0/P1 via
    `bug-hunt-gate.mjs --record-finding` ([`reference.md` §4](reference.md#4-ledger-recording--closing-commands)).
 2. **Disjoint auto-fix (re-check `activeLeaseFiles` first):** only indisputable P0/P1 bugs not intersecting
    `activeLeaseFiles`; one branch per fix, disjoint lease, `<5s` class regression guard, `0.0%` clean-twin FP:
    - **Non-kernel / non-agent-doc (including Law-preserving harness bug fixes):**
-     `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0 --critical-reason p0` for a confirmed FP, or `main-red` for red `main`).
+     `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --priority p2` (normal lane, serious bugs only; `p3` for anything else; `p0 --critical-reason p0` for a confirmed FP, or `main-red` for red `main`).
    - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Route strictly through R3-05 `--allow-kernel --kernel-review` (or `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6. Default fix for a false positive: delete the rule or let it stay silent, never a new exception, and check each deletion against the benchmark. It is P0 only when it reproduces from recorded real-app traffic.
    - Human-only items ([#2–#3](../room-manager/rules/human-only-decisions.md)): record `open`, one card per that rule (no `recommended`; `Lean:` + per-option `lean=`).
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
-   - Push C60-held or deferred P1s with `coord-backlog.mts add --urgency pull` instead of pinging `@coordinator` each cycle.
+   - Queue deferred P1s with `coord-backlog.mts add` ([command and start rules](../room-manager/rules/cross-room-handoffs.md)); file a C60-held one as `p2`, because a `p1` `pull` row starts by itself, and name the hold in `--summary`.
 3. **Close:** run `bug-hunt-gate.mjs --mark-audited <headSha> --summary …` using Step 1's `headSha` only after every lens succeeds.
 
 ## Step 5 — Quiet-on-green reporting
 
 - `0` new confirmed P0/P1 and soak green → **say nothing**.
-- Otherwise post ONE concise update: per bug list fingerprint, severity, one-line summary, and status (`dispatched`,
+- Otherwise post ONE update: per bug its fingerprint, severity, summary and status (`dispatched`,
   `landed <sha>`, `awaiting R3-05 review`, or `needs operator: overlaps active lease`); zero raw diffs/probes/transcripts.
 - Red soak with no attributable code bug → report once with invariant IDs only.

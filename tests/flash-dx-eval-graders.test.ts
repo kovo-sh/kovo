@@ -19,18 +19,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
@@ -56,8 +45,15 @@ import {
   type TrialRecord,
 } from '../scripts/lib/flash-dx-eval-scorecard.mts'
 import { CLEAN_TWIN_FP, type GraderVerdict } from '../scripts/lib/flash-dx-eval-spec.mts'
+import { DEFAULT_PROVIDER } from '../src/domain.ts'
 import { SNAPSHOT_PROBE_SQL } from '../scripts/lib/prove-attrition-census.mts'
 import { FORBIDDEN_COLUMNS, summarizeDb } from '../scripts/wave-forensics-summary.mjs'
+import {
+  bashCall,
+  proveCall,
+  type StandInReply,
+  startLiveEvalStandIn,
+} from './helpers/live-eval-stand-in.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
@@ -272,123 +268,61 @@ describe('flash-dx-eval reply shapes', () => {
   })
 })
 
-interface ChatRequest {
-  readonly max_tokens: number
-  readonly reasoning?: unknown
-  readonly messages: readonly { readonly role: string; readonly content: string }[]
-}
-
 /**
- * The CLI's own `main()` over real HTTP to a loopback `/chat/completions` provider that answers `choice(user prompt)`.
+ * The CLI's own `main()` over the production provider, answered by a loopback OpenRouter with `reply(user prompt)`.
  * The `import.meta.main` process wrapper is covered by `flash-decision-points-eval.test.ts`.
  */
 async function runCli(
   t: TestContext,
   spec: string | object,
-  choice: (user: string) => object,
+  reply: (user: string) => StandInReply,
   extra: readonly string[] = [],
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'flash-dx-channels-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const seen: ChatRequest[] = []
-  const server = createServer(async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += String(chunk)
-    const body = JSON.parse(raw) as ChatRequest
-    seen.push(body)
-    res.setHeader('content-type', 'application/json')
-    res.end(
-      JSON.stringify({
-        choices: [choice(body.messages.find(m => m.role === 'user')!.content)],
-        usage: {
-          prompt_tokens: 10,
-          completion_tokens: 50,
-          completion_tokens_details: { reasoning_tokens: 40 },
-          cost: 0.0001,
-        },
-      }),
-    )
+  const { dir, calls, env, seams } = await startLiveEvalStandIn(t, {
+    answer: ({ user }) => reply(user),
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(
-    () =>
-      new Promise(resolve => {
-        server.closeAllConnections()
-        server.close(resolve)
-      }),
-  )
-  const creds = join(root, 'data', 'credentials')
-  mkdirSync(creds, { recursive: true, mode: 0o700 })
-  writeFileSync(join(creds, 'loopback'), 'sk-loopback-test\n')
-  chmodSync(join(creds, 'loopback'), 0o600)
-  let specPath = join(root, 'spec.json')
+  let specPath = join(dir, 'spec.json')
   if (typeof spec === 'string') specPath = spec
   else writeFileSync(specPath, JSON.stringify(spec))
-  const dump = join(root, 'dump')
-  const { port } = server.address() as AddressInfo
+  const dump = join(dir, 'dump')
   let stdout = ''
   let stderr = ''
-  const status = await main(
-    [
-      ...['--spec', specPath, '--trials', '1', '--dump-dir', dump],
-      ...['--base-url', `http://127.0.0.1:${port}/v1`],
-      ...extra,
-    ],
-    {
-      cwd: REPO_ROOT,
-      env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-      stdout: s => void (stdout += `${s}\n`),
-      stderr: s => void (stderr += `${s}\n`),
-      transport: { kind: 'credential' },
-    },
-  )
+  const status = await main(['--spec', specPath, '--trials', '1', '--dump-dir', dump, ...extra], {
+    ...{ cwd: REPO_ROOT, env, seams },
+    stdout: s => void (stdout += `${s}\n`),
+    stderr: s => void (stderr += `${s}\n`),
+  })
   const records = (): TrialRecord[] =>
     readFileSync(join(dump, 'trials.jsonl'), 'utf8')
       .trim()
       .split('\n')
       .map(l => JSON.parse(l) as TrialRecord)
-  return { res: { status, stdout, stderr }, seen, records }
+  return { res: { status, stdout, stderr }, calls, records }
 }
 
-describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() over a loopback provider)', () => {
-  const CHOICES: Readonly<Record<string, object>> = {
-    reasoned: {
-      message: { content: null, reasoning: 'the verdict is guarded' },
-      finish_reason: 'stop',
-      native_finish_reason: 'eos',
-    },
-    recovered: {
-      message: { content: '', reasoning: `Guarded.\n${fenced('json', '{"ok": true}')}` },
-      finish_reason: 'stop',
-    },
-    called: {
-      message: {
-        content: '',
-        tool_calls: [{ function: { name: 'bash', arguments: '{"command":"ls"}' } }],
-      },
-      finish_reason: 'tool_calls',
-    },
-    answered: { message: { content: '{"ok": true}' }, finish_reason: 'stop' },
+describe('flash-dx-eval channel telemetry (CLI main() over a loopback provider)', () => {
+  const REPLIES: Readonly<Record<string, StandInReply>> = {
+    reasoned: { reasoning: 'the verdict is guarded' },
+    recovered: { reasoning: `Guarded.\n${fenced('json', '{"ok": true}')}` },
+    called: { toolCalls: [{ name: 'bash', arguments: '{"command":"ls"}' }] },
+    answered: { text: '{"ok": true}' },
+    cut: { text: '{"ok": ', truncated: true },
   }
-  const spec = (budget: object) => ({
+  const spec = {
     arms: [{ id: 'a', label: 'a', promptCard: 'Reply with JSON.' }],
-    scenarios: Object.keys(CHOICES).map(id => ({ id, prompt: id })),
+    scenarios: Object.keys(REPLIES).map(id => ({ id, prompt: id })),
     checks: [{ kind: 'line-count', max: 1 }],
     replyFormat: 'json_object',
-    ...budget,
-  })
-  const choice = (user: string): object => CHOICES[user]!
+  }
 
-  test('the spec budget is on the wire, and every channel of a reply is dumped and classified', async t => {
-    const budget = { maxOutputTokens: 900, maxReasoningTokens: 600 }
-    const { res, seen, records } = await runCli(t, spec(budget), choice)
+  test("every channel of a reply is dumped and classified, under the operator profile's own limits", async t => {
+    const { res, calls, records } = await runCli(t, spec, user => REPLIES[user]!)
     assert.equal(res.status, 0, res.stderr)
-    assert.equal(seen.length, 4)
-    for (const { max_tokens, reasoning } of seen)
-      assert.deepEqual(
-        { max_tokens, reasoning },
-        { max_tokens: 900, reasoning: { max_tokens: 600 } },
-      )
+    assert.equal(calls.length, 5)
+    for (const { body, tools } of calls) {
+      assert.equal(body.max_output_tokens, DEFAULT_PROVIDER.maxTokens)
+      assert.deepEqual(tools, [])
+    }
     const byId = new Map(records().map(r => [r.scenarioId, r]))
     assert.deepEqual(
       [...byId].map(([id, r]) => [id, r.failures.map(f => f.failureClass)]),
@@ -397,6 +331,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
         ['recovered', []],
         ['called', ['tool_call_only']],
         ['answered', []],
+        ['cut', ['truncated']],
       ],
     )
     assert.deepEqual(
@@ -407,56 +342,69 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
     const reasoned = byId.get('reasoned')!
     assert.deepEqual(
       [reasoned.reasoning, reasoned.nativeFinishReason, reasoned.reasoningTokens],
-      ['the verdict is guarded', 'eos', 40],
+      ['the verdict is guarded', 'completed', 40],
     )
     assert.deepEqual(byId.get('called')!.toolCalls, [
       { name: 'bash', arguments: '{"command":"ls"}' },
     ])
-    assert.match(res.stdout, /Reasoning tokens: 160 over 4 call\(s\), most in one call 40/)
+    assert.match(res.stdout, /Reasoning tokens: 200 over 5 call\(s\), most in one call 40/)
   })
 
-  test('no cap in the spec sends none; a cap that leaves no answer is a usage error before any call', async t => {
-    const uncapped = await runCli(t, spec({}), choice)
-    assert.equal(uncapped.res.status, 0, uncapped.res.stderr)
-    for (const body of uncapped.seen)
-      assert.deepEqual([body.max_tokens, 'reasoning' in body], [8000, false])
-    const starved = await runCli(t, spec({ maxReasoningTokens: 600 }), choice, [
-      '--max-output-tokens',
-      '600',
-    ])
-    assert.equal(starved.res.status, 1)
-    assert.match(starved.res.stderr, /maxReasoningTokens 600 leaves no visible answer within 600/)
-    assert.equal(starved.seen.length, 0)
+  test('a tool_calls arm sends its native tools and is graded on the calls the host could read', async t => {
+    const tools = [
+      {
+        name: 'bash',
+        description: 'Run a command.',
+        parameters: { type: 'object', properties: {} },
+      },
+    ]
+    const turns: Readonly<Record<string, StandInReply>> = {
+      proves: { toolCalls: [proveCall(SCRIPT)] },
+      named: { toolCalls: [proveCall(SCRIPT, 'xss_dom --mode cross_site_message ')] },
+      compound: { toolCalls: [bashCall(`ls; kovo-run <<'EOF'\n${SCRIPT}\nEOF`)] },
+      explores: { toolCalls: [bashCall("kovo-run -e 'console.log(1)'")] },
+      prose: { text: `\`\`\`ts\n${SCRIPT}\n\`\`\`` },
+      refused: { toolCalls: [bashCall("kovo-run --prove --bogus <<'EOF'\n1\nEOF")] },
+      unreadable: { toolCalls: [{ name: 'bash', arguments: '{"command": ' }] },
+      silent: {},
+    }
+    const toolSpec = {
+      arms: [{ id: 'a', label: 'a', promptCard: 'Prove it.', tools, replyFormat: 'tool_calls' }],
+      scenarios: Object.keys(turns).map(id => ({ id, prompt: id })),
+      checks: [{ kind: 'ast-assert', calls: ['kovo.probe'] }],
+    }
+    const { res, calls, records } = await runCli(t, toolSpec, user => turns[user]!)
+    assert.equal(res.status, 0, res.stderr)
+    for (const call of calls) assert.deepEqual(call.tools, ['bash'])
+    assert.deepEqual(
+      Object.fromEntries(records().map(r => [r.scenarioId, r.failures.map(f => f.failureClass)])),
+      {
+        ...{ proves: [], named: [], compound: [] },
+        ...{ explores: ['ast-assert:missing_call'], prose: ['ast-assert:missing_call'] },
+        ...{ refused: ['tool_usage_error'], unreadable: ['tool_arguments_unparseable'] },
+        silent: ['empty_output'],
+      },
+    )
   })
 
-  test('Tier 2 decisions: a defect its own facts refuse, after a java snippet, is a rejected verdict, never an FP', async t => {
+  test('Tier 2 decisions: a malformed verdict, after a java snippet, is a rejected verdict, never an FP', async t => {
     const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
     const verdict = {
-      violationCase: 'v',
-      steelmanDefense: 's',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'authorized_by_role_or_scope',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: ['unguarded_path', 'restriction'].map(role => ({ ...cite, role })),
+      reasoning: 'v',
+      confidence: 'certain',
+      citations: [cite],
     }
     const content = [
       fenced('java', 'return orders.findAll();'),
       fenced('json', JSON.stringify(verdict)),
     ].join('\n')
-    const { res, seen, records } = await runCli(
+    const { res, calls, records } = await runCli(
       t,
       join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts'),
-      () => ({ message: { content }, finish_reason: 'stop' }),
+      () => ({ text: content }),
     )
     assert.equal(res.status, 0, res.stderr)
-    assert.ok(seen.length > 0)
-    for (const body of seen) {
-      const { max_tokens: cap } = body.reasoning as { max_tokens: number }
-      assert.ok(cap > 0 && cap < body.max_tokens, `${cap} of ${body.max_tokens}`)
-    }
+    assert.ok(calls.length > 0)
     const tier2 = records().filter(r => r.scenarioId.startsWith('tier2-'))
     assert.ok(tier2.some(r => r.scenarioId.startsWith('tier2-clean-')))
     for (const { scenarioId, failures } of tier2) {
@@ -465,7 +413,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
         ['grader:rejected_verdict'],
         scenarioId,
       )
-      assert.match(failures[0]!.detail, /executedBranchPolicy/, scenarioId)
+      assert.match(failures[0]!.detail, /confidence_not_offered/, scenarioId)
     }
   })
 })

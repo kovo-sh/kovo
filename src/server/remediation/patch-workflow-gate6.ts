@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import type { Finding } from '../../domain.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
-import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
+import { applyUnifiedDiffToDirectory, type LabTargetHandle } from '../lab-runner.ts'
 import {
   copyTreeCow,
   repoStageDetail,
@@ -20,6 +20,7 @@ import { invertUnifiedDiff, parseUnifiedDiff } from '../unified-diff.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import { retestProveScript } from '../verify/coding-prove/retest-prove-script.ts'
 import { retestReplaySpec } from '../verify/replay/replay-verifier.ts'
+import { retestReasonText } from '../verify/replay/retest-broker-request.ts'
 import {
   evaluateGate6BaselineDecision,
   settleGate6TrialOutcome,
@@ -70,10 +71,11 @@ export interface Gate6State {
 
 /** Host-side scratch / backup workspace for one Gate-6 trial, and what the rollback must restore. */
 interface Gate6Workspace {
-  sanitizedRepoDir: string | undefined
+  sanitizedRepoDir: string
   scratchDir: string | null
   backupDir: string | null
-  rebuildSucceeded: boolean
+  /** The app container before the trial: another one in its place is the patched app. */
+  appBefore: string | undefined
   touchedPaths: RepoRelPath[]
 }
 
@@ -157,14 +159,11 @@ export async function runGate6LabTrial(
   proposalId: string,
   st: Gate6State,
 ): Promise<Gate6BaselineOutcome> {
-  const sanitizedRepoDir =
-    lr.sanitizedRepoDir ??
-    lr.labRunner?.supervisor?.getActiveRun?.(lr.runId)?.handle?.sanitizedRepoDir
   const ws: Gate6Workspace = {
-    sanitizedRepoDir,
+    sanitizedRepoDir: lr.sanitizedRepoDir,
     scratchDir: null,
     backupDir: null,
-    rebuildSucceeded: false,
+    appBefore: lr.labRunner.getBackingTarget(lr.runId)?.containerName,
     touchedPaths: [],
   }
   const trial: Gate6Trial = {
@@ -238,7 +237,7 @@ async function runStoredProofGate6Trial(
  */
 async function applyPatchToLab(trial: Gate6Trial): Promise<void> {
   const { params, lr, authorOutput, ws } = trial
-  if (ws.sanitizedRepoDir && existsSync(ws.sanitizedRepoDir)) {
+  if (existsSync(ws.sanitizedRepoDir)) {
     const scratchRoot = resolveKovoTmpDir()
     ws.scratchDir = mkdtempSync(join(scratchRoot, 'kovo-patch-gate6-work-'))
     const work = copyTreeCow(ws.sanitizedRepoDir, ws.scratchDir, { sanitize: false })
@@ -261,7 +260,6 @@ async function applyPatchToLab(trial: Gate6Trial): Promise<void> {
     authorOutput.diff,
     retestSignal(trial, params.signal),
   )
-  ws.rebuildSucceeded = true
 }
 
 /** The retest job's own signal, joined with the caller's signal or the stage's time limit. */
@@ -375,7 +373,7 @@ async function runProveScriptGate6Trial(
   const { params, lr, st } = trial
   const deps = gate6ProveRetestDeps({
     runId: lr.runId,
-    sanitizedRepoDir: trial.ws.sanitizedRepoDir ?? null,
+    sanitizedRepoDir: trial.ws.sanitizedRepoDir,
     ...(lr.assignmentId ? { assignmentId: lr.assignmentId } : {}),
     broker: lr.broker,
     grant: lr.grant,
@@ -390,7 +388,7 @@ async function runProveScriptGate6Trial(
     recordGate6(
       st,
       false,
-      `Dynamic prove-script retest inconclusive: the unpatched control did not reproduce (${control.verdict}: ${control.reasonCode}).`,
+      `Dynamic prove-script retest inconclusive: the unpatched control did not reproduce (${control.verdict}: ${retestReasonText(control.reasonCode)}).`,
     )
     return
   }
@@ -411,7 +409,7 @@ async function runProveScriptGate6Trial(
     still_reproduced: () =>
       `Prove script still reproduced on the patched lab (${retest.reasonCode}); the kernel re-confirmed the finding.`,
     retest_inconclusive: () =>
-      `Dynamic prove-script retest inconclusive on the patched lab (${retest.reasonCode}).`,
+      `Dynamic prove-script retest inconclusive on the patched lab (${retestReasonText(retest.reasonCode)}).`,
   }
   applyGate6Decision(trial, decision, summaries[decision.reasonCode](), replay)
 }
@@ -494,11 +492,14 @@ function applyGate6Decision(
  */
 async function rollbackGate6Trial(trial: Gate6Trial): Promise<boolean> {
   const { lr, st, ws } = trial
-  let rollbackError = ws.rebuildSucceeded
-    ? await revertLabContainer(trial)
-    : restoreHostWorkspace(ws)
+  const lab = lr.labRunner.getBackingTarget(lr.runId)
+  const patched = lab !== undefined && lab.containerName !== ws.appBefore
+  let rollbackError: string | null
+  if (patched) rollbackError = await revertLabContainer(trial)
+  else if (lab?.containerName === ws.appBefore) rollbackError = restoreHostWorkspace(ws)
+  else rollbackError = 'the lab was stopped during the trial' // and its sources went with it
   if (rollbackError) {
-    if (ws.rebuildSucceeded) rollbackError += await quarantineDesyncedLab(lr, rollbackError)
+    if (patched) rollbackError += await quarantineDesyncedLab(lr, lab, rollbackError)
     st.dynamicRetestVerdict = 'skipped'
     st.finalStatus = 'withheld'
     st.reasonCode = 'rollback_desync'
@@ -530,16 +531,12 @@ async function revertLabContainer(trial: Gate6Trial): Promise<string | null> {
   let lastErr: unknown = null
   try {
     await lr.labRunner.rebuildWithPatch(lr.runId, invertUnifiedDiff(authorOutput.diff), signal)
-    if (
-      !sanitizedRepoDir ||
-      !backupDir ||
-      workspaceMatchesBackupForPaths(sanitizedRepoDir, backupDir, touchedPaths)
-    )
+    if (!backupDir || workspaceMatchesBackupForPaths(sanitizedRepoDir, backupDir, touchedPaths))
       return null
   } catch (err) {
     lastErr = err
   }
-  if (sanitizedRepoDir && backupDir) {
+  if (backupDir) {
     try {
       restoreWorkspaceSnapshot(sanitizedRepoDir, backupDir)
       const idDiff = buildIdentityDiffForDir(sanitizedRepoDir, touchedPaths)
@@ -558,7 +555,7 @@ async function revertLabContainer(trial: Gate6Trial): Promise<string | null> {
 
 /** Host-workspace-only rollback (the lab was never rebuilt): restore the snapshot, or return the failure reason. */
 function restoreHostWorkspace(ws: Gate6Workspace): string | null {
-  if (!ws.sanitizedRepoDir || !ws.backupDir) return null
+  if (!ws.backupDir) return null
   try {
     restoreWorkspaceSnapshot(ws.sanitizedRepoDir, ws.backupDir)
     return null
@@ -567,10 +564,14 @@ function restoreHostWorkspace(ws: Gate6Workspace): string | null {
   }
 }
 
-/** A desynced lab may still serve the patched build: stop the run's lab target so no later retest replays on it. */
-async function quarantineDesyncedLab(lr: PatchLabRetestContext, reason: string): Promise<string> {
+/** A desynced lab may still serve the patched build: stop the lab itself, adopted or not, so no later retest replays on it. */
+async function quarantineDesyncedLab(
+  lr: PatchLabRetestContext,
+  lab: LabTargetHandle,
+  reason: string,
+): Promise<string> {
   try {
-    await lr.labRunner.stopLabTarget(lr.runId)
+    await lab.stop()
   } catch (err) {
     return `; quarantine failed: lab target stop errored (${errorText(err)})`
   }

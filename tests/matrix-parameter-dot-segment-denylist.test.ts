@@ -1,7 +1,7 @@
 /**
- * Route denylists hold for a request target whose dot segment carries a matrix parameter (`..;`, `..;v=1`), over a real
- * loopback wire: the lab server strips `;` parameters from each segment before it resolves dot segments, so
- * `/public/..;/admin/users` is served as `/admin/users`. Matrix parameters on allowed routes stay admitted.
+ * The gate reads a request target whose dot segment carries a matrix parameter (`..;`, `..;v=1`) as every route a server may
+ * serve: the lab server strips `;` parameters from each segment before it resolves dot segments, so
+ * `/public/..;/admin/users` is served as `/admin/users`. Over a real loopback wire, each such path is sent verbatim.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -9,8 +9,11 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { posix } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
+import {
+  classifyRequestTarget,
+  targetReadings,
+} from '../src/server/boundary/transport/admitted-request-target.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const received: string[] = []
@@ -46,15 +49,10 @@ beforeEach(() => {
   received.length = 0
 })
 
-async function send(
-  pathAndQuery: string,
-  grantExtra: Partial<Grant>,
-  options: ConstructorParameters<typeof RequestBroker>[0],
-) {
+async function send(pathAndQuery: string) {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const broker = new RequestBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-    ...options,
   })
   try {
     return await broker.executeHttp(
@@ -73,7 +71,6 @@ async function send(
         maxRpsPerOrigin: 100,
         canRead: o => o === origin,
         audit: () => {},
-        ...grantExtra,
       },
       AbortSignal.timeout(5_000),
     )
@@ -82,34 +79,14 @@ async function send(
   }
 }
 
-/** `/admin` denied by each of the two route denylists. */
-const DENYLISTS = {
-  explicit_denylist: (path: string) =>
-    send(
-      path,
-      {},
-      {
-        admissionEngine: new RequestAdmissionEngine({
-          env: { KOVO_ALLOW_LOCAL_LAB: '1' },
-          explicitDenylist: { pathPrefixes: ['/admin'] },
-        }),
-      },
-    ),
-  staging_denylist: (path: string) =>
-    send(
-      path,
-      {
-        scopePolicy: {
-          mode: 'ephemeral_lab',
-          targetOrigins: [origin],
-          routeDenylist: ['/admin'],
-        },
-      },
-      {},
-    ),
-} as const
+/** Whether a policy that decides on each reading of `path` sees `/admin` or a route below it. */
+function readsAsAdmin(path: string): boolean {
+  const target = classifyRequestTarget(path, new URL(path, origin), true)
+  assert.ok(target, path)
+  return targetReadings(target).some(reading => `${reading.split('?')[0]}/`.startsWith('/admin/'))
+}
 
-const REFUSED = [
+const ADMIN_SPELLINGS = [
   '/public/..;/admin/users',
   '/public/..;v=1/admin/users',
   '/public/..;v=1;w=2/admin/users?page=1',
@@ -132,25 +109,23 @@ const SERVED = {
 }
 
 describe('matrix parameters on dot segments', () => {
-  test('a refused spelling does reach /admin on a server that strips parameters', () => {
-    for (const path of REFUSED.filter(p => !p.includes('%5c') && !p.includes('%253b'))) {
+  test('such a spelling does reach /admin on a server that strips parameters', () => {
+    for (const path of ADMIN_SPELLINGS.filter(p => !p.includes('%5c') && !p.includes('%253b'))) {
       const { stripFirst, decodeFirst } = routed(path.split('?')[0]!)
       assert.ok([stripFirst, decodeFirst].includes('/admin/users'), path)
     }
   })
 
-  for (const [reasonCode, sendUnder] of Object.entries(DENYLISTS)) {
-    test(`${reasonCode}: no spelling of a denied route is sent`, async () => {
-      for (const path of REFUSED) await assert.rejects(sendUnder(path), { reasonCode }, path)
-      assert.deepEqual(received, [], 'nothing reached the wire')
-    })
+  test('every spelling of a route is read as that route', () => {
+    for (const path of ADMIN_SPELLINGS) assert.equal(readsAsAdmin(path), true, path)
+  })
 
-    test(`${reasonCode}: allowed routes keep their matrix parameters on the wire`, async () => {
-      for (const [path, servedAs] of Object.entries(SERVED)) {
-        const res = await sendUnder(path)
-        assert.deepEqual([res.status, res.body], [200, servedAs], path)
-      }
-      assert.deepEqual(received, Object.keys(SERVED), 'each path was sent verbatim')
-    })
-  }
+  test('other routes are not read as it, and keep their matrix parameters on the wire', async () => {
+    for (const [path, servedAs] of Object.entries(SERVED)) {
+      assert.equal(readsAsAdmin(path), false, path)
+      const res = await send(path)
+      assert.deepEqual([res.status, res.body], [200, servedAs], path)
+    }
+    assert.deepEqual(received, Object.keys(SERVED), 'each path was sent verbatim')
+  })
 })

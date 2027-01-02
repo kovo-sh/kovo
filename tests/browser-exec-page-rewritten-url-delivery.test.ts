@@ -12,7 +12,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { carriesNonceOf } from '../src/server/verify/coding-prove/prove-browser-exec-judged-class.ts'
 import { observedLiveRecordOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
@@ -65,13 +65,14 @@ async function armedRecord(
 ): Promise<{ live: BrowserAttestationRecord; judged: BrowserAttestationRecord }> {
   const state = armedState(NONCE)
   const render = async () => result
-  const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+  const runtime = withRenderedLivePages({ visitPage: render })
   const nav = { persona: 'admin', url: `${ORIGIN}${path}`, nonce: NONCE, role: 'probe' } as const
   const live = await liveNavigation(runtime, nav, state)
   const judged = await observedLiveRecordOf(state, live, 'probe', {
     kind: 'bound',
     port: scopedRenderSweepPort(runtime, state.signal, () => undefined),
     budget: { remainingMs: () => 30_000 },
+    log: undefined,
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
   })

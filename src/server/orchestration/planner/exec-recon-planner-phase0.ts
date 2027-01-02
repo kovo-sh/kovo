@@ -1,5 +1,6 @@
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OnWorker } from '../../storage/assignment-machine.ts'
 import { randomUUID } from 'node:crypto'
-import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
 import { recordBrokerExchange } from '../exec-exchange.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
@@ -7,6 +8,7 @@ import { runRuntimeDeclaredSpecDiscovery } from '../../discovery/providers/runti
 import { getRunWireCatalog, type WireTemplateCatalog } from '../../engine/wire-template-catalog.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
+import { sentHeaderFields } from '../../core/http/header-planes.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import type { Phase0ActiveDiscoveryHandoff } from '../../discovery/providers/phase0/types.ts'
 import type { SurfaceMapTimeline } from '../../discovery/providers/phase0/surface-map-trace.ts'
@@ -85,34 +87,6 @@ export function prioritizePhase0Origins(
 ): string[] {
   const rank = (o: string) => (personaOrigins.includes(o) ? 0 : seeds.includes(o) ? 1 : 2)
   return [...origins].sort((a, b) => rank(a) - rank(b))
-}
-
-/** Sort personas lowest-privilege-first via `classifyPersonaPrivilege`, preserving configured order (`configIndex` ASC). */
-export function sortPersonasLowPrivFirst<
-  T extends {
-    handle: string
-    roleLabel?: string
-    tenantRef?: string | null
-    privilege?: string | null
-    configIndex?: number
-  },
->(personas: readonly T[]): T[] {
-  return personas
-    .map((persona, idx) => ({
-      persona,
-      rank: classifyPersonaPrivilege({
-        handle: persona.handle,
-        roleLabel: persona.roleLabel,
-        tenantRef: persona.tenantRef,
-        privilege: persona.privilege,
-      }).rank,
-      configIndex:
-        typeof persona.configIndex === 'number' && Number.isFinite(persona.configIndex)
-          ? persona.configIndex
-          : idx,
-    }))
-    .sort((a, b) => a.rank - b.rank || a.configIndex - b.configIndex)
-    .map(entry => entry.persona)
 }
 
 /** One attempt at the timeline's surface-mapping step. */
@@ -204,7 +178,7 @@ export async function runPhase0InWorker(
             origin: ex.origin,
             method: ex.method,
             path: ex.pathAndQuery,
-            requestHeaders: ex.reqHeaders ?? {},
+            requestHeaders: sentHeaderFields(ex.reqHeaders),
             responseStatus: ex.status,
             responseHeaders: ex.respHeaders ?? {},
             ...(ex.body ? { responseBody: ex.body } : {}),
@@ -219,7 +193,6 @@ export async function runPhase0InWorker(
         storage: host.storage,
         runId: freshRun.id,
         scopeRevision: freshRun.scopeRevision,
-        tier: freshRun.capabilityTier,
         origins: prioritizePhase0Origins(
           [...approvedOrigins],
           [...(grant.personas?.values() ?? [])].flatMap(p => p.originAllowlist),
@@ -227,11 +200,7 @@ export async function runPhase0InWorker(
         ),
         budgetRequests: freshRun.budgetRequests,
         reposDir,
-        personas: sortPersonasLowPrivFirst([...(grant.personas?.values() ?? [])]).map(
-          p => p.handle,
-        ),
         broker: host.broker,
-        browser: phase0Browser ?? null,
         grant,
         signal: task.controller.signal,
         assignmentId: claimed.id,
@@ -251,7 +220,6 @@ export async function runPhase0InWorker(
               storage: host.storage,
               runId: freshRun.id,
               scopeRevision: freshRun.scopeRevision,
-              tier: freshRun.capabilityTier,
               budgetRequests: freshRun.budgetRequests,
               broker: host.broker,
               grant,
@@ -292,11 +260,8 @@ export function claimThreatModelWorker(
   const worker = host.storage.makeWorker(run, 'threat_model', approvedAssets[0], title, summary, {
     sourceOrigins: origins,
   })
-  const claimed = host.storage.updateWorker(worker.id, {
-    status: 'running',
-    lease: randomUUID(),
-    leaseExpiresAt: Date.now() + 10 * 60_000,
-  })!
+  const start = OnWorker.Start({ lease: randomUUID(), until: Date.now() + 10 * 60_000 })
+  const claimed = unwrapOrThrow(host.storage.sendWorker(worker.id, start), no => new Error(no))
   const job = host.active.admit(scope, { assignment: claimed }, origins, {
     controller: task.controller,
     holdsWorkerSlot: true,

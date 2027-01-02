@@ -55,7 +55,7 @@ function attestationOf(finalUrl: string, callbackCount: number): SweptRender['at
 function recordOf(url: string, finalUrl: string, callbackCount: number) {
   const documentLoad = { finalUrl, status: 200 }
   const render: SweptRender = {
-    ...{ persona: 'bob', url, documentLoad, startedAtMs: 1, endedAtMs: 3 },
+    ...{ persona: 'bob', url, documentLoad, startedAtMs: 1, endedAtMs: 3, subresources: null },
     ...{ attestationNonce: NONCE, finalPageUrl: finalUrl, priorExchangeCount: 0 },
     attestation: attestationOf(finalUrl, callbackCount),
   }
@@ -72,12 +72,18 @@ function browserOf(landing: Landing, callbackCount = 0, status = 200) {
         const finalUrl = landing(new URL(url))
         return {
           ...{ kind: 'loaded', hydration: QUIESCED_HYDRATION, wire: [], finalUrl },
-          ...{ documentLoad: { finalUrl, status }, startedAtMs: 4, endedAtMs: 5 },
+          ...{
+            documentLoad: { finalUrl, status },
+            startedAtMs: 4,
+            endedAtMs: 5,
+            subresources: null,
+          },
           attestation: attestationOf(finalUrl, callbackCount),
         }
       },
     },
     budget: { remainingMs: () => 30_000 },
+    log: undefined,
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
   }

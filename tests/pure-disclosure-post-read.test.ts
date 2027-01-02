@@ -4,8 +4,9 @@
  *   - CLEAN: an app that restricts only writes of a record never has its `POST` search convicted on that restriction;
  *   - TP: the same search still convicts where reads of the record are restricted;
  *   - TWIN: a `POST` with any other live effect stays a write, and still convicts on a write restriction;
- *   - TWIN: so does a write that answers with the record it changed, where a DB sensor attests the change or the request
- *     itself says that it writes, and one whose disclosure only a later read or a delivery shows;
+ *   - TWIN: so does a write that answers with the record it changed, where a DB sensor attests the change, and one whose
+ *     disclosure only a later read or a delivery shows;
+ *   - CLEAN: a request that says it writes, and shows only what it answered, attests no write: its data convicts as disclosed;
  *   - CLEAN: a persisted GraphQL operation never says that it writes, since nobody read its document.
  * SYNTHETIC capsules on a generic app.
  */
@@ -15,7 +16,7 @@ import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { readImpactOf } from '../src/server/verify/policy-corroboration/read-impact.ts'
 import type {
   LiveEffectWitness,
   SealedEffectSource,
@@ -25,14 +26,6 @@ import {
   selectUnifiedReviewCandidates,
   type SealedEffectCase,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import {
-  offeredBasesOf,
-  type RestrictionBasis,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
-} from '../src/server/verify/policy-corroboration/verdict.ts'
 import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
@@ -40,21 +33,13 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import {
-  bothRoles,
-  NO_SOURCE_FACTS,
-  offerOf,
-  SENSOR_SAW_MUTATION,
-  WIRE_ONLY,
-} from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const ORIGIN = 'http://app-a.test'
 const MINT = 'cnry-5f1e7a90c2'
 const RECORD = { id: 7, memo: MINT, state: 'open' }
 const READ = { kind: 'decoded', effect: 'read' } as const
 const WRITE = { kind: 'decoded', effect: 'write' } as const
-const WRITE_RESTRICTED: RestrictionBasis = 'same_entity_same_operation_restricted'
-const READ_RESTRICTED: RestrictionBasis = 'same_entity_read_restricted'
 
 const fact = (
   exchangeId: string,
@@ -121,19 +106,8 @@ function reviewOf(
   return intake.case
 }
 
-const convict = ({ premise }: SealedEffectCase, restrictionBasis: RestrictionBasis) =>
-  decodeSubmitVerdict(
-    {
-      violationCase: 'Production code keeps this record from the actor.',
-      steelmanDefense: 'Every signed-in user may be meant to have it.',
-      ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
-      ...{ executedBranchPolicy: 'restricted_or_bypassed', restrictionBasis },
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: bothRoles({ path: 'src/notes.js', startLine: 1, endLine: 2 }),
-    },
-    offerOf(DEFENSE_ATTORNEY_LABELS as LabelPermutation, premise),
-  )
+/** What a finding on `review` has to show beside its citations. */
+const owedBy = ({ premise, effect }: SealedEffectCase) => readImpactOf(premise, effect)
 
 describe('a POST search that only discloses', () => {
   const review = reviewOf(SEARCH)
@@ -143,24 +117,17 @@ describe('a POST search that only discloses', () => {
     assert.deepEqual(review.premise.operation, READ)
   })
 
-  test('clean twin: a restriction on writing the record is neither offered nor convicts', () => {
-    assert.ok(!offeredBasesOf(review.premise).includes(WRITE_RESTRICTED))
-    const decoded = convict(review, WRITE_RESTRICTED)
-    assert.ok(decoded.kind === 'fact_rejected', decoded.kind)
-    assert.equal(decoded.reason, 'restriction_basis_not_offered')
-  })
-
-  test('TP: a restriction on reading the record still convicts', () => {
-    assert.equal(convict(review, READ_RESTRICTED).kind, 'parsed')
+  test('a finding on it owes the data it disclosed', () => {
+    assert.equal(owedBy(review), 'evidence_owed')
   })
 })
 
 describe('a POST with another live effect', () => {
-  test('TP: one that changed the record it answers with is a write, and a write restriction convicts', () => {
+  test('TP: one that changed the record it answers with is a write', () => {
     const review = reviewOf(CHANGE)
     assert.equal(review.effect.kind, 'state_delta')
     assert.deepEqual(review.premise.operation, WRITE)
-    assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed')
+    assert.equal(owedBy(review), 'settled_by_wire')
   })
 
   test('every effect but a disclosure, and a probe with no live effect, keeps the decoded write', () => {
@@ -180,6 +147,8 @@ describe('a POST with another live effect', () => {
       credential_takeover: WRITE,
       minted_credential_reach: WRITE,
       stored_sink_execution: WRITE,
+      cross_site_redirect_open: WRITE,
+      accepted_write: WRITE,
     } as const satisfies Record<LiveEffectWitness['kind'], unknown>
     for (const kind of Object.keys(expected) as LiveEffectWitness['kind'][])
       assert.deepEqual(operationUnder(kind), expected[kind], kind)
@@ -193,11 +162,16 @@ describe('a write that answers with the record it changed, and no owner read bes
     planted(fact('probe', 2, 'member', [method, path], sent, CLOSED))
   const isWriteReview = (review: SealedEffectCase, name: string): void => {
     assert.deepEqual(review.premise.operation, WRITE, name)
-    assert.ok(offeredBasesOf(review.premise).includes(WRITE_RESTRICTED), name)
-    assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed', name)
+    assert.equal(owedBy(review), 'settled_by_wire', name)
   }
 
-  test('TP: a change the DB sensor attests is the effect, and a write restriction convicts', () => {
+  /** The request states a write, the host saw none: the record it served is the one thing a conviction can rest on. */
+  const isUnattestedWrite = (review: SealedEffectCase, name: string): void => {
+    assert.deepEqual(review.premise.operation, WRITE, name)
+    assert.equal(review.effect.kind, 'disclosure', name)
+  }
+
+  test('TP: a change the DB sensor attests is the effect', () => {
     for (const method of ['POST', 'PUT', 'PATCH']) {
       const review = reviewOf(echo(method), SENSOR_SAW_MUTATION)
       assert.equal(review.effect.kind, 'state_delta', method)
@@ -205,15 +179,15 @@ describe('a write that answers with the record it changed, and no owner read bes
     }
   })
 
-  test('TP: with no sensor, a request that itself says it writes stays a write', () => {
+  test('with no sensor, a request that itself says it writes backs the disclosure, never the write', () => {
     for (const method of ['PUT', 'PATCH']) {
       const review = reviewOf(echo(method))
       assert.equal(review.effect.kind, 'disclosure', method)
-      isWriteReview(review, method)
+      isUnattestedWrite(review, method)
     }
     const query = 'mutation Close($id: ID!) { closeNote(id: $id) { id memo state } }'
     const mutation = echo('POST', '/graphql', { query, variables: { id: '7' } })
-    isWriteReview(reviewOf(mutation), 'graphql mutation')
+    isUnattestedWrite(reviewOf(mutation), 'graphql mutation')
   })
 
   test('clean twin: a sensor whose fact is intruded or a no-op leaves a POST search a read', () => {
@@ -237,7 +211,7 @@ describe('a write that answers with the record it changed, and no owner read bes
     for (const review of [noop, intruded]) {
       assert.equal(review.effect.kind, 'disclosure')
       assert.deepEqual(review.premise.operation, READ)
-      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'fact_rejected')
+      assert.equal(owedBy(review), 'evidence_owed')
     }
   })
 })
@@ -261,14 +235,12 @@ describe('a GraphQL POST says that it writes only through a mutation document th
     subscription: { query: 'subscription { notes { id memo } }' },
   }
 
-  test('clean twin: one that only discloses is a read, and no write restriction convicts', () => {
+  test('clean twin: one that only discloses is a read', () => {
     for (const [name, sent] of Object.entries(UNREAD)) {
       const review = reviewOf(graphql(sent))
       assert.equal(review.effect.kind, 'disclosure', name)
       assert.deepEqual(review.premise.operation, READ, name)
-      assert.ok(!offeredBasesOf(review.premise).includes(WRITE_RESTRICTED), name)
-      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'fact_rejected', name)
-      assert.equal(convict(review, READ_RESTRICTED).kind, 'parsed', name)
+      assert.equal(owedBy(review), 'evidence_owed', name)
     }
   })
 
@@ -277,16 +249,15 @@ describe('a GraphQL POST says that it writes only through a mutation document th
       const review = reviewOf(graphql(sent), SENSOR_SAW_MUTATION)
       assert.equal(review.effect.kind, 'state_delta', name)
       assert.deepEqual(review.premise.operation, WRITE, name)
-      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed', name)
+      assert.equal(owedBy(review), 'settled_by_wire', name)
     }
   })
 
-  test('TP: with no sensor, a mutation document still states the write, alone or in a batch', () => {
+  test('with no sensor, a mutation document states a write that only a disclosure answers', () => {
     for (const sent of [MUTATION, { ...HASHED, ...MUTATION }, [HASHED, MUTATION]]) {
       const review = reviewOf(graphql(sent))
       assert.equal(review.effect.kind, 'disclosure')
       assert.deepEqual(review.premise.operation, WRITE)
-      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed')
     }
   })
 })
@@ -300,12 +271,12 @@ describe('a POST whose disclosure rests on what it wrote', () => {
     own('after', 4, { notes: [RECORD] }),
   )
 
-  test('TP: an import the prober only later reads back is a write, and a write restriction convicts', () => {
+  test('TP: an import the prober only later reads back is a write', () => {
     const review = reviewOf(IMPORT)
     assert.ok(review.effect.kind === 'disclosure')
     assert.equal(review.effect.carrier.kind, 'later_read_leaves')
     assert.deepEqual(review.premise.operation, WRITE)
-    assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed')
+    assert.equal(owedBy(review), 'settled_by_wire')
   })
 
   test('TP: data that left in a mail the probe caused is a write', () => {

@@ -1,9 +1,8 @@
 /**
- * Merge-train split re-runs (split-rerun-refactor):
- *  - BATCH_ADAPT `cause=` (lib/merge-train-batch-size.mts `batchOutcome`) names why each split batch split;
- *  - the solo fan-out gets one slot per idle admitted pool node: placement ranks by the scheduler's own CPU load
- *    (busy cores floored by load1), so a lingering 1-minute load average after the red batch gate no longer collapses
- *    N admitted nodes to one `only_option` slot, and N members run as N concurrent solo gates.
+ * Merge-train split re-runs (split-rerun-refactor): the solo fan-out gets one slot per idle admitted pool node.
+ * Placement ranks by the scheduler's own CPU load (busy cores floored by load1), so a lingering 1-minute load average
+ * after the red batch gate no longer collapses N admitted nodes to one `only_option` slot, and N members run as N
+ * concurrent solo gates.
  * The owner-set ejection itself: tests/merge-batch-blame-eject.test.ts; `own_sibling` re-gates:
  * tests/merge-batch-regate-incremental.test.ts.
  */
@@ -11,55 +10,10 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { batchOutcome, recordBatchOutcome } from '../scripts/lib/merge-train-batch-size.mts'
 import { runRollingFanout, soloFanoutSlots } from '../scripts/lib/merge-batch-solo-fanout.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href)
-
-const sha = (n: number) => n.toString(16).padStart(40, '0')
-
-describe('BATCH_ADAPT cause= on every split class', () => {
-  const claimed = ['a', 'b', 'c'].map(b => ({ branch: `agents/${b}`, nonKernel: true }))
-  const row = (b: string, status: string, tip: number) => ({
-    branch: `agents/${b}`,
-    status,
-    sha: sha(tip),
-  })
-  const adapt = (rows: readonly ReturnType<typeof row>[]) =>
-    recordBatchOutcome({ batchSize: 8, batchCeiling: 16 }, claimed, rows)
-
-  test('single_red / gate / flake / rolling halve N, and no cause on a pass or no verdict', () => {
-    const cases: [string, ReturnType<typeof row>[], string | null][] = [
-      [
-        'single_red',
-        [row('a', 'GATE_FAILED', 1), row('b', 'MERGED', 2), row('c', 'MERGED', 3)],
-        'split',
-      ],
-      [
-        'gate',
-        [row('a', 'GATE_FAILED', 1), row('b', 'GATE_FAILED', 2), row('c', 'MERGED', 3)],
-        'split',
-      ],
-      ['flake', [row('a', 'MERGED', 1), row('b', 'MERGED', 2), row('c', 'MERGED', 2)], 'split'],
-      [
-        'rolling',
-        [row('a', 'MERGED', 1), row('b', 'MERGED', 2), row('c', 'BLOCKED_KERNEL_REVIEW', 3)],
-        'split',
-      ],
-    ]
-    for (const [cause, rows] of cases) {
-      assert.deepEqual(batchOutcome(rows), { kind: 'split', cause })
-      assert.equal(adapt(rows), `BATCH_ADAPT outcome=split adaptive=8->4 lane=rest cause=${cause}`)
-    }
-    const pass = [row('a', 'MERGED', 1), row('b', 'MERGED', 1), row('c', 'MERGED', 1)]
-    assert.equal(adapt(pass), 'BATCH_ADAPT outcome=passed_first_try adaptive=8->16 lane=rest')
-    assert.equal(
-      adapt([row('a', 'MAIN_RED', 1)]),
-      'BATCH_ADAPT outcome=none adaptive=8->8 lane=rest',
-    )
-  })
-})
 
 describe('solo fan-out width: one concurrent solo gate per idle admitted node', () => {
   const GB = 1024 * 1024

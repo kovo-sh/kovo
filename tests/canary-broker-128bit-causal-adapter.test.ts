@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import '../src/server/storage/oob-relay.ts'
 import {
   secondOrderPattern,
@@ -183,7 +184,10 @@ function brokerCarriers(width: 'full' | 'truncated_96') {
 /** Synthetic recorded facts carry no broker wire-auth custody: the producer's plane names that host reason. */
 const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
 function withRoundOrder(
-  round: Omit<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>,
+  round: Omit<
+    OobCausalHostRound,
+    'hostOrder' | 'wireAuthCustody' | 'binaryCustody' | 'writerPrivilege'
+  >,
 ): OobCausalHostRound {
   const ids = round.facts.map(f => f.exchangeId)
   const hostOrder: OobCausalHostRound['hostOrder'] = id => {
@@ -192,7 +196,13 @@ function withRoundOrder(
       ? { sentOrder: null, doneOrder: null }
       : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
   }
-  return { ...round, hostOrder, wireAuthCustody: () => UNPROJECTED }
+  return {
+    ...round,
+    hostOrder,
+    writerPrivilege: writerPrivilegeOf,
+    wireAuthCustody: () => UNPROJECTED,
+    binaryCustody: () => null,
+  }
 }
 
 function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {

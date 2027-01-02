@@ -17,7 +17,7 @@ import { resolveStatusFailureRule } from './failure-policy.ts'
 import { ProviderFailureError } from './provider-core-errors.ts'
 import type { AttemptUsageSettlement, ProviderConfig } from './provider-core-options.ts'
 import { redactProviderText } from './provider-stream-scrub.ts'
-import { readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
+import { billedCostUsd, readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
 import { providerTelemetryLabel, type ProviderUsageTelemetryInput } from './token-telemetry.ts'
 
 /** `routing` when it sets at least one preference, else `null` (no routing). */
@@ -138,12 +138,12 @@ function regionRefusal(
     case 'failed':
     case 'not_asked': {
       const why = lookup.kind === 'failed' ? lookup.why : 'not asked'
-      const status = (lookup.kind === 'failed' ? lookup.status : null) ?? undefined
-      const retryable = status === undefined || resolveStatusFailureRule(status)?.retryable === true
+      const status = lookup.kind === 'failed' ? lookup.status : null
+      const retryable = status === null || resolveStatusFailureRule(status)?.retryable === true
       return new ProviderFailureError(
         `Nothing was sent: this model may only run in ${place} (region), and OpenRouter's list of its hosts ` +
           `could not be read (${why}).`,
-        { kind: 'server', status, retryable, hard: !retryable },
+        { kind: 'server', ...(status === null ? {} : { status }), retryable, hard: !retryable },
       )
     }
     default:
@@ -401,7 +401,7 @@ export async function resolveOpenRouterGenerationMeta(
     const { data } = (await response.json()) as { data?: Record<string, unknown> }
     const name = providerTelemetryLabel(data?.provider_name)
     if (name === null) return null
-    const costUsd = readFiniteNonNegativeNumber(data?.total_cost)
+    const costUsd = billedCostUsd(data, readFiniteNonNegativeNumber(data?.total_cost))
     return {
       upstreamProvider: redactProviderText(name, apiKey),
       ...(costUsd !== undefined ? { costUsd } : {}),
@@ -418,7 +418,9 @@ export async function resolveOpenRouterGenerationMeta(
 export async function attributeOpenRouterUpstream(
   lookup: readonly [origin: string, apiKey: string, generationId: string | null, fetch: WireFetch],
   usage: AttemptUsageSettlement['usage'],
-  record: (event: Omit<ProviderUsageTelemetryInput, 'runId'>) => void,
+  record: (
+    event: Omit<ProviderUsageTelemetryInput, 'runId'> & { readonly upstreamProvider: string },
+  ) => void,
 ): Promise<void> {
   if (usage.upstreamProvider !== undefined) return
   const meta = await resolveOpenRouterGenerationMeta(...lookup)

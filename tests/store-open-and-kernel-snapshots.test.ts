@@ -40,6 +40,7 @@ import {
   changeStoreForm,
   goBack,
   lookAtStore,
+  serverListens,
 } from '../src/server/storage/store-before-migration.ts'
 import {
   ftsModes,
@@ -49,6 +50,7 @@ import {
   type MigrationStep,
 } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
+import { killedAtWrite } from './helpers/killed-at-write.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
@@ -185,6 +187,49 @@ test('a change of form first saves the whole database, once; no other start does
   const { mtimeMs } = statSync(join(dir, oldCopy))
   new Store(dir).close()
   assert.equal(statSync(join(dir, oldCopy)).mtimeMs, mtimeMs, 'the form stays, so does the copy')
+})
+
+test('what the database has and its copy has not tells what came after the copy, and a copy stays until work was saved after it, whatever the clock says', t => {
+  const dir = olderStore(t)
+  const path = join(dir, STORE_DB_FILE)
+  const since = () => {
+    const look = lookAtStore(dir, STORE_SCHEMA_VERSION)
+    assert.ok(look.kind === 'database')
+    return [look.copy, look.older].map(copy => copy && [copy.form, copy.since])
+  }
+  const onDatabase = (action: (client: DatabaseSync) => void) => {
+    const client = openSqliteDatabase(path)
+    action(client)
+    client.close()
+  }
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  /** Each change is an hour before the last one by the clock, and what was done before it is an hour after it. */
+  const change = (version: number) => {
+    t.mock.timers.setTime(now - version * 3_600_000)
+    onDatabase(client => changeStoreForm(client, path, [{ version, name: 'x', up() {} }]))
+  }
+  const [first, second, third] = [OLD_FORM, OLD_FORM + 1, OLD_FORM + 2]
+  onDatabase(serverListens)
+  change(second)
+  assert.deepEqual(since(), [[first, 'nothing'], null], 'the server before it listened, and worked')
+  // Nobody saw a server listen, so the version of the first form may be the one that somebody needs.
+  change(third)
+  assert.deepEqual(since(), [
+    [second, 'nothing'],
+    [first, 'nothing'],
+  ])
+  onDatabase(serverListens)
+  assert.deepEqual(since()[0], [second, 'served'])
+
+  onDatabase(client =>
+    client.exec("INSERT INTO operations SELECT 'new', id, '', '{}', 0 FROM workspaces"),
+  )
+  assert.deepEqual(since()[0], [second, 'work'])
+  change(third + 1)
+  assert.deepEqual(since(), [[third, 'nothing'], null], 'the version that did that work worked')
+  const look = lookAtStore(dir, third + 2)
+  assert.equal(look.kind === 'database' && look.reads, third + 2)
 })
 
 test('a crash after the copy or in the middle of the change leaves the old form, and the next start opens it', t => {
@@ -375,8 +420,10 @@ test('a change that meets a full disk names the disk and the room it may need, a
   const cutOff = store.steps(() => {
     const log = statSync(`${store.path}-wal`).size
     assert.ok(log > MIB, 'the change is in the log')
+    // The log and its index take their room from the disk.
+    const index = statSync(`${store.path}-shm`).size
     assert.equal(
-      store.refusal(() => little() - log),
+      store.refusal(() => little() - log - index),
       said,
       'also while a server tries',
     )
@@ -434,17 +481,20 @@ test('a copy that is out of date or damaged is made anew, in the room that it ta
   assert.deepEqual(contentOf(store.copy), { form: OLD_FORM, projects: ['later'] })
 })
 
-/** What another process sees of the locks that this one has on the database file and on the index of its log. */
+/**
+ * The locks that this process has on the database file and on the index of its log. `/proc/locks` lists those of the
+ * whole computer and comes in pieces: when others lock and unlock meanwhile, a lock that is there can be left out.
+ * What the kernel says about one open file is read at once. Nothing here opens the files: closing one drops its locks.
+ */
 function locksOn(path: string): { database: boolean; index: boolean } {
-  const { stdout, status } = spawnSync('cat', ['/proc/locks'], { encoding: 'utf8' })
-  assert.equal(status, 0)
-  // "1: POSIX  ADVISORY  READ 4711 00:39:163688775 128 128": the process, then the device and the file.
-  const own = stdout
-    .split('\n')
-    .map(line => line.trim().split(/\s+/))
-    .filter(([, kind, , , pid]) => kind === 'POSIX' && pid === String(process.pid))
-    .map(fields => fields[5]?.split(':').at(-1))
-  const has = (file: string) => own.includes(String(statSync(file).ino))
+  const has = (file: string): boolean => {
+    const { dev, ino } = statSync(file)
+    return readdirSync('/proc/self/fd').some(fd => {
+      const open = statSync(`/proc/self/fd/${fd}`, { throwIfNoEntry: false })
+      if (open?.ino !== ino || open.dev !== dev) return false
+      return /^lock:.* POSIX /m.test(readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))
+    })
+  }
   return { database: has(path), index: has(`${path}-shm`) }
 }
 
@@ -623,6 +673,124 @@ test('going back puts the copy in place, keeps the newer database beside it, and
   })
   assert.deepEqual(goBack(image), { kind: 'nothing_to_put_back' })
   assert.deepEqual(beside(image), [STORE_DB_FILE, back.kept])
+})
+
+/** Each form of a data folder that had two changes of the form, with the name that its one workspace has in it. */
+function changedTwice(t: TestContext) {
+  const dir = scratch(t)
+  openPrimedStore(dir).close()
+  const path = join(dir, STORE_DB_FILE)
+  const onDatabase = <T>(action: (client: DatabaseSync) => T): T => {
+    const client = openSqliteDatabase(path)
+    try {
+      return action(client)
+    } finally {
+      client.close()
+    }
+  }
+  const change = (version: number) =>
+    onDatabase(client => changeStoreForm(client, path, [{ version, name: 'x', up() {} }]))
+  const name = (what: string) =>
+    onDatabase(client => client.exec(`UPDATE workspaces SET name = '${what}'`))
+  const now = () => [
+    onDatabase(client => client.prepare('PRAGMA user_version').get()?.user_version),
+    onDatabase(client => client.prepare('SELECT name FROM workspaces').get()?.name),
+  ]
+  onDatabase(client => client.exec(`PRAGMA user_version = ${FIRST}`))
+  name('first')
+  const backup = join(scratch(t), 'backup.sqlite')
+  cpSync(path, backup)
+  change(SECOND)
+  name('second')
+  change(THIRD)
+  return { dir, path, backup, change, name, now }
+}
+const [FIRST, SECOND, THIRD] = [
+  STORE_SCHEMA_VERSION - 2,
+  STORE_SCHEMA_VERSION - 1,
+  STORE_SCHEMA_VERSION,
+]
+const damage = (file: string, from: number) => {
+  const { size, atime, mtime } = statSync(file)
+  const fd = openSync(file, 'r+')
+  writeSync(fd, Buffer.alloc(size - from, 0xff), 0, size - from, from)
+  closeSync(fd)
+  // A fault of the disk leaves the time as it is.
+  utimesSync(file, atime, mtime)
+}
+
+test('a start or a way back that is killed at any of its writes: the next one goes on, and the copy from right before the last change is the one that comes back', t => {
+  const { dir, path, backup, change, name, now } = changedTwice(t)
+  // The user gave up what was done since, and works on with a backup of the first form. The copy of the second one is out of date.
+  for (const end of ['', '-wal', '-shm']) rmSync(`${path}${end}`, { force: true })
+  cpSync(backup, path)
+  name('newest')
+  const before = scratch(t)
+  cpSync(dir, before, { recursive: true, preserveTimestamps: true })
+  const again = (from: string) => {
+    rmSync(dir, { recursive: true })
+    cpSync(from, dir, { recursive: true, preserveTimestamps: true })
+  }
+
+  let kills = 0
+  for (; killedAtWrite(kills + 1, () => change(THIRD)); kills += 1) {
+    assert.deepEqual(now(), [FIRST, 'newest'], `write ${kills + 1}`)
+    change(THIRD)
+    const look = lookAtStore(dir)
+    assert.ok(look.kind === 'database')
+    assert.deepEqual([look.copy?.form, look.older], [FIRST, null], `write ${kills + 1}`)
+    assert.equal(goBack(dir).kind, 'back')
+    assert.deepEqual(now(), [FIRST, 'newest'], `write ${kills + 1}`)
+    again(before)
+  }
+  assert.ok(
+    kills > 7,
+    `${kills} writes: the copy, its mark, its name, the one that goes, and the change`,
+  )
+
+  const changed = scratch(t)
+  cpSync(dir, changed, { recursive: true, preserveTimestamps: true })
+  let steps = 0
+  for (; killedAtWrite(steps + 1, () => void goBack(dir)); steps += 1) {
+    assert.deepEqual(now(), [THIRD, 'newest'], `write ${steps + 1} of the way back`)
+    assert.equal(goBack(dir).kind, 'back')
+    assert.deepEqual(now(), [FIRST, 'newest'])
+    assert.equal(beside(dir).length, 2, 'the newer database is kept once')
+    again(changed)
+  }
+  assert.ok(steps > 1)
+})
+
+test("a damaged older copy is in nobody's way, and a damaged last one is said to be that and is never put back", t => {
+  const { dir, path, change, now } = changedTwice(t)
+  const copy = (form: number) => `${path}.form-${form}`
+  const since = () => {
+    const look = lookAtStore(dir)
+    assert.ok(look.kind === 'database')
+    return [look.copy, look.older].map(one => one && [one.form, one.since])
+  }
+  const whole = scratch(t)
+  cpSync(dir, whole, { recursive: true, preserveTimestamps: true })
+  // All but the first page, and all of it.
+  for (const from of [4096, 0]) {
+    damage(copy(FIRST), from)
+    assert.deepEqual(since()[0], [SECOND, 'nothing'])
+    if (from === 0) assert.deepEqual(since()[1], [FIRST, 'unknown'])
+    assert.equal(goBack(dir).kind, 'back')
+    assert.deepEqual(now(), [SECOND, 'second'])
+    change(THIRD)
+    assert.deepEqual(since(), [[SECOND, 'nothing'], null], 'the next change removes it')
+
+    cpSync(whole, dir, { recursive: true, preserveTimestamps: true })
+    damage(copy(SECOND), from)
+    assert.deepEqual(since(), [
+      [SECOND, 'unknown'],
+      [FIRST, 'nothing'],
+    ])
+    assert.throws(() => goBack(dir), /The copy from before the update is damaged/)
+    assert.deepEqual(now(), [THIRD, 'second'])
+    cpSync(whole, dir, { recursive: true, preserveTimestamps: true })
+  }
 })
 
 test('snapshots take the next attempt index of their own run and store each cited body once', t => {

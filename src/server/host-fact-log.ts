@@ -85,7 +85,7 @@ import {
 /** CO-S1: the signed entry also carries the broker's `Set-Cookie` cut flag, so the HMAC covers it. */
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation> & {
   responseSetCookieHeaderTruncated?: true
-} & Pick<HydratableEntry, 'jarLineage' | 'wireFraming'>
+} & Pick<HydratableEntry, 'jarLineage' | 'wireFraming' | 'runSentOrder' | 'runDoneOrder'>
 
 const BEARER_RE = /^bearer\s+/i
 
@@ -314,6 +314,11 @@ interface HostExchangeCommonFields {
   startedAt?: number
   endedAt?: number
   timestampMs?: number
+  /** The exchange's run-wide host order, read off the run's dispatch ledger as its response landed; absent = unstamped. */
+  runSentOrder?: number
+  runDoneOrder?: number
+  /** The broker's own socket address for the hop, as the target saw its peer; absent = not observed. */
+  egressIp?: string
   arm?: ImpactStep['arm']
   armProvenance?: ArmProvenance
   sessionRole?: string | null
@@ -537,6 +542,8 @@ const COMMON_EXCHANGE_KEYS = [
   'hostWebhookKey',
   'startedAt',
   'endedAt',
+  'runSentOrder',
+  'runDoneOrder',
   'consumedCapabilityId',
 ] as const
 
@@ -548,6 +555,7 @@ const FACT_SCALAR_KEYS = [
   ...COMMON_EXCHANGE_KEYS, // the object-valued ones are re-set (frozen / derived) after the pick in `recordExchange`
   'actorRoleLabel',
   'timestampMs',
+  'egressIp',
   'arm',
   'sessionRole',
   'evidenceRole',
@@ -1117,6 +1125,38 @@ export function decodeRequestFields(step: {
   return kv.length > 0 && !kv.some(([k, v]) => /[[.;\s]/.test(k) || String(v).includes(';'))
     ? Object.fromEntries(kv.map(([k, v]) => [k, Array.isArray(v) ? v.map(decNum) : decNum(v)]))
     : raw
+}
+
+/**
+ * `caller` without the headers `wire` carries under another letter case with the SAME value: one header, not a repeat
+ * (RFC 9110 section 5.1). A value the broker redacted or replaced is not the one the caller sent, so that name keeps both
+ * spellings and still reads as repeated; so does a name the caller or the wire repeated, a non-ASCII key, or a reserved
+ * prototype key whose lowercase `wire` copy `freezeRequestHeaderPlane` strips (folding would erase the header instead of
+ * deduplicating it).
+ */
+function withoutWireRespellings(
+  caller: Readonly<Record<string, string>>,
+  wire: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const callerNames = Object.keys(caller).map(k => k.trim().toLowerCase())
+  const wireNames = Object.keys(wire).map(k => k.trim().toLowerCase())
+  return Object.fromEntries(
+    Object.entries(caller).filter(([k, v]) => {
+      const name = k.toLowerCase()
+      const trimmed = name.trim()
+      const isCallerRepeat = callerNames.indexOf(trimmed) !== callerNames.lastIndexOf(trimmed)
+      const isWireRepeat = wireNames.indexOf(trimmed) !== wireNames.lastIndexOf(trimmed)
+      const hasNonAscii = [...k].some(c => c.charCodeAt(0) > 127)
+      return (
+        isCallerRepeat ||
+        isWireRepeat ||
+        hasNonAscii ||
+        RESERVED_PROTO_KEYS.has(name) ||
+        !Object.hasOwn(wire, name) ||
+        wire[name] !== v
+      )
+    }),
+  )
 }
 
 function buildUrlString(origin: string, pathAndQuery: string, explicitUrl?: string): string {
@@ -2060,7 +2100,10 @@ export class HostFactLog {
   recordBrokerExchange(
     exchangeId: string,
     request: Ports.KernelBrokerRequestPort,
-    exchange: Ports.KernelBrokerExchangePort & { readonly bodyTruncated: boolean },
+    exchange: Ports.KernelBrokerExchangePort & {
+      readonly bodyTruncated: boolean
+      readonly egressIp?: string | null
+    },
     meta?: {
       arm?: ImpactStep['arm']
       armProvenance?: ArmProvenance
@@ -2084,7 +2127,10 @@ export class HostFactLog {
         origin: exchange.origin || request.origin,
         pathAndQuery: exchange.pathAndQuery || request.pathAndQuery,
         status: exchange.status,
-        requestHeaders: { ...(request.headers ?? {}), ...(exchange.reqHeaders ?? {}) },
+        requestHeaders: {
+          ...withoutWireRespellings(request.headers ?? {}, exchange.reqHeaders ?? {}),
+          ...(exchange.reqHeaders ?? {}),
+        },
         rawRequestBody: request.body ?? null,
         responseHeaders:
           exchange.bodyTruncated === false
@@ -2095,6 +2141,7 @@ export class HostFactLog {
         durationMs: exchange.durationMs,
         endedAt: meta?.startedAt !== undefined ? meta.startedAt + exchange.durationMs : undefined,
         timestampMs: Number.isFinite(meta?.startedAt) ? meta?.startedAt : undefined, // hop start; else unattested
+        egressIp: exchange.egressIp || undefined,
         arm: meta?.arm || undefined,
         evidenceRole: meta?.evidenceRole || undefined,
         sessionId: request.session || undefined,

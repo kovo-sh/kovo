@@ -18,7 +18,6 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { resolveV8OracleFamilyOrDiagnostic } from '../src/server/v8-oracle-hydrate.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
@@ -35,6 +34,7 @@ import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import type { HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -66,7 +66,6 @@ describe('RequestBroker isolated control sessions', () => {
       requestId: randomUUID(),
       name: 'Control Session Isolation Project',
       seeds: [targetOrigin],
-      environment: 'public',
     })
 
     const loginPersona = createProjectPersona(storage, {
@@ -135,7 +134,6 @@ describe('RequestBroker isolated control sessions', () => {
         requestId: randomUUID(),
         projectId,
         goal: 'Verify control session isolation',
-        sourceMode: 'public',
         capabilityTier: 2,
         approvedPersonaIds,
         budgetUsd: 10,
@@ -297,7 +295,8 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(control1.wireCredentialProvenance?.personaHandle, 'member_b')
     // Isolated token must be scrubbed from both returned request headers and echoed response body.
     assert.ok(!control1.body.includes('tok_minted_seq_2_abcdef123456'), 'Isolated bearer token must be redacted from response body')
-    assert.ok(!String(control1.reqHeaders.authorization ?? '').includes('tok_minted_seq_2_abcdef123456'), 'Isolated bearer token must be redacted from reqHeaders')
+    const sentAuth = String(sentHeaderFields(control1.reqHeaders).authorization ?? '')
+    assert.ok(!sentAuth.includes('tok_minted_seq_2_abcdef123456'), 'Isolated bearer token must be redacted from reqHeaders')
 
     // 4. Repeat control request with identical (runId, assignmentId, session, personaHandle) hits cache (no extra login).
     const control1Repeat = await broker.executeHttp(
@@ -445,7 +444,7 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(seenHeaders[2]?.cookie, 'sid=isolated_sid_cookie_2_998877')
     assert.equal(cookieRes.wireCredentialProvenance?.source, 'persona_vault')
     assert.ok(cookieRes.wireCredentialProvenance?.vaultCookieNames.includes('sid'))
-    assert.ok(!String(cookieRes.reqHeaders.cookie ?? '').includes('isolated_sid_cookie_2_998877'))
+    assert.ok(!String(sentHeaderFields(cookieRes.reqHeaders).cookie ?? '').includes('isolated_sid_cookie_2_998877'))
 
     // disposeRun evicts the run's isolated session cache cleanly.
     broker.disposeRun(runId)

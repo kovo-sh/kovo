@@ -22,7 +22,7 @@ import {
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
-import { accessOpenOps } from './helpers/open-rows.ts'
+import { accessFactsOn, accessOpenOps } from './helpers/open-rows.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const APP = 'http://app-a.localhost'
@@ -96,6 +96,7 @@ function appServing(...mounts: string[]) {
     /** The routes the report found: the source one, under each mount it counts at. */
     report: () => {
       const { surface } = buildRunCoverageSummary({
+        sensorHealth: { kind: 'not_recorded' },
         ...{ routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' },
         checkpoint: { kind: 'loaded', surface: ledger.snapshot() },
       })
@@ -169,7 +170,7 @@ describe('(d) each mount keeps its own personas', () => {
     app.name(ON_A)
     app.send('GET /b/items/7', 'max', 200)
     assert.deepEqual(
-      app.unsent().map(r => [r.op, r.sibling2xxPersonas]),
+      app.unsent().map(r => [r.op, r.siblingActedPersonas]),
       [
         [ON_A, ['mia']],
         [ON_B, ['mia', 'max']],
@@ -193,9 +194,10 @@ describe('(d) each mount keeps its own personas', () => {
     )
     assert.deepEqual(deletes, [ON_B])
 
-    // `mia`'s verdict under `/a` answers neither for `max` there nor for anyone under `/b`.
+    // `mia`'s verdict closes the row under `/a`, where `max` stays a fact, and nothing under `/b`.
     app.send('DELETE /a/items/7', 'max', 204)
-    assert.deepEqual(app.unproved().deletes, [ON_A, ON_B])
+    assert.deepEqual(app.unproved().deletes, [ON_B])
+    assert.deepEqual(accessFactsOn(app.unproved().open, ON_A), ['max:unjudged'])
     const { found, requested, proved } = app.report()
     assert.deepEqual([found, requested, proved], [2, 2, 1])
   })

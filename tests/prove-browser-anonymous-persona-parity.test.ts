@@ -39,16 +39,16 @@ function visitResult(url: string): RuntimeBrowserVisitResult {
 /** Recording port: every call's persona lands in `calls` (an unreached port records nothing). */
 function recordingPort(): ProveBrowserPort & { readonly calls: string[] } {
   const calls: string[] = []
-  const runtime = withRenderedLivePages({
-    visitPage: async (persona, url) => {
-      calls.push(`visit:${persona}`)
-      return visitResult(url)
+  const runtime = withRenderedLivePages(
+    {
+      visitPage: async (persona, url) => {
+        calls.push(`visit:${persona}`)
+        return visitResult(url)
+      },
     },
-    runSession: async (persona, url) => {
-      calls.push(`session:${persona}`)
-      return visitResult(url)
-    },
-  })
+    undefined,
+    persona => void calls.push(`click:${persona}`),
+  )
   const openLivePage: ProveBrowserPort['openLivePage'] = (persona, opts) => {
     calls.push(`open:${persona}`)
     return runtime.openLivePage(persona, opts)
@@ -100,7 +100,8 @@ describe('browser anonymous persona parity with user.fetch', () => {
       'visit:anonymous',
       'open:anonymous',
       'visit:anonymous',
-      'session:anonymous',
+      'click:anonymous',
+      'visit:anonymous',
       'open:alice',
       'visit:alice',
     ])
@@ -142,6 +143,11 @@ describe('browser anonymous persona parity with user.fetch', () => {
     assert.equal(refused.ok, false, JSON.stringify(refused))
     assert.equal(refused.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(refused.error))
     assert.match(refused.error?.message ?? '', /mallory/)
-    assert.deepEqual(port.calls, ['open:anonymous', 'visit:anonymous', 'session:anonymous'])
+    assert.deepEqual(port.calls, [
+      'open:anonymous',
+      'visit:anonymous',
+      'click:anonymous',
+      'visit:anonymous',
+    ])
   })
 })

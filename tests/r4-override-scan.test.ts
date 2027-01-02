@@ -21,7 +21,6 @@ import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import {
   classifyRequestMutation,
-  isDurableRouteLeaseEligible,
   RequestAdmissionEngine,
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
@@ -30,13 +29,12 @@ import {
   detectMethodOverride,
   evaluateScopeRequest,
   MAX_OVERRIDE_BODY_SCAN_CHARS,
-  tenantTagForRun,
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
+import { isRouteLeaseEligible } from './helpers/route-lease-eligible.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const RUN_ID = 'run-r4h14-stress'
-const TENANT_TAG = tenantTagForRun(RUN_ID)
 /** Catastrophic-only backstop on best-of-N timings; super-linear regressions are caught by the scaling ratio. */
 const HARD_LATENCY_BUDGET_MS = 250
 const TWO_MIB = 2 * 1024 * 1024
@@ -50,9 +48,8 @@ const TIMING_SAMPLES = 5
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
-    mode: 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
-    tenantTag: TENANT_TAG,
     runId: RUN_ID,
     ...overrides,
   }
@@ -161,29 +158,23 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
     assert.equal(cls.hasOverCapBody, true, tc.label)
     assert.equal(cls.hasOverrideRisk, true, tc.label)
     assert.equal(cls.isStructuralMutation, true, tc.label)
-    assert.equal(isDurableRouteLeaseEligible(cls), false, tc.label)
+    assert.equal(isRouteLeaseEligible(cls), false, tc.label)
   }
 
-  // Also verify end-to-end admission rejects a durable POST route lease within the backstop.
+  // Also verify end-to-end admission asks for approval within the backstop.
   const engine = new RequestAdmissionEngine({ env: {} })
-  let leaseCalls = 0
   let approvalCalls = 0
   const admitMeasured = measureMs(() =>
     engine.admit(
       {
         origin: APP_ORIGIN,
         method: 'POST',
-        pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
+        pathAndQuery: '/api/items/42',
         headers: { 'content-type': 'text/plain' },
         body: adversarial2MiB,
       },
       makeGrant({
-        scopePolicy: makeScope({ mode: 'staging_isolated' }),
-        approvalPolicy: 'auto_review',
-        approvalLeases: () => {
-          leaseCalls += 1
-          return true
-        },
+        scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
         isStateChangeApproved: (o, m, p, c) => {
           approvalCalls += 1
           return tier3ApprovalRequired(o, m, p, c)
@@ -194,12 +185,11 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
   checkPerfBudget({ file: import.meta.filename, name: 'engine-admit-2mib', ms: admitMeasured.elapsedMs, budgetMs: HARD_LATENCY_BUDGET_MS })
   assert.equal(admitMeasured.result.outcome, 'require_approval')
   assert.equal(admitMeasured.result.classification?.isStructuralMutation, true)
-  assert.equal(leaseCalls, 0, 'durable POST lease must never authorize >64 KiB adversarial body')
   assert.equal(approvalCalls, TIMING_SAMPLES, 'one approval check per best-of-N admit sample')
 
-  // And evaluateScopeRequest under prod_readonly refuses within the backstop.
+  // And evaluateScopeRequest answers within the backstop.
   const scopeMeasured = measureMs(() =>
-    evaluateScopeRequest(makeScope({ mode: 'prod_readonly' }), {
+    evaluateScopeRequest(makeScope({ mode: 'ephemeral_lab' }), {
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/items/42',
@@ -213,8 +203,7 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
     ms: scopeMeasured.elapsedMs,
     budgetMs: HARD_LATENCY_BUDGET_MS,
   })
-  assert.equal(scopeMeasured.result.allowed, false)
-  assert.equal(scopeMeasured.result.code, 'readonly_environment')
+  assert.equal(scopeMeasured.result.role, 'target', 'whether the write may be sent is admission’s answer, above')
 })
 
 // ============================================================================
@@ -249,7 +238,7 @@ test('R4-H-14: 2 MiB adversarial variants (tail _method, multiline headers, 500k
   assert.equal(tail.effectiveMethod, 'DELETE')
   assert.equal(tail.hasOverCapBody, true)
   assert.equal(tail.isStructuralMutation, true)
-  assert.equal(isDurableRouteLeaseEligible(tail), false)
+  assert.equal(isRouteLeaseEligible(tail), false)
 
   // 2b. Multiline repeated `Content-Disposition: form-data; name="file"\r\n`
   const multi = assertLinearScaling(
@@ -260,7 +249,7 @@ test('R4-H-14: 2 MiB adversarial variants (tail _method, multiline headers, 500k
   assert.equal(multi.hasOverCapBody, true)
   assert.equal(multi.hasOverrideRisk, true)
   assert.equal(multi.isStructuralMutation, true)
-  assert.equal(isDurableRouteLeaseEligible(multi), false)
+  assert.equal(isRouteLeaseEligible(multi), false)
 
   // 2c. Single-line repeated `name="other"; ` parameters
   const names = assertLinearScaling(
@@ -269,7 +258,7 @@ test('R4-H-14: 2 MiB adversarial variants (tail _method, multiline headers, 500k
     classify('text/plain'),
   )
   assert.equal(names.isStructuralMutation, true)
-  assert.equal(isDurableRouteLeaseEligible(names), false)
+  assert.equal(isRouteLeaseEligible(names), false)
 
   // 2d. Form-urlencoded with ~524k key=value pairs at 2 MiB (`a=1&a=1&...`)
   const form = assertLinearScaling(
@@ -280,7 +269,7 @@ test('R4-H-14: 2 MiB adversarial variants (tail _method, multiline headers, 500k
   assert.equal(form.hasOverCapBody, true)
   assert.equal(form.hasOverrideRisk, true)
   assert.equal(form.isStructuralMutation, true)
-  assert.equal(isDurableRouteLeaseEligible(form), false)
+  assert.equal(isRouteLeaseEligible(form), false)
 
   // 2e. Adversarial malformed JSON (`{"_method"    ` repeated) directly against detectMethodOverride
   const badJson = assertLinearScaling('malformed JSON detectMethodOverride', bytes => repeatTo('{"_method"    ', bytes), detectJson)
@@ -381,7 +370,7 @@ test('R4-H-14: nested/malformed multipart and 70 KiB filler + _method=DELETE pay
     assert.equal(measured.result.isStructuralMutation, true, tc.label)
     assert.equal(measured.result.hasOverrideRisk, true, tc.label)
     assert.equal(measured.result.effectiveMethod, tc.expectedMethod, tc.label)
-    assert.equal(isDurableRouteLeaseEligible(measured.result), false, tc.label)
+    assert.equal(isRouteLeaseEligible(measured.result), false, tc.label)
     if (tc.expectedCarrier) {
       assert.equal(measured.result.hasMethodOverride, true, tc.label)
       assert.ok(

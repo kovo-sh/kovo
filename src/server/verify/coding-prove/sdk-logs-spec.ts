@@ -15,6 +15,7 @@ import type { SdkMemberSpec } from './sdk-surface-types.ts'
 const SOURCES: Record<TargetLogSource, 1> = { server: 1, sql: 1, all: 1 }
 const UNAVAILABLE: Record<Exclude<TargetLogUnavailableReason, 'sql_log_unavailable'>, 1> = {
   proof_round: 1,
+  lab_copy_round: 1,
   no_lab_target: 1,
   sanitizer_unavailable: 1,
   log_driver_none: 1,
@@ -34,6 +35,9 @@ const SQL_UNAVAILABLE: Record<SqlLogUnavailableReason, 1> = {
   query_log_ledger_untrusted: 1,
   query_log_ledger_unwritable: 1,
   target_log_reader_disposed: 1,
+  log_driver_none: 1,
+  read_timeout: 1,
+  read_error: 1,
 }
 const literalUnion = (keys: object): string =>
   Object.keys(keys)
@@ -44,7 +48,8 @@ export const TARGET_LOGS_MEMBER: SdkMemberSpec = {
   type: '(opts?: KovoTargetLogsOptions) => Promise<KovoTargetLogsResult>',
   doc: [
     "Redacted target server stdout/stderr (`source: 'sql'`: DB query log, literals masked). Explore rounds only:",
-    "a `--prove` round answers `{ available: false, reason: 'proof_round' }`.",
+    "a `--prove` round answers `{ available: false, reason: 'proof_round' }`. Only the original lab's log is read: a",
+    "round that ran on its own copy of the lab answers `reason: 'lab_copy_round'`.",
   ],
   optional: false,
 }

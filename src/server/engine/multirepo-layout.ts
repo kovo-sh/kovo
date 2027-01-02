@@ -2,7 +2,7 @@ import { resolveWhiteBoxRepoRoot } from '../core/fs/white-box-repo-root.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
 import type { Store } from '../store.ts'
 
-/** The run's white-box checkout: a failed read never reads as "no repo mounted" (a black-box run). */
+/** The run's white-box checkout: a failed read never reads as "no repo mounted". */
 export type V9RepoDirReading =
   /** The single mounted repo directly, else the multi-repo `<owner>/<repo>` parent. */
   | { readonly kind: 'mounted'; readonly dir: string }
@@ -14,6 +14,7 @@ export function resolveV9RepoDir(storage: Store, projectId: string): V9RepoDirRe
     const dir = resolveWhiteBoxRepoRoot(projectReposDir(storage.directory, projectId))
     return dir === null ? { kind: 'none_mounted' } : { kind: 'mounted', dir }
   } catch (err) {
-    return { kind: 'unreadable', errorName: err instanceof Error ? err.name : typeof err }
+    const code = (err as NodeJS.ErrnoException | null)?.code
+    return { kind: 'unreadable', errorName: code ?? (err instanceof Error ? err.name : typeof err) }
   }
 }

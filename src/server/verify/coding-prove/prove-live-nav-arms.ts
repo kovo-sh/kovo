@@ -25,6 +25,7 @@
  * control are the round's ONLY root script pages that ever navigated (`redirect_live_script_side_page`).
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { sentHeaderFields } from '../../core/http/header-planes.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   BrokeredLiveEntry,
@@ -62,8 +63,9 @@ const pagesOf = (state: RoundState): RoundScriptPages => {
 }
 
 /**
- * The round's entry of a root script page's FIRST `goto` (`RoundUserPagesDeps.liveEntry`): runs `op` and records the
- * lease's brokered entry (when it committed one); its seal reads the round ledger's commit of that hop (`sealEntry`).
+ * The round's entry of a root script page's FIRST `goto` (`PageIoDeps.liveEntry`; `user.newPage()` and
+ * `kovo.crossSite` pages alike, the latter never brokering an arm entry): runs `op` and records the lease's brokered
+ * entry (when it committed one); its seal reads the round ledger's commit of that hop (`sealEntry`).
  */
 export function roundLiveEntry(
   state: RoundState,
@@ -83,8 +85,8 @@ export function roundLiveEntry(
 }
 
 /**
- * How many root script pages started a `goto` this round (`0` when none did). The kernel's round transcript never holds
- * script-page traffic, so a round judged on its `kovo.http` arms fails closed when this is non-zero.
+ * How many root script pages, cross-site ones included, started a `goto` this round (`0` when none did). The kernel's
+ * round transcript never holds script-page traffic, so a round judged on its `kovo.http` arms fails closed when this is non-zero.
  */
 export const roundScriptPagesNavigated = (state: RoundState): number =>
   PAGES_OF_ROUND.get(state)?.navigated ?? 0
@@ -154,7 +156,7 @@ function sealEntry(
     principal: committed.actorPersona,
     credentialFingerprint: committed.credentialFingerprint,
     wireAuthCustody: custodyOf(page.entry.exchangeRef),
-    requestHeaders: { ...ex.reqHeaders },
+    requestHeaders: sentHeaderFields(ex.reqHeaders),
     requestBody: '',
     responseHeaders: { ...committed.responseHeaders },
     responseBody: committed.responseBody,

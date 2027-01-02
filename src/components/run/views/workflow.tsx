@@ -1,13 +1,14 @@
 // Workflow view (Agent W): execution trace in graph and list modes.
 // Graph mode: phase columns of worker cards, handoff + causal edges, stacks,
 // lineage highlight, camera, minimap, phase nav, replay. List mode, failure-first:
-// a pinned "Needs attention" lane (failed workers grouped by signature, approvals,
+// a pinned "Needs attention" lane (failed workers grouped by signature,
 // stalled workers), "Active now" capped at 6 rows, then grouped worker rows (each
 // worker listed once). Inspectors: worker, stack, queued steps, step.
 import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
+import { workerSubjectOf } from '../../../shared/worker-subject.ts'
 import { Dropdown, FilterBox, Tabs } from '../controls.tsx'
 import { useRun, useRunModel } from '../data.tsx'
 import { EmptyState, Kbd, KbdGroup, Seg, Tag } from '../display.tsx'
@@ -286,14 +287,13 @@ function GroupMenu() {
 
 // ---------------------------------------------------------------- list mode
 
-const ATTENTION_ICON: Record<AttentionGroup['kind'], 'alert' | 'shield' | 'pause'> = { failed: 'alert', approval: 'shield', stalled: 'pause' }
-const ATTENTION_ACTION: Record<AttentionGroup['kind'], string> = { failed: 'Inspect', approval: 'Review approval', stalled: 'Inspect' }
+const ATTENTION_ICON: Record<AttentionGroup['kind'], 'alert' | 'pause'> = { failed: 'alert', stalled: 'pause' }
 
-/** "4 failed · 1 awaiting approval · 1 stalled" for the Needs-attention header. */
+/** "4 failed · 1 stalled" for the Needs-attention header. */
 function attentionBreakdown(groups: readonly AttentionGroup[]): string {
-  const n = { failed: 0, approval: 0, stalled: 0 }
+  const n = { failed: 0, stalled: 0 }
   for (const g of groups) n[g.kind] += g.workers.length
-  return [n.failed && `${fmtN(n.failed)} failed`, n.approval && `${fmtN(n.approval)} awaiting approval`, n.stalled && `${fmtN(n.stalled)} stalled`].filter(Boolean).join(' · ')
+  return [n.failed && `${fmtN(n.failed)} failed`, n.stalled && `${fmtN(n.stalled)} stalled`].filter(Boolean).join(' · ')
 }
 
 function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean; terminal: boolean }) {
@@ -327,7 +327,8 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
     if (group === 'none') return null
     const by = new Map<string, Assignment[]>()
     for (const a of restItems) {
-      const k = group === 'phase' ? a.phase : group === 'status' ? a.status : a.stepId ?? '_none'
+      const subject = workerSubjectOf(a)
+      const k = group === 'phase' ? a.phase : group === 'status' ? a.status : subject.kind === 'plan_step' ? subject.stepId : '_none'
       by.set(k, [...(by.get(k) ?? []), a])
     }
     const keys = [...by.keys()]
@@ -379,7 +380,7 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
       aria-label={[a.title, stLabel(a.status), sid && `worker ${sid}`].filter(Boolean).join(' · ')}
       onClick={pick}
       onKeyDown={e => {
-        // Nested controls (e.g. "Review approval") handle their own keys.
+        // Nested controls (e.g. "Inspect") handle their own keys.
         if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() }
       }}
@@ -414,25 +415,20 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
         className="max-w-[128px] flex-none text-right text-[12px] @max-[600px]/wfl:hidden"
       />}
       <span className="min-w-[72px] flex-none whitespace-nowrap text-right text-fg-subtle tabular-nums @max-[480px]/wfl:hidden" title="Requests" data-wf-req=""><Num value={r0 ? r0.counts.requests : a.requestsUsed} kind="count" unit="req" /></span>
-      {lanePin === 'attention' && a.status === 'waiting_approval' && <button
-        type="button"
-        className={cn(runBtn({ variant: 'ghost', size: 'xs' }), 'flex-none')}
-        onClick={e => { e.stopPropagation(); nav.setView('queue') }}
-      >Review approval</button>}
     </div>
   }
   /** Grouped failure signature: one 36px row "signature ×N" with an inline action and expand toggle. */
   const groupRow = (g: AttentionGroup) => {
     const open = !!attnOpen[g.key]
     const req = g.workers.reduce((s, a) => s + a.requestsUsed, 0)
-    const act = () => (g.kind === 'approval' ? nav.setView('queue') : nav.select({ kind: 'worker', id: g.workers[0]!.id }))
+    const act = () => nav.select({ kind: 'worker', id: g.workers[0]!.id })
     return <div key={g.key} data-attention-group={g.kind} data-attention-count={g.workers.length}>
       <div className={cn(RW.row, 'bg-panel/85 border-l-danger pr-3 hover:bg-panel')} data-attention-row="">
         <span className={cn(ICON_SLOT, g.kind === 'failed' ? 'text-danger' : 'text-warn')}><Icon name={ATTENTION_ICON[g.kind]} size={13} /></span>
         <span className={cn('min-w-0 flex-1 truncate text-[12.5px]', g.kind === 'failed' ? 'text-danger' : 'text-fg')} title={g.reason} data-wf-reason="">{g.reason}</span>
         <span className={cn(PILL, 'bg-danger-soft text-danger')} data-attention-multiplier="" title={plural(g.workers.length, 'worker')}>×{fmtN(g.workers.length)}</span>
         <span className="min-w-[72px] flex-none whitespace-nowrap text-right text-fg-subtle tabular-nums" title="Requests"><Num value={req} kind="count" compact unit="req" /></span>
-        <button type="button" className={cn(runBtn({ variant: 'ghost', size: 'xs' }), 'flex-none')} onClick={act}>{ATTENTION_ACTION[g.kind]}</button>
+        <button type="button" className={cn(runBtn({ variant: 'ghost', size: 'xs' }), 'flex-none')} onClick={act}>Inspect</button>
         <button
           type="button"
           className={cn(runBtn({ variant: 'ghost', size: 'xs' }), 'flex-none px-1')}

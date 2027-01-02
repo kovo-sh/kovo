@@ -5,21 +5,15 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { withRunDominance } from '../src/server/verify/leads/run-wire-dominance.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  ADJUDICATION_FACT_SPECS,
-  SOURCE_FACT_KEYS,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { offerOf, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -226,7 +220,11 @@ describe('what a write probe did', () => {
     // A list, and another record sharing the id value: neither is the object the action named.
     for (const path of ['/api/orders', '/api/teams/7'])
       for (const status of [200, 404])
-        assert.equal(closing(path, ['owner', `GET ${path}`, status, CLOSED]), 'source_only', path)
+        assert.equal(
+          closing(path, ['owner', `GET ${path}`, status, CLOSED]),
+          'accepted_write',
+          path,
+        )
   })
 
   test('a write between the two reads before the probe leaves no stationary baseline', () => {
@@ -237,7 +235,7 @@ describe('what a write probe did', () => {
       ['actor', 'POST /api/orders/7/close', 200, { ok: true }, {}],
       ['owner', 'GET /api/orders/7', 200, CLOSED],
     ]
-    assert.equal(settledOf(round(3, steps)), 'source_only')
+    assert.equal(settledOf(round(3, steps)), 'accepted_write')
     assert.equal(
       settledOf(
         round(
@@ -257,7 +255,7 @@ describe('what a write probe did', () => {
       ['owner', 'GET /api/orders/7', 200, { online: 5 }],
       ['owner', 'GET /api/orders/7', 200, { online: 6 }],
     ]
-    assert.equal(settledOf(round(2, steps)), 'source_only')
+    assert.equal(settledOf(round(2, steps)), 'accepted_write')
   })
 
   test('a tRPC mutation moves the record its query names, never another one', () => {
@@ -276,7 +274,7 @@ describe('what a write probe did', () => {
       })
     }
     assert.equal(closing(7), 'state_delta')
-    assert.equal(closing(8), 'source_only')
+    assert.equal(closing(8), 'accepted_write')
   })
 
   test('an answer carrying a counterparty mint is a disclosure unless the request sent it', () => {
@@ -297,28 +295,11 @@ describe('what a write probe did', () => {
         ),
       )
     assert.equal(search('plan'), 'disclosure')
-    assert.equal(search(mint), 'source_only', 'an echo')
-    assert.equal(search('plan', { ...seed, ownerPersona: 'actor' }), 'source_only', 'its own mint')
-  })
-})
-
-test('each fact value is defined once in the reviewer prompt, and never again in the tool schema', () => {
-  const prompt = defenseAttorneySystemPromptOf()
-  const labels = [
-    'EXPLICIT_RESTRICTION_VIOLATED',
-    'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    'INSUFFICIENT_EVIDENCE',
-  ] as const
-  // Each basis is offered under the premise it can describe, so the two effect planes together offer them all.
-  const tool = (['state', 'stored_sink_execution'] as const)
-    .map(effectPlane =>
-      JSON.stringify(submitVerdictTool(offerOf(labels, { ...WRITE_PREMISE, effectPlane }))),
+    assert.equal(search(mint), 'accepted_write', 'an echo')
+    assert.equal(
+      search('plan', { ...seed, ownerPersona: 'actor' }),
+      'accepted_write',
+      'its own mint',
     )
-    .join('\n')
-  for (const key of SOURCE_FACT_KEYS)
-    for (const [value, { means }] of Object.entries(ADJUDICATION_FACT_SPECS[key].values)) {
-      assert.equal(prompt.split(`${value} (${means})`).length - 1, 1, `${key} ${value}`)
-      assert.ok(tool.includes(`"${value}"`), `${key} offers ${value}`)
-      assert.ok(!tool.includes(means), `${key} ${value} is not restated`)
-    }
+  })
 })

@@ -13,6 +13,7 @@ import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
 import { soloModelProfile } from './helpers/solo-model-profile.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { answerOf } from './helpers/served-turn.ts'
 
 const sse = (frames: readonly unknown[]) =>
   frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]\n\n'
@@ -62,6 +63,7 @@ async function startToolThenTextModel(t: Parameters<typeof listenDisposable>[0])
 function coordinatorJob(directory: string, endpoint: string, requestId: string) {
   return {
     spend: unlimitedSpend(),
+    secrets: [],
     directory,
     sessionId: 'coordinator-cage',
     requestId,
@@ -89,16 +91,17 @@ test('agentTurn: no operator maxTurns => no turn cage, and a stored cage from an
   const model = await startToolThenTextModel(t)
 
   // An explicit operator ceiling is honored: the tool round reaches it and the run ends `turn_limit`.
-  const capped = await agentTurn({
-    ...coordinatorJob(directory, model.endpoint, 'job-capped'),
-    maxTurns: 1,
-  })
+  const capped = await answerOf(
+    agentTurn({ ...coordinatorJob(directory, model.endpoint, 'job-capped'), maxTurns: 1 }),
+  )
   assert.match(capped, /Reached maxTurns \(1\)/)
   assert.equal(model.requests(), 1)
 
   // Same durable transcript, no ceiling: the stored `maxTurns: 1` is cleared and the model is re-asked after the
   // tool round until it answers (previously an invented protocol default of 1 ended it at `turn_limit`).
-  const answer = await agentTurn(coordinatorJob(directory, model.endpoint, 'job-uncapped'))
+  const answer = await answerOf(
+    agentTurn(coordinatorJob(directory, model.endpoint, 'job-uncapped')),
+  )
   assert.equal(answer, 'Coordinator summary ready.')
   assert.equal(model.requests(), 3)
 })

@@ -177,7 +177,6 @@ test('an orphan repair keeps an operator-critical ticket critical with its named
     promptFile: f.promptFile,
     kernel: false,
     bounded: false,
-    openP0: null,
   })
   f.enqueue(f.onBranch('repaired'), await f.plan(manifest.jobs[0]!))
   assert.deepEqual(lane(f.ticket()), ['critical', OPERATOR])

@@ -19,18 +19,34 @@ import {
   mergeWitnessDrains,
   type WitnessDrain,
 } from '../../boundary/browser/browser-witness-cdp.ts'
+import type {
+  CrossSiteRecordedWireExchange,
+  CrossSiteWireExchange,
+} from '../../core/ports/browser-witness.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { assertNever } from '../../run-status.ts'
 import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
 import { spec as BROWSER_CSWSH_ROUTE } from './oracles/browser_cswsh.route.ts'
 import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'
-import { unreadCallbacksOf } from './cross-site-callback-messages.ts'
-import { judgeCrossSiteClickjacking } from './prove-cross-site-clickjacking.ts'
+import { callbackMessagesOf, unreadCallbacksOf } from './cross-site-callback-messages.ts'
+import { witnessedExchangesOf } from './cross-site-wire-log.ts'
+import {
+  judgeCrossSiteClickjacking,
+  unknownRedirectTargetOf,
+  type CrossSiteClickjackingArm,
+  type CrossSiteClickjackingRecord,
+  type OpenFramedRedirect,
+} from './prove-cross-site-clickjacking.ts'
 import { cswshRoundTraffic, judgeCrossSiteCswsh } from './prove-cross-site-cswsh.ts'
+import { crossSiteContextActor } from './prove-cross-site-enrol.ts'
 import {
   armWindows,
   buildCrossSiteClickjackingRecord,
+  judgedRequestEntries,
+  navigatedTargetOf,
   readbackOf,
 } from './prove-cross-site-record-assembly.ts'
 import {
@@ -45,8 +61,12 @@ import {
   hostCanariesOf,
   judgeCrossSiteSso3A,
   judgeCrossSiteSso3B,
+  type LeakAttempt,
   type SsoJudgedOutcome,
+  type SsoPageRef,
 } from './prove-cross-site-sso.ts'
+import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
+import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { withheldPageWriteOf } from './prove-live-page-write-seal.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { crossSiteWindowBreach } from './prove-cross-site-window.ts'
@@ -63,7 +83,15 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
-import { evaluateBrowserCsrf } from '../../kernel/index.ts'
+import type { RoundTraffic } from '../../kernel/support/browser-stack-custody.ts'
+import { evaluateBrowserCsrf, evaluateBrowserSso } from '../../kernel/index.ts'
+import { anonymousControlOf } from '../../kernel/support/redirect-away-target.ts'
+import type {
+  CallbackDelivery,
+  CrossSiteRedirect,
+  FramedLoadRedirect,
+  RedemptionRedirect,
+} from '../replay/kis-cross-site-redirect-codec.ts'
 import type { BrowserCsrfRejectCode } from '../../kernel/oracles/browser-csrf.ts'
 
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
@@ -114,9 +142,13 @@ export type CrossSiteJudgement = KernelWitnessRelay & {
   readonly reason: string
 }
 
-/** Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order). */
+/**
+ * Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order, over each
+ * host-minted canary of the round).
+ */
 function judgeCrossSiteCsrf(
   record: CrossSiteCsrfRecord,
+  roundTraffic: RoundTraffic,
   judge: CrossSiteKernelJudge,
 ): CrossSiteJudgement {
   const { victim, twin } = record
@@ -133,22 +165,31 @@ function judgeCrossSiteCsrf(
     sameSite: 'omitted' as const,
   }
   const candidates = rode.length > 0 ? rode : [fallback]
-  const verdicts = candidates.map(sessionCookie =>
-    judge(() =>
-      evaluateBrowserCsrf({
-        targetOrigin: record.targetOrigin,
-        canaryOrigin: record.canaryOrigin,
-        custody: {
-          sealed: true,
-          browserContextId: victim.browserContextId,
-          authenticated: victim.authenticated,
-          sessionCookie,
-        },
-        beforeReadback: victim.beforeReadback,
-        crossSiteRequest: victim.crossSiteRequest,
-        afterReadback: victim.afterReadback,
-        unauthTwin: twin,
-      }),
+  const verdicts = candidates.flatMap(sessionCookie =>
+    record.scans.map(scan =>
+      judge(() =>
+        evaluateBrowserCsrf({
+          targetOrigin: record.targetOrigin,
+          canaryOrigin: record.canaryOrigin,
+          custody: {
+            sealed: true,
+            browserContextId: victim.browserContextId,
+            authenticated: victim.authenticated,
+            sessionCookie,
+          },
+          beforeReadback: scan.victimBefore,
+          crossSiteRequest: victim.crossSiteRequest,
+          afterReadback: scan.victimAfter,
+          unauthTwin: {
+            ...twin,
+            beforeReadback: scan.twinBefore,
+            afterReadback: scan.twinAfter,
+          },
+          mutationCanary: scan.canary,
+          priorTargetTokens: record.priorTargetTokens,
+          roundTraffic,
+        }),
+      ),
     ),
   )
   const verdict = verdicts.find(v => v.confirmed) ?? verdicts[0]!
@@ -174,7 +215,11 @@ interface CrossSiteSettler {
     input: ProofScriptInput,
     drained: CrossSiteRoundDrain,
   ) => RoundExecutionResult
+  /** The one redirect a settled round left open to policy review (`null`: none). */
+  readonly openRedirectOf: (core: ProveHostCore, state: RoundState) => CrossSiteRedirect | null
 }
+/** A route whose oracle never turns on a redirect of its signed-out arm. */
+const NO_OPEN_REDIRECT = (): null => null
 const NOT_DRAINED: CrossSiteRoundDrain = { kind: 'not_drained' }
 const NO_DRAIN = async (): Promise<CrossSiteRoundDrain> => NOT_DRAINED
 
@@ -183,10 +228,22 @@ const CROSS_SITE_SETTLERS: ReadonlyMap<string, CrossSiteSettler> = new Map<
   string,
   CrossSiteSettler
 >([
-  [BROWSER_CSRF_ORACLE, { drain: NO_DRAIN, settle: settleCsrfRound }],
-  [BROWSER_CLICKJACKING_ORACLE, { drain: NO_DRAIN, settle: settleClickjackingRound }],
-  [BROWSER_SSO_ORACLE, { drain: drainRoundPages, settle: settleSsoRound }],
-  [BROWSER_CSWSH_ORACLE, { drain: NO_DRAIN, settle: settleCswshRound }],
+  [
+    BROWSER_CSRF_ORACLE,
+    { drain: NO_DRAIN, settle: settleCsrfRound, openRedirectOf: NO_OPEN_REDIRECT },
+  ],
+  [
+    BROWSER_CLICKJACKING_ORACLE,
+    { drain: NO_DRAIN, settle: settleClickjackingRound, openRedirectOf: openFramedRedirectOf },
+  ],
+  [
+    BROWSER_SSO_ORACLE,
+    { drain: drainRoundPages, settle: settleSsoRound, openRedirectOf: openRedemptionRedirectOf },
+  ],
+  [
+    BROWSER_CSWSH_ORACLE,
+    { drain: NO_DRAIN, settle: settleCswshRound, openRedirectOf: NO_OPEN_REDIRECT },
+  ],
 ])
 
 const settlerOf = (input: Pick<ProofScriptInput, 'oracle'>): CrossSiteSettler | null =>
@@ -226,6 +283,182 @@ export function settleCrossSiteRound(
   return (settlerOf(input)?.settle ?? settleCsrfRound)(core, state, input, drained)
 }
 
+type WireEntry = CrossSiteRecordedWireExchange
+const isRedirectStatus = (status: number): boolean => status >= 300 && status < 400
+const withoutFragment = ({ href, hash }: URL): string => href.slice(0, href.length - hash.length)
+
+/**
+ * The round-ledger id of one load `arm`'s browser sent (`prove-cross-site-enrol.ts` commits a page's exchanges in wire
+ * order). `null` when its rows do not stand one for one beside the same answers of the wire log: never a guess.
+ */
+function enrolledIdOf(
+  { exchanges }: RoundState,
+  { session }: CrossSiteClickjackingArm,
+  log: readonly WireEntry[],
+  { exchange: load }: WireEntry,
+): string | null {
+  const url = URL.parse(load.url)
+  if (url === null) return null
+  const isSameAnswer = (ex: CrossSiteWireExchange): boolean =>
+    ex.url === load.url && ex.method === load.method && ex.status === load.status
+  const actor = crossSiteContextActor(session.browserContextId)
+  const rows = exchanges.filter(
+    e =>
+      e.roleTag === CROSS_SITE_CDP_TAG &&
+      e.actorPersona === actor &&
+      e.origin === url.origin &&
+      e.pathAndQuery === `${url.pathname}${url.search}` &&
+      e.method === load.method &&
+      e.status === load.status,
+  )
+  const same = log.map(e => e.exchange).filter(isSameAnswer)
+  return rows.length === same.length ? (rows[same.indexOf(load)]?.exchangeId ?? null) : null
+}
+
+/** The recorded exchanges behind an open framed redirect (`null`: one has no row, or the redirect led to another one). */
+function framedRedirectOf(
+  state: RoundState,
+  { victim, twin }: CrossSiteClickjackingRecord,
+  open: OpenFramedRedirect | null,
+): {
+  readonly redirect: FramedLoadRedirect
+  readonly navigatedTarget: ProofNavigatedTarget
+} | null {
+  if (open === null || twin === null) return null
+  const rowOf = (arm: CrossSiteClickjackingArm, doc: OpenFramedRedirect['framed']) => {
+    const log = witnessedExchangesOf(arm.session.wireLog())
+    const loads = log.filter(
+      ({ exchange: ex }) =>
+        ex.resourceType === 'document' &&
+        ex.url === doc.url &&
+        ex.frameId === doc.frameId &&
+        ex.hostSpan.sent === doc.hostSpan.sent,
+    )
+    const [load] = loads
+    if (load === undefined || loads.length > 1) return null
+    const exchangeId = enrolledIdOf(state, arm, log, load)
+    return exchangeId === null ? null : { log, load, exchangeId }
+  }
+  const framed = rowOf(victim, open.framed)
+  const turned = rowOf(twin, open.redirected)
+  if (framed === null || turned === null) return null
+  const { log, load, exchangeId } = turned
+  const next = log
+    .slice(log.indexOf(load) + 1)
+    .find(e => e.redirectFollowUp && e.requestId === load.requestId)
+  if (next !== undefined && isRedirectStatus(next.exchange.status)) return null
+  const isLanding = next?.exchange.url === withoutFragment(open.location)
+  return {
+    redirect: {
+      oracle: 'browser_clickjacking',
+      framed: framed.exchangeId,
+      redirected: { exchangeId, status: load.exchange.status },
+      landing: next !== undefined && isLanding ? enrolledIdOf(state, twin, log, next) : null,
+    },
+    navigatedTarget: navigatedTargetOf(victim, framed.load.exchange),
+  }
+}
+
+/**
+ * The first 3A attempt that only the redirect of its artifact-free baseline left unconfirmed (`null`: none). As for a
+ * framed load, the kernel is asked in memory alone whether it would confirm the attempt had that answer been a `403`.
+ */
+function redemptionRedirectOf(
+  state: RoundState,
+  pages: readonly SsoPageRef[],
+  attempts: readonly LeakAttempt[],
+): { readonly redirect: RedemptionRedirect; readonly path: string | null } | null {
+  for (const { input, path, exchangeIds } of attempts) {
+    const { baselineAnonymousRead: baseline, callbackReceipt: receipt, rpOrigin } = input
+    const location = unknownRedirectTargetOf(baseline, rpOrigin)
+    if (location === null) continue
+    if (anonymousControlOf(baseline, input.victimPrivateCanary, rpOrigin) !== 'inconclusive')
+      continue
+    const refused = { ...input, baselineAnonymousRead: { ...baseline, status: 403 } }
+    if (!evaluateBrowserSso(refused).confirmed) continue
+    const [exchangeId, redeem, baselineRead, followUpRead] = exchangeIds
+    if (exchangeId === undefined || redeem === undefined) continue
+    const at = state.exchanges.findIndex(e => e.exchangeId === exchangeId)
+    const landing = state.exchanges
+      .slice(at + 1)
+      .find(
+        e =>
+          e.actorPersona === ANONYMOUS_PERSONA &&
+          e.method === 'GET' &&
+          URL.parse(e.pathAndQuery, e.origin)?.href === withoutFragment(location),
+      )
+    if (landing !== undefined && isRedirectStatus(landing.status)) continue
+    const cited = [exchangeId, redeem, baselineRead, followUpRead]
+    const isPosted = pages.some(page =>
+      callbackMessagesOf(page).some(
+        ({ msg, receiverOrigin }) =>
+          msg.receivedAt === receipt.hostSpan.sent &&
+          msg.origin === receipt.senderOrigin &&
+          receiverOrigin === receipt.receiverOrigin,
+      ),
+    )
+    const delivery: CallbackDelivery = isPosted ? 'post_message' : 'navigation'
+    const redirect: RedemptionRedirect = {
+      oracle: 'browser_sso',
+      callback: { senderOrigin: receipt.senderOrigin, delivery },
+      redirected: { exchangeId, status: baseline.status },
+      redeem,
+      derived:
+        baselineRead === undefined || followUpRead === undefined
+          ? null
+          : { baselineRead, followUpRead },
+      // An exchange that plays another part of the attempt is no separate landing page.
+      landing:
+        landing === undefined || cited.includes(landing.exchangeId) ? null : landing.exchangeId,
+    }
+    return { redirect, path }
+  }
+  return null
+}
+
+/** The round is read again for its capsule: these evaluations settled it already, so none is filed a second time. */
+const SETTLED_ALREADY: CrossSiteKernelJudge = evaluate => evaluate()
+
+function openFramedRedirectOf(_core: ProveHostCore, state: RoundState): CrossSiteRedirect | null {
+  const [diff, ...others] = roundCrossSiteDiffInputsOf(state)
+  if (diff === undefined || others.length > 0) return null
+  const entry = buildCrossSiteClickjackingRecord(diff, state)
+  if (entry.kind === 'incomplete') return null
+  const { openRedirect } = judgeCrossSiteClickjacking(entry.record, SETTLED_ALREADY)
+  return framedRedirectOf(state, entry.record, openRedirect)?.redirect ?? null
+}
+
+function openRedemptionRedirectOf(
+  core: ProveHostCore,
+  state: RoundState,
+): CrossSiteRedirect | null {
+  const pages = roundCrossSitePagesOf(state)
+  const judged = judgeCrossSiteSso3A(core, state, pages, exchangeHostSpanOf, SETTLED_ALREADY)
+  return redemptionRedirectOf(state, pages, judged?.refusedBaselines ?? [])?.redirect ?? null
+}
+
+/**
+ * The redirect a round of `oracle` left open to policy review (`null`: none), read off the recordings the settlement judged:
+ * what its capsule seals (`prove-host-gap.ts`).
+ */
+export const crossSiteRedirectOf = (
+  core: ProveHostCore,
+  state: RoundState,
+  oracle: string,
+): CrossSiteRedirect | null => settlerOf({ oracle })?.openRedirectOf(core, state) ?? null
+
+/** A round that only an unclassified redirect of its signed-out arm left unconfirmed: the source review reads the target. */
+function openRedirectSettlement(
+  path: string | undefined,
+  kernelReason: string,
+  stage: string,
+): RoundExecutionResult {
+  const why =
+    `${EFFECT_POLICY_OPEN}: every other check of this round held, but the signed-out request was redirected to an ` +
+    `address no recorded fact classifies (${kernelReason})`
+  return rejectedSettlement(path, EFFECT_POLICY_OPEN, why, stage)
+}
+
 /** `browser_cswsh`: the round's ONE cross-site diff -> its sockets -> `evaluateBrowserCswsh` (relayed unchanged). */
 function settleCswshRound(
   core: ProveHostCore,
@@ -245,6 +478,7 @@ function settleCswshRound(
   const judged = judgeCrossSiteCswsh(diff, hostCanariesOf(core, state), {
     judge: crossSiteJudgeOf(core, state),
     readbackOf,
+    mutationCanaries: [...new Set(state.canaries.map(c => c.plaintext))],
     windowBreach: d => crossSiteWindowBreach(state, armWindows(d)),
     roundTraffic: () =>
       cswshRoundTraffic(
@@ -280,6 +514,22 @@ function settleCswshRound(
     socketHandles: [socketHandle],
     websocketEndpoint: { socketHandle, origin: judged.targetOrigin, path, wsUrl: judged.wsUrl },
   })
+}
+
+/**
+ * Every other HTTP exchange of a `browser_csrf` round: each diff arm's judged request and its own consequences
+ * (`judgedRequestEntries`) left out, and the declared pre-click stability readback, a host-checked read in the probe arm.
+ */
+function csrfRoundTraffic(state: RoundState): RoundTraffic {
+  const diffs = roundCrossSiteDiffInputsOf(state)
+  const arms = new Set(diffs.flatMap(d => [...d.twinPages, ...d.ownerPages]))
+  const declaredReads = new Set(diffs.map(d => d.preClickStabilityReadback?.exchangeId))
+  return cswshRoundTraffic(
+    state.exchanges.filter(ex => !declaredReads.has(ex.exchangeId)),
+    [...roundCrossSitePagesOf(state), ...arms],
+    ex => exchangeHostSpanOf(ex) ?? clockSpanOf.browser_ms(state, ex.exchangeId),
+    (page, exchanges) => (arms.has(page) ? judgedRequestEntries(page, exchanges) : new Set()),
+  )
 }
 
 /** Drain the round's open cross-site pages (bounded): a late callback or redemption lands before the round is judged. */
@@ -346,9 +596,17 @@ function settleSsoRound(
   const { judgement } = settled
   const path = settled.path ?? inferPathTemplate(input, state)
   if (!judgement.confirmed) {
+    const attempts = outcomes.flatMap(o => o.refusedBaselines)
+    const open = redemptionRedirectOf(state, pages, attempts)
+    if (open !== null) {
+      count(`rejected.${EFFECT_POLICY_OPEN}`)
+      return openRedirectSettlement(open.path ?? path, judgement.reasonCode, stage)
+    }
     count(`rejected.${judgement.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
-    return rejectedSettlement(path, code, `${judgement.reason}${unreadNote}`, stage)
+    const rejection = rejectedSettlement(path, code, `${judgement.reason}${unreadNote}`, stage)
+    const { navigatedTarget } = settled
+    return navigatedTarget === null ? rejection : { ...rejection, navigatedTarget }
   }
   // The kernel names the confirmed class (each a registered taxonomy / CVSS class); an unnamed one never borrows 3A's.
   const vulnClass = judgement.vulnClass
@@ -402,13 +660,19 @@ function settleClickjackingRound(
   const judged = judgeCrossSiteClickjacking(entry.record, crossSiteJudgeOf(core, state))
   const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname
   const path = framedPath ?? inferPathTemplate(input, state)
+  const { record } = entry
   if (!judged.confirmed) {
+    const open = framedRedirectOf(state, record, judged.openRedirect)
+    if (open !== null) {
+      count(`rejected.${EFFECT_POLICY_OPEN}`)
+      const { navigatedTarget } = open
+      return { ...openRedirectSettlement(path, judged.reasonCode, stage), navigatedTarget }
+    }
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)
     return rejectedSettlement(path, code, judged.reason, stage)
   }
   count('confirmed')
-  const { record } = entry
   return confirmedSettlement(judged.witness, path, judged.reasonCode, {
     oracle: stage,
     mode: 'browser_clickjacking_framed',
@@ -452,7 +716,11 @@ function settleCsrfRound(
   }
   const { navigatedTarget } = entry
   const { path } = navigatedTarget
-  const judged = judgeCrossSiteCsrf(entry.record, crossSiteJudgeOf(core, state))
+  const judged = judgeCrossSiteCsrf(
+    entry.record,
+    csrfRoundTraffic(state),
+    crossSiteJudgeOf(core, state),
+  )
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)

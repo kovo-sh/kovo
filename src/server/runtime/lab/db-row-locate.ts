@@ -15,6 +15,7 @@
  */
 import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import { joinFold, joinsThrough, linkIntegrityOf, projectLinkCatalog } from './db-catalog-facts.ts'
+import { cellNamesOf } from './db-cell-names.ts'
 import type { DbPlant, DbRowMatch, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import {
   type DbKeyedForeignKey,
@@ -118,9 +119,10 @@ export async function locateAddressedRowsAll(
  * Every row of every one of `plants`, host-side only (module doc). A table declaring no primary key may hold a grant
  * too, its rows keyed by their whole cell tuple (`readTableRows`). No cell carries such a key, so the grant walk
  * (`carriesToken`) reaches a keyless row only through a cell spelling a keyed row's key, and never walks on from it
- * through any other value: a keyless table one of whose rows shares such a value with another row may join it unwalked
- * (`unwalkableKeyless`), so it is named in `omittedTables` (`no_primary_key`) and its rows are left out. A row of a database other than `home` carries that
- * database's index in its table name, so two databases' rows never share one key.
+ * through any other value: a keyless table one of whose rows shares such a value with another row, be it one entry of a
+ * list, may join it unwalked (`unwalkableKeyless`), so it is named in `omittedTables` (`no_primary_key`) and its rows are
+ * left out. A row of a database other than `home` carries that database's index in its table name, so two databases'
+ * rows never share one key.
  */
 export async function scanGrantRowsOf(
   plants: readonly CreatePlant[],
@@ -172,36 +174,90 @@ export async function scanGrantRowsOf(
   }
 }
 
+// @syntactic-regex: wire-grammar Unicode general categories: everything that is no letter or digit of any script
+const NO_LETTER_OR_DIGIT = /[^\p{L}\p{N}]+/gu
+// @syntactic-regex: wire-grammar Unicode general categories: everything that is no pictograph
+const NO_PICTOGRAPH = /[^\p{So}]+/gu
+
 /**
- * The `keyless` tables a row of which holds a value (`joinFold`) another row holds too, both in a column that can name
- * an entity (`joinsThrough`), unless the cell spells the key of a keyed table's row: the walk reaches both rows through
- * that row, so that join is walked.
+ * `s` as another row may spell it: its letters and digits of every script, without case, accents or width, or its
+ * pictographs when it has neither. `joinFold` keeps the letters that have a case alone, as the kernel's matcher does, so
+ * a name in a script without one (Chinese, Arabic, Hebrew, Thai) is empty there. Only punctuation (`-`, `[]`) is here.
+ */
+function nameFold(s: string): string {
+  const text = s.normalize('NFKD').toLowerCase()
+  return text.replace(NO_LETTER_OR_DIGIT, '') || text.replace(NO_PICTOGRAPH, '')
+}
+
+/** The folded values (`nameFold`) a row may be joined by, its looser `words` apart (`CellNames`). */
+interface RowNames {
+  readonly names: ReadonlySet<string>
+  readonly words: ReadonlySet<string>
+}
+
+/** What `r` says in its columns that can name an entity (`joinsThrough`), less every value `walked` rules out. */
+function rowNamesOf(
+  r: DbRowObservation,
+  walked: (value: string, text: string) => boolean,
+): RowNames {
+  const names = new Set<string>()
+  const words = new Set<string>()
+  for (const { value, valueClass } of r.cells) {
+    if (value.kind !== 'text' || !joinsThrough(valueClass)) continue
+    const text = value.spelling
+    const said = cellNamesOf(text)
+    for (const v of said.names) if (!walked(v, text)) names.add(nameFold(v))
+    for (const v of said.words) if (!walked(v, text)) words.add(nameFold(v))
+  }
+  names.delete('')
+  words.delete('')
+  return { names, words }
+}
+
+/**
+ * The `keyless` tables a row of which says a value another row says too, whole or as one entry of a multi-valued cell
+ * (`cellNamesOf`), unless it is spelled as the key of a keyed table's row: the walk reaches both rows through that row,
+ * so that join is walked.
  */
 function unwalkableKeyless(
   rows: readonly DbRowObservation[],
   keyless: ReadonlySet<string>,
 ): Set<string> {
   const out = new Set<string>()
-  const ofKeyless = rows.filter(r => keyless.has(r.table))
-  if (ofKeyless.length === 0) return out
-  const texts = (r: DbRowObservation): string[] =>
-    r.cells.flatMap(c =>
-      c.value.kind === 'text' && joinsThrough(c.valueClass) ? [c.value.spelling] : [],
-    )
   const keys = new Set(rows.filter(r => !keyless.has(r.table)).map(r => r.pk))
-  const joinsOf = (r: DbRowObservation): string[] =>
-    texts(r)
-      .filter(t => !keys.has(t))
-      .map(joinFold)
-      .filter(v => v !== '')
-  /** How many rows hold each value a keyless row may be joined by. No other value is kept: a lab may hold very many. */
-  const holders = new Map(ofKeyless.flatMap(joinsOf).map(v => [v, 0]))
-  for (const r of rows)
-    for (const v of new Set(texts(r).map(joinFold))) {
-      const count = holders.get(v)
-      if (count !== undefined) holders.set(v, count + 1)
+  // The walk reads the cell's own text: a key only its decoded JSON spells is not walked. Nor is a key the kernel's
+  // matcher folds to nothing (`joinFold`): it names no row there.
+  const walked = (v: string, text: string): boolean =>
+    keys.has(v) && text.includes(v) && joinFold(v) !== ''
+  const ofKeyless = rows
+    .filter(r => keyless.has(r.table))
+    .map(r => ({ table: r.table, said: rowNamesOf(r, walked) }))
+  if (ofKeyless.length === 0) return out
+  /** How many rows say each value a keyless row may be joined by. No other value is kept: a lab may hold very many. */
+  const sayers = new Map<string, { asName: number; atAll: number }>()
+  for (const { said } of ofKeyless)
+    for (const values of [said.names, said.words])
+      for (const v of values) sayers.set(v, { asName: 0, atAll: 0 })
+  for (const r of rows) {
+    const { names, words } = rowNamesOf(r, () => false)
+    for (const v of names) {
+      const count = sayers.get(v)
+      if (count === undefined) continue
+      count.asName++
+      count.atAll++
     }
-  for (const r of ofKeyless) if (joinsOf(r).some(v => holders.get(v)! > 1)) out.add(r.table)
+    for (const v of words) {
+      const count = names.has(v) ? undefined : sayers.get(v)
+      if (count !== undefined) count.atAll++
+    }
+  }
+  for (const { table, said } of ofKeyless) {
+    const joined =
+      [...said.names].some(v => sayers.get(v)!.atAll > 1) ||
+      // A word the row also has as a name was judged as one: the row itself is no second sayer.
+      [...said.words].some(v => !said.names.has(v) && sayers.get(v)!.asName > 0)
+    if (joined) out.add(table)
+  }
   return out
 }
 

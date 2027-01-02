@@ -17,9 +17,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createTurnGate,
   createTurnProgress,
@@ -27,6 +26,7 @@ import {
   reserveTurn,
   SwarmTurnRefusedError,
 } from '../src/server/core/budgets/turn-gate.ts'
+import { runSettleGraceMs } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import {
@@ -37,16 +37,17 @@ import {
   type SwarmLlmRequest,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
+import type { WorkerShellBackendPort } from '../src/server/engine/worker-shell-pool.ts'
+import { realScanRuntime, realScanSeam } from './helpers/real-scan-seam.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://app.localhost'
 const dirs: string[] = []
 const fresh = (prefix: string): string => {
   const d = mkdtempSync(join(tmpdir(), prefix))
@@ -193,7 +194,7 @@ function workerRuntime(
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async () => {
         throw sandboxFailure
@@ -317,64 +318,60 @@ describe('worker sandbox that never starts', () => {
 
 // ---- seam bridge ------------------------------------------------------------------------------------------------
 
-function bridgeSeam(pool: unknown, turns: number[]) {
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    frontierStore: NO_FRONTIER_STORE,
-    getMetrics: ZERO_SEAM_METRICS,
-    storage: {
-      event: () => undefined,
-      listEndpoints: () => [],
-      run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
-    },
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
-    allowedOrigins: [TARGET],
-    principals: [],
-    deadlineMs: 1_700_000_000_000,
-    swarmRuntime: {
-      persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: new HostFactLog(),
-      personas: new Map([['alice', {}]]),
-      hostBreaker: { check: () => ({ quarantined: false }) },
-      workerShellPool: pool,
-    },
-    transcript: { directory: fresh('bridge-close-'), sessionId: 'close-1' },
-    onTurn: (record: { turnsExecuted: number }) => void turns.push(record.turnsExecuted),
+/** The live seam of a run that ends at `deadlineMs`; `turns` receives what it is told of each committed turn. */
+function bridgeSeam(
+  t: TestContext,
+  containers: WorkerShellBackendPort,
+  deadlineMs: number,
+  turns: number[],
+) {
+  const { seam, run } = realScanSeam(t, {
+    ...{ origins: [TARGET], containers },
+    personas: [{ handle: 'alice', authKind: 'bearer', secret: 'tokenOfAlice42' }],
+  })
+  const horizon = createStallCreditedRunTimeHorizon({
+    ...{ baseDeadlineMs: deadlineMs, maxDurationMs: 60_000, runtime: seam.hostRuntime },
+    signal: new AbortController().signal,
+  })
+  const onTurn: typeof seam.onTurn = record => {
+    turns.push(record.turnsExecuted)
+    seam.onTurn?.(record)
   }
-  return seam as unknown as V9Option7ExecutionSeam
+  return { seam: { ...seam, horizon, onTurn }, run }
 }
 
 describe('seam bridge deadline + shutdown order', () => {
-  test('threads deadlineMs and commits pending turns before a hanging sandbox shutdown', async () => {
+  test('threads deadlineMs and commits pending turns before a hanging sandbox shutdown', async t => {
     let closing = false
     // Only shutdown hangs (a container that never stops within the SIGTERM deadline); live commands release.
     const hang = () => (closing ? new Promise<never>(() => {}) : Promise.resolve())
-    const pool = {
-      acquire: async () => ({
-        session: {
-          close: hang,
-          shellExec: async () => ({
-            exitCode: 0,
-            signal: null,
-            timedOut: false,
-            durationMs: 1,
-            stdout: 'ok',
-            stderr: '',
-            totalBytes: 2,
-            truncated: false,
-          }),
-        },
-        release: hang,
+    const containers: WorkerShellBackendPort = {
+      openSession: async () => ({
+        close: hang,
+        shellExec: async () => ({
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          durationMs: 1,
+          stdout: 'ok',
+          stderr: '',
+          totalBytes: 2,
+          truncated: false,
+        }),
       }),
     }
     const turns: number[] = []
-    const bridge = buildCodingSwarmRuntimeFromSeam(bridgeSeam(pool, turns), { id: 'run-close' })
+    const { seam, run } = bridgeSeam(t, containers, 1_700_000_000_000, turns)
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
     assert.equal(bridge.config.deadlineMs, 1_700_000_000_000)
     const ws = await openProvisioned(bridge.runtime, 'w1', new AbortController().signal)
     await ws.sandbox.execBash({ command: 'true' }) // the worker's workspace lease is held until shutdown
-    const t = bridge.runtime.transcript
-    await t.recordTurn({ sessionId: 'w1', turnIndex: 0, role: 'assistant', content: 'pending' })
+    await bridge.runtime.transcript.recordTurn({
+      sessionId: 'w1',
+      turnIndex: 0,
+      role: 'assistant',
+      content: 'pending',
+    })
     assert.deepEqual(turns, [], 'the turn is still pending')
     closing = true
     void bridge.close()
@@ -382,5 +379,68 @@ describe('seam bridge deadline + shutdown order', () => {
     for (let i = 0; i < 200 && durable() === 0; i += 1) await new Promise(r => setTimeout(r, 5))
     assert.deepEqual(turns, [1], 'the pending turn committed although sandbox shutdown hangs')
     assert.equal(durable(), 1, 'and reached the durable transcript')
+  })
+})
+
+describe('the shell reads the run deadline live', () => {
+  test('a relayed kovo-run after a credited outage gets the time the run still has', async t => {
+    const base = 1_700_000_000_000
+    let wall = base - 600_000
+    const timeouts: (number | undefined)[] = []
+    const containers: WorkerShellBackendPort = {
+      openSession: async () => ({
+        close: async () => {},
+        shellExec: async req => {
+          if (req.command.includes('kovo-run')) timeouts.push(req.timeoutMs)
+          return {
+            ...{ exitCode: 0, signal: null, timedOut: false, durationMs: 1 },
+            ...{ stdout: 'ok', stderr: '', totalBytes: 2, truncated: false },
+          }
+        },
+      }),
+    }
+    const { runtime, atEnd } = realScanRuntime(t, { origins: [TARGET], containers })
+    const rt = { ...runtime, hostRuntime: liveRuntimeAtWall(() => wall) }
+    const signal = new AbortController().signal
+    const horizon = createStallCreditedRunTimeHorizon({
+      ...{ baseDeadlineMs: base, maxDurationMs: 600_000, runtime: rt.hostRuntime, signal },
+    })
+    const workspace = await openProvisioned(rt, 'w1', signal)
+    atEnd(() => workspace.release())
+    let calls = 0
+    const llm = endsByTask({
+      model: 'mock',
+      calls: () => calls,
+      spendUsd: () => 0,
+      async complete() {
+        calls += 1
+        if (calls > 1) return reply('done')
+        // The provider was down for the last 50 s and the run was given them back.
+        wall = base + 20_000
+        const outage = { failureKind: 'stall_timeout', status: null } as const
+        horizon.creditStall({ ...outage, startedAtMs: wall - 50_000, endedAtMs: wall })
+        return reply('', [bash('c1', 'kovo-run -e "console.log(1)" | head -n 5')])
+      },
+    })
+    await runMinimalCodingWorker({
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
+      rt,
+      llm,
+      board: new SwarmBoard(),
+      ledger: createSwarmRunLedger(),
+      workerId: 'w1',
+      area: 'repo:svc',
+      target: TARGET,
+      sessionId: 's-w1',
+      scratchDir: workspace.scratchDir,
+      executionPlane: { kind: 'workspace', workspace },
+      signal,
+      admitTurn: () => true,
+      contextWindow: 64_000,
+      toolOutputMaxBytes: 16_384,
+      runway: { kind: 'bounded', budgetUsd: 5, deadlineMs: () => horizon.deadlineMs },
+    })
+    // 30 s to the moved deadline, and the grace a proof round may still settle in.
+    assert.deepEqual(timeouts, [30_000 + runSettleGraceMs(650_000)])
   })
 })

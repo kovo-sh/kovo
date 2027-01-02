@@ -11,16 +11,11 @@
  * Same-persona liveness (every credentialed persona answered `2xx` of its own) is `retestProveScript`'s gate.
  */
 import { createHash } from 'node:crypto'
-import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../../domain.ts'
+import { declaredParentTenantOf } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
-import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
-import { hostCookieCustodyBrokerFields } from '../../boundary/transport/broker-host-cookie-custody.ts'
-import { brokerBodyFields } from '../../boundary/transport/broker-wire-body.ts'
-import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
-import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { declaredGridRoleOf } from '../../core/auth/declared-grid-role.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
@@ -56,6 +51,7 @@ import type {
   RetestReplayResult,
   VerifyReplaySpecParams,
 } from './replay-verifier.ts'
+import { retestBrokerRequest, retestReasonText } from './retest-broker-request.ts'
 
 const OUTCOME_TEXT_MAX = replayAssertionOutcomeSchema.shape.observed.maxLength ?? 0
 
@@ -114,13 +110,6 @@ export function retestFactLogOf(grant: Pick<Grant, 'personas'>): HostFactLog {
   return factLog
 }
 
-function wireMethod(raw: string): HttpMethod {
-  const upper = raw.trim().toUpperCase()
-  const method = httpMethods.find(m => m === upper)
-  if (!method) throw new TypeError(`prove retest: unsupported HTTP method ${raw}`)
-  return method
-}
-
 /**
  * Single-hop brokered send under the retest grant: every exchange is recorded through `params.onExchange` AND into the
  * retest's own `factLog` (under the recorded id, else a retest-unique one) stamped on `x-kovo-exchange-id`; a broker-cut
@@ -134,44 +123,18 @@ function brokerProveSend(
   exchangeIds: string[],
 ): RetestProveScriptDeps['send'] {
   let seq = 0
-  return async (
-    persona: string,
-    req: RuntimeHttpRequest,
-    signal: AbortSignal,
-  ): Promise<RuntimeHttpResponse> => {
-    const url = new URL(req.url)
-    const credentialed = params.grant.personas?.has(persona) === true
-    if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA) {
-      throw new Error(`prove retest: persona ${persona} is not configured on the retest grant`)
-    }
+  return async (persona, req, signal) => {
     // The round's timeout AND the retest job's own cancellation both abort the in-flight send.
     const both = AbortSignal.any([signal, params.signal])
     both.throwIfAborted()
-    const brokerReq: BrokerHttpRequest = {
-      origin: url.origin,
-      method: wireMethod(req.method),
-      pathAndQuery: `${url.pathname}${url.search}`,
-      headers: { ...(req.headers ?? {}) },
-      ...brokerBodyFields(req),
-      ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
-      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
-      ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
-      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
-      ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
-      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
-      ...(credentialed ? { persona } : {}),
-      followRedirects: false,
-      hopCustody: 'host_choreography',
-      egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
-      ...(params.runId ? { runId: params.runId } : {}),
-      ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
-    }
+    const { grant, runId, assignmentId } = params
+    const brokerRequest = retestBrokerRequest(persona, req, { grant, runId, assignmentId })
     return sendBrokerProveHop({
       factLog,
-      brokerRequest: brokerReq,
+      brokerRequest,
       scriptRequest: req,
-      grant: params.grant,
-      actorTenant: credentialed ? tenantOf(persona) : null,
+      grant,
+      actorTenant: brokerRequest.persona === undefined ? null : tenantOf(persona),
       execute: armed => params.broker.executeHttp(armed, params.grant, both),
       exchangeIdOf: res => {
         exchanges.push(res)
@@ -241,17 +204,6 @@ function refusal(
   }
 }
 
-/**
- * The project repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL
- * handler) re-attest over the current checkout; no mounted repo fails every such settlement closed.
- */
-function replaySourceRepo(reposDir: string | undefined): RetestProveScriptDeps['sourceRepo'] {
-  const repoRoot = reposDir ? resolveWhiteBoxRepoRoot(reposDir) : null
-  return repoRoot
-    ? { kind: 'mounted', repoRoot }
-    : { kind: 'unavailable', reason: 'replay_retest_no_mounted_repo' }
-}
-
 const EXPECTED =
   'Persisted proof script re-settled by the confirmation kernel against the current target.'
 
@@ -305,10 +257,15 @@ export async function retestPersistedProveArtifact(
       { origin },
     )
   }
-  if ((params.grant.tier ?? 1) === 0) {
-    return refusal('live_retest_disabled', 'Live prove-script retest is disabled in Tier 0.', {
-      origin,
-    })
+  // The repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL handler)
+  // re-attest over the current checkout. Without one the retest sends nothing.
+  const repoRoot = params.reposDir ? resolveWhiteBoxRepoRoot(params.reposDir) : null
+  if (repoRoot === null) {
+    return refusal(
+      'source_missing',
+      'The project has no mounted source code. Add the repository of the app to the project, then retest.',
+      { origin },
+    )
   }
   const exchanges: BrokerExchangeResult[] = []
   const exchangeIds: string[] = []
@@ -332,7 +289,7 @@ export async function retestPersistedProveArtifact(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: brokerRetestSessionEnd(params.broker, loaded.runId),
-    sourceRepo: replaySourceRepo(params.reposDir),
+    sourceRepo: { kind: 'mounted', repoRoot },
     sendWebsocket: recording.websocket(
       brokerRetestWebsocketPort({
         ...{ runId: loaded.runId, broker: params.broker, grant: params.grant },
@@ -351,7 +308,8 @@ export async function retestPersistedProveArtifact(
       ? { verdict: 'inconclusive' as const, reasonCode: 'control_leg_unanswered' }
       : { verdict: settled.verdict, reasonCode: settled.reasonCode }
   const verdict = REPLAY_VERDICT[outcome.verdict]
-  const observed = `prove_script ${outcome.verdict}: ${outcome.reasonCode}`
+  const reason = retestReasonText(outcome.reasonCode)
+  const observed = `prove_script ${outcome.verdict}: ${reason}`
   const evidencePayload = {
     kind: 'prove_artifact',
     oracle: raw.oracle,
@@ -371,7 +329,7 @@ export async function retestPersistedProveArtifact(
       controlPassed: outcome.verdict !== 'inconclusive',
       observed: outcomeText(observed),
       expected: outcomeText(EXPECTED),
-      reason: outcomeText(outcome.reasonCode),
+      reason: outcomeText(reason),
     },
     exchangeIds,
     exchanges,

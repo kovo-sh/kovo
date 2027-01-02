@@ -1,11 +1,10 @@
 /**
- * One open-work path for every target mode (Rung 1, `$0`, < 5s): the real prompt builders hand white-box, hybrid and
- * black-box sessions the same `kovo-board open` frontier, after the related leads and before `end_task`.
+ * One open-work path (Rung 1, `$0`, < 5s): the real prompt builders hand every session the same `kovo-board open`
+ * frontier, after the related leads and before `end_task`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import type { TargetMode } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import {
   SESSION_OPENING_TAIL,
   SESSION_STATIC_HEAD,
@@ -17,16 +16,10 @@ import {
 } from '../src/server/engine/coding-swarm/worker-mode.ts'
 
 const TARGET = 'http://app-a.test'
-const BLACKBOX: TargetMode = { kind: 'blackbox', liveBaseUrl: TARGET }
-const MOUNTED: readonly TargetMode[] = [
-  { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
-  { kind: 'hybrid', repoRoot: '/repos', liveBaseUrl: TARGET },
-]
 
-const openWorkOf = (targetMode: TargetMode): string[] =>
+const openWork = (): string[] =>
   renderRootBrief({
     target: TARGET,
-    targetMode,
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -43,37 +36,34 @@ function assertInOrder(text: string, steps: readonly string[]): void {
 }
 
 describe('open work with source mounted', () => {
-  it('the Root brief carries the black-box open-work lines byte for byte', () => {
-    const blackbox = openWorkOf(BLACKBOX)
-    assert.equal(blackbox.length, 2)
-    assert.match(blackbox[0]!, /^Open work: kovo-board open lists every row nobody else holds/)
-    for (const mode of MOUNTED) assert.deepEqual(openWorkOf(mode), blackbox, mode.kind)
+  it('the Root brief carries the two open-work lines', () => {
+    const lines = openWork()
+    assert.equal(lines.length, 2)
+    assert.match(
+      lines[0]!,
+      /^Open work: kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/,
+    )
   })
 
-  it('every prover brief ends on the open rows, and an auditor is never sent to claim one', () => {
-    const covered =
-      'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
-      "`kovo-board claim 'METHOD /path'` takes one."
-    for (const line of [
-      workerDutyLine('prover', 'mounted'),
-      workerDutyLine('prover', 'black_box'),
-      FORKED_PROVER_LINE,
-    ])
-      assert.ok(line.endsWith(` ${covered}`), line.slice(-200))
-    for (const text of [workerDutyLine('auditor', 'mounted'), SESSION_STATIC_HEAD.child_auditor])
+  it('the prover head alone names the open rows, and an auditor is never sent to claim one', () => {
+    for (const line of [workerDutyLine('prover'), FORKED_PROVER_LINE])
+      assert.doesNotMatch(line, /kovo-board open|Area covered/)
+    for (const text of [workerDutyLine('auditor'), SESSION_STATIC_HEAD.child_auditor])
       assert.doesNotMatch(text, /kovo-board (?:open|claim)/)
   })
 
-  it('a fresh and a forked prover drain related leads, then claim open rows, then end', () => {
+  it('a fresh and a forked prover take a Root note first, then related leads, then open rows, then end', () => {
     const rules = forkedProverRules({ personas: [], kernel: { listOracles: () => [] } })
     for (const text of [SESSION_STATIC_HEAD.child_prover, rules])
       assertInOrder(text, [
+        'the newest unfinished note from the Root (coordinator) comes first',
         'run `kovo-board leads --open`',
         '`kovo-board claim <lead#>`',
         'If none looks related or the queue is empty, claim a row of `kovo-board open`',
         "`kovo-board claim 'METHOD /path'`",
+        'a new claim gives the last row back, and a row another session holds is never waited for',
         'When no row is left that you can work on, call end_task({ summary })',
       ])
-    assertInOrder(SESSION_OPENING_TAIL.child_prover, ['related open ones', '`kovo-board open`'])
+    assert.equal(SESSION_OPENING_TAIL.child_prover, 'Act on your brief now: settle its lead live.')
   })
 })

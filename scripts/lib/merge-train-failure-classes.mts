@@ -8,8 +8,11 @@
  *   - check names, failing test files and conflict files found in the failure summary + those phases' log tails
  *     (`repairFailureFingerprint`; a whole log would also name every PASSING check),
  *   - the failure summary with paths, shas, gate hosts and numbers stripped.
- * A test failure yields one class per failing test file (status + phases + message + test file); any other failure
- * one class (status + phases + check names + conflict files + message).
+ * A merge conflict yields one class per conflicting file (status + file, whichever train step worded it): branches
+ * conflicting on different files share no cause, so a conflict that names no file yields no class: the CONFLICT_DEFERRED
+ * status alone makes it one, even when its message is in no known wording (the perf digest counts those). A test
+ * failure yields one class per failing test file (status + phases + message + test file); any other failure one class
+ * (status + phases + check names + conflict files + message).
  *
  * The queue keeps only a branch's latest state (a later landing erases the failure), so each classification is
  * appended to `<state>/merge-train-failure-classes.json` (rows and readers: merge-train-failure-ledger.mts; the
@@ -33,6 +36,7 @@ import {
 } from './coord-backlog.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
+import { parseConflictMessage } from './merge-conflict-message.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import {
   inRepeatWindow,
@@ -42,6 +46,7 @@ import {
   type Observation,
 } from './merge-train-failure-ledger.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
+import { MERGE_STATUS } from './merge-status.mts'
 import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { neutralizeBriefWording } from './worker-brief-neutral.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
@@ -106,6 +111,10 @@ function failureClass(
 function classify(entry: QueueEntry, log: string, repo: string): FailureClass[] {
   const status = String(entry.status ?? '')
   const summary = entry.failure?.summary || entry.reason || ''
+  const conflict = parseConflictMessage(summary)
+  if (conflict.kind === 'named')
+    return conflict.files.map(file => failureClass({ status, conflict: file }, [file], null))
+  if (conflict.kind === 'unnamed' || status === MERGE_STATUS.CONFLICT_DEFERRED) return []
   const all = parseFailedPhases(log)
   const root = all.filter(p => p.status === 'FAIL')
   const phases = root.length ? root : all

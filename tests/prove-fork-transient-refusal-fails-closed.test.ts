@@ -79,6 +79,7 @@ const BOB = `/api/users/${BOB_ID}`
 const NOTE = '/api/notes/n-1'
 const TRANSIENT = [
   'fork_volume_clone_failed',
+  'fork_helper_image_missing',
   'run_disposed',
   'not_started',
   'db_discovery_incomplete',
@@ -199,7 +200,6 @@ const browserOver = (
   kind: 'bound',
   forRound: () => ({
     visitPage: () => Promise.reject(new Error('unused')),
-    runSession: () => Promise.reject(new Error('unused')),
     openLivePage: () => Promise.reject(new Error('unused')),
   }),
   crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
@@ -253,7 +253,6 @@ function writingBrowser(write: string) {
     kind: 'bound',
     forRound: () => ({
       visitPage: visit,
-      runSession: (p, u, _steps, o) => visit(p, u, o),
       openLivePage: async (_persona, o) => {
         await pageWrites(o.requestGuard, origin)
         return {
@@ -699,6 +698,50 @@ describe('the live-write seal judges every way out of a page', () => {
     const { lab, seal } = await sealOf(t, 'fork_peers_unreachable')
     const url = `${lab.live.origin.replace('http:', 'ws:')}/socket`
     assert.deepEqual(await openSocket(seal.requestGuard, url, WS_WRITE), passed)
+  })
+
+  /** A run that approved a second origin beside its primary one, with the page seal of one of its rounds. */
+  const twoOriginSealOf = async (t: TestContext, reason: ProveForkRefusal) => {
+    const lab = await labOf(t, reason)
+    const second = await serveLive(t)
+    const allowedOrigins = [lab.live.origin, second.origin]
+    const core = buildProveHostCore({ ...lab.opts, allowedOrigins })
+    const state = lab.round()
+    return { core, state, second, seal: openLivePageWriteSeal(core, state) }
+  }
+
+  it('every approved origin of a forkable target is judged, not the primary one alone', async t => {
+    const { core, state, second, seal } = await twoOriginSealOf(t, 'not_started')
+    const url = `${second.origin.replace('http:', 'ws:')}/socket`
+    const ping = await openSocket(seal.requestGuard, url, '{"type":"ping"}')
+    assert.deepEqual(ping, { connected: true, closed: false, sent: ['{"type":"ping"}'] })
+    await seal.requestGuard.admit({ method: 'PATCH', url: `${second.origin}${NOTE}` })
+    assert.equal(seal.refused(), null)
+    const write = await openSocket(seal.requestGuard, url, WS_WRITE)
+    assert.deepEqual(write, { connected: true, closed: true, sent: [] })
+    assert.match(String(seal.refused()), /fork_scope_unsupported/)
+    assert.equal(withheldPageWriteOf(state), seal.refused())
+    const tunnel = openLivePageWriteSeal(core, state)
+    assert.equal(await openTunnel(tunnel.requestGuard, second.origin), false)
+    assert.match(String(tunnel.refused()), /fork_scope_unsupported/)
+    const named = openLivePageWriteSeal(core, state).requestGuard.admit({
+      method: 'PATCH',
+      url: `${second.origin}${BOB}`,
+    })
+    await assert.rejects(named, /fork_scope_unsupported/)
+  })
+
+  it('a second approved origin of a target that cannot fork, and an unapproved host, still send', async t => {
+    const passed = { connected: true, closed: false, sent: [WS_WRITE] }
+    const standing = await twoOriginSealOf(t, 'engine_unforkable')
+    const url = `${standing.second.origin.replace('http:', 'ws:')}/socket`
+    assert.deepEqual(await openSocket(standing.seal.requestGuard, url, WS_WRITE), passed)
+    assert.equal(await openTunnel(standing.seal.requestGuard, standing.second.origin), true)
+    assert.equal(standing.seal.refused(), null)
+    const forkable = await twoOriginSealOf(t, 'not_started')
+    const push = 'wss://push.example/socket'
+    assert.deepEqual(await openSocket(forkable.seal.requestGuard, push, WS_WRITE), passed)
+    assert.equal(forkable.seal.refused(), null)
   })
 
   it('an unread CONNECT tunnel to a forkable target is refused at the page proxy', async t => {

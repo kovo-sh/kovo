@@ -44,7 +44,9 @@ test('offloaded row check compares against the caller base, not the snapshot: a 
 
 test('clean twin: the same offloaded check passes on an unraised baseline', t => {
   const { out } = sandbox(t, 1).run()
-  assert.deepEqual(out, { kind: 'passed', node: NODE })
+  const { output, ...rest } = out
+  assert.deepEqual(rest, { kind: 'passed', node: NODE })
+  assert.match(output ?? '', /^checked$/m)
 })
 
 test('a gate base that does not resolve here stays a setup fault on the remote: the tool never runs, never a pass', t => {

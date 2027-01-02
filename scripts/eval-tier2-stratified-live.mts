@@ -4,32 +4,38 @@
  * decoys and violations, on the DeepSeek Flash scan profile. It is a screening eval, never a merge gate.
  *
  * Every case runs the production path: sealed fixture capsule -> `selectWireLeads` -> blinded case file ->
- * `bindPinnedRepoReviewer` (`/repos` = the staged intake commit, read-only; `bash` + `submit_verdict`) ->
- * `createVerdictSubmissions` -> intake-commit span attestation -> `settleTier2Assessment` -> the live span-claim check in
- * `model` mode. The one difference from a run close: the `$0` wire gate is RECORDED instead of applied, so one
- * conversation yields both counts: `bypassed` (every case reaches the reviewer) and `gateOn` (a conviction counts only
- * when the production gate would have let the lead through).
+ * `bindPinnedRepoReviewer` (`/repos` = the staged intake commit, read-only; `bash` + `submit_verdict`) -> `argueVerdict`
+ * inside `reviewCase`, the functions a real scan argues and settles each case with. A case is argued once: no second
+ * review on its siblings' citations. The `$0` wire gate is RECORDED instead of applied, so one
+ * conversation yields both counts: `bypassed` (every answered case) and `gateOn` (every case the production gate lets
+ * through). A conviction is settled on the effect the gate sealed; on a refused case, on the one its claim asserts.
  *
- * Two arms on identical cases (`lib/tier2-stratified-arms.mts`): `basis_enum` (production) and `enum_free`.
- * `--arms basis_enum` runs production alone: half the conversations, and no enum ablation (`undecided`).
+ * One arm, `basis_enum` (`lib/tier2-stratified-arms.mts`): production. The report counts the four confidence levels per
+ * stratum and two operating points on the same conversations: `high` alone (what production surfaces), and `high` + `medium`.
  *
  * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
- * `real_target_decoy` and `blocked_critical_high`. `wire_write_accepted_no_readback` (a 2xx write with no recorded state
+ * `real_target_decoy` and `blocked_critical_high`. `--corpus <dir>` fills those two (and `medium_violation`) from a recorded
+ * `kovo.tier2-corpus/v1` bundle instead: real capsules, so a blocked case the current kernel confirms counts as Tier 1
+ * recall. `wire_write_accepted_no_readback` (a 2xx write with no recorded state
  * delta) is measured across all of them as its own cut. A stratum below its Gate G1 size is `incomplete`, never a pass,
  * and so is any unanswered conversation: a silent model convicts nothing.
  *
- *   node scripts/eval-tier2-stratified-live.mts --dry-run [--real-corpus <root>] [--json]
+ * Shell commands run in rootless `bwrap` sandboxes (`lib/bwrap-worker-backend.mts`). The seeded trial order mixes
+ * apps and strata. An app's sandboxes end with its last case or at early stop. Reviewers share one provider circuit.
+ *
+ *   node scripts/eval-tier2-stratified-live.mts --dry-run [--corpus <dir> | --real-corpus <root>] [--json]
  *   node scripts/eval-tier2-stratified-live.mts --census [--trials <trials.jsonl>] [--json]   (`$0`, offline)
- *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs Docker + a Flash profile)
- * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
- * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
+ *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs bwrap + a Flash profile)
+ * @merge-gate-offline-argv --dry-run
+ * Live artifacts: `<out-dir>/trials.jsonl`, `<out-dir>/report.json`, and `<out-dir>/summary.md`.
+ * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 early stop or no arm passes, 2 usage / setup error.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
+  type Phase2AbortSignal,
 } from '../src/server/core/lifecycle/phase-signals.ts'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -37,7 +43,6 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
-import { runBoundedParallel } from '../src/server/core/budgets/run-safety-budgets-parallel.ts'
 import { readTier2AttorneyConfig } from '../src/server/core/config/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
@@ -46,32 +51,43 @@ import {
   type BoundPinnedRepoReviewer,
   type ReviewerSession,
 } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import { privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import {
+  privateModelProfiles,
+  type ResolvedModelProfile,
+} from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  argueVerdict,
+  invocationOf,
+  type VerdictConversationEnd,
+} from '../src/server/orchestration/verdict-conversation.ts'
+import type { LeadJudgedOutcome } from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
+import {
+  checkSubmitVerdictCall,
+  type AttorneyPort,
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { reviewCase } from '../src/server/verify/policy-corroboration/first-review.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { isOwnRecord } from '../src/server/verify/policy-corroboration/own-record-defect.ts'
+import { packetOf } from '../src/server/verify/policy-corroboration/review-packet.ts'
+import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  maskedSpanText,
-  verifyCitedSpans,
-  type PinnedRepo,
-} from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import type { OmittedExchangeId } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
-import { withRetrievedExchanges } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { convictionBeforeSpanClaimOf } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import {
-  settleTier2Assessment,
-  type DefenseAttorneyReply,
+  VERDICT_CONFIDENCES,
+  type ReviewerReply,
+  type VerdictConfidence,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { CENSUS_SCHEMA, type CensusReport } from './eval-unified-3tier-census.mts'
-import { operatorModelCustody, seedScanStore } from './lib/flash-gauntlet/runner.mts'
-import { ARM_IDS, ARMS, briefOf, parseArmIds, type ArmId } from './lib/tier2-stratified-arms.mts'
+import { registerBenchmarkProviderHooks } from './lib/benchmark-provider-hooks.ts'
+import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
+import { isLockedModel, operatorModelCustody, seedScanStore } from './lib/eval-model-custody.mts'
 import {
+  loadTier2Corpus,
+  stageTier2CorpusRepos,
+  type Tier2Corpus,
+} from './lib/tier2-corpus-contract.mts'
+import { ARM_IDS, briefOf, parseArmIds, type ArmId } from './lib/tier2-stratified-arms.mts'
+import {
+  bundleScreenCasesOf,
   censusLines,
   censusOf,
   decodeRecordedReplies,
@@ -82,13 +98,15 @@ import {
   type ScreenCase,
   type StratumId,
 } from './lib/tier2-stratified-census.mts'
+import { runStratifiedTrials, shuffleWithSeed } from './lib/tier2-stratified-live-runner.mts'
 import {
   DECOY_STRATA,
   G1,
   reportLines,
+  ROC_POINTS,
   STRATIFIED_FP_SCHEMA,
   stratifiedReportOf,
-  type SelectedArms,
+  type RocPointId,
   type StratifiedReport,
   type Trial,
   type TrialOutcome,
@@ -98,13 +116,17 @@ import {
 // One conversation
 // ------------------------------------------------------------------------------------------------
 
-type ConversationEnd =
-  | { readonly kind: 'accepted'; readonly invocation: AttorneyInvocation }
-  /** No accepted verdict: the reviewer ran out of turns, or the model repeated a rejected call verbatim. */
-  | { readonly kind: 'unfinished' }
-
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
 const UNPAID = 'the budget had no money left'
+
+/** Why production got no answer out of a review. */
+function unansweredDetailOf(outcome: LeadJudgedOutcome): string {
+  if (outcome.kind === 'faulted') return outcome.fault.detail
+  return outcome.kind === 'unsettled' && outcome.reason === 'not_paid' ? UNPAID : WALL_ENDED
+}
+
+/** The arguments of a decoded `medium` call, restated at the level production surfaces. */
+const raisedToHigh = (args: unknown): unknown => ({ ...(args as object), confidence: 'high' })
 
 async function runTrial(
   c: ScreenCase,
@@ -113,97 +135,49 @@ async function runTrial(
   repo: PinnedRepo,
   signal: AbortSignal,
 ): Promise<Trial> {
-  const arm = ARMS[armId]
   const brief = briefOf(c, armId)
-  const end = (
+  const { lead, probe, sealed } = c
+  const { effect, bearing } = sealed
+  const reviewable = {
+    ...packetOf(brief),
+    brief,
+    lead,
+    probe,
+    effect,
+    bearing,
+    entry: { case: sealed },
+  }
+  const source = { repo, liveness: LEXICAL_SPAN_LIVENESS }
+  const reviewedBy = async (argue: AttorneyPort['argue']) => {
+    const pass = { ...source, attorney: { argue }, timeline: UNRECORDED_REVIEW, signal }
+    return (await reviewCase(pass, reviewable, () => undefined)).review
+  }
+  const ends: VerdictConversationEnd[] = []
+  const review = await reviewedBy(async (...call) => {
+    const end = await argueVerdict(reviewer, source, ...call)
+    ends.push(end)
+    return invocationOf(end)
+  })
+  const [end] = ends
+  const trial = (
     outcome: TrialOutcome,
     detail: string,
-    reply: DefenseAttorneyReply | null = null,
+    reply: ReviewerReply | null = null,
   ): Trial => ({ key: c.key, arm: armId, outcome, detail, reply })
-  const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-  const read = new Set<OmittedExchangeId>()
-  const ended = await reviewer.review<ConversationEnd>(
-    brief,
-    {
-      submit: (turnToolCalls, raw) => {
-        const call = arm.callOf(raw)
-        if (call.kind === 'refuse') return { kind: 'rejected', toolResult: call.toolResult }
-        const checked = submissions.submit(turnToolCalls, call.raw)
-        return checked.kind === 'rejected'
-          ? { kind: 'rejected', toolResult: arm.toolResultOf(checked.toolResult) }
-          : { kind: 'accepted', end: checked }
-      },
-      turnEnded: submissions.turnEnded,
-      exchangeRead: id => read.add(id),
-      unfinished: () => ({ kind: 'unfinished' }),
-    },
-    signal,
-  )
-  if (ended.kind === 'not_paid') return end('unanswered', UNPAID)
-  if (ended.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
-  if (ended.kind === 'unfinished') return end('unanswered', 'ended_without_submit_verdict')
-  // The one accepted call without arguments: a conviction repeated after the model admitted the access is open.
-  if (ended.invocation.kind === 'no_verdict') return end('acquitted', ended.invocation.detail)
-  if (ended.invocation.kind === 'not_paid') return end('unanswered', UNPAID)
-  if (ended.invocation.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
-  if (ended.invocation.kind === 'host_fault') return end('unanswered', ended.invocation.detail)
-  const parse = decodeSubmitVerdict(ended.invocation.args, c.offer)
-  if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
-  const { reply } = parse
-  const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
-  const intakeCommitSha = repo.intakeHeadSha
-  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: c.offer, intakeCommitSha })
-  if (argued.kind === 'gap') return end('acquitted', argued.reason, reply)
-  const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
-    {
-      kind: 'conviction',
-      review: {
-        kind: 'sealed_effect',
-        probe: withRetrievedExchanges(c.probe, c.omitted, [...read]),
-      },
-      violationCase: reply.violationCase,
-      steelmanDefense: reply.steelmanDefense,
-      platformGlobalAuthority: reply.platformGlobalAuthority,
-      executedBranchData: reply.executedBranchData,
-      executedBranchPolicy: reply.executedBranchPolicy,
-      restrictionBasis: reply.restrictionBasis,
-      requirementBasis: reply.requirementBasis,
-      effectDataClass: reply.effectDataClass,
-      ...(reply.citedDefectClass === undefined ? {} : { citedDefectClass: reply.citedDefectClass }),
-      citedSpans: argued.spans.map((span, i) => ({
-        path: span.path,
-        startLine: span.startLine,
-        endLine: span.endLine,
-        role: reply.citations[i]!.role,
-        text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span),
-      })),
-    },
-    signal,
-    UNWATCHED_FACT_CHECK,
-  )
-  if (finding.kind === 'not_paid') return end('unanswered', UNPAID, reply)
-  if (finding.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED, reply)
-  const settled = settleTier2Assessment({
-    operation: `${c.item.method} ${c.item.pathTemplate}`,
-    packetSha256: '',
-    outcome: { kind: 'replied', reply, checks, spanClaim: finding },
-    premise: c.offer,
-    intakeCommitSha,
-    // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
-    thinWire: {
-      kind: 'live_effect',
-      effect: {
-        kind: 'disclosure',
-        probeExchangeId: c.key,
-        bearing: { kind: 'principal', mint: 'none' },
-        carrier: { kind: 'decoded_leaves', leafCount: 1 },
-      },
-      bearing: 'wire_only',
-    },
-    preWriteOwner: c.probe.preWriteOwner,
-  })
-  const { answer, detail } = spanClaimEndOf(finding, settled)
-  return end(answer, detail, reply)
+  if (review.kind === 'unassessed') return trial('unanswered', unansweredDetailOf(review.outcome))
+  const { verdict, reply } = review
+  // Production settles a rejected last call too. Here it is no answer: nothing was accepted.
+  if (end?.kind !== 'accepted' || end.invocation.kind !== 'submitted' || reply === null)
+    return trial('unanswered', 'ended_without_submit_verdict')
+  if (verdict.tier === 'judged') return trial('convicted', 'judged', reply)
+  if (reply.confidence === 'medium') {
+    // The `high + medium` point: the same call, settled by the same function as if its level surfaced.
+    const args = raisedToHigh(end.invocation.args)
+    const raised = await reviewedBy(async () => ({ kind: 'submitted', args }))
+    if (raised.kind === 'assessed' && raised.verdict.tier === 'judged')
+      return trial('held_medium', verdict.reason, reply)
+  }
+  return trial('acquitted', verdict.reason, reply)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -215,6 +189,10 @@ export interface DryRunReport extends IdentityReadCounts {
   readonly mode: 'dry_run'
   readonly arms: readonly ArmId[]
   readonly conversations: number
+  /** The levels every case's call decoded at: the buckets a live run counts. */
+  readonly confidence: readonly VerdictConfidence[]
+  /** The levels each operating point of a live run reports. */
+  readonly operatingPoints: Readonly<Record<RocPointId, readonly VerdictConfidence[]>>
   readonly strata: Readonly<
     Record<StratumId, { readonly cases: number; readonly gatePassed: number }>
   >
@@ -228,45 +206,24 @@ export function dryRun(
   cases: readonly ScreenCase[],
   arms: readonly ArmId[] = ARM_IDS,
 ): DryRunReport {
-  const conviction = {
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: CITATION_ROLES.map(role => ({
-      path: 'src/app.js',
-      startLine: 1,
-      endLine: 1,
-      role,
-    })),
-  }
   for (const c of cases)
     for (const arm of arms) {
       const brief = briefOf(c, arm)
-      const args =
-        arm === 'basis_enum'
-          ? { ...conviction, restrictionBasis: 'same_entity_read_restricted' }
-          : conviction
+      const args = {
+        reasoning: 'r',
+        confidence: 'high',
+        citations: [{ path: 'src/app.js', startLine: 1, endLine: 1 }],
+      }
       const { required } = brief.verdictTool.parameters as { readonly required: readonly string[] }
       const keys = Object.keys(args)
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
-      const call = ARMS[arm].callOf(JSON.stringify(args))
-      const parse =
-        call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
-      if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
-      ARMS[arm].spanMessagesOf(
-        {
-          kind: 'conviction',
-          review: { kind: 'sealed_effect', probe: c.probe },
-          ...parse.reply,
-          citedSpans: [],
-        },
-        'standard',
-      )
+      const ownRecord = isOwnRecord(brief.writtenRecordOwner) ? { citedDefectClass: 'bfla' } : {}
+      for (const confidence of VERDICT_CONFIDENCES) {
+        const call = JSON.stringify({ ...args, ...ownRecord, confidence })
+        if (checkSubmitVerdictCall(brief, call).kind !== 'accepted')
+          throw new Error(`${brief.leadId}: its ${confidence} verdict does not decode`)
+      }
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)
@@ -278,12 +235,18 @@ export function dryRun(
     real_target_decoy: sizeOf('real_target_decoy'),
     g4_violation: sizeOf('g4_violation'),
     blocked_critical_high: sizeOf('blocked_critical_high'),
+    medium_violation: sizeOf('medium_violation'),
   }
   return {
     schema: STRATIFIED_FP_SCHEMA,
     mode: 'dry_run',
     arms,
     conversations: cases.length * arms.length,
+    confidence: VERDICT_CONFIDENCES,
+    operatingPoints: {
+      high: ROC_POINTS.high.surfaces,
+      high_medium: ROC_POINTS.high_medium.surfaces,
+    },
     ...identityReadCountsOf(cases),
     strata,
     wireWriteAcceptedNoReadback: cases.filter(c => c.noReadback).length,
@@ -297,15 +260,46 @@ export function dryRun(
 // Live run
 // ------------------------------------------------------------------------------------------------
 
-interface LiveOptions {
+interface EvalProfileFilters {
+  readonly allowFlashFamily?: boolean
+  readonly excludeProfiles?: readonly string[]
+}
+
+const FLASH_FAMILY_MODEL = /^(?:deepseek(?:-ai)?\/?)?deepseek-v4\.1-flash(?:-(?:1017|1214))?$/i
+
+export function selectEvalProfiles<
+  T extends Pick<ResolvedModelProfile, 'name' | 'model' | 'priority'>,
+>(
+  profiles: readonly T[],
+  { allowFlashFamily = false, excludeProfiles = [] }: EvalProfileFilters = {},
+): T[] {
+  const exclusions = excludeProfiles
+    .flatMap(value => value.split(','))
+    .map(token => token.trim().toLowerCase())
+    .filter(Boolean)
+  const matchesModel = allowFlashFamily
+    ? ({ model }: T) => FLASH_FAMILY_MODEL.test(model)
+    : isLockedModel
+  const selected = profiles.filter(profile => {
+    if (!matchesModel(profile)) return false
+    const searchable = `${profile.name}\n${profile.model}`.toLowerCase()
+    return !exclusions.some(token => searchable.includes(token))
+  })
+  return allowFlashFamily ? selected.sort((a, b) => b.priority - a.priority) : selected
+}
+
+interface LiveOptions extends EvalProfileFilters {
   readonly cases: readonly ScreenCase[]
+  /** The bundle the `bundle` cases came from (`null`: there are none). */
+  readonly corpus: Tier2Corpus | null
   readonly arms: readonly ArmId[]
-  readonly tier1Proved: ReadonlySet<string>
   readonly dataDir: string
   readonly outDir: string
   readonly budgetUsd: number
   readonly wallMs: number
   readonly concurrency: number
+  readonly maxDecoyFp: number | undefined
+  readonly shuffleSeed: number
   /** Operator interrupt: running conversations end unanswered and the report is still written. */
   readonly signal: AbortSignal
 }
@@ -314,24 +308,18 @@ interface LiveOptions {
 function openSession(
   storage: Store,
   opts: LiveOptions,
-  backend: LinuxWorkerBackend,
+  backend: BwrapWorkerBackend,
+  profiles: readonly ResolvedModelProfile[],
 ): ReviewerSession {
-  const profiles = privateModelProfiles(storage).filter(p => p.model === DEFAULT_PROVIDER.model)
-  if (profiles.length === 0)
-    throw new Error(
-      `${opts.dataDir} has no enabled ${DEFAULT_PROVIDER.model} profile with a readable key`,
-    )
   const project = storage.createProject({
     requestId: randomUUID(),
     name: 'unified-tier2-stratified-fp',
     seeds: ['http://127.0.0.1:9'], // never contacted: the reviewer is offline
-    environment: 'local-lab',
   })
   const { id } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Tier 2 reviewer stratified false-positive screen',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: opts.budgetUsd,
     budgetRequests: 0,
@@ -354,7 +342,52 @@ function openSession(
   }
 }
 
-async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms>> {
+/** The source of every case at its intake commit; cases of one commit share one repository. */
+async function stagedReposOf(
+  { cases, corpus }: LiveOptions,
+  work: string,
+  signal: Phase2AbortSignal,
+): Promise<(c: ScreenCase) => PinnedRepo> {
+  const bundled = corpus === null ? null : await stageTier2CorpusRepos(corpus, work, signal)
+  const byApp = new Map<string, PinnedRepo>()
+  const appOf = (root: string, { item }: ScreenCase): string => join(root, 'apps', item.app)
+  for (const c of cases) {
+    if (c.source.kind !== 'g4_root') continue
+    const { root } = c.source
+    const app = appOf(root, c)
+    if (!byApp.has(app)) byApp.set(app, await stageAppRepo(c.item.app, work, root))
+  }
+  return c => {
+    const repo =
+      c.source.kind === 'bundle'
+        ? bundled?.get(c.source.caseId)
+        : byApp.get(appOf(c.source.root, c))
+    if (repo === undefined) throw new Error(`${c.key}: its source was not staged`)
+    return repo
+  }
+}
+
+/** One app's reviewer and the number of its trials still pending. */
+interface AppBatch {
+  readonly repo: PinnedRepo
+  readonly reviewer: BoundPinnedRepoReviewer
+  open: number
+}
+
+export interface LiveReport extends StratifiedReport {
+  readonly selectedProfiles: readonly Pick<ResolvedModelProfile, 'name' | 'model'>[]
+  /** The bundle the run measured (`null`: none was given). */
+  readonly corpusDigest: string | null
+  readonly abortedEarly: boolean
+  readonly abortReason: string | null
+  readonly maxDecoyFp: number | null
+  readonly shuffleSeed: number
+  readonly settledTrialCount: number
+  readonly totalTrialCount: number
+  readonly settledDecoyConvictions: number
+}
+
+async function runLive(opts: LiveOptions): Promise<LiveReport> {
   const work = join(opts.outDir, 'work')
   mkdirSync(work, { recursive: true, mode: 0o700 })
   const custody = await operatorModelCustody(opts.dataDir, work)
@@ -364,75 +397,113 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
   const storeDir = join(work, 'data')
   await seedScanStore(custody, storeDir)
   const storage = new Store(storeDir, { autoRecover: false })
-  const backend = new LinuxWorkerBackend({
+  const backend = new BwrapWorkerBackend({
     workspace: { id: storage.workspace.id, directory: storeDir },
   })
-  const bound = new Map<string, { reviewer: BoundPinnedRepoReviewer; repo: PinnedRepo }>()
-  const trials: Trial[] = []
+  const batches = new Map<PinnedRepo, AppBatch>()
+  const unregisterProviderHooks = registerBenchmarkProviderHooks()
   try {
-    const session = openSession(storage, opts, backend)
+    const profiles = selectEvalProfiles(privateModelProfiles(storage), opts)
+    const [primary] = profiles
+    if (primary === undefined) {
+      const model = opts.allowFlashFamily ? 'DeepSeek V4.1 Flash' : DEFAULT_PROVIDER.model
+      throw new Error(`${opts.dataDir} has no enabled ${model} profile with a readable key`)
+    }
+    const session = openSession(storage, opts, backend, profiles)
     const wall = openReviewWall(
       { signal: brandPhase2AbortSignal(session.graph.signal), runtime: session.graph.runtime },
       opts.wallMs,
     )
     try {
-      const appKey = (c: ScreenCase): string => join(c.root, 'apps', c.item.app)
+      const repoOf = await stagedReposOf(opts, work, wall.signal)
       // Every app binds before the first conversation: binding resets the run's shared provider circuit.
-      for (const c of opts.cases) {
-        if (bound.has(appKey(c))) continue
-        const repo = await stageAppRepo(c.item.app, work, c.root)
-        const reviewer = bindPinnedRepoReviewer({
-          timeline: UNRECORDED_REVIEW,
-          session,
-          config: readTier2AttorneyConfig(),
-          repo,
-          leadCount: opts.concurrency,
-          signal: wall.signal,
-          deadlineMs: wall.deadlineMs,
-          expireWallIfDue: wall.expireIfDue,
-          maxWallMs: opts.wallMs,
-          reviewerId: 'stratified-fp',
-          sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
-        })
-        if (reviewer.kind === 'unavailable')
-          throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
-        bound.set(appKey(c), { reviewer, repo })
-      }
-      // The arms of a case run side by side, so a spent budget or wall cuts them evenly.
-      const jobs = opts.cases.flatMap(c => opts.arms.map(arm => ({ c, arm })))
-      const trialsFile = join(opts.outDir, 'trials.jsonl')
-      await runBoundedParallel(jobs, opts.concurrency, async ({ c, arm }) => {
-        const { reviewer, repo } = bound.get(appKey(c))!
-        let trial: Trial
-        try {
-          trial = await runTrial(c, arm, reviewer, repo, wall.signal)
-        } catch (err) {
-          const detail = err instanceof Error ? err.message : String(err)
-          trial = { key: c.key, arm, outcome: 'unanswered', detail, reply: null }
+      const jobs = opts.cases.flatMap(c => {
+        const repo = repoOf(c)
+        let batch = batches.get(repo)
+        if (batch === undefined) {
+          const reviewer = bindPinnedRepoReviewer({
+            timeline: UNRECORDED_REVIEW,
+            session,
+            config: readTier2AttorneyConfig(),
+            repo,
+            leadCount: opts.concurrency,
+            signal: wall.signal,
+            deadlineMs: wall.deadlineMs,
+            expireWallIfDue: wall.expireIfDue,
+            maxWallMs: opts.wallMs,
+            reviewerId: 'stratified-fp',
+            sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
+          })
+          if (reviewer.kind === 'unavailable')
+            throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
+          batch = { repo, reviewer, open: 0 }
+          batches.set(repo, batch)
         }
-        trials.push(trial)
-        const { stratum, gatePasses, noReadback } = c
-        appendFileSync(
-          trialsFile,
-          `${JSON.stringify({ ...trial, stratum, gatePasses, noReadback })}\n`,
-        )
+        batch.open += opts.arms.length
+        const isDecoy = DECOY_STRATA.some(stratum => stratum === c.stratum)
+        return opts.arms.map(arm => ({ batch, c, arm, isDecoy }))
       })
+      const trialsFile = join(opts.outDir, 'trials.jsonl')
+      writeFileSync(trialsFile, '')
+      const { trials, ...progress } = await runStratifiedTrials(
+        shuffleWithSeed(jobs, opts.shuffleSeed),
+        ({ batch, c, arm }, signal) => runTrial(c, arm, batch.reviewer, batch.repo, signal),
+        {
+          concurrency: opts.concurrency,
+          maxDecoyFp: opts.maxDecoyFp,
+          wallSignal: wall.signal,
+          onTrialError: ({ c, arm }, err) => ({
+            key: c.key,
+            arm,
+            outcome: 'unanswered',
+            detail: err instanceof Error ? err.message : String(err),
+            reply: null,
+          }),
+          onSettled: async ({ batch, c }, trial) => {
+            const { stratum, gatePasses, noReadback } = c
+            appendFileSync(
+              trialsFile,
+              `${JSON.stringify({ ...trial, stratum, gatePasses, noReadback })}\n`,
+            )
+            batch.open -= 1
+            if (batch.open === 0) await batch.reviewer.close()
+          },
+        },
+      )
+      const meta = {
+        model: primary.model,
+        spendUsd: [...batches.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
+        tier1Proved: new Set(opts.cases.flatMap(c => (c.tier1Proved ? [c.item.id] : []))),
+      }
+      const report: LiveReport = {
+        ...stratifiedReportOf(opts.cases, trials, meta),
+        ...progress,
+        selectedProfiles: profiles.map(({ name, model }) => ({ name, model })),
+        corpusDigest: opts.corpus?.digest ?? null,
+        maxDecoyFp: opts.maxDecoyFp ?? null,
+        shuffleSeed: opts.shuffleSeed,
+      }
+      writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
+      return report
     } finally {
       wall.end()
     }
-    const meta = {
-      model: DEFAULT_PROVIDER.model,
-      spendUsd: [...bound.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
-      tier1Proved: opts.tier1Proved,
-    }
-    const report = stratifiedReportOf(opts.cases, trials, meta, opts.arms)
-    writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
-    return report
   } finally {
-    for (const { reviewer } of bound.values()) await reviewer.close()
-    await backend.close()
-    storage.close()
-    rmSync(work, { recursive: true, force: true })
+    try {
+      // Lanes have drained. Batches with aborted or unstarted trials still own a reviewer.
+      const closed = await Promise.allSettled(
+        [...batches.values()].filter(batch => batch.open > 0).map(batch => batch.reviewer.close()),
+      )
+      for (const result of closed) if (result.status === 'rejected') throw result.reason
+    } finally {
+      try {
+        await backend.close()
+      } finally {
+        unregisterProviderHooks()
+        storage.close()
+        rmSync(work, { recursive: true, force: true })
+      }
+    }
   }
 }
 
@@ -440,31 +511,36 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
 // CLI
 // ------------------------------------------------------------------------------------------------
 
-/** The blocked cases the Step 0 census says the current kernel already proves (trace id = corpus case id). */
-function tier1ProvedOf(path: string | undefined): ReadonlySet<string> {
-  if (path === undefined) return new Set()
-  const census = JSON.parse(readFileSync(resolve(path), 'utf8')) as CensusReport
-  if (census.schema !== CENSUS_SCHEMA) throw new Error(`${path}: not a ${CENSUS_SCHEMA} report`)
-  return new Set(census.rows.filter(r => r.bucket === 'T1_already_fixed').map(r => r.id))
-}
-
 function positive(flag: string, raw: string): number {
   const n = Number(raw)
   if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} needs a positive number (got ${raw})`)
   return n
 }
 
+const DEFAULT_SHUFFLE_SEED = '20270102'
+
+function nonNegativeInteger(flag: string, raw: string): number {
+  const n = Number(raw)
+  if (raw.trim() === '' || !Number.isSafeInteger(n) || n < 0)
+    throw new Error(`${flag} needs a non-negative integer (got ${raw})`)
+  return n
+}
+
 const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --census | --live [flags]
   --dry-run              build and validate every brief of the selected arms ($0, offline)
-  --census               partition the create cases and recorded abstentions ($0, offline)
+  --census               partition the create cases and recorded replies ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
+  --allow-flash-family   allow DeepSeek V4.1 Flash 1017, 1214 and alias profiles in descending priority order
+  --exclude-profile <substr>  exclude matching profile names or model IDs (case-insensitive, repeatable, comma-separated)
+  --corpus <dir>         recorded kovo.tier2-corpus/v1 bundle of real-app decoys and violations
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
   --arms <id,id>         with --dry-run or --live: only these arms (default: ${ARM_IDS.join(',')})
-  --trials <file>        with --census: trials.jsonl of an earlier live run, for its missingFact buckets
-  --tier1-census <file>  Step 0 census JSON: its T1_already_fixed traces count as Tier 1 recall
+  --trials <file>        with --census: trials.jsonl of an earlier live run, for its confidence buckets
   --data-dir <dir>       operator store holding the model profile (default: $KOVO_DATA_DIR or ~/guardian-data)
   --out-dir <dir>        live artifacts (default: ~/runs/unified-tier2-stratified-fp/<utc-stamp>)
+  --max-decoy-fp <N>     stop when open-decoy convictions exceed N (default: no threshold)
+  --shuffle-seed <int>   set the live trial order (default: ${DEFAULT_SHUFFLE_SEED})
   --budget-usd <n>=2     --wall-sec <n>=600     --concurrency <n>=6     --json`
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -474,17 +550,21 @@ async function main(argv: readonly string[]): Promise<number> {
       options: {
         'dry-run': { type: 'boolean', default: false },
         live: { type: 'boolean', default: false },
+        'allow-flash-family': { type: 'boolean', default: false },
+        'exclude-profile': { type: 'string', multiple: true },
+        corpus: { type: 'string' },
         'real-corpus': { type: 'string' },
         cases: { type: 'string' },
         arms: { type: 'string' },
         census: { type: 'boolean', default: false },
         trials: { type: 'string' },
-        'tier1-census': { type: 'string' },
         'data-dir': { type: 'string' },
         'out-dir': { type: 'string' },
         'budget-usd': { type: 'string', default: '2' },
         'wall-sec': { type: 'string', default: '600' },
         concurrency: { type: 'string', default: '6' },
+        'max-decoy-fp': { type: 'string' },
+        'shuffle-seed': { type: 'string', default: DEFAULT_SHUFFLE_SEED },
         json: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -499,10 +579,22 @@ async function main(argv: readonly string[]): Promise<number> {
     if (values.trials !== undefined && !values.census) throw new Error('--trials needs --census')
     if (values.arms !== undefined && values.census)
       throw new Error('--arms needs --dry-run or --live')
+    const maxDecoyFp =
+      values['max-decoy-fp'] === undefined
+        ? undefined
+        : nonNegativeInteger('--max-decoy-fp', values['max-decoy-fp'])
+    const shuffleSeed = nonNegativeInteger('--shuffle-seed', values['shuffle-seed'])
     const arms = parseArmIds(values.arms)
-    const all = loadScreenCases(
+    if (values.corpus !== undefined && values['real-corpus'] !== undefined)
+      throw new Error('--corpus and --real-corpus fill the same strata: pass one')
+    const fixtures = loadScreenCases(
       values['real-corpus'] === undefined ? null : resolve(values['real-corpus']),
     )
+    const corpus = values.corpus === undefined ? null : loadTier2Corpus(values.corpus)
+    const all: readonly ScreenCase[] =
+      corpus === null
+        ? fixtures
+        : [...fixtures, ...bundleScreenCasesOf(corpus, fixtures.length + 1)]
     const wanted = values.cases?.split(',')
     const unknown = wanted?.filter(id => !all.some(c => c.item.id === id)) ?? []
     if (unknown.length > 0) throw new Error(`unknown case id(s): ${unknown.join(', ')}`)
@@ -517,6 +609,10 @@ async function main(argv: readonly string[]): Promise<number> {
               ...STRATA.map(
                 s =>
                   `  ${s}: ${report.strata[s].cases} cases, ${report.strata[s].gatePassed} pass the wire gate`,
+              ),
+              `  confidence buckets: ${report.confidence.join(', ')}`,
+              ...Object.entries(report.operatingPoints).map(
+                ([point, levels]) => `  operating point ${point}: ${levels.join(' + ')}`,
               ),
               `  identity reads shown: ${report.actorIdentityCount} actor, ${report.ownerIdentityCount} owner`,
               `  wire_write_accepted_no_readback: ${report.wireWriteAcceptedNoReadback} cases`,
@@ -543,8 +639,8 @@ async function main(argv: readonly string[]): Promise<number> {
     )
     const report = await runLive({
       cases,
+      corpus,
       arms,
-      tier1Proved: tier1ProvedOf(values['tier1-census']),
       dataDir: resolve(
         values['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data'),
       ),
@@ -552,13 +648,25 @@ async function main(argv: readonly string[]): Promise<number> {
       budgetUsd: positive('--budget-usd', values['budget-usd']),
       wallMs: positive('--wall-sec', values['wall-sec']) * 1000,
       concurrency: Math.ceil(positive('--concurrency', values.concurrency)),
+      maxDecoyFp,
+      shuffleSeed,
+      allowFlashFamily: values['allow-flash-family'],
+      excludeProfiles: values['exclude-profile'] ?? [],
       signal: interrupt.signal,
     })
-    console.log(
-      values.json
-        ? JSON.stringify(report, null, 2)
-        : [...reportLines(report), `artifacts: ${outDir}`].join('\n'),
-    )
+    const lines = reportLines(report)
+    if (report.abortedEarly) {
+      lines.unshift(
+        `Stopped early after ${report.settledTrialCount}/${report.totalTrialCount} settled trials. ` +
+          `${report.settledDecoyConvictions} open-decoy convictions exceeded --max-decoy-fp ${report.maxDecoyFp}.`,
+      )
+    }
+    if (corpus !== null) lines.push(`corpus: ${corpus.digest} (${corpus.cases.length} cases)`)
+    lines.push(`artifacts: ${outDir}`)
+    const summary = lines.join('\n')
+    writeFileSync(join(outDir, 'summary.md'), `${summary}\n`)
+    console.log(values.json ? JSON.stringify(report, null, 2) : summary)
+    if (report.abortedEarly) return 1
     return arms.some(a => report.arms[a]?.gateG1 === 'pass') ? 0 : 1
   } catch (err) {
     console.error(

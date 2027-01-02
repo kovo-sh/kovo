@@ -27,7 +27,6 @@ import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
 import { TENANCY_PIVOT_CODES } from '../leads/reject-codes/tenancy.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import {
-  formatSameActorChainHint,
   liveIntakeHintOf,
   liveIntakeOf,
   namesReviewStanding,
@@ -35,17 +34,16 @@ import {
   shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
-import { jarTakeoverPlaneOf } from './prove-auth-jar-takeover.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { roundAuthJarIdOf, roundJarBearerMintOf } from './prove-auth-jar-transition.ts'
 import { jarAccountPersonaOf } from './persona-aliases.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { zeroMutationPostPlaneOf } from './prove-post-read-bracket.ts'
-import { unfetchedListingPlaneOf } from './choreography/refuters.ts'
-import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody.ts'
+import { withoutCandidateReasons } from './choreography/universal-set.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
+import { probeHeaderMintOf, type ProbeMint } from './prove-probe-header-mint.ts'
+import { type ClaimIntake, rejectionCustodyOf } from './prove-rejection-fold.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
@@ -66,6 +64,7 @@ import {
 } from './prove-request-targets.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
+import { tier1ReachOf } from './prove-tier1-reach.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
@@ -74,8 +73,17 @@ import {
 } from './prove-round-state.ts'
 import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { crossSiteRedirectOf } from './prove-cross-site-settlement.ts'
+import {
+  crossSiteRedirectProbeOf,
+  type CrossSiteRedirect,
+} from '../replay/kis-cross-site-redirect-codec.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
+import {
+  roundCapsuleCustodyOf,
+  type RoundCapsuleCustody,
+} from './projector/round-capsule-custody.ts'
 
 /** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface ClosedRound {
@@ -244,34 +252,47 @@ function sealedRejectOf(
 }
 
 /**
- * `custody` beside the token the probe's own `kovo.jar({ bearer })` was served, when the jar still holds it and no other
- * exchange of the run shows it. The jar keeps every settled mint by its exchange; its adoption lock is never touched. Only
- * the probe's own mint is named: no request can ride a token before its answer, so it never reads as the probe's credential.
+ * The token the probe's own `kovo.jar({ bearer })` was served, when the jar still holds it and no other exchange of the run
+ * shows it; or, for a probe on no such jar, the one a later request sent in a credential header (`prove-probe-header-mint.ts`).
+ */
+function probeMintOf(core: ProveHostCore, state: RoundState, probeId: string): ProbeMint | null {
+  const factLog = evidenceFactLog(core.evidence)
+  if (factLog === undefined) return null
+  const mint = roundJarBearerMintOf(state, probeId, factLog.orderedExchanges())
+  const jarId = roundAuthJarIdOf(state, probeId)
+  if (mint === null || jarId === null) return probeHeaderMintOf(state, probeId, factLog)
+  if (!mint.freshAcrossRun) return null
+  const riderPersona = jarAccountPersonaOf(`${state.session}:auth-jar:${jarId}`)
+  return { tokenHmac: mint.valueHmac, riderPersona }
+}
+
+/**
+ * `custody` beside the token the probe's own answer issued ({@link probeMintOf}). The jar keeps every settled mint by its
+ * exchange; its adoption lock is never touched. Only the probe's own mint is named: no request can ride a token before its
+ * answer, so it never reads as the probe's credential.
  */
 function withProbeMint(
   core: ProveHostCore,
   state: RoundState,
-  custody: CapsuleCustody,
+  custody: RoundCapsuleCustody,
   probe: Pick<OracleExchange, 'exchangeId' | 'actorPersona'>,
-): CapsuleCustody {
-  const run = evidenceFactLog(core.evidence)?.orderedExchanges() ?? []
-  const mint = roundJarBearerMintOf(state, probe.exchangeId, run)
-  const jarId = roundAuthJarIdOf(state, probe.exchangeId)
-  if (mint === null || jarId === null || !mint.freshAcrossRun) return custody
+): RoundCapsuleCustody {
+  const mint = probeMintOf(core, state, probe.exchangeId)
+  if (mint === null) return custody
   core.onCounter?.('coding_prove.host_gap.probe_mint_sealed')
   return {
     ...custody,
     mintedBearers: new Map([
       ...custody.mintedBearers,
       [
-        jarAccountPersonaOf(`${state.session}:auth-jar:${jarId}`),
+        mint.riderPersona,
         {
           kind: 'minted_bearer',
           mintExchangeId: probe.exchangeId,
           mintActorPersona: isUnauthenticatedPersonaId(probe.actorPersona)
             ? null
             : probe.actorPersona,
-          tokenHmac: mint.valueHmac,
+          tokenHmac: mint.tokenHmac,
           sanitizedJwtClaims: null,
         },
       ],
@@ -279,12 +300,29 @@ function withProbeMint(
   }
 }
 
+/** How many candidates of a universal round were judged on `claim` (a declared round: one). */
+const claimSharersOf = (
+  { witness }: RoundExecutionResult,
+  claimOf: (oracle: string) => string,
+  claim: string,
+): number =>
+  witness?.kind === 'unconfirmed'
+    ? witness.rejects.filter(r => claimOf(r.oracle) === claim).length
+    : 1
+
+/**
+ * The framed load of the control browser, which carries no persona of its own: its round stayed open only because the host
+ * attests that browser as signed out and its request as credential-free, so it is an anonymous control.
+ */
+const signedOutLoadOf = (redirect: CrossSiteRedirect | null): string | null =>
+  redirect?.oracle === 'browser_clickjacking' ? redirect.redirected.exchangeId : null
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
   result: RoundExecutionResult,
-): Omit<RejectedRoundGap, 'deliveries'> | null {
+): Omit<RejectedRoundGap, 'deliveries' | 'rejection'> | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
   const wire =
@@ -292,25 +330,34 @@ function hostGapOf(
       ? recordedWireOf(core, state, round)
       : documentLoadWireOf(core, state)
   if (wire === null) return null
-  const { probe, hops } = wire
+  const { hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
   const claimOf = (oracle: string) => roundClaimOf(state, input, oracle)
   const policy = openPolicyOf(core, state, called, result)
   const sealed = sealedRejectOf(called, result, policy)
   // Two routes of one sealed family (a read and a write of the tenancy kernel) are one claim of the capsule.
   const openClaims = [...new Set(policy.open.map(claimOf))]
+  const claim = claimOf(sealed.called)
+  const shared = claimSharersOf(result, claimOf, claim)
+  // The sealed claim is one capsule, whichever of its modes settled it.
+  if (sealed.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(claim) && shared > 1)
+    core.onCounter?.('coding_prove.universal.authz_kis_deduped', shared - 1)
+  // A cross-site claim is its own recording: its probe is the exchange that recording rests on, never a readback.
+  const isSoleOpenClaim =
+    sealed.reasonCode === EFFECT_POLICY_OPEN && openClaims.length === 1 && openClaims[0] === claim
+  const redirect = isSoleOpenClaim ? crossSiteRedirectOf(core, state, sealed.called) : null
+  const probe = redirect === null ? wire.probe : crossSiteRedirectProbeOf(redirect)
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const probed = wire.facts.find(f => f.exchangeId === probe)
-  const custody = capsuleCustodyOf(
-    evidenceFactLog(core.evidence),
-    probed?.actorPersona ?? '',
-    core.onCounter,
-  )
+  const custody = roundCapsuleCustodyOf(core, state, {
+    exchangeId: probe,
+    actorPersona: probed?.actorPersona ?? '',
+  })
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
-    oracle: claimOf(sealed.called),
+    oracle: claim,
     openClaims,
     scopedVetoes: policy.vetoed.map(v => v.by),
     reasonCode: sealed.reasonCode,
@@ -324,7 +371,9 @@ function hostGapOf(
       before: slot('beforeRead'),
       after: slot('afterRead'),
       privilegedControl: slot('privilegedControl'),
-      anonControls: others.filter(h => h.anonymous).map(h => h.exchangeId),
+      anonControls: others
+        .filter(h => h.anonymous || h.exchangeId === signedOutLoadOf(redirect))
+        .map(h => h.exchangeId),
       controls: others.filter(h => h.roleTag === 'control').map(h => h.exchangeId),
       transcript: hops.map(h => h.exchangeId),
       priorRunGrants: wire.priorRunGrants,
@@ -332,9 +381,7 @@ function hostGapOf(
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
     custody: {
       ...(probed === undefined ? custody : withProbeMint(core, state, custody, probed)),
-      ...jarTakeoverPlaneOf(state),
-      ...zeroMutationPostPlaneOf(state, probe),
-      ...unfetchedListingPlaneOf(state, probe),
+      ...(redirect === null ? {} : { crossSiteRedirect: redirect }),
     },
   }
 }
@@ -372,11 +419,6 @@ function missingWireOf(intake: LiveIntake): string | null {
     case 'source_only':
     case 'takeover_open':
       return liveIntakeHintOf(intake)
-    case 'chain_write_shown':
-      // A live effect leaves nothing missing: only the earlier write needs a word.
-      return intake.wire.kind === 'live_effect'
-        ? formatSameActorChainHint(intake.grantExchangeIds.join(', '))
-        : liveIntakeHintOf(intake)
     case 'live_effect':
     case 'unread':
       return null
@@ -420,6 +462,20 @@ function withRecordedRefusal(
   return { ...result, hint: hint === '' ? named : `${hint}\n${named}` }
 }
 
+const claimIntakesOf = (
+  core: ProveHostCore,
+  gap: Omit<RejectedRoundGap, 'rejection'>,
+  claims: readonly string[],
+): readonly ClaimIntake[] =>
+  claims.map(oracle => ({
+    oracle,
+    intake: liveIntakeOf(
+      () => captureHostGapSnapshot({ ...gap, oracle }, gap.custody),
+      core.runId,
+      { kind: 'deliveries', deliveriesOf: () => gap.deliveries },
+    ),
+  }))
+
 /**
  * Tells the round's author what the Tier 2 review makes of its capsule, read by the review's own predicate
  * (`liveIntakeOf`): a refused one names its next move ({@link withNextMove}), and an open policy it admits says so in the
@@ -430,21 +486,14 @@ function withReviewStanding(
   core: ProveHostCore,
   state: RoundState,
   settled: RoundExecutionResult,
-  gap: RejectedRoundGap | null,
+  gap: RejectedRoundGap,
+  open: readonly ClaimIntake[],
 ): RoundExecutionResult {
-  if (gap === null) return settled
   const isOwnCreate =
     settled.hint?.includes(READ_ONLY_SEEDED_PIVOT) === true &&
     createdProbedObject(state, gap.claims.probe)
-  if (gap.openClaims.length === 0 && !isOwnCreate) return settled
-  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle => ({
-    oracle,
-    intake: liveIntakeOf(
-      () => captureHostGapSnapshot({ ...gap, oracle }, gap.custody),
-      core.runId,
-      { kind: 'deliveries', deliveriesOf: () => gap.deliveries },
-    ),
-  }))
+  if (open.length === 0 && !isOwnCreate) return settled
+  const intakes = open.length === 0 ? claimIntakesOf(core, gap, [gap.oracle]) : open
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
   const admitted = intakes.filter(i => i.intake.kind === 'live_effect')
   const { intake } = admitted[0] ?? intakes[0]!
@@ -453,19 +502,29 @@ function withReviewStanding(
   if (moved.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return moved
   const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
+  const sealed = withoutCandidateReasons(result)
   const sealedClaims = [...new Set(admitted.map(i => i.oracle))]
+  // Read before an unborn address or a mint-free miss, each a missing premise of its own, gives way to the sealed effect.
+  const tier1Reach = tier1ReachOf(
+    state,
+    result,
+    admitted.map(i => i.intake),
+  )
+  if (tier1Reach !== null) core.onCounter?.('coding_prove.host_gap.tier1_unreachable_named')
   switch (facts?.kind) {
     case 'role_premise_gap':
+      return withRejectFacts(sealed, { ...facts, wireEffectSealed: true, sealedClaims, tier1Reach })
     case 'unlisted_hop_reject':
-      return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims })
+      return withRejectFacts(sealed, { ...facts, wireEffectSealed: true, sealedClaims })
     case undefined:
     case 'unwitnessed':
     case 'mint_free_write_miss':
     case 'unborn_address_gap':
-      return withRejectFacts(result, {
+      return withRejectFacts(sealed, {
         kind: 'policy_effect_sealed',
         effect: intake.effect.kind,
         sealedClaims,
+        tier1Reach,
       })
     default:
       return result
@@ -537,8 +596,12 @@ export function closeSettledRound(
     return { result: withNonAuthzPivot(withUnjudgedWrites(state, result)), hostGap: null }
   try {
     const gap = hostGapOf(core, state, input, result)
-    const hostGap = gap && { ...gap, deliveries: sealedDeliveriesOf(core, state, gap) }
-    const told = withReviewStanding(core, state, result, hostGap)
+    if (gap === null)
+      return { result: withNonAuthzPivot(withUnjudgedWrites(state, result)), hostGap: null }
+    const sealed = { ...gap, deliveries: sealedDeliveriesOf(core, state, gap) }
+    const open = claimIntakesOf(core, sealed, sealed.openClaims)
+    const hostGap = { ...sealed, rejection: rejectionCustodyOf(sealed, open) }
+    const told = withReviewStanding(core, state, result, hostGap, open)
     return { result: withNonAuthzPivot(withUnjudgedWrites(state, told)), hostGap }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.

@@ -37,6 +37,7 @@ import {
   wellBehaved,
   type Service,
 } from '../helpers/firebase-sign-in-review-lab.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -309,7 +310,7 @@ describe("Kovo's sign-in browser", () => {
     const store = new Store(join(lab.dir, 'data'))
     t.after(() => store.close())
     const { id: projectId } = store.createProject({
-      ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin], environment: 'local-lab' },
+      ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin] },
     })
     const { routes } = lab
     const asked = { requestId: randomUUID(), projectId, routes }
@@ -333,10 +334,13 @@ describe("Kovo's sign-in browser", () => {
       },
       ...{ secret: ADA.password, canaryMarkers: [] },
     })
-    const signingIn = manager.authenticatePersona(store, projectId, id).then(
-      () => 'signed in',
-      (error: unknown) => String(error),
-    )
+    const signingIn = manager
+      .authenticatePersona(store, projectId, id)
+      .then(succeeded)
+      .then(
+        () => 'signed in',
+        (error: unknown) => String(error),
+      )
     await reached.promise
     killSwitch.trip({ reason: 'contain', tenantId: null })
     await new Promise(done => setTimeout(done, 1_000))

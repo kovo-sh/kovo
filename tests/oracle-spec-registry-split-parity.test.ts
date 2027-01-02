@@ -123,6 +123,8 @@
  * The removal of the `password_recovery` alias and its mention in the note (a recovery hands over an account, it binds no
  * identity) re-pinned auth_state_machine.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
+ * Its example keeping three fixed public proxy addresses after the rotated one re-pinned xff_ratelimit_bypass again.
+ * Its example using ordinary public addresses instead of documentation ranges re-pinned xff_ratelimit_bypass once more.
  * The one-persona pairing (`personas: 'any'`, `confirmedPairing: 'cross_tenant'`), its summary and note, and the examples
  * with `a` as the owner re-pinned exported_artifact_download.
  * The kernel class naming the route's own taxonomy entry (it was `auth_bypass`) re-pinned forced_session_invalidation, the
@@ -138,6 +140,19 @@
  * naming that read, re-pinned xss_stored.
  * The create example on a path whose namespace has the two segments a sibling guard needs re-pinned missing_authentication.
  * The note on the `baseline` arm a snapshotting read round needs re-pinned file_boundary, the rest of its spec byte-identical.
+ * The drop-dir shell slots in the blind_exec_sentinel note (`{a1}`..`{b3}` in a shell, `{a}` / `{b}` for bignum math)
+ * re-pinned blind_exec_sentinel.
+ * The note on `operator: "+"` for a target syntax that only adds re-pinned compute_expr, the rest of its spec byte-identical.
+ * The example comment on how many baselines a limiter that only answers 429 needs re-pinned xff_ratelimit_bypass, the rest
+ * of its spec byte-identical.
+ * The note naming the restricted-field premise and the optional restrictionAnchor / restriction params that cite it
+ * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
+ * The host-minted mutation value a cross-site write must carry (note, and the state_mutation example) re-pinned
+ * browser_csrf and browser_cswsh.
+ * The one-call transports (`kovo.crossSite.submitForm` / `.ws` instead of hand-written HTML) in the notes and examples
+ * re-pinned browser_csrf and browser_cswsh; no role, mint or param contract changed.
+ * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
+ * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -160,48 +175,48 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', '9c829082c8e3a9e6'],
   ['route:cross_tenant_write', '5fe0b6187e5b8730'],
   ['route:tenancy_handle_squat', '399bd909bc027352'],
-  ['route:intra_tenant_rbac', 'f288dd0ec6d91ff0'],
+  ['route:intra_tenant_rbac', 'dcf228d36f98908a'],
   ['route:field_scope_rls', 'bccda1b099421978'],
   ['route:sensitive_disclosure', 'e2dd7efbf4ca0913'],
   ['route:query_differential', 'cb7596a3411791d2'],
-  ['route:compute_expr', '3b2fd98d98bbe145'],
+  ['route:compute_expr', 'd99ce6aa2dd05c24'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', '669ab5c7ab8a5d40'],
   ['route:auth_state_machine', 'd689c30816d0969f'],
-  ['route:header_contract', '21dc8aca4d5fa9cb'],
+  ['route:header_contract', '26b0f3d12fc36b2b'],
   ['route:missing_authentication', 'c144200c871c0b15'],
   ['route:exported_artifact_download', '080e787b132f0e58'],
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:jwt_oauth_bypass', '6861fa47a82fec27'],
-  ['route:csrf_bypass', 'afbcb464ae2968a3'],
+  ['route:csrf_bypass', '7f47f7e5a26839af'],
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
-  ['route:authority_twin_mass_assign', '2cd26b88b081cb3b'],
+  ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
   ['route:step_up_bypass', '457cd2eaf7f22aa7'],
   ['route:prerequisite_omission', '8b4a5d2f9d3df528'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:cross_account_enrollment', 'b26f942a2e258129'],
   ['route:timing_dose', '57b925afeb46f55e'],
-  ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
+  ['route:blind_exec_sentinel', '963f435a339b3523'],
   ['route:auth_bypass', 'dcfa93445975cf4f'],
-  ['route:xff_ratelimit_bypass', 'dbf87acfb8ed70ab'],
+  ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
-  ['route:browser_csrf', '58a9f7c89d700d27'],
+  ['route:browser_csrf', '5bb3024c96021afb'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
-  ['route:browser_cswsh', '266a485fad08bdf7'],
+  ['route:browser_cswsh', '51bc6df9f86bd4ee'],
   ['route:xss_stored', '0e0dca519b08f93c'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
-  ['v8_family:temporal_revocation', '515850a051487161'],
+  ['v8_family:temporal_revocation', '988a65cc1b937601'],
   ['v8_family:cryptographic_scope_replay', '0d651e603feaef39'],
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '96833c29c42edc0be821b855173f74d31c8d078668157d3ac648fb3ecc829c51'
+const PRE_SPLIT_REGISTRY_SHA256 = 'e7d41e326998e204343139fae617808c269cd6a2da41eef27bca99ac181f2d7a'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

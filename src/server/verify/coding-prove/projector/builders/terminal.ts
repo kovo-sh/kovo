@@ -6,7 +6,7 @@
  * through its per-oracle handler over the round's `kovo.crossSite` recordings (`prove-cross-site-settlement.ts`),
  * `economic_conservation` race twins through the live conservation producer (`prove-conservation-producer.ts`), an
  * out-of-band round through its causal verdict (`projector/oob-custody-settlement.ts`), every other round through the
- * terminal receipt fallback (`prove-terminal-settlement.ts`) and `judgeKernelWithKis`. Every host leg those rounds need
+ * kernel's terminal oracle on its receipt rule (`settleFallback`) and `judgeKernelWithKis`. Every host leg those rounds need
  * was already sent (`preparations/terminal.ts`).
  */
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
@@ -21,10 +21,16 @@ import {
 } from '../../prove-cross-site-settlement.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import { kernelVulnClassOf, oracleModeContractsOf } from '../../prove-oracle-routing.ts'
+import { baselineReadbackRejectFactsOf } from '../../prove-readback-shape-diff.ts'
 import type { ProofRoundEnvelope } from '../../prove-round-envelope.ts'
-import { roundProbeOf, type RoundExecutionResult } from '../../prove-round-state.ts'
+import {
+  inferPathTemplate,
+  roundProbeOf,
+  type RoundExecutionResult,
+} from '../../prove-round-state.ts'
 import { settleTemporalSameSurface } from '../../prove-temporal-revocation-settlement.ts'
-import { settleTerminalFallback } from '../../prove-terminal-settlement.ts'
+import { settleTerminalOracle } from '../../prove-terminal-evidence.ts'
 import {
   settlePersonaBoundedRound,
   type PreparedPersonaBounded,
@@ -69,22 +75,35 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
   }
 }
 
+/** Settle a round no richer arm owns on the terminal oracle's receipt rule (the script's return value is never read). */
 function settleFallback(
   core: ProveHostCore,
   envelope: ProofRoundEnvelope,
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const probe = roundProbeOf(envelope)
-  return settleTerminalFallback(
-    core,
-    envelope,
-    input,
-    (factLog, pointerRef, policyContext = {}) =>
-      judgeKernelWithKis(core, {
-        family: 'terminal',
-        evaluate: () => core.kernel.evaluateTerminalOracle(factLog, pointerRef, policyContext),
-        veto: () => null,
-        capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
-      }).verdict,
+  const evaluateTerminalOracle: ProveHostCore['kernel']['evaluateTerminalOracle'] = (
+    factLog,
+    pointerRef,
+    policyContext = {},
+  ) =>
+    judgeKernelWithKis(core, {
+      family: 'terminal',
+      evaluate: () => core.kernel.evaluateTerminalOracle(factLog, pointerRef, policyContext),
+      veto: () => null,
+      capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+    }).verdict
+  const deps = {
+    kernel: { ...core.kernel, evaluateTerminalOracle },
+    evidence: core.evidence,
+    runId: core.runId,
+    kernelVulnClassOf: (oracle: string) => kernelVulnClassOf(core, oracle),
+  }
+  const { exchanges } = envelope
+  const settled = settleTerminalOracle(deps, input, exchanges, inferPathTemplate(input, envelope))
+  const modes = oracleModeContractsOf(input.oracle, input.mode)
+  return withRejectFacts(
+    settled,
+    baselineReadbackRejectFactsOf(settled.reasonCode, exchanges, modes),
   )
 }

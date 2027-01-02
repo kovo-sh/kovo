@@ -33,6 +33,10 @@ import {
   RunSurfaceAdapter,
   type RunSurfaceAdapterOptions,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { wasSent } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
+import { operationVariantsOf } from '../src/server/engine/coding-swarm/operation-variants.ts'
+import { asPriorRun } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 import { discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
 import {
   EMPTY_COVERAGE,
@@ -78,6 +82,7 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 
@@ -216,6 +221,103 @@ const FACTS: RouteCoverageFacts = {
   anchoredDirs: ['lib/', 'src/admin/'],
   unvisitedDirs: [],
 }
+
+describe('the unsent lists of the tally', () => {
+  const FILE = 'src/routes/items.ts'
+
+  function surface(ledger = new RunSurfaceLedger()) {
+    const adapter = new RunSurfaceAdapter({
+      ...{ ledger, target: TARGET, personas: PERSONAS },
+      ...{ counter: () => {}, onAnomaly: () => {} },
+    })
+    const partsOf = (op: string) => {
+      const [method = '', path = ''] = op.split(' ')
+      return { origin: TARGET, method, path }
+    }
+    let sent = 0
+    return {
+      ...{ adapter, ledger },
+      discover: (op: string) =>
+        ledger.recordDiscovery({ source: 'source_attested', ...partsOf(op) }),
+      handle: (op: string, line: number) =>
+        ledger.recordSourceHandler(partsOf(op), `${FILE}:${line}`, ''),
+      send: (op: string, status: number) => {
+        const { method, path } = partsOf(op)
+        const exchangeId = `h${(sent += 1)}`
+        const url = `${TARGET}${path}`
+        adapter.recordHop(tappedHop({ url, method, persona: 'owner', status, exchangeId }))
+      },
+      unsent: () => {
+        const { unsentMutating, unsentSourceReads } = adapter.tally().siblings
+        return [...unsentMutating, ...unsentSourceReads]
+      },
+      open: () => adapter.tally().open.map(r => `${r.method} ${r.pathTemplate}`),
+    }
+  }
+
+  it('name the acted siblings of a handler file, and a route the open list owes no proof family', () => {
+    const s = surface()
+    for (const op of ['POST /items', 'DELETE /items/:id']) s.discover(op)
+    for (const [i, op] of ['POST /items', 'DELETE /items/:id', 'PUT /items/bulk'].entries())
+      s.handle(op, i + 1)
+    s.send('POST /items', 201)
+    assert.deepEqual(
+      s.unsent().map(r => [r.op, r.handlerFileSiblingsActed]),
+      [
+        ['DELETE /items/:id', ['POST /items']],
+        ['PUT /items/bulk', ['POST /items']],
+      ],
+    )
+    assert.ok(!s.open().includes('PUT /items/bulk'), 'nothing discovered it, so no family is owed')
+  })
+
+  it('count what only a resumed run sent as unsent, as its variants do, until this run sends it', () => {
+    const before = surface()
+    before.discover('DELETE /items/:id')
+    before.discover('GET /items')
+    before.send('DELETE /items/7', 204)
+    before.send('GET /items', 200)
+    before.send('POST /guess', 200) // only the earlier run ever named it
+    const s = surface()
+    s.ledger.restore(asPriorRun(before.ledger.snapshot()))
+    const agree = () => {
+      for (const o of s.ledger.snapshot().operations) {
+        const hasFacts = operationVariantsOf(o, [o], () => true).some(
+          v => v.answers.length + v.proofs.length > 0,
+        )
+        assert.equal(wasSent(o), hasFacts, o.identity.operation.key)
+      }
+    }
+    agree()
+    const names = () => s.unsent().map(r => r.op)
+    assert.deepEqual(names(), ['DELETE /items/:id', 'GET /items'])
+    assert.deepEqual([...s.open()].sort(), [...names()].sort(), 'both lists name the same work')
+    assert.deepEqual(s.adapter.tally().siblings.getOnlyPaths, [], 'this run sent no GET')
+
+    s.send('GET /items', 403)
+    agree()
+    assert.deepEqual(names(), ['DELETE /items/:id'])
+    const coverage = s.adapter.coverage()
+    assert.deepEqual(
+      coverage.get_only_paths.map(p => [p.path, p.statuses]),
+      [['/items', [403]]],
+    )
+    assert.equal(
+      coverage.operations.find(o => o.op === 'GET /items')?.state,
+      'probed_unserved',
+      'the 2xx of the earlier run is no act of this one',
+    )
+  })
+
+  it('clean twin: a later session of the same run keeps what it sent', () => {
+    const before = surface()
+    before.discover('DELETE /items/:id')
+    before.send('DELETE /items/7', 204)
+    const s = surface()
+    s.ledger.restore(before.ledger.snapshot())
+    assert.deepEqual(s.unsent(), [])
+  })
+})
 
 describe('Root route-coverage spill and footer', () => {
   it('spills route-coverage.json atomically and appends the raw counts + path to the footer tail', async () => {

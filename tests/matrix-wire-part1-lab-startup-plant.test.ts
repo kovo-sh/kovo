@@ -40,6 +40,7 @@ import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -184,7 +185,7 @@ async function seamPersonas(t: TestContext, entries: readonly PersonaBundleEntry
       return { ...base, authKind: 'login' as const, loginConfig: e.loginConfig }
     }),
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
     storage.close()
@@ -306,10 +307,9 @@ describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host plant
       ],
     )
     const { summaries, prove } = await seamPersonas(t, enriched)
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const prompt = buildWorkerSystemPrompt(
         {
-          repo: null,
           allowedOrigins: [ORIGIN],
           personas: summaries,
           kernel: { listOracles: () => ['cross_tenant_read'] },

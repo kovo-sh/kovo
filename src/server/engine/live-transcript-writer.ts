@@ -68,6 +68,7 @@ interface ServedTurn {
  */
 export function turnUsageMetadata(res: ServedTurn, durationMs: number) {
   const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, costUsd } = res.usage
+  const { costSource, upstreamProvider } = res.usage
   const usage: Option7TurnUsage = {
     model: res.model,
     durationMs,
@@ -76,6 +77,8 @@ export function turnUsageMetadata(res: ServedTurn, durationMs: number) {
     outputTokens,
     ...(reasoningTokens ? { reasoningTokens } : {}),
     costUsd,
+    ...(costSource ? { costSource } : {}),
+    ...(upstreamProvider ? { upstreamProvider } : {}),
   }
   return { model: res.model, cachedInputTokens, usage }
 }
@@ -278,6 +281,12 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     return capped && typeof capped === 'object' && !Array.isArray(capped) ? capped as Record<string, unknown> : {}
   }
 
+  const cleanUsage = (usage: Option7TurnUsage): Option7TurnUsage => ({
+    ...usage,
+    model: clean(usage.model),
+    ...(usage.upstreamProvider ? { upstreamProvider: clean(usage.upstreamProvider) } : {}),
+  })
+
   const buildMessages = (record: Option7TurnRecord): Array<Record<string, unknown>> | null => {
     const timestamp = runtime.wallNow()
     const content: Array<Record<string, unknown>> = []
@@ -347,7 +356,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     recorded += 1
     const data: TurnData = {
       assetId: record.assetId, branchId: record.branchId, turn: record.turn, turnsExecuted: record.turnsExecuted,
-      ...(record.usage ? { usage: { ...record.usage, model: clean(record.usage.model) } } : {}),
+      ...(record.usage ? { usage: cleanUsage(record.usage) } : {}),
     }
     const row: PendingTurn = { model, data, turnsExecuted: record.turnsExecuted }
     switch (state.phase) {

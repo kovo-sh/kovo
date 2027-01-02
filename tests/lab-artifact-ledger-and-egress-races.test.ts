@@ -28,6 +28,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import type { LabPeerNetworks } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
 import type { RunArtifact } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
 import {
@@ -35,20 +36,18 @@ import {
   labRunRecordPath,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import type {
-  LabRunRecord,
-  SupervisedTargetState,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import type { LabRunRecord } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
 const PID = 4242
 const PID_NS = 'pid:[4026531836]'
-const RUN = 'run-ledger-a'
+const RUN = 'run-ledger-a' as LabRunId
 
 const container = (name: string): RunArtifact => ({ kind: 'container', name, scope: 'fork' })
 const volume = (name: string): RunArtifact => ({ kind: 'volume', name, scope: 'fork' })
@@ -98,7 +97,7 @@ function harness(t: TestContext) {
   return { ...fake, stateDir, supervisor, record: () => readLabRunRecord(stateDir, RUN) }
 }
 
-function liveState(proxyDir = ''): SupervisedTargetState {
+function liveState(proxyDir = ''): PlainStack {
   const forwarder = new EventEmitter() as unknown as Server
   Object.assign(forwarder, { close: (cb: () => void) => cb() })
   return {
@@ -137,7 +136,7 @@ const identityOf = (r: LabRunRecord | null) => [r?.pid, r?.pidNs, r?.pidStartTim
 describe('run artifact ledger', () => {
   test('fork claims survive a patch swap, a residual merge and sibling releases', async t => {
     const h = harness(t)
-    h.supervisor.registerActiveRun(RUN, liveState())
+    putUp(h.supervisor, RUN, liveState())
     const { sessionId } = h.record() ?? {}
     assert.equal(typeof sessionId, 'string')
     const forks = Array.from({ length: 12 }, (_, i) => i)
@@ -248,7 +247,7 @@ describe('run artifact ledger', () => {
     const base = { version: 1 as const, runId: RUN, networkName: '', containerNames: [] }
     const rest = { containerIds: [], volumes: [], startedAt: 1, updatedAt: 1 }
     writeLabRunRecord(h.stateDir, { ...base, ...rest, pid: 0, proxyDir: stale })
-    h.supervisor.markBooting(RUN)
+    markBooting(h.supervisor, RUN)
     const claim: RunArtifact = { kind: 'proxy_dir', path: dir, scope: 'base' }
     h.supervisor.claimArtifact(RUN, claim)
     assert.ok(!existsSync(stale), "a crashed owner's carried-forward dir is removed, not forgotten")
@@ -256,17 +255,17 @@ describe('run artifact ledger', () => {
       () => h.supervisor.claimArtifact(RUN, { ...claim, path: `${dir}2` }),
       /already owns a proxy dir/,
     )
-    h.supervisor.clearBooting(RUN)
+    await clearBooting(h.supervisor, RUN)
     assert.ok(!h.supervisor.hasOwnedArtifacts(RUN))
     assert.deepEqual([h.record()?.pid, h.record()?.proxyDir], [0, dir])
     await h.supervisor.recoverAll()
     assert.ok(!existsSync(dir))
     assert.equal(h.record(), null)
 
-    h.supervisor.markBooting(RUN)
+    markBooting(h.supervisor, RUN)
     h.supervisor.claimArtifact(RUN, { ...container('app'), scope: 'base' })
     h.supervisor.claimArtifact(RUN, container('fork'))
-    h.supervisor.clearBooting(RUN)
+    await clearBooting(h.supervisor, RUN)
     assert.ok(h.supervisor.hasOwnedArtifacts(RUN))
     assert.equal(h.record()?.pid, PID)
   })

@@ -49,18 +49,14 @@ const BOARD_LOCAL =
   'scope=board_local: board posts are team coordination notes only; only sealed prove rounds enter Tier 1 ' +
   'confirmation or Tier 2 policy review'
 
-async function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
+async function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-lifecycle-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repoDir = join(dir, 'repo')
   mkdirSync(join(repoDir, 'src'), { recursive: true })
   writeFileSync(join(repoDir, FILE), SOURCE)
   writeFileSync(join(repoDir, 'README.md'), 'Every route checks the org.\n')
-  const { rt, store, runId } = await realSwarmRuntime(
-    t,
-    mode === 'whitebox' ? { repoDir } : { withoutSource: true },
-  )
-  const root = rt.repo?.rootDir ?? null
+  const { rt, store, runId } = await realSwarmRuntime(t, { repoDir })
   const { board, counters } = factBoundBoard()
   const hostPlane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
   const sourceRoutes = new SourceRouteSink()
@@ -74,7 +70,12 @@ async function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox
     ],
     onAnomaly: a => board.leads.observeAnomaly(a),
   })
-  sourceRoutes.bind({ repoRoot: root, plane: hostPlane, routeLedger, spillRouteCoverage: () => {} })
+  sourceRoutes.bind({
+    repoRoot: rt.repo.rootDir,
+    plane: hostPlane,
+    routeLedger,
+    spillRouteCoverage: () => {},
+  })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
     const emitter =
@@ -154,6 +155,7 @@ async function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox
               bytes: 2,
               preview: '{}',
               bodyDigest: `sha256:${exchange}`,
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             }
           }),
@@ -184,7 +186,7 @@ describe('claim is one compare-and-swap', () => {
     h.ok('w1', ...lead('bola', 'second'))
     assert.match(h.ok('w9', 'leads', '--open'), /^\[open\] #1 lead .*\n\[open\] #2 lead /)
     const claimed = h.ok('w2', 'claim', '#1')
-    assert.match(claimed, /^claimed #1 target_mode=whitebox observed_wire=unprobed\n/)
+    assert.match(claimed, /^claimed #1 observed_wire=unprobed\n/)
     assert.ok(claimed.includes('remove(row)'), 'the anchored source rides the claim')
     h.refused('w3', /#1 is claimed by w2/, 'claim', '1')
     h.ok('w2', 'claim', '1')
@@ -223,7 +225,10 @@ describe('claim is one compare-and-swap', () => {
 
     h.ok('w2', 'acquit', '1', ...onWire('r1'))
     assert.match(openFor('w2'), /^\[open\] #2 lead [^\n]*$/, 'a settled lead leaves the list')
-    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(wire\)\] #1 lead /)
+    assert.match(
+      h.ok('w2', 'leads'),
+      /^\[acquitted by w2 \(wire\): the other org is refused\] #1 lead /,
+    )
   })
 
   it("a stopped worker's claims reopen; its settled leads do not", async t => {
@@ -314,10 +319,10 @@ describe('acquit', () => {
     assert.deepEqual(h.acquittals(), [])
   })
 
-  it('a black-box run needs a wire falsification', async t => {
-    const h = await harness(t, 'blackbox')
+  it('an acquittal needs a wire falsification, and names it', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
-    assert.match(h.ok('w2', 'claim', '1'), /target_mode=blackbox/)
+    h.ok('w2', 'claim', '1')
     h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
     h.explore('w2', 'r1', ['p2', 'DELETE /api/projects/7', 403])
     h.ok('w2', 'acquit', '1', '--basis', 'wire', '--round', 'r1', 'the other org is refused')
@@ -334,6 +339,7 @@ describe('acquit', () => {
           persona: 'p2',
           universe: { kind: 'canonical' },
           answer: { kind: 'access_denied', status: 403 },
+          attestedOwners: [],
         },
       ],
       summary: 'the other org is refused',
@@ -572,7 +578,7 @@ describe('the verbs as a model types them (real dispatcher)', () => {
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w1', ...lead('csrf_bypass', 'no token'))
     const claimed = await h.bash('w2', 'kovo-board claim #1 # the first one')
-    assert.match(claimed.text, /^claimed #1 target_mode=whitebox /)
+    assert.match(claimed.text, /^claimed #1 observed_wire=/)
     await h.bash('w2', 'kovo-board claim 2')
     h.explore('w2', 'r1', DENIED)
     for (const [seq, text] of [
@@ -583,7 +589,10 @@ describe('the verbs as a model types them (real dispatcher)', () => {
         await h.bash('w2', `kovo-board acquit ${seq} --basis wire --round r1 ${text}`),
         {
           exitCode: 0,
-          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf_bypass' : 'bola'}] on wire evidence (${BOARD_LOCAL})`,
+          text:
+            `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf_bypass' : 'bola'}] on wire ` +
+            `evidence (${BOARD_LOCAL}); kovo-board leads shows [acquitted by w2 (wire): ` +
+            `${text!.replaceAll('(', '\\u0028').replaceAll(')', '\\u0029')}]`,
         },
       )
     assert.deepEqual(

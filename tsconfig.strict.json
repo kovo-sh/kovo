@@ -13,6 +13,12 @@
     "src/server/proof-kernel/**/*.ts",
     "src/server/verify/**/*.ts",
     "src/server/boundary/**/*.ts",
+    "src/server/runtime/llm/**/*.ts",
+    "src/server/runtime/agent/**/*.ts",
+    "src/server/runtime/lab-copy-gate/**/*.ts",
+    "src/server/session-isolation.ts",
+    "src/server/engine/tools/**/*.ts",
+    "src/server/orchestration/telemetry/**/*.ts",
     "src/server/storage/**/*.ts",
     "tests/type-contracts/**/*.typecheck.ts"
   ],

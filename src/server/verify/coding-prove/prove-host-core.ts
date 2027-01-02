@@ -31,6 +31,7 @@ import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
 import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
   hostPersonaSessionSend,
+  hostPersonaSessionWs,
   roundPersonasOf,
   roundExternalSignInsOf,
   sendablePersonasOf,
@@ -61,17 +62,14 @@ import type {
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
 import type { GuestEntryPage } from '../../core/http/guest-entry-page.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import {
-  resolveKernelVulnClass,
-  settlesOnWebhookRule,
-  type ProveOracleRoute,
-} from './prove-oracle-routing.ts'
+import { settlesOnWebhookRule, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { runExploreCustodyOf, type ExploreRoundCustody } from './prove-fork-universe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { noAnswer, type NoAnswer } from './prove-transport-error.ts'
 import {
   BrokerWireAuthCustody,
   type WireBindingHmac,
@@ -80,6 +78,7 @@ import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { AttestedOutOfRootReadback } from './out-of-root-readback.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
@@ -202,7 +201,7 @@ export interface CodingProveHostOptions {
   readonly browserPort: ProveBrowserBinding
   /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
   readonly oobCustody: ProveOobCustodyPort
-  /** Host source checkout for AST-attested premises (`unavailable` => source-attested settlements fail closed). */
+  /** Host source checkout for AST-attested premises. */
   readonly sourceRepo: ProveSourceRepoPort
   /** The run's declared routes, whose words the anonymous read kernel takes as static (`unavailable` => none). */
   readonly declaredRoutes: ProveDeclaredRoutesPort
@@ -311,6 +310,8 @@ export interface ProveHostCore {
    * keyed only by configured authenticated personas, so bounded by the run's persona set.
    */
   readonly attestedCredentials: Map<string, string>
+  /** Persisted receipt id of this run -> the out-of-root readbacks it confirmed (`recordConfirmedReceipt`). */
+  readonly outOfRootReadbacks: Map<string, readonly AttestedOutOfRootReadback[]>
   readonly ws: ProveWebsocketPort
   readonly credentialVault: ProveCredentialVaultPort
   /** Run-scoped HMAC of a host-held credential value (`user.loginAs` fingerprints; never the value). */
@@ -336,6 +337,10 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
   )
   allowedSet.add(targetOrigin)
   const hostPersonaSessions: HostPersonaSessions = new Map()
+  const hopCustody = {
+    evidence: opts.evidence,
+    onCounter: (name: string) => opts.onCounter?.(name),
+  }
   // One run-scoped HMAC key per host (released with the host): fingerprints never compare across runs.
   const wireCustody = new BrokerWireAuthCustody()
   return {
@@ -347,10 +352,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     uncoveredOrigins: new Set(opts.uncoveredOrigins),
     guestEntryPages: opts.guestEntryPages ?? (() => []),
     // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
-    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
-      evidence: opts.evidence,
-      onCounter: name => opts.onCounter?.(name),
-    }),
+    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, hopCustody),
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     sourceRepo: opts.sourceRepo,
@@ -386,7 +388,8 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),
-    ws: opts.sendWebsocket,
+    outOfRootReadbacks: new Map(),
+    ws: hostPersonaSessionWs(opts.sendWebsocket, hostPersonaSessions, hopCustody),
     credentialVault: opts.credentialVault,
     bindWireValue: value => wireCustody.bind(opts.runId, value),
     runLedger: new RunLedger(),
@@ -406,14 +409,6 @@ export function isRoutableOracle(
 ): boolean {
   if (route || isUniversalProveOracle(oracle) || settlesOnWebhookRule(oracle)) return true
   return core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)
-}
-
-export function kernelVulnClassOf(
-  core: Pick<ProveHostCore, 'kernel'>,
-  oracle: string,
-): string | null {
-  const specs = core.kernel.terminalOracles
-  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
 }
 
 export { personaInfoOf }
@@ -438,35 +433,35 @@ export function nonceRecipientOf(core: ProveHostCore, persona: string): NonceRec
 
 /**
  * The credential fingerprint one recorded exchange of `persona` carries: the exchange's own broker attestation (also
- * remembered as the persona's latest), else the persona's configured attestation; a transport that attests no credential
- * of its own (`ws` upgrade) also takes the persona's run-observed wire attestation. Unauthenticated => `null`. An
+ * remembered as the persona's latest), else the persona's configured attestation; a `ws` upgrade its broker port
+ * attested nothing for also takes the persona's run-observed wire attestation. Unauthenticated => `null`. An
  * authenticated exchange with no attestation fails closed (`credential_fingerprint_unattested`), never synthesized.
  */
 export function exchangeCredentialFingerprintOf(
   core: ProveHostCore,
   persona: string,
-  channel:
-    | { readonly kind: 'http'; readonly attested: string | undefined }
-    | { readonly kind: 'ws' },
-): string | null {
+  channel: { readonly kind: 'http' | 'ws'; readonly attested: string | undefined },
+): Result<string | null, NoAnswer> {
   const pInfo = personaInfoOf(core, persona)
-  if (!pInfo.authenticated) return null
-  if (channel.kind === 'http' && channel.attested) {
+  if (!pInfo.authenticated) return ok(null)
+  if (channel.attested) {
     core.attestedCredentials.set(pInfo.id, channel.attested)
-    return channel.attested
+    return ok(channel.attested)
   }
   const fp =
     channel.kind === 'ws' ? credentialFingerprintOf(core, persona) : pInfo.credentialFingerprint
-  if (fp) return fp
+  if (fp) return ok(fp)
   core.onCounter?.('coding_prove.credential_fingerprint_unattested')
   const why =
     channel.kind === 'ws'
-      ? 'a WebSocket upgrade attests no credential of its own: send one user.fetch as this persona first'
+      ? 'the upgrade carried no credential the broker could attest: send one user.fetch as this persona first'
       : 'unattested transport or credential-less wire'
-  throw new ProveHttpTransportError(
-    `${channel.kind === 'ws' ? 'kovo.ws: ' : ''}persona "${persona}" is authenticated but the broker attested no ` +
-      `credential fingerprint for its exchange (${why})`,
-    'credential_fingerprint_unattested',
+  return err(
+    noAnswer(
+      `${channel.kind === 'ws' ? 'kovo.ws: ' : ''}persona "${persona}" is authenticated but the broker attested no ` +
+        `credential fingerprint for its exchange (${why})`,
+      'credential_fingerprint_unattested',
+    ),
   )
 }
 

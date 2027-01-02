@@ -11,14 +11,16 @@
  *     `KOVO_TMPDIR` is the one exception: it is pinned to the disk-backed Kovo scratch root
  *     (ambient `$KOVO_TMPDIR`, else `$HOME/.cache/kovo/tmp`), never the per-file sandbox, because the
  *     sandbox is shortened onto the `/tmp` tmpfs for socket paths and the scratch contract forbids `/tmp`.
+ *   - `testSandboxRoot(file)`: the temp root a test file's sandbox is made in.
  */
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { envLayoutPath } from './lib/kovo-paths.mts'
 import { suiteStateEnv } from './lib/pool-registry.mts'
-import { createRunSandbox, type TestSandboxPrefix } from './lib/test-run-dir.mts'
+import { parseWatchesFolderHeader } from './lib/test-file-header.mts'
+import { createRunSandbox, type TestSandboxPrefix, watchedTmpRoot } from './lib/test-run-dir.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
   '--disable-proto=delete',
@@ -44,6 +46,8 @@ const HERMETIC_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   // The runner's resolved V8 compile cache (run-fast-tests.sh; unset when opted out): warm bytecode, never test state.
   'NODE_COMPILE_CACHE',
   'PLAYWRIGHT_BROWSERS_PATH',
+  // A test that runs test files itself (session-tests-planted.mts) makes their sandboxes: it needs the machine's root.
+  'KOVO_WATCHED_TMPDIR',
   'SYSTEMROOT',
   'COMSPEC',
   'PATHEXT',
@@ -136,6 +140,9 @@ export function tracerImports(args: string | readonly string[] | undefined): str
     .map(spec => `--import=${spec}`)
 }
 
+/** The longest temp root that leaves room for a Unix socket path inside a sandbox. */
+const SHORT_TMP_ROOT_BYTES = 24
+
 /**
  * Resolve a short writable temp root for per-file hermetic test sandboxes.
  * Linux Unix domain sockets (`sun_path` max 108 bytes) fail with `EINVAL` when `TMPDIR`
@@ -143,9 +150,24 @@ export function tracerImports(args: string | readonly string[] | undefined): str
  */
 function resolveShortHermeticTmpRoot(preferredRoot: string = tmpdir()): string {
   const resolved = resolve(preferredRoot)
-  if (resolved.length <= 24) return resolved
+  if (resolved.length <= SHORT_TMP_ROOT_BYTES) return resolved
   if (process.platform !== 'win32' && existsSync('/tmp')) return '/tmp'
   return resolved
+}
+
+/**
+ * The temp root for the sandbox of the test file at `path`: `KOVO_WATCHED_TMPDIR` when it is set and the file's header
+ * has the `@watches-folder` mark (`lib/fast-test-batches.mjs`), else `usualRoot`. A mark without a reason throws on every
+ * machine. So does a watched root too long for socket paths: `prepareHermeticTestDir` would silently use `/tmp` instead.
+ */
+export function testSandboxRoot(path: string, usualRoot: string = tmpdir()): string {
+  // A missing file has no mark; its run reports that it is missing.
+  if (!existsSync(path) || parseWatchesFolderHeader(readFileSync(path, 'utf8'), path) === null) return usualRoot
+  const watched = watchedTmpRoot()
+  if (watched === null) return usualRoot
+  if (watched.length > SHORT_TMP_ROOT_BYTES)
+    throw new Error(`KOVO_WATCHED_TMPDIR=${watched} is longer than ${SHORT_TMP_ROOT_BYTES} bytes: no room for socket paths`)
+  return watched
 }
 
 /**
@@ -207,6 +229,8 @@ export interface ParsedTapCase {
   failureType: string
   location: string
   error: string
+  /** What a skipped or `todo` case gives as its reason; empty when it gives none, and for every other case. */
+  skipReason: string
 }
 
 export interface ParsedTapSummary {
@@ -286,10 +310,12 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
       const ok = resM[2] === 'ok'
       let rawDesc = resM[4] ?? ''
       let directive: 'SKIP' | 'TODO' | null = null
+      let skipReason = ''
       const dirM = /^(.*?)\s+#\s*(SKIP|TODO)(?:\s+(.*))?$/i.exec(rawDesc)
       if (dirM) {
         rawDesc = dirM[1]!
         directive = dirM[2]!.toUpperCase() as 'SKIP' | 'TODO'
+        skipReason = (dirM[3] ?? '').replace(/\\#/g, '#').trim()
       }
       while (stack.length > depth + 1) stack.pop()
       const top = stack.length === depth + 1 ? stack.pop()! : null
@@ -335,7 +361,7 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
       if (isSkippedBlock || !isContainerRollup) {
         const status: ParsedTapCase['status'] =
           directive === 'SKIP' ? 'skipped' : directive === 'TODO' ? 'todo' : ok ? 'pass' : 'fail'
-        cases.push({ name: fullName, status, type: type === 'suite' ? 'suite' : 'test', failureType, location, error })
+        cases.push({ name: fullName, status, type: type === 'suite' ? 'suite' : 'test', failureType, location, error, skipReason })
       }
       i += 1
       continue

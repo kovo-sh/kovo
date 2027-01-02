@@ -17,7 +17,7 @@ import {
 } from '../src/server/core/fs/scoped-path.ts'
 import type { ScopedRepoReadPolicy } from '../src/server/core/fs/scoped-path.ts'
 import { safeResolveUnderRoot } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
-import { isSecretWorkspacePath } from '../src/server/static-workspace-snapshot.ts'
+import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
 import { writeArtifactFileOnDisk } from '../src/server/storage/store-session-files.ts'
 
 const POLICY: ScopedRepoReadPolicy = { isSecretPath: isSecretWorkspacePath }
@@ -130,7 +130,7 @@ test('patch application resolves through the scratch jail: every symlink compone
 
 test('artifact-store writes require custody ids and stay inside the artifact jail', t => {
   const { root, outside } = fixture(t)
-  writeArtifactFileOnDisk(root, 'run-1', 'ev-1', 'body', undefined, false)
+  writeArtifactFileOnDisk(root, 'run-1', 'ev-1', 'body')
   assert.equal(existsSync(join(root, 'artifacts', 'run-1')), true)
   for (const [runId, id, group] of [
     ['../run', 'ev-2', undefined],
@@ -138,14 +138,11 @@ test('artifact-store writes require custody ids and stay inside the artifact jai
     ['run-1', 'ev-3', '../blobs'],
     ['', 'ev-4', undefined],
   ] as const) {
-    assert.throws(
-      () => writeArtifactFileOnDisk(root, runId, id, 'x', group, false),
-      /custody token/,
-    )
+    assert.throws(() => writeArtifactFileOnDisk(root, runId, id, 'x', group), /custody token/)
   }
   symlinkSync(outside, join(root, 'artifacts', 'run-linked'))
   assert.throws(
-    () => writeArtifactFileOnDisk(root, 'run-linked', 'ev-5', 'x', undefined, false),
+    () => writeArtifactFileOnDisk(root, 'run-linked', 'ev-5', 'x'),
     /escapes the artifact store root/,
   )
 })

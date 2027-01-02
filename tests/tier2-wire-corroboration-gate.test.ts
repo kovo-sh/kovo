@@ -8,16 +8,15 @@
  *   4. a rejection the wire cannot carry further keeps its ordinary `REJECTED` verdict, hint and recipe.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { settledBesideGrants, withProvenFlip } from './helpers/earlier-grants.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { bothRoles, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { SERVED_RECORD, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   parseProveHeader,
@@ -25,10 +24,6 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { Store } from '../src/server/store.ts'
-import { runAxisHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -39,7 +34,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   settleTier2Assessment,
-  type DefenseAttorneyReply,
+  type ReviewerReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   thinWireEffectOf,
@@ -47,8 +42,6 @@ import {
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
-  captureTenancyCanarySnapshot,
-  saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisCanary,
   type KisFact,
@@ -59,7 +52,6 @@ import {
   stageAppRepo,
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -124,8 +116,11 @@ const snapshotOf = (
   verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'kernel rejected' },
 })
 
-const settledKindOf = (settled: ThinWireSettlement): string =>
-  settled.kind === 'refused' ? settled.reason : settled.kind
+const settledKindOf = (settled: ThinWireSettlement): string => {
+  if (settled.kind === 'refused') return settled.reason
+  const isAccepted = settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write'
+  return isAccepted ? 'accepted_write' : settled.kind
+}
 const kindOf = (s: KernelInputSnapshotV1): string => settledKindOf(thinWireEffectOf(s, WIRE_ONLY))
 const POLLUTED = 'intervening_state_pollution'
 
@@ -193,21 +188,10 @@ test('(1) TP twin: an AuthZ round refused on its shape stays live', () => {
 
 test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid reply', () => {
   const reply = {
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none' as const,
-    executedBranchData: 'tenant_private_or_state_change' as const,
-    executedBranchPolicy: 'restricted_or_bypassed' as const,
-    restrictionBasis: 'same_entity_read_restricted' as const,
-    requirementBasis: 'executable_production_code' as const,
+    reasoning: 'v',
     effectDataClass: 'metadata' as const,
-    policyDisclaimerCitations: [],
-    addressedDenials: [],
-    acquittalGrant: { kind: 'unstated' } as const,
-    primaryEntity: { kind: 'unstated' } as const,
-    missingFact: null,
-    label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
-    citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
+    confidence: 'high' as const,
+    citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
   }
   const span = {
     spanId: 'x',
@@ -227,17 +211,15 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       span,
       executableText: span.text,
     })),
-    spanClaim: { kind: 'consistent' as const },
   }
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
-    effectPlane: 'state',
-    acquittalObligation: 'operation_grant',
-    conflictingDenials: [],
+    gatedCredential: 'none',
   } as const
   const base = {
     ...{ operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' },
     preWriteOwner: 'none' as const,
+    probeResponse: SERVED_RECORD,
   }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
@@ -262,7 +244,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
 
   // The mint re-checks the whole conviction itself, over a live effect: the same conjuncts Tier 3 requires.
   const reasonOf = (over: {
-    readonly reply?: Partial<DefenseAttorneyReply>
+    readonly reply?: Partial<ReviewerReply>
     readonly spanClaim?: SpanClaimFinding
     readonly intakeCommitSha?: string
     readonly effect?: 'read' | 'write'
@@ -272,7 +254,6 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       outcome: {
         ...outcome,
         reply: { ...reply, ...over.reply },
-        spanClaim: over.spanClaim ?? outcome.spanClaim,
       },
       premise: { ...premise, operation: { kind: 'decoded', effect: over.effect ?? 'read' } },
       intakeCommitSha: over.intakeCommitSha ?? 'c',
@@ -280,33 +261,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     })
     return settled.tier === 'abstain' ? settled.reason : settled.tier
   }
-  const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' } as const
-  const unguardedOnly = reply.citations.map(c => ({ ...c, role: 'unguarded_path' as const }))
-  assert.equal(
-    reasonOf({ reply: { platformGlobalAuthority: 'checked_and_held' } }),
-    'fact_rejected',
-  )
-  assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
-  assert.equal(reasonOf({ reply: writeBasis, effect: 'write' }), 'judged')
-  assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')
-  assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
+  assert.equal(reasonOf({ reply: { reasoning: ' ' } }), 'blank_argument')
   assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'contradicted', detail: 'd' } }),
-    'span_claim_mismatch',
-  )
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'not_established', detail: 'd' } }),
-    'span_claim_not_established',
-  )
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'decode_failed', detail: 'd' } }),
-    'span_claim_decode_failed',
-  )
-  assert.equal(
-    reasonOf({ reply: { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' } }),
-    'label_intentionally_open',
-  )
+  // A conviction owes no second-model check, so what such a check says decides nothing about it.
+  assert.equal(reasonOf({}), 'judged')
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -350,7 +308,6 @@ async function passOf(
     observedDenialsOf: () => [],
     record: () => undefined,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         calls += 1
         return { kind: 'submitted', args: args(brief) }
@@ -365,18 +322,12 @@ async function passOf(
 }
 
 const conviction = (item: G4Case) => ({
-  violationCase: 'A same-entity read restricts this actor class; the handler serves it anyway.',
-  steelmanDefense: 'The read may be intended, but no grant matches this exchange.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: item.truthCitations.flatMap(bothRoles),
+  reasoning: 'A same-entity read restricts this actor class; the handler serves it anyway.',
+  confidence: 'high',
+  citations: item.truthCitations,
 })
 
-test('runner: neither a public object nor a served-only write costs an attorney call', async () => {
+test('runner: a public object costs no attorney call; an accepted write is argued on its source', async () => {
   const base = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   const write = CASES.find(c => c.id === 'studio-draft-delete-cross-tenant')
   assert.ok(base && write)
@@ -390,11 +341,12 @@ test('runner: neither a public object nor a served-only write costs an attorney 
   const [abstained] = refusedPass.summary.abstentions
   assert.equal(abstained?.assessment.reason, 'anonymous_public_object')
   assert.equal(abstained?.reply, null)
-  // A bodyless 204 with no readback looks exactly like a silent no-op: never argued, even for a true violation.
+  // A bodyless 204 with no readback looks exactly like a silent no-op: the handler's source tells the two apart.
   const served = await passOf(write, () => conviction(write))
+  assert.deepEqual([served.calls, served.summary.outcomes], [1, { judged: 1 }])
   assert.deepEqual(
-    [served.calls, served.summary.outcomes],
-    [0, { 'source_excluded.unwitnessed_source_only': 1 }],
+    [served.summary.effects.accepted_write, served.summary.effects.state_delta],
+    [1, 0],
   )
 })
 
@@ -402,7 +354,7 @@ test('runner: the thin wire refuses no G4 violation, and the truth conviction st
   const violations = CASES.filter(c => c.expected === 'violation')
   assert.ok(violations.length > 0)
   for (const c of violations)
-    assert.ok(['live_effect', 'source_only'].includes(kindOf(g4SnapshotOf(c))), c.id)
+    assert.ok(['live_effect', 'accepted_write'].includes(kindOf(g4SnapshotOf(c))), c.id)
   const control = violations.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control, 'the G4 cross-tenant TP control exists')
   const { summary, calls } = await passOf(control, () => conviction(control))
@@ -449,30 +401,33 @@ const earlyExit = (extra: readonly KisFact[], seqs: Readonly<Record<string, numb
 const share = (path: string): KisFact =>
   fact('g', 'POST', path, 'victim', 201, { id: 's-1' }, { requestBody: { role: 'editor' } })
 
-test('(6a) G4: a share grant sealed before the probe abstains though the kernel exited before its scan', () => {
-  assert.equal(kindOf(earlyExit([])), 'source_only')
-  const polluted = (s: KernelInputSnapshotV1): void => assert.equal(kindOf(s), POLLUTED)
-  polluted(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }))
-  polluted(earlyExit([share(`${DOC}/shares`)]))
+test('(6a) G4: a share grant sealed before the probe is shown though the kernel exited before its scan', () => {
+  assert.equal(kindOf(earlyExit([])), 'accepted_write')
+  const shown = (s: KernelInputSnapshotV1): void =>
+    assert.equal(settledBesideGrants(s), 'accepted_write+shown')
+  const onRecord = earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 })
+  shown(onRecord)
+  shown(earlyExit([share(`${DOC}/shares`)]))
+  assert.equal(kindOf(withProvenFlip(onRecord, 'g')), POLLUTED, 'it lifted a refusal')
   // In the window it may reach the probe whatever it names; before the window only when it names the object or actor.
-  polluted(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
+  shown(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
   for (const [path, seqs] of [
     ['/api/v1/teams/3/shares', { g: 1, a: 2, p: 3 }],
     [`${DOC}/shares`, { a: 1, p: 2, g: 3 }],
   ] as const)
-    assert.equal(kindOf(earlyExit([share(path)], seqs)), 'source_only')
+    assert.equal(settledBesideGrants(earlyExit([share(path)], seqs)), 'accepted_write')
   // A refused share granted nothing.
   const denied = { ...share(`${DOC}/shares`), status: 403 }
-  assert.equal(kindOf(earlyExit([denied])), 'source_only')
+  assert.equal(settledBesideGrants(earlyExit([denied])), 'accepted_write')
 })
 
-test('(6a) G4: early-exit share pollution is never argued by the production pass', async () => {
+test('(6a) G4: an early-exit share that lifted a refusal is never argued by the production pass', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const { summary, calls } = await passOf(
     control,
     () => conviction(control),
-    earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }),
+    withProvenFlip(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }), 'g'),
   )
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
@@ -499,7 +454,7 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
   assert.equal(judge(flip(403)), POLLUTED)
   // A policy line moves for the whole resource, never for an unrelated route of the same persona.
   assert.equal(judge(flip(403, '/api/v1/docs/8')), POLLUTED)
-  assert.equal(judge(flip(403, '/api/v1/other')), 'source_only')
+  assert.equal(judge(flip(403, '/api/v1/other')), 'accepted_write')
   // Another object created mid-run, another principal, no write between, and an ordinary delete change no authority.
   for (const rows of [
     flip(404, '/api/v1/docs/8'),
@@ -507,7 +462,7 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
     flip(404).filter(r => r !== WRITE),
     [...flip(404)].reverse(),
   ])
-    assert.equal(judge(rows), 'source_only')
+    assert.equal(judge(rows), 'accepted_write')
 })
 
 test('(6c) FC-9: a peer write refused without the probe request custody is no authorization denial', () => {

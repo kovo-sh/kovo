@@ -27,6 +27,7 @@ import { consoleTextOf } from './helpers/console-notes.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 
@@ -121,10 +122,12 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
   )
   const one = normalizeProveWsCall({ ...two })
   assert.deepEqual(one, two)
-  const plan = planProveWebsocket(
-    two,
-    scope,
-    wsResolver(t => t.replace('room-1', 'room-9')),
+  const plan = valueOf(
+    planProveWebsocket(
+      two,
+      scope,
+      wsResolver(t => t.replace('room-1', 'room-9')),
+    ),
   )
   assert.equal(plan.persona, 'alice')
   assert.equal(plan.origin, 'http://127.0.0.1:9')

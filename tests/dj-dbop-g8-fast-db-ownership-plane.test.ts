@@ -50,6 +50,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -266,14 +267,9 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     const s = spiedPlant(notesDb(canaries))
     const graph = await s.plant.introspect(signal())
     s.calls.clear()
-    const locs = await locateDbCanaries(
-      [s.plant],
-      bobCanaries(canaries),
-      OWNERSHIP,
-      signal(),
-      'one',
-      [graph],
-    )
+    const locs = await locateDbCanaries([s.plant], bobCanaries(canaries), OWNERSHIP, signal(), [
+      graph,
+    ])
     assert.deepEqual(
       locs,
       canaries.map((_, i): CanaryLocation => ({
@@ -305,7 +301,6 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
       bobCanaries([dominant, copied]),
       OWNERSHIP,
       signal(),
-      'one',
       [graph],
     )
     assert.deepEqual(locs, [
@@ -326,10 +321,10 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
         gaps: [],
       }),
     })
-    const first = await port.locate(bobCanaries(canaries.slice(0, 1)), OWNERSHIP, signal(), 'one')
+    const first = await port.locate(bobCanaries(canaries.slice(0, 1)), OWNERSHIP, signal())
     assert.deepEqual(first, [{ kind: 'row', table: 'notes', pk: '1', plantIndex: 0 }])
     log.length = 0
-    const locs = await port.locate(bobCanaries(canaries), OWNERSHIP, signal(), 'one')
+    const locs = await port.locate(bobCanaries(canaries), OWNERSHIP, signal())
     assert.equal(locs.filter(l => l.kind === 'row').length, 6)
     assert.ok(!log.some(sql => sql.includes('pragma_table_info')), 'no re-introspection')
     // One containment read + one batched row read: no identity lookups at all.
@@ -359,7 +354,7 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     })
     assert.equal(discoveries, 1, 'prewarm started at bind time')
     const round = new AbortController()
-    const pending = port.locate(bobCanaries([canary]), OWNERSHIP, round.signal, 'one')
+    const pending = port.locate(bobCanaries([canary]), OWNERSHIP, round.signal)
     round.abort(new Error('settlement clock'))
     const [loc] = await pending
     assert.ok(loc?.kind === 'refused' && loc.reason === 'database_unverified', JSON.stringify(loc))
@@ -372,7 +367,7 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     assert.deepEqual(cap.capture, { kind: 'truncated', cause: 'read_aborted' })
     assert.equal(prewarm.signal.aborted, false)
     ready.resolve()
-    assert.deepEqual(await port.locate(bobCanaries([canary]), OWNERSHIP, signal(), 'one'), [
+    assert.deepEqual(await port.locate(bobCanaries([canary]), OWNERSHIP, signal()), [
       { kind: 'refused', reason: 'row_absent' },
     ])
     assert.equal(discoveries, 1, 'the next read reused the prewarm')
@@ -392,7 +387,7 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     })
     await new Promise(resolve => setImmediate(resolve))
     const c = marker()
-    assert.deepEqual(await port.locate(bobCanaries([c]), OWNERSHIP, signal(), 'one'), [
+    assert.deepEqual(await port.locate(bobCanaries([c]), OWNERSHIP, signal()), [
       { kind: 'refused', reason: 'row_absent' },
     ])
     assert.equal(discoveries, 2)
@@ -596,7 +591,7 @@ async function proveAccountRead(
             ),
           }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), custody)
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

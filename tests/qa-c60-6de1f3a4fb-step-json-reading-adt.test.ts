@@ -53,6 +53,7 @@ import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 import { citedSteps } from './helpers/webhook-delivery-readback.ts'
+import { withRefusedVisitorEntries } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -553,7 +554,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
   const REPEATED = '{"errors":["auth required"],"data":{"id":"d-91"},"errors":[]}'
   const run = (probe: Record<string, unknown>) =>
     assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING }),
         {
           ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
@@ -570,7 +571,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
           json: { data: { id: 'd-90' }, errors: [] },
         }),
         step('p', 'probe', 200, REPEATED, { requestBody: '{"user":{"name":"a"}}', ...probe }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],
@@ -608,7 +609,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
   }
   const runWith = (extra: readonly Record<string, unknown>[], probe: Record<string, unknown>) =>
     assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING }),
         {
           ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
@@ -630,7 +631,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
           ...READABLE,
           ...probe,
         }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],
@@ -1675,8 +1676,7 @@ describe('R3 part B (c60-f7910c6032 / c60-9115017b76): parseJsonOrBody is delete
     assert.notEqual(guard(term('{"project":{"id":"p_a1"}}')), OWN_COLLECTION_GET_ERR)
   })
 
-  test('family-3 state delta: an unread baseline fingerprints null and never credits a structural delta', async () => {
-    const f3 = await import('../src/server/kernel/oracles/family-3.ts')
+  test('json-leaves: an unread baseline fingerprints null; a readable one differs from the changed readback', async () => {
     const rsf = await import('../src/server/kernel/support/json-leaves.ts')
     assert.equal(rsf.readbackStateFingerprint({ body: DUP_BASELINE }), null)
     assert.notEqual(rsf.readbackStateFingerprint({ body: '{"id":"42","role":"member"}' }), null)
@@ -1687,28 +1687,9 @@ describe('R3 part B (c60-f7910c6032 / c60-9115017b76): parseJsonOrBody is delete
     assert.equal(rsf.readbackStateFingerprint({ body: '{"type":"data"}\n{"type":"ac' }), null)
     const cut = { 'x-kovo-truncated': 'budget' }
     assert.equal(rsf.readbackStateFingerprint({ body: frames, responseHeaders: cut }), null)
-    const rec = (id: string, ts: number, o: Record<string, unknown> = {}) => ({
-      id,
-      hostSignature: SIG,
-      timestampMs: ts,
-      status: 200,
-      method: 'GET',
-      route: '/api/users/42',
-      actorId: 'member_a',
-      ...o,
-    })
-    const evaluate = (baselineBody: string) =>
-      f3.evaluateStateDeltaAndConservation({
-        baselineReadback: rec('base', 100, { body: baselineBody }),
-        actions: [rec('act', 200, { method: 'PATCH', json: { ok: true } })],
-        finalReadback: rec('fin', 300, { body: '{"id":"42","role":"admin"}' }),
-        structuralOnly: true,
-      } as Parameters<typeof f3.evaluateStateDeltaAndConservation>[0])
-    const fp = evaluate(DUP_BASELINE)
-    assert.equal(fp.satisfied, false)
-    assert.equal(fp.reason, 'unread_state_readback')
-    const tp = evaluate('{"id":"42","role":"member"}')
-    assert.equal(tp.satisfied, true, tp.reason)
+    const changed = rsf.readbackStateFingerprint({ body: '{"id":"42","role":"admin"}' })
+    assert.notEqual(changed, null)
+    assert.notEqual(rsf.readbackStateFingerprint({ body: '{"id":"42","role":"member"}' }), changed)
   })
 
   test('crypto-forgery wholeStateFp: an unread baseline never brackets a persisted delta (readable twin does)', async () => {

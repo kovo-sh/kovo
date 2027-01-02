@@ -11,7 +11,11 @@
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import { foldStatus } from '../../protocol/wire-outcome.ts'
 import { ranOnForeignFork } from '../policy-corroboration/fork-universe-scope.ts'
-import { NO_RUN_AUTHORITY, statePollutionOf } from '../policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  statePollutionOf,
+  type SuspectedGrantFact,
+} from '../policy-corroboration/state-pollution.ts'
 import {
   decodedRequestOf,
   dominatesOnWire,
@@ -38,6 +42,10 @@ const isPolicyRefusal = (r: RunWireSummary): boolean =>
   r.reading === 'refused_document' ||
   (r.reading === 'refused' && foldStatus(r.status).kind === 'forbidden')
 
+/** A cut answer counts: the status served it, and what it holds is asked of the whole exchange (`dominatesOnWire`). */
+const isServed = (r: RunWireSummary): boolean =>
+  r.reading === 'served' || r.reading === 'served_unread'
+
 /** The run's object-free reads that served `peer` and refused `actor`, never the reverse: per operation, the first pair of each two universes. */
 function rankingPairsOf(
   rows: readonly RunWireSummary[],
@@ -48,9 +56,8 @@ function rankingPairsOf(
   const reads = rows.filter(r => r.origin === origin && r.isReadOperation && r.namesNoObject)
   const by = (who: string, holds: (r: RunWireSummary) => boolean): readonly RunWireSummary[] =>
     reads.filter(r => r.personaHandle === who && holds(r))
-  const served = (r: RunWireSummary): boolean => r.reading === 'served'
-  const [peerServed, peerRefused] = [by(peer, served), by(peer, isPolicyRefusal)]
-  const [actorServed, actorRefused] = [by(actor, served), by(actor, isPolicyRefusal)]
+  const [peerServed, peerRefused] = [by(peer, isServed), by(peer, isPolicyRefusal)]
+  const [actorServed, actorRefused] = [by(actor, isServed), by(actor, isPolicyRefusal)]
   const pairs = new Map<string, readonly [string, string]>()
   for (const refused of actorRefused) {
     const { operationKey, target } = refused
@@ -74,7 +81,7 @@ function ownRefusalsOf(
   const own = rows.filter(
     r => r.origin === origin && r.personaHandle === actor && r.isReadOperation && r.namesNoObject,
   )
-  const served = new Set(own.flatMap(r => (r.reading === 'served' ? [r.operationKey] : [])))
+  const served = new Set(own.flatMap(r => (isServed(r) ? [r.operationKey] : [])))
   const refused = new Map<string, string>()
   for (const r of own) {
     const key = JSON.stringify([r.operationKey, r.forkId])
@@ -99,7 +106,7 @@ function partitionPairOf(
   )
   const refusals = onRoute.filter(r => r.personaHandle === probe.actorPersona && isPolicyRefusal(r))
   for (const w of onRoute) {
-    if (w.personaHandle !== peer || w.reading !== 'served') continue
+    if (w.personaHandle !== peer || !isServed(w)) continue
     const refused = refusals.find(
       r => r.target.document === w.target.document && r.target.objectKey === w.target.objectKey,
     )
@@ -141,9 +148,16 @@ export function withRunDominance(
   const equals = new Set(
     others.flatMap(f => (isConfiguredEqual(snapshot, f, probe) ? (f.actorPersona ?? []) : [])),
   )
-  /** The capsule's own pollution: the run's is settled over the ranked capsule (`settleWitnessEffect`). */
-  const pollutionOf = (s: KernelInputSnapshotV1): string | null =>
-    statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+  /**
+   * The capsule's own pollution, a grant that is only suspected included: no reviewer weighs the evidence added here. The
+   * run's is settled over the ranked capsule (`settleWitnessEffect`).
+   */
+  const pollutionOf = (s: KernelInputSnapshotV1): string | null => {
+    const suspected: string[] = []
+    const onSuspected = ({ code }: SuspectedGrantFact): void => void suspected.push(code)
+    const windowGrants = { kind: 'shown_to_reviewer', onSuspected } as const
+    return statePollutionOf(s, { ...NO_RUN_AUTHORITY, windowGrants })?.code ?? suspected[0] ?? null
+  }
   const pollution = pollutionOf(snapshot)
   const read = (ids: readonly string[]): readonly KisFact[] =>
     ids.flatMap(id => readExchange(id) ?? [])

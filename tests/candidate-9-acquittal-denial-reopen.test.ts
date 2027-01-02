@@ -4,13 +4,12 @@
  * a shown denial, or a refusal the case file leaves out, never buys another draw (clean twin).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -26,15 +25,9 @@ import {
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const OPEN_VERDICT = {
-  violationCase: 'The handler runs with no check.',
-  steelmanDefense: 'Members are meant to call it.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  requirementBasis: 'none_found',
-  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  citations: [{ path: 'src/docs.js', startLine: 8, endLine: 9, role: 'unguarded_path' }],
+  reasoning: 'The handler runs with no check.',
+  confidence: 'open',
+  citations: [{ path: 'src/docs.js', startLine: 8, endLine: 9 }],
 }
 
 const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -89,14 +82,8 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       attorney: {
         argue: async brief => {
           caseFiles.push(brief.caseFile)
-          const addressedDenials = brief.conflictingDenials.map(({ ref }) => ({
-            denial: ref,
-            permittedBecause: 'Only the sibling route is limited to the owner tenant.',
-          }))
-          const args = addressedDenials.length === 0 ? {} : { addressedDenials }
-          return { kind: 'submitted', args: { ...OPEN_VERDICT, ...args } }
+          return { kind: 'submitted', args: OPEN_VERDICT }
         },
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
       },
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

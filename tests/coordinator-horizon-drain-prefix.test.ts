@@ -37,7 +37,10 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { RunStopGate } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
-import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import {
+  buildCodingSwarmRuntimeFromSeam,
+  type SeamRuntimeBridge,
+} from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { TERMINAL_DISPOSITION_COUNTER_PREFIX } from '../src/server/engine/coding-swarm/types.ts'
 import { COORDINATOR_BOARD_ID } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
@@ -47,12 +50,11 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = COORDINATOR_BOARD_ID
@@ -67,32 +69,6 @@ after(() => {
 })
 
 // ---- 1. one stall-credited horizon ----
-
-/** The minimal live seam the bridge binds, carrying the run's ONE stall-credited horizon. */
-function horizonSeam(horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>) {
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    frontierStore: NO_FRONTIER_STORE,
-    getMetrics: ZERO_SEAM_METRICS,
-    storage: {
-      event: () => undefined,
-      listEndpoints: () => [],
-      run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
-    },
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
-    v9Llm: null,
-    browser: null,
-    allowedOrigins: [ORIGIN],
-    swarmRuntime: {
-      factLog: new HostFactLog(),
-    },
-    transcript: { directory: tempDir('kovo-horizon-seam-'), sessionId: 'session-1' },
-    signal: horizon.signal,
-    horizon,
-  }
-  return seam as unknown as V9Option7ExecutionSeam
-}
 
 function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
   const host: RootOrchestrationHost = {
@@ -135,11 +111,11 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
   })
 }
 
-const gateRuntime = (wallNow: () => number): KovoScanRuntime =>
-  ({
-    hostRuntime: liveRuntimeAtWall(wallNow),
-    telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 0 },
-  }) as unknown as KovoScanRuntime
+/** The runtime of a run that spent nothing, as its stop gate reads it at `wallNow`. */
+const gateRuntime = (
+  { runtime }: Pick<SeamRuntimeBridge, 'runtime'>,
+  wallNow: () => number,
+): KovoScanRuntime => ({ ...runtime, hostRuntime: liveRuntimeAtWall(wallNow) })
 
 /** One discarded provider attempt of `ms` ending at `endedAtMs` (a provider outage the ledger credits). */
 const stall = (endedAtMs: number, ms: number) => ({
@@ -150,7 +126,7 @@ const stall = (endedAtMs: number, ms: number) => ({
 })
 
 describe('one stall-credited RunTimeHorizon across config, stop gate and Root runway', () => {
-  it('a +240s stall credit advances the engine config, RunStopGate and secondsLeft() identically', async () => {
+  it('a +240s stall credit advances the engine config, RunStopGate and secondsLeft() identically', async t => {
     const T0 = Date.now()
     const horizon = createStallCreditedRunTimeHorizon({
       runtime: liveHostRuntime,
@@ -158,11 +134,12 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       maxDurationMs: 3_600_000,
       signal: new AbortController().signal,
     })
-    const bridge = buildCodingSwarmRuntimeFromSeam(horizonSeam(horizon), { id: 'run-horizon' })
+    const { seam, run } = realScanSeam(t, { origins: [ORIGIN], budgetUsd: 5 })
+    const bridge = buildCodingSwarmRuntimeFromSeam({ ...seam, horizon }, run)
     const cfg = bridge.config
     let clock = T0
     const gate = new RunStopGate(
-      gateRuntime(() => clock),
+      gateRuntime(bridge, () => clock),
       cfg,
     )
     try {
@@ -197,7 +174,9 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
     assert.equal(counters['seam.horizon.bounded'], 1)
   })
 
-  it('the reactive deadline timer re-arms past a credited deadline, then aborts without any poll', async () => {
+  it('the reactive deadline timer re-arms past a credited deadline, then aborts without any poll', async t => {
+    const { seam, run } = realScanSeam(t, { origins: [ORIGIN] })
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
     const T0 = Date.now()
     const horizon = createStallCreditedRunTimeHorizon({
       runtime: liveHostRuntime,
@@ -212,7 +191,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
         signal: { value: horizon.signal, enumerable: true },
       },
     )
-    const gate = new RunStopGate(gateRuntime(Date.now), cfg)
+    const gate = new RunStopGate(gateRuntime(bridge, Date.now), cfg)
     try {
       horizon.creditStall(stall(T0, 160)) // deadline T0 + 60 -> T0 + 220
       await new Promise(r => setTimeout(r, 120))
@@ -223,6 +202,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       assert.ok(Date.now() >= T0 + 220, 'tripped at the credited deadline')
     } finally {
       gate.dispose()
+      await bridge.close()
     }
   })
 })
@@ -295,7 +275,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),

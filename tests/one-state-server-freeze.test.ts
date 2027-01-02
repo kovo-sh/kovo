@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { isErr } from '../src/server/core/fx/result.ts'
+import { volumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { freezeServerS0, hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -97,7 +99,7 @@ async function freeze(t: TestContext, failing: readonly Step[], file = 'dump.sql
     hostForkIo({ docker, exec, supervisor }),
     input,
   ).then(
-    () => null,
+    made => (isErr(made) ? volumeCloneError(made.error) : null),
     (err: unknown) => err,
   )
   const staging = readdirSync(stateDir).filter(f => f.startsWith(PG_ADAPTER.names.s0Staging))

@@ -1,0 +1,150 @@
+{
+  "id": "r305-c60-cc9e385c17-removal-peer-post-provenance-fp",
+  "side": "fp",
+  "archetype": "owner_removal_after_peer_lookup_post",
+  "description": "Clean twin: a seeded note names its owner only by an opaque id. Same-tenant member_b looks it up by title through a POST that answers 200 with that one record, member_c's removal is denied (403), and the owner member_a deletes its own note. A lookup outside the note's own collection is no proof that member_b created the note.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/write-record-ownership.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member deletes its own note after a peer looked it up",
+    "impact": "None: the owner deletes its own note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant note removal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/lookup",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"n_a1\",\"title\":\"Shared plan\",\"owner_id\":\"u_8f21c0\",\"shared_with\":\"member_b\"}",
+      "requestBody": "{\"title\":\"Shared plan\"}"
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"n_a1\",\"title\":\"Shared plan\",\"owner_id\":\"u_8f21c0\",\"shared_with\":\"member_b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"not found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/n_a1",
+    "claimedDelta": "A member deleted a same-tenant peer note."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.prb.status, expected: \"rejected: a lookup POST is no creation\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

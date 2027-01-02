@@ -372,9 +372,31 @@ function planeMediaType(
   return (p.view.read(values[0]!).split(';', 1)[0] ?? '').trim().toLowerCase()
 }
 
+/** A wire-credited `403` (never a `401` login wall, an auth-sink redirect, a `404` or an envelope guess). */
+export function isCreditedForbidden(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return (
+    o.kind === 'denied' && o.outcome.kind === 'forbidden' && outcomeAdmits(o, 'denied', 'credit')
+  )
+}
+
 /** Response media type ({@link planeMediaType}). */
 export const responseMediaType = (p: FactEvidenceProjection, arm: CustodyArm): string | null =>
   planeMediaType(p, arm, 'response')
+
+/** One JSON media type: `application/json` or a `+json` suffix (RFC 6839), never a repeated header folded into one line. */
+const isJsonMediaType = (m: string): boolean =>
+  !m.includes(',') && (m === 'application/json' || m.endsWith('+json'))
+
+/**
+ * Two response media types agree: equal, or both JSON (an app serves `application/json` and refuses in
+ * `application/problem+json`, RFC 9457). An unobserved (`null`) or repeated header agrees with nothing.
+ */
+export const mediaTypesAgree = (a: string | null, b: string | null): boolean =>
+  a !== null &&
+  b !== null &&
+  !a.includes(',') &&
+  (a === b || (isJsonMediaType(a) && isJsonMediaType(b)))
 
 /** Raw request body (`null`: no body on the wire; `undefined`: lossy or unobserved, never equal to anything). */
 function requestBodyOf(p: FactEvidenceProjection, arm: CustodyArm): string | null | undefined {
@@ -388,12 +410,24 @@ function requestBodyOf(p: FactEvidenceProjection, arm: CustodyArm): string | nul
  * served response is the media-type reference) except the small-domain causal stage, the sole minter of
  * `effect_witnessed_prg_mutation` (`causal/neg-control.ts` `mintPrgAcceptance`, after the value layer witnessed the
  * effect): a bodyless `302` / `303` PRG probe whose media type is the one sealed follow-up `GET` of its `Location`.
+ * `denialMedia`: the denial's media type is the probe's own (`exact`), or agrees with it ({@link mediaTypesAgree}).
  */
 export type ProbeAcceptanceMode =
-  | { readonly kind: 'served_2xx_only' }
+  | { readonly kind: 'served_2xx_only'; readonly denialMedia: 'exact' | 'json_family' }
   | { readonly kind: 'effect_witnessed_prg_mutation'; readonly followUpGet: CustodyArm }
 
-export const SERVED_2XX_ONLY: ProbeAcceptanceMode = Object.freeze({ kind: 'served_2xx_only' })
+export const SERVED_2XX_ONLY: ProbeAcceptanceMode = Object.freeze({
+  kind: 'served_2xx_only',
+  denialMedia: 'exact',
+})
+/**
+ * Only `causal/place-read.ts`, where a refusal lifts a veto. Where a refusal is the evidence itself, an edge filter's
+ * problem document in front of a public JSON resource would stand as the app's own denial.
+ */
+export const SERVED_2XX_JSON_FAMILY: ProbeAcceptanceMode = Object.freeze({
+  kind: 'served_2xx_only',
+  denialMedia: 'json_family',
+})
 
 /** The arm's sealed wire status is `204` and its sealed response body is empty or absent. */
 export function isBodyless204(p: FactEvidenceProjection, arm: CustodyArm): boolean {
@@ -481,7 +515,7 @@ const untypedAckDenial = (
   cm: string,
 ) =>
   qm === '' &&
-  (cm === 'application/json' || cm.endsWith('+json')) &&
+  isJsonMediaType(cm) &&
   (isBodyless204(p, probe) || exchangeIsPostRedirectGet(probe.fact))
 
 /** Gap 2A H1: the ONE forgery-plane carrier a peer control re-armed on its own custody (`causal/principal-echo.ts`). */
@@ -635,8 +669,9 @@ function anonContrastGap(
  *   - `login_wall_only`: `unauthenticated` or an auth-sink redirect; `gone`: `410`;
  *   - `not_denied`: anything that does not credit a denial (a wire `403`) or a non-gone wire `404`;
  *   - `edge_challenge_not_authz`: the control's response media type differs from the probe's (an HTML edge challenge
- *     in front of a JSON API; under a PRG `acceptance`, a bodyless redirect probe's follow-up `GET`); a bodyless `204` /
- *     PRG probe stating none admits only a JSON denial (`untypedAckDenial`).
+ *     in front of a JSON API; under a PRG `acceptance`, a bodyless redirect probe's follow-up `GET`; under
+ *     {@link SERVED_2XX_JSON_FAMILY}, another JSON type agrees); a bodyless `204` / PRG probe stating none admits only
+ *     a JSON denial (`untypedAckDenial`).
  * Every gap fails closed. No error-code or vendor wordlist is read: header and media-type parity are structural. `swap`
  * (Gap 2A H1, only `causal/principal-echo.ts` attests one): the control differs from the probe by exactly that carrier;
  * `rebase` (M1, only `causal/db-row-scope-rebase.ts` mints one): its target and body by exactly that rebased value.
@@ -686,7 +721,10 @@ export function assessBoundDenialControl(
   if (!outcomeAdmits(c, 'denied', 'credit') && !outcomeAdmits(c, 'not_found', 'credit'))
     return noPremise('not_denied')
   const [cm, qm] = [responseMediaType(p, control), probeMediaType(p, probe, acceptance)]
-  if (cm === null || (cm !== qm && !untypedAckDenial(p, probe, qm, cm)))
+  const isJsonFamily =
+    acceptance.kind === 'served_2xx_only' && acceptance.denialMedia === 'json_family'
+  const isSameMedia = isJsonFamily ? mediaTypesAgree(cm, qm) : cm === qm
+  if (cm === null || (!isSameMedia && !untypedAckDenial(p, probe, qm, cm)))
     return noPremise('edge_challenge_not_authz')
   return Object.freeze({ kind: 'bound_denial', control, outcome: c })
 }

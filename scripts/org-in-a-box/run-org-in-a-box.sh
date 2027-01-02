@@ -135,7 +135,7 @@ trap teardown EXIT INT TERM
 BUILD_START=$(date +%s)
 fingerprint() {
   { git -C "$ROOT" rev-parse HEAD; git -C "$ROOT" diff HEAD -- . ':(exclude)scripts/org-in-a-box' ':(exclude)tests' ':(exclude)plans' ':(exclude)docs';
-    git -C "$ROOT" ls-files --others --exclude-standard -- src scripts worker public drizzle ':(exclude)scripts/org-in-a-box'; } | sha256sum | cut -c1-24
+    git -C "$ROOT" ls-files --others --exclude-standard -- src scripts worker public ':(exclude)scripts/org-in-a-box'; } | sha256sum | cut -c1-24
 }
 FP="$(fingerprint)"
 IMG_FP="$(docker image inspect -f '{{index .Config.Labels "org.kovo.orgsim.fingerprint"}}' "$KOVO_IMAGE" 2>/dev/null || true)"

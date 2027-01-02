@@ -38,11 +38,7 @@ import {
   opMismatch,
   withVerifier,
 } from './family-2.ts'
-import {
-  evaluateStateDeltaAndConservation,
-  checkConservationWindow,
-  evaluateWireFramingAndCacheDifferential,
-} from './family-3.ts'
+import { checkConservationWindow, evaluateWireFramingAndCacheDifferential } from './family-3.ts'
 import { accessReadImpactError, type DualTenantAbacInput } from './family-4.ts'
 import { credentialHeaderEntries, repeatsHeaderName } from '../support/request-credentials.ts'
 import {
@@ -67,12 +63,6 @@ export type CryptoScopeReplayRejectCode =
 export function evaluateLegacyEquationConservation(input: LegacyEquationConservationInput): FamDec {
   if (!input) return deny(F_ECON, 'missing_input')
   const sub = input.equation
-  if (sub === 'quantity_conservation') {
-    const d = evaluateStateDeltaAndConservation({ ...input, structuralOnly: false })
-    return d.satisfied
-      ? ok(F_ECON, sub, d.reason, d.evidence ?? {})
-      : deny(F_ECON, d.reason, sub, d.evidence)
-  }
   const winErr = checkConservationWindow(input)
   if (winErr) return deny(F_ECON, winErr, sub)
   const ops = economicOperands(input)

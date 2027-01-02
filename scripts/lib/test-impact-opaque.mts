@@ -1,13 +1,5 @@
 /**
- * Reverse reach of the graph-scoped test selector (consumer: `scripts/lib/test-impact.ts`): the files observing a
- * seed set, and the fast tests an opaque (unresolvable dynamic-import) file forces into every scoped selection.
- *
- * Edge kinds: an `import` edge carries behaviour; a `path` edge (a repo path literal a file names: a read, a spawn,
- * a directory walk) carries the named file's text or its run. Reach follows both, except out of a fast test reached
- * at hop > 0: the test's own text is unchanged (only its importers observe its changed dependencies), so a checker,
- * scheduler, or census naming it by path reads the same bytes. A changed test (hop 0) keeps every path reader. A
- * name-only `path` edge (`ImportGraph.nameOnly`: its literal is only ever compared) is followed out of a changed file
- * only: the referrer observes the name, never what the named file runs.
+ * What the import graph cannot follow by itself (consumers: `test-impact-graph.ts`, `test-impact.ts`).
  * `kernelObservedFiles` is the forward (fail-closed) reach of the kernel roots.
  * DYNAMIC_IMPORT_RESOLUTIONS is the reviewed registry that keeps a non-literal import site from being opaque.
  */
@@ -16,63 +8,15 @@ import { join } from 'node:path'
 import { registryCheckScripts } from './static-check-specs.mts'
 import type { ImportGraph } from './test-impact-graph.ts'
 
-type Edges = ReadonlyMap<string, readonly string[]>
-
-export interface ReachScope {
-  /** Every edge kind (`import` + `path`): hop 0, out of a changed file. */
-  readonly reverse: Edges
-  /** Every edge but a name-only `path` one: hop > 0. */
-  readonly reverseIndirect: Edges
-  readonly reverseImport: Edges
-  /** Hop 0: the changed files plus the shell/npm entrypoints running one. */
-  readonly changed: ReadonlySet<string>
-  /** The fast-test universe: a test reached indirectly is a sink for `path` edges. */
-  readonly tests: ReadonlySet<string>
-  /** Pre-enqueue narrow lane: indirect hops follow imports only, and a file it blocks stops the walk there. */
-  readonly narrow: { readonly blocksIndirectImpact: (file: string) => boolean } | undefined
-}
-
-/**
- * Seeds plus every file that observes one, transitively (see the module doc for the edge rules). `importsOnly`: follow
- * `import` edges alone (a test-side opaque file reaches its importers only).
- */
-export function reverseReach(
-  scope: ReachScope,
-  seeds: Iterable<string>,
-  importsOnly = false,
-): Set<string> {
-  const hit = new Set<string>(seeds)
-  const stack = [...hit]
-  while (stack.length > 0) {
-    const file = stack.pop() as string
-    const indirect = !scope.changed.has(file)
-    if (indirect && scope.narrow?.blocksIndirectImpact(file)) continue
-    const edges =
-      importsOnly || (indirect && (scope.narrow !== undefined || scope.tests.has(file)))
-        ? scope.reverseImport
-        : indirect
-          ? scope.reverseIndirect
-          : scope.reverse
-    for (const r of edges.get(file) ?? []) {
-      if (!hit.has(r)) {
-        hit.add(r)
-        stack.push(r)
-      }
-    }
-  }
-  return hit
-}
-
 /**
  * FAIL-CLOSED KERNEL CLOSURE: what the confirmation kernel observes — the forward closure (import AND path edges) of
  * `roots`, plus every file below a directory a closure member names. An opaque member leaves the closure unbounded,
- * so every file counts as observed. `dynamic`: a member resolved a dynamic import (a concrete-only graph may then
- * have skipped its scope edges; the caller recomputes on a full graph).
+ * so every file counts as observed.
  */
 export function kernelObservedFiles(
   graph: ImportGraph,
   roots: readonly string[],
-): { observes: (f: string) => boolean; dynamic: boolean } {
+): (f: string) => boolean {
   const seen = new Set(roots)
   const stack = [...roots]
   while (stack.length > 0) {
@@ -83,55 +27,11 @@ export function kernelObservedFiles(
       }
     }
   }
-  const dynamic = [...seen].some(f => graph.dynamicFiles.has(f))
-  if ([...seen].some(f => graph.opaque.has(f))) return { observes: () => true, dynamic }
+  if ([...seen].some(f => graph.opaque.has(f))) return () => true
   const dirs = [graph.dirRefs, graph.runtimeDirRefs].flatMap(refs =>
     [...refs].filter(([, rs]) => [...rs].some(r => seen.has(r))).map(([d]) => `${d}/`),
   )
-  return { observes: f => seen.has(f) || dirs.some(d => f.startsWith(d)), dynamic }
-}
-
-export interface OpaqueSelection {
-  /** Fast tests reaching any opaque file (always selected in scoped mode). */
-  readonly tests: string[]
-  /** Each opaque file with how many fast tests it reaches, widest first (diagnostics). */
-  readonly sources: Array<{ file: string; tests: number }>
-}
-
-/**
- * Fast tests forced by opaque files: a test-side opaque file reaches its importers only, any other one every observer.
- * The narrow lane keeps only files whose opacity is an unresolved dynamic import.
- */
-export function opaqueSelection(
-  scope: ReachScope,
-  graph: Pick<ImportGraph, 'opaque' | 'dynamicFiles'>,
-): OpaqueSelection {
-  const all = new Set<string>()
-  const sources = [...graph.opaque]
-    .filter(file => scope.narrow === undefined || graph.dynamicFiles.has(file))
-    .map(file => {
-      const reached = [...reverseReach(scope, [file], file.startsWith('tests/'))].filter(f =>
-        scope.tests.has(f),
-      )
-      for (const t of reached) all.add(t)
-      return { file, tests: reached.length }
-    })
-    .sort((a, b) => b.tests - a.tests || a.file.localeCompare(b.file))
-  return { tests: [...all].sort(), sources }
-}
-
-/**
- * A `scoped`-routed data file's observers: its direct referrers that are fast tests plus the fast tests importing a
- * direct referrer (one hop each). Its readers' wider closures and ancestor-directory walkers rely on the route's
- * guard suites instead (`dataFileRoute`), never on the whole transitive reverse closure.
- */
-export function directObserverTests(scope: ReachScope, file: string): string[] {
-  const out = new Set<string>()
-  for (const r of scope.reverse.get(file) ?? []) {
-    if (scope.tests.has(r)) out.add(r)
-    for (const t of scope.reverseImport.get(r) ?? []) if (scope.tests.has(t)) out.add(t)
-  }
-  return [...out]
+  return f => seen.has(f) || dirs.some(d => f.startsWith(d))
 }
 
 /**
@@ -221,6 +121,12 @@ const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolutio
     files: /\.mts$/,
     reason:
       'discoverDecisionPoints imports every decision-point module of the dir the one committed spec names',
+  },
+  'tests/fixtures/micro-exercises/registry.ts': {
+    kind: 'scope',
+    dirs: ['tests/fixtures/micro-exercises'],
+    files: /\/ex\d+-[^/]+\.ts$/,
+    reason: 'discoverExercises imports every ex<N>-*.ts exercise of the one fixture dir',
   },
   'scripts/serve.ts': {
     kind: 'modules',

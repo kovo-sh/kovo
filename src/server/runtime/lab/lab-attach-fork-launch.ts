@@ -8,7 +8,8 @@
  *     tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a Postgres fork joins
  *     only its own bridge, unpublished.
  *     The fork runs under the live primary's own memory / CPU / PIDs limits, each clamped to the lab ceilings
- *     ({@link mirrorContainerQuotas}; an unlimited primary's fork runs at the ceiling).
+ *     ({@link mirrorContainerQuotas}; an unlimited primary's fork runs at the ceiling), its CPUs also to those its engine
+ *     has ({@link quotasOnEngine}).
  *   - Ledger: every fork container and cloned volume is named in the run's write-ahead record before it is created
  *     and dropped only once removed; an attach-only record left with nothing to reap is removed.
  *   - Health: {@link waitForForkHealthOrExit} races the fork's HTTP health wait against its container's liveness, so a
@@ -19,14 +20,19 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { mapResult } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
+import { quotasOnEngine } from './lab-engine-cpus.ts'
+import type { EngineCpus } from './lab-engine-cpus.ts'
 import {
   atVolumeSubpath,
   createLabVolumeClone,
   labVolumeCloneLabels,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
@@ -231,11 +237,13 @@ export function buildAttachForkRunArgs(input: {
   /** Live mounts the fork launches without. */
   readonly droppedMounts: readonly AttachMount[]
   readonly owner: Record<string, string>
+  /** The CPUs of the engine the fork runs on. */
+  readonly engineCpus: EngineCpus
   /** Operator env holding the `KOVO_LAB_MAX_*` ceilings the fork's limits clamp to. */
   readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { template: t } = input
-  const limits = mirrorContainerQuotas(t.quotas, input.env)
+  const limits = mirrorContainerQuotas(quotasOnEngine(t.quotas, input.engineCpus), input.env)
   const labels = {
     [LAB_LABELS.lab]: '1',
     [LAB_LABELS.run]: input.runId,
@@ -311,7 +319,7 @@ export async function createForkCloneVolume(
   input: { readonly runId: string; readonly into: LabPrimaryVolume },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
-): Promise<string[]> {
+): Promise<Result<string[], VolumeCloneFault>> {
   const { docker, supervisor } = io
   const { runId, into } = input
   const labels = labVolumeCloneLabels(runId, {
@@ -320,8 +328,8 @@ export async function createForkCloneVolume(
   })
   supervisor.claimArtifact(runId, { kind: 'volume', name: into.volumeName, scope: 'fork' })
   clones.push({ volume: into })
-  await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
-  return labels
+  const made = await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
+  return mapResult(made, () => labels)
 }
 
 /** How often a booting fork's container liveness is read while its health check runs. */

@@ -488,8 +488,6 @@ export interface KovoRunProveRequest {
   readonly oracle: string
   readonly mode?: string
   readonly target?: string
-  /** `--op <METHOD /path>`: the operation the verdict's disposition keys (`proveDispositionOf`). */
-  readonly op?: string
   readonly dryRun: boolean
   /** The proof script as the worker wrote it (the verdict's code frame indexes it untrimmed). */
   readonly script: string
@@ -571,7 +569,7 @@ function receiptModeOf(out: ProofScriptOutcome): string | null {
 function textViewOf(req: KovoRunProveRequest, out: ProofScriptOutcome, recipe: string | null) {
   const oracle = out.oracle || req.oracle
   return {
-    disposition: proveDispositionOf({ oracle, ...(req.op ? { opId: req.op } : {}) }, out),
+    disposition: proveDispositionOf({ oracle }, out),
     outcome: { ...out, oracle },
     mode: req.mode ?? receiptModeOf(out),
     script: req.script,

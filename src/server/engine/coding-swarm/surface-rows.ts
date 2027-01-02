@@ -6,6 +6,7 @@
 import type {
   DeclaredParamSlot,
   ObservedMountFact,
+  ShownSettlement,
   SurfaceAnswer,
   SurfaceDiscoverySource,
   SurfaceProof,
@@ -13,6 +14,7 @@ import type {
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { OpenOperationRow } from './unproved-operations.ts'
+import type { OpenWorkRow } from './open-work-rows.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import type {
@@ -20,8 +22,7 @@ import type {
   MethodSiblings,
   OperationReachState,
   UnsentAllowedRow,
-  UnsentMutatingRow,
-  UnsentReadRow,
+  UnsentOperationRow,
 } from './method-sibling-frontier.ts'
 import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
 import type { SourceRead } from './source-read-ranges.ts'
@@ -39,6 +40,19 @@ export interface RouteFileRow {
   readonly read: SourceRead | null
 }
 
+/** A proof as `route-coverage.json` spells it: the claims beside the verdict, and no exchange of its rounds. */
+export type ShownProof = Omit<SurfaceProof, 'verdict'> & {
+  readonly verdict: ShownSettlement
+  readonly sealedClaims?: readonly string[]
+}
+
+export function shownProofOf({ verdict, ...proof }: SurfaceProof): ShownProof {
+  if (verdict.kind !== 'policy_sealed') return { ...proof, verdict }
+  const { kind, outcome, sealed } = verdict
+  const claims = sealed.kind === 'unnamed' ? {} : { sealedClaims: sealed.claims }
+  return { ...proof, ...claims, verdict: { kind, outcome } }
+}
+
 /** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
 export interface SurfaceOperationRow {
   /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
@@ -52,7 +66,7 @@ export interface SurfaceOperationRow {
   readonly paramSlots: readonly DeclaredParamSlot[]
   /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
   readonly authEvidence: readonly SurfaceAnswer[]
-  readonly proofs: readonly SurfaceProof[]
+  readonly proofs: readonly ShownProof[]
   readonly liveExemplar: string | null
 }
 
@@ -63,9 +77,9 @@ export interface SurfaceCoverage {
   /** Every operation with a proof family still open: the `OP` rows of `kovo-board open`, claimed ones included. */
   readonly open_operations: readonly OpenOperationRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
-  readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
+  readonly unsent_mutating_ops: readonly UnsentOperationRow[]
   /** Every other operation something named and no request reached, spelled as `unsent_mutating_ops` spells its rows. */
-  readonly unsent_source_reads: readonly UnsentReadRow[]
+  readonly unsent_source_reads: readonly UnsentOperationRow[]
   readonly get_only_paths: readonly GetOnlyPathRow[]
   readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
   /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */
@@ -141,24 +155,20 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
 
 /** Raw surface counts (the footer's `siblings`, `open_work`, and `route_ledger` through `unanchored_sibling_files`) and the route files. */
 export interface RouteLedgerTally {
-  /** Every operation with a proof family still open (`openOperationsOf`). */
-  readonly open: readonly OpenOperationRow[]
+  /** Every operation with a proof family still open, beside its path's others (`openWorkRowsOf`). */
+  readonly open: readonly OpenWorkRow[]
   /** Distinct operations something named. */
   readonly discovered: number
   /** Distinct operations a request reached. */
   readonly wireSent: number
-  /** Those of them the app acted on no request of (`OperationReachState`). */
-  readonly probedUnserved: number
+  /** The open rows of those the app acted on no request of (`probedUnservedRowsOf`). */
+  readonly probedUnserved: readonly OpenWorkRow[]
   /** Distinct operations something named and no request reached. */
   readonly unsent: number
   /** Distinct operations the wire served (`isServedAnswer`) or answered `3xx`. */
   readonly live: number
   /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
   readonly verbsSent: Readonly<Record<string, number>>
-  /** Paths `GET` was sent to and no state-changing method was. */
-  readonly getOnlyPaths: number
-  /** Paths whose server declared a method in `Allow` that no request used there. */
-  readonly unsentAllowedPaths: number
   /** The rows behind `unsent_mutating_ops`, `get_only_paths` and `unsent_allowed_methods`. */
   readonly siblings: MethodSiblings
   /** Distinct operations a declared or served spec names, the unplaced GraphQL ones included. */

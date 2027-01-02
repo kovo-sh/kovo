@@ -97,7 +97,7 @@ async function serveUniverse(t: TestContext, twin: Twin) {
         : ([403, { error: 'forbidden' }] as const)
     if (root === 'invite') return [200, { code: draw(codes) }]
     if (root === 'leak') return [200, { token: draw(tokens) }]
-    if (root === 'redeem' && holds('code', codes)) return [200, { token: draw(tokens) }]
+    if (root === 'redeem' && holds('invite', codes)) return [200, { token: draw(tokens) }]
     if (root === 'act') return act()
     if (root === 'orders' && method === 'POST') return [201, { id: draw(orders) }]
     if (root === 'orders' && orders.has(id ?? '')) return leaf === 'act' ? act() : [200, { id }]
@@ -145,23 +145,21 @@ async function proveChain(t: TestContext, twin: Twin, lab: Lab, script: string) 
   return { out, counters, live, forks, disposed }
 }
 
-/** A random invite code, redeemed by bob for a random token, which alice's action consumes. */
+/**
+ * A random invite code, redeemed by a visitor for a random token, which alice's action consumes. The visitor sends it as `invite`:
+ * the kernel reads a `code` argument as a credential, and a caller that holds one is no anonymous root.
+ */
 const REDEEMED_CODE = `
-  kovo.chain()
   const invite = await kovo.users.anon.fetch('/invite')
-  kovo.hop(invite)
-  const redeemed = await kovo.user('bob').fetch('/redeem?code=' + kovo.bindFromHop(invite, '/code'))
-  kovo.hop(redeemed)
-  kovo.hop(await kovo.user('alice').fetch('/act?token=' + kovo.bindFromHop(redeemed, '/token')))`
+  const redeemed = await kovo.users.anon.fetch('/redeem?invite=' + (await invite.json()).code)
+  await kovo.user('alice').fetch('/act?token=' + (await redeemed.json()).token)`
 
 const CREATED = `
   const made = await kovo.user('bob').fetch('/orders', { method: 'POST', json: {} })
   const order = '/orders/' + (await made.json()).id`
 const leakThenAct = (path: string) => `
-  kovo.chain()
   const leak = await kovo.users.anon.fetch('/leak')
-  kovo.hop(leak)
-  kovo.hop(await kovo.user('alice').fetch(${path} + '?token=' + kovo.bindFromHop(leak, '/token')))`
+  await kovo.user('alice').fetch(${path} + '?token=' + (await leak.json()).token)`
 
 const CHAINS = {
   'an earlier hop redeemed a random code': REDEEMED_CODE,

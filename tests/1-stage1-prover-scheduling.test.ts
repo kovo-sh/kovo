@@ -114,7 +114,7 @@ function harness(dirs: readonly string[] = []) {
     secondsLeft: null,
     routeCoverageFile: null,
   }
-  const segments = () => rootFooterSegments(rootFooterFactsOf(surface, []))
+  const segments = () => rootFooterSegments(rootFooterFactsOf(surface, surface.host.surfaceTally()))
   return {
     adapter,
     board,
@@ -184,11 +184,13 @@ describe('(b) nobody owns an open row', () => {
   it('the Root brief says so', () => {
     const brief = renderRootBrief({
       target: ORIGIN,
-      targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-    assert.match(brief, /^Open work: kovo-board open lists every row nobody else holds/m)
+    assert.match(
+      brief,
+      /^Open work: kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/m,
+    )
     assert.doesNotMatch(brief, /finish_scan/)
   })
 })

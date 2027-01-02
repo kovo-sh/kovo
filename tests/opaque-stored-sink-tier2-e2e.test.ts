@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import type { LiveRunSessionClose } from '../src/server/engine/live-adapters.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -425,19 +425,12 @@ const DONE: LiveRunSessionClose = {
 }
 /** An upload handler that sends the stored bytes back inline. */
 const INLINE_UPLOAD = verdict({
-  violationCase: 'The handler serves any uploaded file inline on the application origin.',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'unescaped_stored_sink',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
+  reasoning: 'The handler serves any uploaded file inline on the application origin.',
+  confidence: 'high',
+  citations: [cite(1), cite(2)],
 })
 /** The same wire, where the source is a preview whose users author the HTML or SVG they see. */
-const INTENDED_PREVIEW = verdict({
-  steelmanDefense: 'The handler previews the HTML or SVG its users are meant to author.',
-  executedBranchPolicy: 'explicitly_open_branch',
-  requirementBasis: 'executable_production_code',
-})
+const INTENDED_PREVIEW = verdict({})
 
 /** A run that streams its reviews; every one is answered with `reply`. `laterField` carries the later script. */
 async function streamed(t: TestContext, reply: AttorneyInvocation, laterField = 'text') {

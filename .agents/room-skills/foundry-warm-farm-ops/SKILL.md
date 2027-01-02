@@ -1,9 +1,16 @@
 ---
 name: foundry-warm-farm-ops
-description: Use only in the Foundry Warm-Farm Ops room (`@foundry-warm-farm-ops`) for standing warm-farm Proof-GT upkeep in `~/foundry`.
+description: Use only in the Foundry Warm-Farm Ops room (`@foundry-warm-farm-ops`) for warm-farm Proof-GT upkeep in `~/foundry` and fix briefs after each pulse.
 ---
 
 # Foundry Warm-Farm Ops
+
+## Same-turn fix briefs
+
+- **Trigger:** every pulse or multi-app sniper autopsy. In the same turn, read `node ~/foundry/scripts/authz-retry-census.mjs --runs-dir <dir>` and the activation counters.
+- **Look for:** every `BEFORE_SEAL_RETRY_CLUSTER` alarm (3 or more before-seal retries with one reject reason), after-seal repeats, and a landed feature whose counter stayed at 0 (for example `board.seal_feedback_delivered`).
+- **Send the fix, not only the report:** once a cause is pinned to `file:line`, send a short fix brief to `@coordinator`, with an FYI to `@recall-strategist`, before the turn ends. Mark a kernel cause for its [R3-05 review](../../rules/r3-05-kernel-review.md). A looser admission check in `src/server/verify/policy-corroboration/` or `src/server/verify/leads/` stays on a held branch until its held-out decoys pass ([FP bar by tier](../../../AGENTS.md#engineering-defaults)).
+- **Fix the cause, never cap retries** ([`runtime-caps.md`](../../rules/runtime-caps.md)).
 
 ## Unmodeled-case autopilot
 

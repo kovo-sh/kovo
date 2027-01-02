@@ -1,26 +1,37 @@
 /**
- * Phase-0 role-denial backfill + RBAC pre-probe witness armer.
+ * Phase-0 captures in the live role-denial ledger (<5s, $0, no mocks: a 127.0.0.1 app, the real broker, recorder, store
+ * and ledger):
  *
- *   - `backfillRoleDenialLedgerFromPhase0`: Phase-0 principal captures reach the REAL live role-denial ledger only when
- *     each hop carries an attested fingerprint, auth generation and wire seq; a superseded generation, an ambiguous
- *     fingerprint, a truncated body or a non-fresh ledger never feeds it.
- *   - `ensurePreProbeRoleWitness`: over a real 127.0.0.1 server, a GET read-framing gap brokers exactly one owner read and
- *     one member read of the query-stripped probe path; every other shape (session-ending GET, retired parent-entity
- *     child route, resolved premise, repeat attempt) sends nothing extra.
+ *   - `backfillVetoTranscriptFromPhase0` records every whole capture into the same-origin transcript and pairs none, so
+ *     a captured account's request no longer cuts the transcript of its origin;
+ *   - the sibling guard of an anonymous create (`brokerSiblingGuard`) then reaches a create the run saw later;
+ *   - a capture whose body was cut still cuts the transcript, and the guard sends nothing.
  */
 import assert from 'node:assert/strict'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 
 import type { CapturedWireFrame } from '../src/server/core/ports/run-graph.ts'
+import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { backfillRoleDenialLedgerFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
+import { adoptV9RunWorldState } from '../src/server/engine/run-world-state.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
+import { backfillVetoTranscriptFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
+import {
+  brokerSiblingGuard,
+  type MissingAuthWitnessPorts,
+} from '../src/server/verify/coding-prove/prove-missing-auth-witness.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { recordBrokerExchange } from '../src/server/verify/inline/exec-verify-exchange.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { withEnv } from './helpers/with-env.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
-const TENANTS: Record<string, string> = { admin: 'acme', member: 'acme' }
 
 let n = 0
 const frame = (persona: string, over: Partial<CapturedWireFrame> = {}): CapturedWireFrame => ({
@@ -48,161 +59,211 @@ const frame = (persona: string, over: Partial<CapturedWireFrame> = {}): Captured
   capturedAtMs: n,
   ...over,
 })
-type Att = {
-  credentialFingerprint: string | null
-  authGeneration: number | null
-  wireSeq: number | null
-}
 
 function runBackfill(
   frames: readonly CapturedWireFrame[],
-  att: (f: CapturedWireFrame, i: number) => Att | null,
-  ledger = new LiveRoleDenialLedger({}),
+  ledger: LiveRoleDenialLedger = new LiveRoleDenialLedger({}),
 ) {
   const events: { kind: string; outcome: unknown }[] = []
-  const byId = new Map(frames.map((f, i) => [f.hostExchangeId, att(f, i)]))
-  const outcome = backfillRoleDenialLedgerFromPhase0({
+  backfillVetoTranscriptFromPhase0({
     ledger,
     frames,
-    tenantOf: k => TENANTS[k] ?? null,
-    attestationOf: id => byId.get(id) ?? null,
-    emit: (kind, o) => events.push({ kind, outcome: o }),
+    emit: (kind, outcome) => events.push({ kind, outcome }),
   })
-  return { ledger, outcome, events }
+  return { ledger, events }
 }
-const fp = (persona: string) => (persona === 'admin' ? 'a'.repeat(32) : 'b'.repeat(32))
 
-describe('Phase-0 role-denial backfill', () => {
-  test('attested same-generation owner 2xx + member 403 pair in the live ledger, bound to the fingerprint', () => {
+describe('Phase-0 transcript backfill', () => {
+  test('an owner 2xx and a member 403 on one request join the transcript and never pair', () => {
     const frames = [frame('admin'), frame('member')]
-    const { ledger, outcome, events } = runBackfill(frames, (f, i) => ({
-      credentialFingerprint: fp(f.persona),
-      authGeneration: 1,
-      wireSeq: i + 1,
-    }))
-    assert.equal(outcome.kind, 'backfilled')
-    assert.ok(outcome.kind === 'backfilled' && outcome.fed === 2 && outcome.pairsRecorded === 1)
+    const { ledger, events } = runBackfill(frames)
+    assert.deepEqual(events, [
+      {
+        kind: 'rbac.live_denial_ledger.phase0_backfilled',
+        outcome: {
+          vetoOnly: 2,
+          dropped: { truncated: 0, no_host_exchange: 0 },
+          originsTruncated: 0,
+        },
+      },
+    ])
+    const transcript = ledger.sameOriginExchanges(ORIGIN)
+    assert.ok(transcript.kind === 'complete')
+    const ids = frames.map(f => f.hostExchangeId)
     assert.deepEqual(
-      events.map(e => e.kind),
-      ['rbac.live_denial_ledger.phase0_backfilled'],
+      [transcript.exchanges.map(e => e.exchangeId), [...transcript.backfilled]],
+      [ids, ids],
     )
-    const [pair] = ledger.pairs()
-    assert.equal(pair?.ownerCredKey, 'admin')
-    assert.equal(pair?.memberCredKey, 'member')
-    assert.equal(pair?.memberExchangeId, frames[1]!.hostExchangeId)
-    // Phase-0 concurrency is unattested: no backfilled hop claims a dispatch-after order.
-    const w = ledger.witnesses()[0]!
-    assert.equal(ledger.dispatchOrderOf(w.memberExchange)?.sentAfter, 0)
-  })
-
-  test('a denial from a superseded auth generation never reaches the ledger', () => {
-    const frames = [
-      frame('admin'),
-      frame('member'),
-      frame('member', { pathAndQuery: '/api/me', status: 200 }),
-    ]
-    const { ledger, outcome } = runBackfill(frames, (f, i) => ({
-      credentialFingerprint: fp(f.persona),
-      authGeneration: f.persona === 'member' && i === 1 ? 1 : 2,
-      wireSeq: i + 1,
-    }))
-    assert.ok(outcome.kind === 'backfilled')
-    assert.equal(outcome.dropped.superseded_generation, 1)
     assert.equal(ledger.pairsRecorded, 0)
+    assert.equal(ledger.witnesses().length, 0)
   })
 
-  test('unattested generation / fingerprint / wire seq, anon fingerprint, truncation and no tenant drop fail-closed', () => {
-    const frames = [
-      frame('admin'),
-      frame('member'),
-      frame('member', { responseBodyTruncated: true }),
-      frame('member'),
-      frame('member'),
-      frame('outsider'),
-      frame('admin', { hostExchangeId: null }),
-    ]
-    const atts: (Att | null)[] = [
-      { credentialFingerprint: fp('admin'), authGeneration: 1, wireSeq: 1 },
-      { credentialFingerprint: fp('member'), authGeneration: null, wireSeq: 2 },
-      { credentialFingerprint: fp('member'), authGeneration: 1, wireSeq: 3 },
-      { credentialFingerprint: 'anon', authGeneration: 1, wireSeq: 4 },
-      { credentialFingerprint: fp('member'), authGeneration: 1, wireSeq: null },
-      { credentialFingerprint: 'c'.repeat(32), authGeneration: 1, wireSeq: 6 },
-      null,
-    ]
-    const { ledger, outcome } = runBackfill(frames, (_f, i) => atts[i]!)
-    assert.ok(outcome.kind === 'backfilled')
-    assert.deepEqual(outcome.dropped, {
-      auth_generation_unattested: 1,
-      truncated: 1,
-      fingerprint_unattested: 1,
-      wire_seq_unattested: 1,
-      no_tenant: 1,
-      no_host_exchange: 1,
-    })
-    assert.equal(outcome.fed, 1)
-    assert.equal(ledger.pairsRecorded, 0)
-  })
-
-  test('two fingerprints inside one principal generation drop that principal entirely', () => {
-    const frames = [
-      frame('admin'),
-      frame('member'),
-      frame('member', { pathAndQuery: '/api/reports/10' }),
-    ]
-    const { ledger, outcome } = runBackfill(frames, (f, i) => ({
-      credentialFingerprint: f.persona === 'member' && i === 2 ? 'd'.repeat(32) : fp(f.persona),
-      authGeneration: 1,
-      wireSeq: i + 1,
-    }))
-    assert.ok(outcome.kind === 'backfilled')
-    assert.equal(outcome.dropped.generation_fingerprint_ambiguous, 2)
-    assert.equal(ledger.pairsRecorded, 0)
-  })
-
-  test('a ledger that already recorded live exchanges refuses the backfill outright', () => {
+  test('a live denial never pairs with a Phase-0 read, which the transcript lists first', () => {
     const ledger = new LiveRoleDenialLedger({})
+    const member = frame('member')
     ledger.recordExchange({
       exchangeId: 'live_1',
       origin: ORIGIN,
       method: 'GET',
-      pathAndQuery: '/api/me',
-      status: 200,
+      pathAndQuery: member.pathAndQuery,
+      status: 403,
       credKey: 'member',
       tenant: 'acme',
       dispatchedAfter: 0,
-      ...custodyStamps({}),
+      requestHeaders: sentHeadersOf(member.requestHeaders),
+      responseHeaders: JSON_HDR,
+      responseBody: member.rawResponseBody,
+      ...custodyStamps({ factLogSeq: 1, sessionGeneration: 'g1' }),
     })
-    const frames = [frame('admin'), frame('member')]
-    const { outcome, events } = runBackfill(
-      frames,
-      (f, i) => ({ credentialFingerprint: fp(f.persona), authGeneration: 1, wireSeq: i + 1 }),
-      ledger,
-    )
-    assert.deepEqual(outcome, { kind: 'refused', reason: 'ledger_not_fresh', frames: 2 })
-    assert.equal(events.length, 1)
+    const owner = frame('admin')
+    runBackfill([owner], ledger)
     assert.equal(ledger.pairsRecorded, 0)
+    const transcript = ledger.sameOriginExchanges(ORIGIN)
+    assert.ok(transcript.kind === 'complete')
+    assert.deepEqual(
+      transcript.exchanges.map(e => e.exchangeId),
+      [owner.hostExchangeId, 'live_1'],
+    )
+  })
+
+  test('a cut path or body, or a missing host exchange id, cuts its own origin only', () => {
+    const cuts: readonly (readonly [
+      Partial<CapturedWireFrame>,
+      'truncated' | 'no_host_exchange',
+    ])[] = [
+      [{ pathTruncated: true }, 'truncated'],
+      [{ requestBodyTruncated: true }, 'truncated'],
+      [{ responseBodyTruncated: true }, 'truncated'],
+      [{ hostExchangeId: null }, 'no_host_exchange'],
+    ]
+    const other = 'http://other.local'
+    for (const persona of ['anon', 'member'])
+      for (const [over, reason] of cuts) {
+        const { ledger, events } = runBackfill([
+          frame(persona, over),
+          frame(persona, { origin: other }),
+        ])
+        const dropped = { truncated: 0, no_host_exchange: 0, [reason]: 1 }
+        assert.deepEqual(
+          events.map(e => e.outcome),
+          [{ vetoOnly: 1, dropped, originsTruncated: 1 }],
+        )
+        assert.equal(ledger.sameOriginExchanges(ORIGIN).kind, 'truncated')
+        assert.equal(ledger.sameOriginExchanges(other).kind, 'complete')
+      }
   })
 })
 
-// ---- pre-probe witness armer over a real loopback server ----
+// ---- the whole path: a recorded Phase-0 request of an account, then the sibling guard of a live round ----
 
-const hits: { persona: string; path: string }[] = []
-let base = ''
-const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-  const persona = String(req.headers['x-test-persona'] ?? '')
-  const path = req.url ?? '/'
-  hits.push({ persona, path })
-  if (path.startsWith('/api/session-end')) res.setHeader('set-cookie', 'sid=; Path=/; Max-Age=0')
-  const deny = persona === 'member' || (persona === 'admin' && path.startsWith('/api/locked'))
-  res.writeHead(deny ? 403 : 200, JSON_HDR)
-  res.end(deny ? '{"error":"forbidden"}' : '{"id":1}')
-})
-before(async () => {
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-})
-after(async () => {
-  server.closeAllConnections()
-  await new Promise<void>(r => server.close(() => r()))
+const TENANT = 'tenant-a'
+const TOKEN = 'token-of-the-owner-0123456789'
+const LONG = JSON.stringify([{ pad: 'p'.repeat(BROKER_RESPONSE_BODY_HARD_MAX_BYTES) }])
+
+/** Anyone may create a notice; only the signed-in owner may create a user. */
+async function phase0Then(t: TestContext, phase0Path: '/api/me' | '/api/export') {
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const isOwner = req.headers.authorization === `Bearer ${TOKEN}`
+    const status = req.method === 'GET' ? 200 : req.url === '/api/ops/users' && !isOwner ? 401 : 201
+    res.writeHead(status, JSON_HDR)
+    if (req.url === '/api/export') res.end(LONG)
+    else res.end(status === 401 ? '{"error":"unauthorized"}' : '{"id":7}')
+  })
+  const real = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 300,
+    personas: [{ handle: 'owner', tenantRef: TENANT, authKind: 'bearer', secret: TOKEN }],
+  })
+  const { run, assignmentId, broker, grant, secrets, graph } = real
+  const { store } = real.stored
+  const captured = await broker.executeHttp(
+    {
+      hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
+      ...{ origin, method: 'GET', pathAndQuery: phase0Path, runId: run.id, personaHandle: 'owner' },
+    },
+    grant,
+    AbortSignal.timeout(10_000),
+  )
+  const { id } = recordBrokerExchange(store, run, assignmentId, captured, secrets)
+  const stored = store.getExchange(run.id, id)
+  assert.equal(stored.personaHandle, 'owner')
+  assert.equal(stored.authGeneration, null, 'no recorder attests an auth generation')
+  adoptV9RunWorldState({ runId: run.id, storage: store, approvedOrigins: [origin], secrets })
+
+  const egress = realEgressContext(real)
+  const { ledger } = egress.liveRoleDenial
+  const { events } = runBackfill(graph.capturedWireVault.listReplayable(), ledger)
+  const afterBackfill = ledger.sameOriginExchanges(origin).kind
+  const pairsRecorded = ledger.pairsRecorded
+
+  const transport = createV9BrokerTransport(egress)
+  const create = async (persona: string, path: string): Promise<RecordedProveExchange> => {
+    const res = await transport({
+      round: { kind: 'no_round', reason: 'test' },
+      hopCustody: 'isolated_prove',
+      ...{ origin, method: 'POST', path, headers: JSON_HDR, body: '{"name":"n"}' },
+      ...(persona === 'anonymous' ? {} : { principalId: persona }),
+    })
+    const isOwner = persona === 'owner'
+    return {
+      ...{ exchangeId: res.exchangeId, seq: 1, origin, method: 'POST', path, pathAndQuery: path },
+      ...{ query: {}, rawRequestUrl: path, rawRequestHeaders: {}, rawRequestBody: undefined },
+      ...{ requestHeaders: {}, requestBody: undefined, requestJson: undefined },
+      ...{ status: res.status, responseHeaders: {}, responseBody: '', responseJson: undefined },
+      ...{ actorPersona: persona, actorTenant: isOwner ? TENANT : null, actorRole: null },
+      ...{ credentialFingerprint: null, usedHandles: [] },
+    }
+  }
+  // The round comes after Phase 0: the owner creates a user, then the anonymous probe creates a notice.
+  assert.equal((await create('owner', '/api/ops/users')).status, 201)
+  const probe = await create('anonymous', '/api/ops/notices')
+  assert.equal(probe.status, 201)
+  const replayed: string[] = []
+  const counted: string[] = []
+  const ports: MissingAuthWitnessPorts = {
+    replayAs: async (persona, source) => {
+      replayed.push(`${persona} ${source.method} ${source.pathAndQuery}`)
+      return { kind: 'sent', exchange: await create(persona, source.pathAndQuery) }
+    },
+    peerReplay: {
+      personaMap: new Map([
+        [
+          'owner',
+          { id: 'owner', tenant: TENANT, role: 'owner', authenticated: true, routingHeaders: {} },
+        ],
+      ]),
+      replayAsPersona: () => Promise.reject(new Error('the sibling guard asks no peer')),
+    },
+    roleWitnesses: createRoleWitnessPort(ledger),
+    onCounter: name => void counted.push(name),
+  }
+  const miss = await brokerSiblingGuard(ports, probe)
+  return { events, afterBackfill, pairsRecorded, miss, replayed, counted }
+}
+
+describe('a recorded Phase-0 request of an account, then the sibling guard', () => {
+  let env: Disposable
+  before(() => {
+    env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  })
+  after(() => env[Symbol.dispose]())
+
+  test('whole: the transcript stays complete and the guard replays the later sibling create', async t => {
+    const seen = await phase0Then(t, '/api/me')
+    assert.equal(seen.events.length, 1)
+    assert.equal(seen.afterBackfill, 'complete')
+    assert.equal(seen.pairsRecorded, 0)
+    assert.equal(seen.miss, null)
+    assert.deepEqual(seen.replayed, ['anonymous POST /api/ops/users', 'owner POST /api/ops/users'])
+    assert.equal(seen.counted.length, 1)
+  })
+
+  test('cut: a body the broker could not keep whole cuts the transcript and nothing is replayed', async t => {
+    const seen = await phase0Then(t, '/api/export')
+    assert.equal(seen.afterBackfill, 'truncated')
+    assert.equal(seen.pairsRecorded, 0)
+    assert.equal(seen.miss, 'run_transcript_truncated')
+    assert.deepEqual([seen.replayed, seen.counted], [[], []])
+  })
 })

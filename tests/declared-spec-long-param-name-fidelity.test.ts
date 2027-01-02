@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 
 const LONG_HEADER = 'X-Tenant-Correlation-Request-Identifier-V2'
 const LONG_QUERY = 'filter[relationships.organization.attributes.name]'
@@ -56,10 +56,10 @@ describe('declared spec long parameter-name fidelity', () => {
       'path param no longer matches its template slot',
     )
     assert.deepEqual(
-      declaredBodySlots(op.bodies).map(b => b.name),
+      declaredBodyFieldPaths(op.bodies).map(b => b.name),
       [LONG_BODY_KEY],
     )
-    for (const name of [...names, ...declaredBodySlots(op.bodies).map(b => b.name)])
+    for (const name of [...names, ...declaredBodyFieldPaths(op.bodies).map(b => b.name)])
       assert.ok(!name.includes('…'), `non-wire ellipsis in ${name}`)
   })
 
@@ -74,7 +74,7 @@ describe('declared spec long parameter-name fidelity', () => {
       ['X-Tenant-Id', 'filter[name]', 'inviteId'].sort(),
     )
     assert.deepEqual(
-      declaredBodySlots(op.bodies).map(b => b.name),
+      declaredBodyFieldPaths(op.bodies).map(b => b.name),
       ['expires_at'],
     )
   })

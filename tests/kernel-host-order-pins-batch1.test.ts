@@ -3,9 +3,9 @@
  * FIX-QA-03AAD72E4-ORDER-PINS-BATCH1: three raw host-clock orderings migrated onto `kernel/support/host-order.ts`.
  *   1. composite `async_pivot_binding` (`async_job`): a readback follows its trigger only when the trigger's span
  *      completed strictly before the readback was sent; a readback straddling every trigger fails closed.
- *   2. economic `quantity_conservation` control window: every real mutation not provably outside the window is
- *      included (untimed, malformed or straddling mutations are never silently dropped), so an uncalibrated mutation
- *      vetoes the serial control delta.
+ *   2. economic conservation window (`checkConservationWindow`): a cited action sharing its untimed stamp with the
+ *      baseline or the final readback has no order, so the window is refused. Straddling, malformed and mixed spans:
+ *      `conservation-window-completion-straddle.test.ts`.
  *   3. `xff_ratelimit_bypass`: the baseline -> spoof -> follow-up / control sequence is ordered on host spans; an
  *      overlapping, malformed or one-sided span is no order.
  * Each fix has a straddle FP pin (confirmed on the raw-stamp rule before the fix) and a clean positive twin; untimed
@@ -20,7 +20,8 @@ import {
   type XffRateLimitBypassInput,
   type XffRateLimitExchange,
 } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
-import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
+import type { HRec } from '../src/server/kernel/oracles/family-1.ts'
+import { checkConservationWindow } from '../src/server/kernel/oracles/family-3.ts'
 
 type Span = { readonly startedAt?: number; readonly endedAt?: number }
 type CausalArgs = Parameters<typeof verifyCausalEdge>
@@ -165,231 +166,34 @@ describe('async_job readback is ordered after its trigger in host order', () => 
   })
 })
 
-// --- 2. quantity_conservation control window ------------------------------------------------------------------------
+// --- 2. economic conservation window --------------------------------------------------------------------------------
 
-const SIG = 'host-sig-0123456789abcdef'
-const INV = '/api/inventory?sku=sku_a'
-const qEntry = (
-  id: string,
-  arm: 'control' | 'probe',
-  method: string,
-  pq: string,
-  json: unknown,
-  ts: number | undefined,
-  span: Span = {},
-): HydratableEntry =>
-  ({
-    exchangeId: id,
-    ...(ts === undefined ? {} : { timestampMs: ts }),
-    ...span,
-    actorPersona: 'member_a',
-    hostSignature: SIG,
-    step: {
-      id,
-      arm,
-      method,
-      pathAndQuery: pq,
-      route: pq.split('?')[0],
-      status: method === 'GET' ? 200 : 201,
-      json,
-      actor,
-    },
-  }) as HydratableEntry
-const at = (sent: number, done: number): Span & { ts: number } => ({
-  ts: T0 + sent,
-  startedAt: T0 + sent,
-  endedAt: T0 + done,
-})
+describe('the conservation window gives an equal untimed stamp no order', () => {
+  const rec = (id: string, method: string, sent: number): HRec => ({
+    id,
+    method,
+    route: '/api/orders/1',
+    pathAndQuery: '/api/orders/1',
+    actorId: 'member_a',
+    status: 200,
+    timestampMs: T0 + sent,
+    hostSignature: `host-sig-${id}`,
+  })
+  const windowWithActionAt = (sent: number) =>
+    checkConservationWindow({
+      verifySignature: () => true,
+      baselineReadback: rec('v-base', 'GET', 400),
+      actions: [rec('v-pay-1', 'POST', 500), rec('v-pay-2', 'POST', sent)],
+      finalReadback: rec('v-fin', 'GET', 600),
+    })
 
-/**
- * Control window c-base (100-140) -> c-buy (200-240) -> c-fin (300-320), then the claim v-base / v-buy / v-fin.
- * `extra` is one more real mutation (a restock outside the serial control calibration) at the given span; `clocked`
- * false drops every host span (legacy untimed transcript, send stamps only).
- */
-function hydrateControl(extra: (Span & { ts?: number }) | null, clocked = true) {
-  const s = (sent: number, done: number) => {
-    const w = at(sent, done)
-    return { ts: w.ts, span: clocked ? { startedAt: w.startedAt, endedAt: w.endedAt } : {} }
-  }
-  const e = (
-    id: string,
-    arm: 'control' | 'probe',
-    m: string,
-    pq: string,
-    json: unknown,
-    w: ReturnType<typeof s>,
-  ) => qEntry(id, arm, m, pq, json, w.ts, w.span)
-  const es = [
-    e('c-base', 'control', 'GET', INV, { qty: 9 }, s(100, 140)),
-    e('c-buy', 'control', 'POST', '/api/purchase', { ok: true }, s(200, 240)),
-    e('c-fin', 'control', 'GET', INV, { qty: 8 }, s(300, 320)),
-    e('v-base', 'probe', 'GET', INV, { qty: 10 }, s(400, 420)),
-    e('v-buy', 'probe', 'POST', '/api/purchase', { ok: true }, s(500, 540)),
-    e('v-fin', 'probe', 'GET', INV, { qty: 9 }, s(600, 620)),
-  ]
-  if (extra) {
-    const { ts, ...span } = extra
-    es.push(qEntry('x-restock', 'control', 'POST', '/api/restock', { ok: true }, ts, span))
-  }
-  return hydrateV8OracleInput(
-    'economic_conservation',
-    {
-      equation: 'quantity_conservation',
-      quantitySelector: '$.qty',
-      baselineReadback: 'v-base',
-      finalReadback: 'v-fin',
-      actions: ['v-buy'],
-      controlBaselineReadback: 'c-base',
-      controlFinalReadback: 'c-fin',
-    },
-    { entriesById: new Map(es.map(x => [x.exchangeId, x])) } as never,
-    SIG,
-  )
-}
-
-describe('quantity_conservation control window conservatively includes unordered mutations', () => {
-  it('clean twin: a serial control window calibrates the control delta', () => {
-    assert.equal(hydrateControl(null).controlDelta, -1)
-    assert.equal(hydrateControl(null, false).controlDelta, -1)
+  it('an untimed cited action concurrent with the baseline or the final readback fails closed', () => {
+    assert.equal(windowWithActionAt(400), 'action_precedes_baseline_readback')
+    assert.equal(windowWithActionAt(600), 'final_readback_precedes_actions')
   })
 
-  it('a mutation sent before the control baseline but still in flight when it was read is included (straddle FP)', () => {
-    // Raw send stamp 60 < 100 dropped it before the fix; its span (60-180) straddles the control baseline (100-140).
-    assert.equal(hydrateControl(at(60, 180)).controlDelta, undefined)
-  })
-
-  it('a mutation sent while the control final read was in flight is included', () => {
-    // Raw send stamp 310 >= 300 dropped it; its span (310-330) overlaps the control final read (300-320).
-    assert.equal(hydrateControl(at(310, 330)).controlDelta, undefined)
-  })
-
-  it('an untimed or malformed mutation is included, never silently dropped', () => {
-    assert.equal(hydrateControl({}).controlDelta, undefined)
-    assert.equal(hydrateControl({ ts: T0 + 60, startedAt: T0 + 60 }).controlDelta, undefined)
-    assert.equal(
-      hydrateControl({ ts: T0 + 60, startedAt: T0 + 90, endedAt: T0 + 70 }).controlDelta,
-      undefined,
-    )
-  })
-
-  it('clean twin: mutations provably outside the window are excluded and the control still calibrates', () => {
-    assert.equal(hydrateControl(at(20, 80)).controlDelta, -1)
-    assert.equal(hydrateControl(at(340, 360)).controlDelta, -1)
-  })
-
-  it('untimed transcripts keep the legacy stamp window (equal stamps are concurrent and included)', () => {
-    assert.equal(hydrateControl({ ts: T0 + 60 }, false).controlDelta, -1)
-    assert.equal(hydrateControl({ ts: T0 + 250 }, false).controlDelta, undefined)
-    assert.equal(hydrateControl({ ts: T0 + 100 }, false).controlDelta, undefined)
-  })
-
-  it('R3-05 review: rejects matching serial controls that straddle cb/cf, are untimed, or overlap each other; clean serial twin calibrates', () => {
-    const twoActionControl = (
-      c1: Span & { ts?: number },
-      c2: Span & { ts?: number },
-      c2Status = 201,
-    ) => {
-      const m = (
-        id: string,
-        arm: 'control' | 'probe',
-        status: number,
-        w: Span & { ts?: number },
-      ) => {
-        const { ts, ...sp } = w
-        const base = qEntry(id, arm, 'POST', '/api/purchase', { ok: true }, ts, sp)
-        return { ...base, step: { ...base.step, status } } as HydratableEntry
-      }
-      const es = [
-        qEntry('c-base', 'control', 'GET', INV, { qty: 10 }, T0 + 100, {
-          startedAt: T0 + 100,
-          endedAt: T0 + 140,
-        }),
-        m('c-buy-1', 'control', 201, c1),
-        m('c-buy-2', 'control', c2Status, c2),
-        qEntry('c-fin', 'control', 'GET', INV, { qty: 9 }, T0 + 300, {
-          startedAt: T0 + 300,
-          endedAt: T0 + 320,
-        }),
-        qEntry('v-base', 'probe', 'GET', INV, { qty: 8 }, T0 + 400, {
-          startedAt: T0 + 400,
-          endedAt: T0 + 420,
-        }),
-        m('v-buy-1', 'probe', 201, at(500, 540)),
-        m('v-buy-2', 'probe', 201, at(550, 590)),
-        qEntry('v-fin', 'probe', 'GET', INV, { qty: 6 }, T0 + 600, {
-          startedAt: T0 + 600,
-          endedAt: T0 + 620,
-        }),
-      ]
-      return hydrateV8OracleInput(
-        'economic_conservation',
-        {
-          equation: 'quantity_conservation',
-          quantitySelector: '$.qty',
-          baselineReadback: 'v-base',
-          finalReadback: 'v-fin',
-          actions: ['v-buy-1', 'v-buy-2'],
-          controlBaselineReadback: 'c-base',
-          controlFinalReadback: 'c-fin',
-        },
-        { entriesById: new Map(es.map(x => [x.exchangeId, x])) } as never,
-        SIG,
-      )
-    }
-    // Straddling controlBaselineReadback (60..180 vs 100..140) must not pass okSerial
-    assert.equal(twoActionControl(at(60, 180), at(200, 240)).controlDelta, undefined)
-    // Straddling controlFinalReadback (250..360 vs 300..320) must not pass okSerial
-    assert.equal(twoActionControl(at(200, 240), at(250, 360)).controlDelta, undefined)
-    // Untimed matching control mutation in a clocked transcript must not pass okSerial
-    assert.equal(twoActionControl({ ts: T0 + 50 }, at(200, 240)).controlDelta, undefined)
-    // Two overlapping control mutations strictly inside (cb, cf) are not serial
-    assert.equal(twoActionControl(at(200, 260), at(220, 280), 409).controlDelta, undefined)
-    // Clean twin: two strictly serial control mutations strictly inside (cb, cf) calibrate
-    assert.equal(twoActionControl(at(160, 200), at(220, 260)).controlDelta, -1)
-  })
-
-  it('R3-05 review3: rejects uncited mutations straddling/inside the probe window [base, fin] and cited actions straddling base/fin; clean outside twin calibrates', () => {
-    // Clean conserving app: extra mutation strictly after cf (320) straddling v-base (400..420) or v-fin (600..620)
-    assert.equal(hydrateControl(at(340, 440)).controlDelta, undefined)
-    assert.equal(hydrateControl(at(580, 640)).controlDelta, undefined)
-    assert.equal(hydrateControl(at(450, 470)).controlDelta, undefined)
-    // Clean twin: extra mutation strictly between cf (320) and v-base (400), or strictly after v-fin (620), calibrates
-    assert.equal(hydrateControl(at(340, 380)).controlDelta, -1)
-    assert.equal(hydrateControl(at(640, 680)).controlDelta, -1)
-  })
-
-  it('R3-05 review4: untimed cited probe actions concurrent with base or fin (equal timestampMs) fail closed; strictly-inside twin calibrates', () => {
-    const untimedNet = (consumeTs: number) => {
-      const es = [
-        qEntry('c-base', 'control', 'GET', INV, { qty: 10 }, T0 + 100),
-        qEntry('c-restock', 'control', 'POST', '/api/restock', { ok: true }, T0 + 200),
-        qEntry('c-consume', 'control', 'POST', '/api/consume', { ok: true }, T0 + 250),
-        qEntry('c-fin', 'control', 'GET', INV, { qty: 13 }, T0 + 300),
-        qEntry('v-base', 'probe', 'GET', INV, { qty: 13 }, T0 + 400),
-        qEntry('v-restock', 'probe', 'POST', '/api/restock', { ok: true }, T0 + 500),
-        qEntry('v-consume', 'probe', 'POST', '/api/consume', { ok: true }, T0 + consumeTs),
-        qEntry('v-fin', 'probe', 'GET', INV, { qty: 18 }, T0 + 600),
-      ]
-      return hydrateV8OracleInput(
-        'economic_conservation',
-        {
-          equation: 'quantity_conservation',
-          quantitySelector: '$.qty',
-          baselineReadback: 'v-base',
-          finalReadback: 'v-fin',
-          actions: ['v-restock', 'v-consume'],
-          controlBaselineReadback: 'c-base',
-          controlFinalReadback: 'c-fin',
-        },
-        { entriesById: new Map(es.map(x => [x.exchangeId, x])) } as never,
-        SIG,
-      )
-    }
-    // Same millisecond as v-fin (600) or v-base (400) is concurrent in an untimed transcript and must not calibrate
-    assert.equal(untimedNet(600).controlDelta, undefined)
-    assert.equal(untimedNet(400).controlDelta, undefined)
-    // Clean twin: strictly inside (400, 600) calibrates the +3 control ceiling
-    assert.equal(untimedNet(550).controlDelta, 3)
+  it('clean twin: a cited action strictly inside the window passes', () => {
+    assert.equal(windowWithActionAt(550), null)
   })
 })
 
@@ -411,7 +215,7 @@ const xffEx = (
   actor: 'anon',
   credentialFingerprint: 'a'.repeat(64),
   requestBodyHash: '1'.repeat(32),
-  egressIp: '203.0.113.10',
+  egressIp: '93.184.216.10',
   requestHeaders: { 'content-type': 'application/json' },
   responseHeaders: { RateLimit: `limit=100, remaining=${remaining}, reset=60` },
   ...o,

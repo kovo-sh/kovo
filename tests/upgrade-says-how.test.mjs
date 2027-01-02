@@ -1,219 +1,43 @@
+// @no-compile-cache: copies of the CLI, each at a path of its own, would leave 21,000 entries per run
 /**
  * `kovo upgrade` moves the server to the version of the CLI that runs it. When the server has that version already, it does not
  * say "upgraded": it says which version runs, and names the one command that gets a newer Kovo for the way this one was installed.
  *
  * And an update can be taken back: every start of a new server looks at the database first, a failed one names what gets the user
- * back, and `kovo upgrade --back` does it. The look and the way back are the server's own, on a real database in a temp dir.
+ * back, and `kovo upgrade --back` does it. What a server says that refuses, is slow or dies in the change is here too.
  *
- * Each case runs a copy of the CLI, stamped with a version, from the folder where that way of installing puts it. Docker is a
- * fake, homes are temp dirs, and a request to anything but the local server fails the test.
+ * The computer, its fake Docker and the real database are those of helpers/upgrade-computer.mjs.
+ * More of the way back: upgrade-way-back, upgrade-many-versions and upgrade-any-order.
  */
 import assert from 'node:assert/strict'
-import {
-  cpSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { pathToFileURL } from 'node:url'
-import { inspect } from 'node:util'
-import {
-  changeStoreForm,
-  goBack,
-  lookAtStore,
-} from '../src/server/storage/store-before-migration.ts'
+import { changeStoreForm } from '../src/server/storage/store-before-migration.ts'
 import {
   openSqliteDatabase,
   SchemaDowngradeError,
   STORE_SCHEMA_VERSION,
 } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
+import {
+  CLI,
+  commands,
+  computer,
+  EARLIER,
+  logOf,
+  olderCopy,
+  PLACED,
+  RAW,
+  RC,
+  RELEASE,
+  TOKEN,
+  updated,
+  wordsOf,
+} from './helpers/upgrade-computer.mjs'
 
-const CLI = join(import.meta.dirname, '..', 'packages', 'cli')
-const RAW = 'https://raw.githubusercontent.com/kovo-sh/kovo'
-const [RELEASE, RC] = ['0.0.7', '0.0.7-rc.1']
-const URL_HERE = 'http://127.0.0.1:8000'
-const PLACED = '.kovo/cli'
 const GLOBAL = 'lib/node_modules/@kovo-sh/cli'
 const NPX = '_npx/0a1b/node_modules/@kovo-sh/cli'
-
-/** A computer with Kovo `version` in `folder`; `installRef`: from an installer older than the server pin, at that git ref. */
-async function computer(t, { folder, version, platform = 'linux', installRef = null }) {
-  const homedir = mkdtempSync(join(tmpdir(), 'kovo-upgrade-says-'))
-  t.after(() => rmSync(homedir, { recursive: true, force: true }))
-  const cli = join(homedir, folder)
-  cpSync(CLI, cli, { recursive: true })
-  const manifest = join(cli, 'package.json')
-  const stamped = { ...JSON.parse(readFileSync(manifest, 'utf8')), version }
-  writeFileSync(manifest, JSON.stringify(stamped))
-  if (installRef !== null) writeFileSync(join(cli, 'install.json'), `{"ref":"${installRef}"}`)
-  const load = name => import(pathToFileURL(join(cli, 'src', name)).href)
-  const { cmdUpgrade } = await load('stack-upgrade.mjs')
-  const { materializeStack, startStack, writeState } = await load('stack.mjs')
-  const { unfinishedStart } = await load('stack-back.mjs')
-  const { createContext, readState, CliError } = await load('util.mjs')
-  const home = join(homedir, 'stack')
-  materializeStack(home)
-
-  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-  // `data`: the folder with the database, which the new server changes when it starts, unless `changes` is false.
-  const docker = {
-    upFails: false,
-    serverUp: false,
-    starts: 0,
-    stops: 0,
-    sick: false,
-    data: null,
-    changes: true,
-    room: Infinity,
-    onStart: () => {},
-    /** What a start of the server writes to its log; null: nothing, and it does not end by itself. */
-    says: null,
-    /** How many seconds after `up` it says that. */
-    after: 0,
-    /** The container's starts, each with its log, as Docker keeps them. */
-    log: [],
-    asked: [],
-    /** Does the server's container run? One that is off changes nothing any more. */
-    on: false,
-    stopFails: false,
-    /** How often Docker started the server again by itself since the last `up`. */
-    restarts: 0,
-    /** For each look at the database: did the server's container run then? */
-    looks: [],
-    /** What the server does when the command stops it, before it ends. */
-    onStop: () => {},
-  }
-  const stop = () => {
-    if (docker.stopFails)
-      return { code: 1, stdout: '', stderr: 'tried to kill it, but got no exit' }
-    docker.onStop()
-    docker.on = false
-    return ok()
-  }
-  /** What the server's own program answers, in a container of the new image. */
-  const onDatabase = action => {
-    if (action === 'back') return goBack(docker.data)
-    docker.looks.push(docker.on)
-    return lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
-  }
-  let waited = 0
-  const isAtWork = () => docker.on && docker.after === Infinity
-  const runner = async (_command, args) => {
-    const last = docker.log.at(-1)
-    if (args.includes('{{json .State}}')) {
-      if (last === undefined) return { code: 1, stdout: '', stderr: 'No such container' }
-      const ended = last.says !== null && waited >= last.endsAt
-      return ok(
-        JSON.stringify({ Running: docker.on, Restarting: docker.on && ended, StartedAt: last.at }),
-      )
-    }
-    if (args.includes('{{json .RestartCount}}')) return ok(`${docker.restarts}\n`)
-    if (args[0] === 'logs') {
-      const since = args[args.indexOf('--since') + 1]
-      const [out, err] = ['stdout', 'stderr'].map(stream =>
-        docker.log.flatMap(({ at, says }) => (at >= since ? [says?.[stream] ?? ''] : [])).join(''),
-      )
-      docker.asked.push(since)
-      return { code: 0, stdout: out, stderr: err }
-    }
-    if (args[0] === 'stop') {
-      docker.stopped = args.slice(1)
-      return stop()
-    }
-    if (args[0] === 'version')
-      return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
-    if (args[0] === 'compose' && args.includes('version')) return ok('v2.40.0\n')
-    if (args[0] === 'ps') return ok(docker.serverUp || isAtWork() ? 'kovoid\n' : '')
-    if (args.includes('ps')) return ok('kovoid\n')
-    if (args[0] === 'inspect') {
-      // An image says the version of its tag, and the container the one of the image the stack files name.
-      const tag = /:(v[^:]+)$/.exec(args.at(-1))?.[1] ?? readState(home).tag
-      return ok(JSON.stringify({ 'org.opencontainers.image.version': tag }))
-    }
-    if (args.includes('run') && docker.data !== null)
-      return ok(`${JSON.stringify(onDatabase(args.at(-1)))}\n`)
-    if (args.includes('stop')) {
-      docker.stops += 1
-      return stop()
-    }
-    if (args.includes('up')) {
-      if (docker.upFails) return { code: 1, stdout: '', stderr: 'no space' }
-      // Compose leaves a container alone that runs already.
-      if (isAtWork()) return ok()
-      docker.on = true
-      docker.restarts = 0
-      docker.onStart()
-      if (docker.data !== null && docker.changes) new Store(docker.data).close()
-      docker.serverUp = !docker.sick
-      docker.starts += 1
-      const at = `2026-12-31T00:00:${String(docker.log.length).padStart(2, '0')}.5Z`
-      docker.log.push({ at, says: docker.says, endsAt: waited + docker.after * 1000 })
-    }
-    return ok()
-  }
-  /** `flags.dir` undefined: the Kovo home comes from KOVO_HOME, as the usual one. */
-  const upgrade = async (flags = {}, overrides = {}) => {
-    let stdout = ''
-    let stderr = ''
-    waited = 0
-    docker.serverUp = overrides.serverUp ?? false
-    const ctx = createContext({
-      ...{ homedir, platform, env: { KOVO_HOME: home }, runner },
-      now: () => Date.now() + waited,
-      sleep: async ms => {
-        waited += ms
-        overrides.onWait?.(waited)
-      },
-      request: async url => {
-        assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
-        if (!docker.serverUp) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
-        return { status: 200, headers: {}, text: 'ok' }
-      },
-      readTextFile: path => {
-        throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
-      },
-      stdout: text => (stdout += text),
-      stderr: text => (stderr += text),
-    })
-    if (overrides.onDatabaseWork) ctx.onDatabaseWork = overrides.onDatabaseWork
-    const argv = prefix => args => [...prefix, ...args]
-    ctx.stackRuntime = {
-      ...{ kind: 'ready', engine: 'docker', dockerHost: null },
-      ...{ dockerArgv: argv(['docker']), composeArgv: argv(['docker', 'compose']) },
-    }
-    if (overrides.status) return unfinishedStart(ctx, home, 'kovo setup --json')
-    if (overrides.up) {
-      const error = await startStack(ctx, { dir: home, json: true }).then(
-        () => null,
-        e => e,
-      )
-      assert.ok(error === null || error instanceof CliError, error?.stack)
-      return { error, stdout, waited }
-    }
-    const code = await cmdUpgrade(ctx, { dir: home, ...flags }, overrides)
-    return { code, stdout, stderr, waited }
-  }
-  /** The server as an earlier start with Kovo `from` left it. */
-  const ran = from =>
-    writeState(home, {
-      tag: `v${from}`,
-      kovoImage: `ghcr.io/kovo-sh/kovo:v${from}`,
-      workerImage: `ghcr.io/kovo-sh/kovo-worker:v${from}`,
-      server: {
-        pinned: { kind: 'release', tag: `v${from}` },
-        running: { kind: 'labeled', revision: null, version: `v${from}` },
-      },
-    })
-  const saved = () => readState(home)
-  return { home, docker, upgrade, ran, saved, load }
-}
 
 const installer = {
   linux: `curl -fsSL ${RAW}/main/install/install.sh | sh -s -- --no-setup`,
@@ -334,24 +158,31 @@ test('an install of one release says so and offers no command', async t => {
 })
 
 test('the help says what the command does, and sends nobody to a way of installing that may not be theirs', async t => {
-  for (const platform of ['linux', 'win32']) {
-    const pc = await computer(t, { folder: PLACED, version: RELEASE, platform })
-    const { runCli } = await pc.load('cli.mjs')
-    const help = async argv => {
-      let stdout = ''
-      assert.equal(await runCli(argv, { platform, env: {}, stdout: text => (stdout += text) }), 0)
-      return stdout
+  // `latest` is older than a prerelease: with its line an older server would open the newer database.
+  for (const [version, channel] of [
+    [RELEASE, 'latest'],
+    [RC, 'next'],
+  ])
+    for (const platform of ['linux', 'win32']) {
+      const pc = await computer(t, { folder: PLACED, version, platform })
+      const { runCli } = await pc.load('cli.mjs')
+      const help = async argv => {
+        let stdout = ''
+        const given = { platform, env: {}, stdout: text => (stdout += text) }
+        assert.equal(await runCli(argv, given), 0)
+        return stdout
+      }
+      const text = await help(['upgrade', '--help'])
+      assert.match(text, /Move the server .* to the version of this CLI\./)
+      assert.match(text, /names the command that gets a newer Kovo/)
+      assert.doesNotMatch(text, /roll back/)
+      const npx = platform === 'win32' ? 'npx.cmd' : 'npx'
+      for (const said of [text, await help(['--help'])]) {
+        assert.ok(said.includes(`${npx} @kovo-sh/cli@${channel} upgrade`), said)
+        assert.match(said, /only when you\s+run Kovo with npx/i)
+        assert.equal(said.match(/@kovo-sh\/cli@/g).length, 1, 'and no other line names npx')
+      }
     }
-    const text = await help(['upgrade', '--help'])
-    assert.match(text, /Move the server .* to the version of this CLI\./)
-    assert.match(text, /names the command that gets a newer Kovo/)
-    assert.doesNotMatch(text, /roll back/)
-    for (const said of [text, await help(['--help'])]) {
-      assert.match(said, /npx(\.cmd)? @kovo-sh\/cli@latest upgrade/)
-      assert.match(said, /only when you\s+run Kovo with npx/i)
-      assert.equal(said.match(/@kovo-sh\/cli@latest/g).length, 1, 'and no other line names npx')
-    }
-  }
 })
 
 test('the previous CLI rolls the server back; `--tag` of the newer one does not, and leaves the server as it is', async t => {
@@ -374,35 +205,6 @@ test('the previous CLI rolls the server back; `--tag` of the newer one does not,
   for (const path of [join(CLI, 'README.md'), join(CLI, '..', '..', 'README.md')])
     assert.doesNotMatch(readFileSync(path, 'utf8'), /To roll back, run\s+`kovo upgrade --tag/)
 })
-
-/** Kovo 0.0.6 ran on a database of the form before; then this one, 0.0.7, was installed. */
-async function updated(t) {
-  const pc = await computer(t, { folder: PLACED, version: RELEASE })
-  pc.ran('0.0.6')
-  const data = mkdtempSync(join(tmpdir(), 'kovo-upgrade-data-'))
-  t.after(() => rmSync(data, { recursive: true, force: true }))
-  new Store(data).close()
-  const path = join(data, 'kovo.sqlite')
-  const sql = text => {
-    const db = openSqliteDatabase(path)
-    db.exec(text)
-    db.close()
-  }
-  sql(`UPDATE workspaces SET name = 'before'; PRAGMA user_version = ${STORE_SCHEMA_VERSION - 1}`)
-  pc.docker.data = data
-  const json = async (flags, more) =>
-    JSON.parse((await pc.upgrade({ json: true, ...flags }, more)).stdout)
-  const name = () => {
-    const db = openSqliteDatabase(path)
-    const [row] = db.prepare('SELECT name FROM workspaces').all()
-    db.close()
-    return row.name
-  }
-  const files = () => readdirSync(data).filter(file => file.startsWith('kovo.sqlite'))
-  return { ...pc, json, sql, name, files }
-}
-const commands = ({ remediation }) => remediation.map(fix => fix.command).filter(Boolean)
-const EARLIER = `curl -fsSL ${RAW}/v0.0.6/install/install.sh | KOVO_INSTALL_REF=v0.0.6 sh -s -- --no-setup`
 
 test('a good update can be taken back: it asks first, says what is lost, and names the line that installs the version before', async t => {
   const pc = await updated(t)
@@ -530,15 +332,6 @@ test('an update whose change meets a full disk names the disk each time, and goe
   assert.equal((await pc.json()).status, 'ok')
   assert.deepEqual([pc.saved().formerServers.from, pc.name()], [null, 'before'])
 })
-
-const TOKEN = 'c0ffee'.repeat(11).slice(0, 64)
-/** What Docker has of a server that ended with this error, as Node prints one that nobody caught. */
-const logOf = error => ({
-  stdout: `  Open Kovo: http://127.0.0.1:8000/?bootstrap=${TOKEN}\n`,
-  stderr:
-    `Error: the link was http://127.0.0.1:8000/?bootstrap=${TOKEN}\n    at old (file:///app/a.ts:1:1)\n` +
-    `file:///app/src/server/store.ts:328\n    throw it\n    ^\n\n${inspect(error)}\n\nNode.js v24.13.1\n`,
-})
 const thrown = action => {
   try {
     action()
@@ -642,22 +435,6 @@ async function started(pc, command) {
   return { said: error.message, named: commands(error), answer: [how, exitCode, data.next] }
 }
 const status = pc => pc.upgrade({}, { status: true })
-
-/** What a real change of the database says in its log: all lines, and those before its last step is over. */
-function wordsOf(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-change-words-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const client = openSqliteDatabase(join(dir, 'kovo.sqlite'))
-  client.exec('CREATE TABLE one (x); PRAGMA user_version = 3')
-  const said = t.mock.method(console, 'error', () => {})
-  const step = version => ({ version, name: 'x', up() {} })
-  changeStoreForm(client, join(dir, 'kovo.sqlite'), [2, 4, 5].map(step))
-  client.close()
-  const lines = said.mock.calls.map(call => `${call.arguments[0]}\n`)
-  said.mock.restore()
-  assert.equal(lines.length, 4)
-  return lines
-}
 
 for (const command of [UP, UPGRADE])
   test(`a server that could not start stays off once Kovo has named the way back, and the next command starts it (${command})`, async t => {
@@ -856,38 +633,42 @@ test('--back stops a server that is still at work on the database before it says
   }
 })
 
-test('a start from before this command, which Docker still repeats, is not taken for the new one', async t => {
+test('a server that dies in the change each time, and that Docker starts again each time, is a failed update', async t => {
   const pc = await updated(t)
-  const { watchRefusal } = await pc.load('server-refusal.mjs')
-  const says = logOf(new SchemaDowngradeError(9, 8))
-  const asked = []
-  let state = { Running: true, Restarting: true, StartedAt: '2026-12-31T00:00:01Z' }
-  const runner = async (_command, args) => {
-    asked.push(args)
-    return {
-      code: 0,
-      stdout: args[0] === 'logs' ? '' : JSON.stringify(state),
-      stderr: args[0] === 'logs' ? says.stderr : '',
-    }
+  const says = { stdout: '', stderr: wordsOf(t).slice(0, 2).join('') }
+  Object.assign(pc.docker, { sick: true, changes: false, after: Infinity, hangsUp: true, says })
+  const onWait = waited => {
+    if (waited % 20_000 !== 0) return
+    pc.docker.restarts += 1
+    const at = new Date(Date.UTC(2026, 11, 31, 1) + waited).toISOString()
+    pc.docker.log.push({ at, says, endsAt: Infinity })
   }
-  const stackRuntime = {
-    engine: 'docker',
-    dockerHost: null,
-    dockerArgv: args => ['docker', ...args],
+  const answer = await pc.json({}, { onWait })
+  assert.ok(pc.docker.restarts > 5)
+  assert.doesNotMatch(answer.data.message, /Nothing has failed/)
+  assert.ok(commands(answer).length > 0, 'the user is told how to get back')
+})
+
+test('the way back that a failed update names does not take back the update before it too', async t => {
+  const pc = await updated(t)
+  olderCopy(t, pc, STORE_SCHEMA_VERSION - 1)
+  // The new server never gets to the database, and Docker does not get it stopped the first time.
+  Object.assign(pc.docker, { sick: true, changes: false, stopFails: true })
+  const named = commands(await pc.json())
+  pc.docker.stopFails = false
+  if (named.some(line => line.includes('--back'))) {
+    const question = await pc.json({ back: true })
+    assert.equal(question.status, 'needs_human')
+    await pc.json({ back: true, yes: true })
   }
-  const refused = await watchRefusal(
-    { runner, env: {}, stackRuntime },
-    { home: pc.home, project: 'kovo' },
+  assert.equal(pc.name(), 'work of 0.0.6', `after following: ${named.join(' ; ')}`)
+  assert.equal(named[0]?.replace(/ --json$/, ''), EARLIER)
+
+  // Who goes back all the same gets the same answer, and the old copy stays where it is.
+  const back = await pc.json({ back: true, yes: true })
+  assert.match(
+    back.data.message,
+    /the one of 2026-01-02 03:04 UTC is from an update before it, so Kovo only stopped its server\. The version before can open/,
   )
-  assert.equal(await refused(), null)
-  state = { ...state, Restarting: false, StartedAt: '2026-12-31T00:01:01Z' }
-  assert.equal(await refused(), null, 'the new start is still at work')
-  assert.ok(
-    asked.every(([word]) => word === 'inspect'),
-    'and nobody reads its log',
-  )
-  // Docker has begun the next one already.
-  state = { ...state, StartedAt: '2026-12-31T00:01:09Z' }
-  assert.match(await refused(), /^A newer Kovo changed this database/)
-  assert.deepEqual(asked.at(-1), ['logs', '--since', '2026-12-31T00:01:01Z', 'kovo-kovo-1'])
+  assert.equal(pc.name(), 'work of 0.0.6')
 })

@@ -13,6 +13,7 @@ export type TargetLogCursor = string
 
 export type TargetLogUnavailableReason =
   | 'proof_round'
+  | 'lab_copy_round'
   | 'no_lab_target'
   | 'sanitizer_unavailable'
   | 'log_driver_none'
@@ -20,7 +21,10 @@ export type TargetLogUnavailableReason =
   | 'read_timeout'
   | 'read_error'
 
-/** Why the lab DB's own statement log cannot be read. */
+/**
+ * Why the lab DB's own statement log cannot be read. The last three are an `all` read whose SQL channel alone failed; a
+ * `sql` read answers them as its own `reason`.
+ */
 export type SqlLogUnavailableReason =
   | 'sqlite_no_server_query_log'
   | 'no_lab_db_connection'
@@ -34,6 +38,9 @@ export type SqlLogUnavailableReason =
   | 'query_log_ledger_untrusted'
   | 'query_log_ledger_unwritable'
   | 'target_log_reader_disposed'
+  | 'log_driver_none'
+  | 'read_timeout'
+  | 'read_error'
 
 /** Why no line was read; an unreadable SQL log always says which of its own reasons held. */
 export type TargetLogUnavailability =

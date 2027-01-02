@@ -118,15 +118,10 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
       'testPersonaAuthAction',
       'removeRun',
       'updateProjectLabConfigAction',
-      'updateProjectSandboxAllowlistAction',
     ],
   },
   'src/actions-run-controls.ts': {
-    read: [
-      'previewApprovalBlastRadiusAction',
-      'listProjectRunLabelsAction',
-      'getRunRerunPresetAction',
-    ],
+    read: ['listProjectRunLabelsAction', 'getRunRerunPresetAction'],
   },
   'src/actions-triage.ts': {
     read: ['listVerificationLeadsAction'],
@@ -148,10 +143,6 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
   'src/actions-telemetry.ts': {
     read: ['getTelemetryStateAction'],
     administer: ['setTelemetryConsentAction', 'resetTelemetryIdAction'],
-  },
-  'src/actions-schedules.ts': {
-    read: ['getProjectScheduleAction'],
-    administer: ['saveProjectScheduleAction', 'runScheduleNowAction', 'sendTestAlertAction'],
   },
   'src/actions-pro.ts': {
     read: ['getWorkspaceAccessAction', 'listTeamAction'],

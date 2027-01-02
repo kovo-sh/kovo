@@ -18,26 +18,24 @@
  * control it is handed (an accepted or missing control still rejects: 0 FP). Counts
  * `coding_prove.neg_control.<family>.<arm kind>` per planned arm, or `coding_prove.neg_control.<family>.empty`.
  */
+import { isErr, type Result } from '../../../core/fx/result.ts'
 import { assertNever } from '../../../run-status.ts'
 import { hostAnonControlGateOf, type AnonControlCall } from './arm-plan.ts'
 import type { OracleModeSpec } from '../oracle-spec-registry.ts'
 import { alignProbeNegotiation } from '../prove-anon-replay-headers.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './control-arm-builders.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import {
-  dispatchPreparedExchange,
-  prepareExchange,
-  sendRoleAnonControl,
-  ensureAnonControl,
-} from '../prove-host-dispatch.ts'
+import { sendExchange, sendRoleAnonControl, ensureAnonControl } from '../prove-host-dispatch.ts'
 import { armRedirectBenignTwin } from '../prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { ProveHttpTransportError } from '../prove-transport-error.ts'
+import type { NoAnswer } from '../prove-transport-error.ts'
+import type { ForgeryPlaneCustody } from '../support/prove-forgery-plane-custody.ts'
 import {
   type ArmerCounterSink,
   foreignPeerReplayPort,
   liveTenantOf,
+  isCitableThirdTenantPeer,
   thirdTenantPeerOf,
 } from '../support/prove-armer-helpers.ts'
 import type { TenancyCanaryInput } from '../../../kernel/index.ts'
@@ -64,7 +62,7 @@ export type HostRoleSend =
       /** `request` sent as `persona` on the round jar (`disableAutoReauth`: a re-minted session never answers it). */
       readonly kind: 'persona_replay'
       readonly persona: string
-      readonly request: Parameters<typeof prepareExchange>[3]
+      readonly request: Parameters<typeof sendExchange>[3]
       /** The recorded exchange `request` replays: its wire `Accept` / `Accept-Language` ride the leg (W0-NEG). */
       readonly anchor: RecordedProveExchange
       readonly disableAutoReauth: boolean
@@ -180,27 +178,17 @@ async function sendHostRoleLeg(
   switch (send.kind) {
     case 'anon_replay':
       return sendRoleAnonControl(core, state, send.anchor, send.plan, role)
-    case 'persona_replay':
-      try {
-        const headers = alignProbeNegotiation(core, send.request.headers, send.anchor)
-        const prepared = await prepareExchange(
-          core,
-          state,
-          send.persona,
-          { ...send.request, headers, role },
-          false,
-        )
-        await dispatchPreparedExchange(core, state, {
-          ...prepared,
-          ...(send.disableAutoReauth ? { disableAutoReauth: true } : {}),
-        })
-      } catch (err) {
-        if (!(err instanceof ProveHttpTransportError)) throw err
+    case 'persona_replay': {
+      const headers = alignProbeNegotiation(core, send.request.headers, send.anchor)
+      const request = { ...send.request, headers, role }
+      const pins = send.disableAutoReauth ? { disableAutoReauth: true } : {}
+      const sent = await sendExchange(core, state, send.persona, request, pins)
+      if (isErr(sent))
         core.onCounter?.(
-          `coding_prove.neg_control.protocol_state_diff.${role}_failed.${err.reasonCode}`,
+          `coding_prove.neg_control.protocol_state_diff.${role}_failed.${sent.error.reasonCode}`,
         )
-      }
       return
+    }
     default:
       return assertNever(send)
   }
@@ -366,14 +354,34 @@ export const anonReplayArm = (probe: RecordedProveExchange, plan: AnonControlPla
 /**
  * The narrow replay port: re-send `probe`'s exact request (method, URL, body) as `personaId`. The implementation strips
  * the probe's credentials and injects the persona's own (`probeAnonReplayHeaders` + the broker), and returns the
- * recorded exchange; a transport failure throws.
+ * recorded exchange, or why there is none.
  */
 export interface ForeignPeerReplayPort {
   readonly personaMap: PersonaCustodyMap
   readonly replayAsPersona: (
     personaId: string,
     probe: RecordedProveExchange,
-  ) => Promise<RecordedProveExchange>
+  ) => Promise<Result<RecordedProveExchange, PeerReplayFailure>>
+}
+
+/** No peer answer a control may stand on: none came, or its refusal could be the prober's anti-forgery token's. */
+export type PeerReplayFailure =
+  | NoAnswer
+  | {
+      readonly kind: 'forgery_plane_unattested'
+      readonly reason: Extract<ForgeryPlaneCustody, { readonly kind: 'unattested' }>['reason']
+    }
+
+/** What a hint says of a failed peer replay. */
+export function peerReplayFailureText(failure: PeerReplayFailure): string {
+  switch (failure.kind) {
+    case 'no_answer':
+      return failure.message
+    case 'forgery_plane_unattested':
+      return `${failure.kind}:${failure.reason}`
+    default:
+      return assertNever(failure, 'PeerReplayFailure')
+  }
 }
 
 export interface ForeignPeerControlInput {
@@ -456,7 +464,8 @@ export function isControlFirstControlOf(
 /**
  * Arms the `cross_tenant` negative control beside a served tenancy probe: a principal of a THIRD tenant (neither the
  * owner's nor the prober's, by host custody) denied the probe's exact request after the anchor's create. A recorded
- * such exchange is reused (a recorded served one fails closed); otherwise the `thirdTenantPeerOf` peer (equal-rank
+ * denial is reused only from a citable peer (`isCitableThirdTenantPeer`: a lower-ranked member's refusal may be a role
+ * gate), while any recorded served foreign principal fails closed; otherwise the `thirdTenantPeerOf` peer (equal-rank
  * first) replays the probe once. An unsafe probe cites its CONTROL_FIRST control (`isControlFirstControlOf`, the
  * latest pre-probe denial) over any post-probe one, so a script's own post-probe replay never displaces it; with none
  * recorded it is `control_first_peer_missing` (DJ-3): a post-probe replay of an unsafe write may itself commit and
@@ -511,7 +520,16 @@ export async function armForeignTenantPeerControl(
   const served = recorded.find(e => !isPeerDenialStatus(e.status))
   if (served !== undefined) return settle('recorded', served.actorPersona, served)
   // A stale or session-doubted refusal denies nobody: it is never cited, and never displaces a sound denial.
-  const sound = recorded.filter(e => !isSessionUnattested(e))
+  // An uncitable peer's denial (a possible role gate) never displaces the host's replay.
+  const claim = {
+    ownerTenant: input.ownerTenantId,
+    proberTenant: prober.tenant,
+    prober: input.proberPersona,
+  }
+  const sound = recorded.filter(
+    e =>
+      !isSessionUnattested(e) && isCitableThirdTenantPeer(deps.personaMap, claim, e.actorPersona),
+  )
   const denied = sound.findLast(e => isControlFirstControlOf(e, input.probe)) ?? sound[0]
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)
   const peer = thirdTenantPeerOf(
@@ -523,15 +541,13 @@ export async function armForeignTenantPeerControl(
   if (peer === null) return { ok: false, reason: 'no_foreign_tenant_persona' }
   if (!isReplaySafeReadMethod(input.probe.method))
     return { ok: false, reason: 'control_first_peer_missing' }
-  let replayed: RecordedProveExchange
+  const failed = (error: string) => ({ ok: false, reason: 'replay_failed', error }) as const
+  let replayed: Awaited<ReturnType<ForeignPeerReplayPort['replayAsPersona']>>
   try {
     replayed = await deps.replayAsPersona(peer, input.probe)
   } catch (err) {
-    return {
-      ok: false,
-      reason: 'replay_failed',
-      error: err instanceof Error ? err.message : String(err),
-    }
+    return failed(err instanceof Error ? err.message : String(err))
   }
-  return settle('replayed', peer, replayed)
+  if (isErr(replayed)) return failed(peerReplayFailureText(replayed.error))
+  return settle('replayed', peer, replayed.value)
 }

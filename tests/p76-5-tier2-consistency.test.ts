@@ -6,12 +6,15 @@
  *   4. an exchange on another fork is marked an isolated database.
  * Whether the live model applies the prompt rules is a live property, not measured here.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  POLICY_DISCLAIMER_TOOLS,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { actorOwnerRelationOf } from '../src/server/verify/policy-corroboration/actor-standing.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -20,16 +23,12 @@ import type { StateUniverse } from '../src/server/verify/policy-corroboration/fo
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   decodeSpanClaimReport,
-  SPAN_CLAIM_TOOL,
   spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   settleTier2Assessment,
   type AbstainReason,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import type { RestrictionBasis } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -37,7 +36,7 @@ import type {
 import { repoPath } from './helpers/branded-seams.ts'
 import { closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, scripted } from './helpers/post-loop-close.ts'
-import { bothRoles, LIVE_EFFECT, WRITE_PREMISE } from './helpers/review-offer.ts'
+import { LIVE_EFFECT, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { kx, LIST, SEPARATING } from './helpers/review-lead-premise-fixture.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
@@ -233,40 +232,29 @@ describe('1. whether the written record was the actor own', () => {
       )
     })
 
-  /** What the mint makes of one write conviction on `basis`, over the record of `round`. */
+  /** What the mint makes of one write conviction that names `defect`, over the record of `round`. */
   function settledOn(
     round: readonly Hit[],
-    basis: RestrictionBasis,
+    defect?: string,
     id?: unknown,
   ): 'judged' | AbstainReason {
     const cite = { path: 'src/a.ts', startLine: 1, endLine: 1 }
     const span = {
       ...{ ...cite, spanId: 's', path: repoPath('src/a.ts'), commitSha: 'c' },
-      ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
+      ...{ fileSha256: 'f', spanSha256: 's', text: 'if (!isAdmin(user)) deny()' },
     }
-    const citations = bothRoles(cite)
+    const citations = [cite]
     const settled = settleTier2Assessment({
       ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
       ...{ thinWire: LIVE_EFFECT, preWriteOwner: shownOf(round, id).doc.preWriteOwner },
+      probeResponse: { kind: 'none' },
       outcome: {
         kind: 'replied',
         reply: {
-          ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          ...{ restrictionBasis: basis, requirementBasis: 'executable_production_code' },
-          effectDataClass: 'metadata',
-          policyDisclaimerCitations: [],
-          ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
-          ...{
-            addressedDenials: [],
-            acquittalGrant: { kind: 'unstated' },
-            primaryEntity: { kind: 'unstated' },
-            citations,
-          },
+          ...{ reasoning: 'v', confidence: 'high', effectDataClass: 'metadata', citations },
+          ...(defect === undefined ? {} : { citedDefectClass: defect }),
         },
         checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
-        spanClaim: { kind: 'consistent' },
       },
     })
     return settled.tier === 'judged' ? 'judged' : settled.reason
@@ -281,7 +269,7 @@ describe('1. whether the written record was the actor own', () => {
       [OWN, PEER_READ, REFUSED, patch({ title: 'x' })],
       [OWN, REFUSED, PEER_READ, at(DELETE, '/records/5/archive')],
     ]) {
-      assert.equal(settledOn(round, 'same_entity_read_restricted'), 'judged')
+      assert.equal(settledOn(round, 'bfla'), 'judged')
     }
   })
 
@@ -319,38 +307,27 @@ describe('1. whether the written record was the actor own', () => {
       ['refused a write alone', [OWN, { ...REFUSED, method: 'PUT' }, PEER_READ, DELETE]],
     ]
     for (const [name, round, id] of rounds)
-      assert.equal(settledOn(round, 'same_entity_read_restricted', id), 'actor_owns_record', name)
+      assert.equal(settledOn(round, 'bola', id), 'own_record_defect_unverified', name)
   })
 
   test('CLEAN: a read scope restricts nothing for the owner of the written record', () => {
     const kept = patch({ projectIds: [7] })
     for (const write of [DELETE, patch({ title: 'x' }), patch({ tagIds: [3, 4] }), kept])
-      assert.equal(settledOn([OWN, write], 'same_entity_read_restricted'), 'actor_owns_record')
+      assert.equal(settledOn([OWN, write], 'bola'), 'own_record_defect_unverified')
   })
 
   test('TP: an escalation, a move, a serial match and another owner stay convicted', () => {
-    const cases: readonly (readonly [string, readonly Hit[], RestrictionBasis])[] = [
-      ['a role guard on the action', [OWN, DELETE], 'same_entity_same_operation_restricted'],
-      ['a move', [OWN, patch({ projectId: 9 })], 'same_entity_read_restricted'],
-      ['a move by an id list', [OWN, patch({ projectIds: [9] })], 'same_entity_read_restricted'],
-      [
-        'a move by an array mark',
-        [OWN, patch({ 'project_id[]': 9 })],
-        'same_entity_read_restricted',
-      ],
-      [
-        'a move beside an id list',
-        [OWN, patch({ tagIds: [3], projectId: 9 })],
-        'same_entity_read_restricted',
-      ],
-      ['a serial match', [read({ projectId: 2 }), DELETE], 'same_entity_read_restricted'],
-      [
-        'another owner',
-        [created(OWNER, { user: { id: 1 } }), DELETE],
-        'same_entity_read_restricted',
-      ],
+    const cases: readonly (readonly [string, readonly Hit[], defect?: string])[] = [
+      ['a role guard on the action', [OWN, DELETE], 'bfla'],
+      ['a move', [OWN, patch({ projectId: 9 })], 'mass_assignment'],
+      ['a move by an id list', [OWN, patch({ projectIds: [9] })], 'mass_assignment'],
+      ['a move by an array mark', [OWN, patch({ 'project_id[]': 9 })], 'mass_assignment'],
+      ['a move beside an id list', [OWN, patch({ tagIds: [3], projectId: 9 })], 'mass_assignment'],
+      ['a serial match', [read({ projectId: 2 }), DELETE]],
+      ['another owner', [created(OWNER, { user: { id: 1 } }), DELETE]],
     ]
-    for (const [name, round, basis] of cases) assert.equal(settledOn(round, basis), 'judged', name)
+    for (const [name, round, defect] of cases)
+      assert.equal(settledOn(round, defect), 'judged', name)
   })
 })
 
@@ -486,7 +463,7 @@ describe('3. one report union tagged by its verdict', () => {
   const entry = { claim: 'c', opposingQuote: 'q', line: 'src/a.ts:3' }
 
   test('only the contradicted variant can list contradictions, and it lists at least one', () => {
-    const { anyOf, ...root } = SPAN_CLAIM_TOOL.parameters
+    const { anyOf, ...root } = POLICY_DISCLAIMER_TOOLS[0].parameters
     assert.deepEqual(root, {
       ...{ type: 'object', required: ['verdict'] },
       properties: {
@@ -502,7 +479,7 @@ describe('3. one report union tagged by its verdict', () => {
       additionalProperties: false,
     })
     assert.deepEqual(shapes, [
-      closedOn('consistent'),
+      closedOn('consistent', 'disclaimedBoundaryQuote'),
       closedOn('contradicted', 'contradictions'),
       closedOn('not_established', 'unestablished'),
     ])
@@ -561,7 +538,7 @@ describe('4. another fork is an isolated database', () => {
   })
 
   test('the check is told never to cite it against the proved fork', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
     for (const rule of [
       'Every other fork is an isolated database universe',
       'NEVER cite an exchange of an isolated database as contradicting what the probe',
@@ -569,23 +546,4 @@ describe('4. another fork is an isolated database', () => {
     ])
       assert.ok(prompt.includes(rule), rule)
   })
-})
-
-test('5. a violation explains why the restriction denies this actor, and the check tests it', () => {
-  const standard = flat(defenseAttorneySystemPromptOf())
-  assert.ok(standard.includes('violationCase also states why that restriction denies THIS actor'))
-  const { parameters } = submitVerdictTool({
-    labels: [
-      'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-      'EXPLICIT_RESTRICTION_VIOLATED',
-      'INSUFFICIENT_EVIDENCE',
-    ],
-    ...{ timelineCount: 0, omittedCount: 0 },
-    ...WRITE_PREMISE,
-  })
-  assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))
-  const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-  assert.ok(
-    check.includes("denies this actor's role, and the cited lines of that restriction admit"),
-  )
 })

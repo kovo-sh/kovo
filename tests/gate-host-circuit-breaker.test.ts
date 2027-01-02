@@ -17,9 +17,13 @@ import {
   computeBreaker,
   drainUnhealthyGateNodes,
   gateWorkerHealthPath,
+  readHealthRows,
   selectQuarantined,
   type HealthRow,
 } from '../scripts/lib/gate-worker-health.mts'
+import { formatFailCause } from '../scripts/lib/flake-ledger-sink.mts'
+import { createGateFileManifest, type GateFileVerdict } from '../scripts/lib/gate-file-manifest.mts'
+import { createGateHealthRecorder } from '../scripts/lib/gate-worker-health-evidence.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -102,6 +106,17 @@ test('computeBreaker: a passing merge-batch gate_run is no event (its remote-gat
   assert.equal(b.a.tripped, true)
 })
 
+test('computeBreaker: the failing parts of one merge gate are one event; the same host failing three gates trips', () => {
+  // Recorded 2027-01-01: one overloaded gate left four failing parts and kept a worker off every check for 30 minutes.
+  const gate = (node: string, minutesAgo: number) =>
+    ['tests/w.test.ts', 'tests/x.test.ts', 'tests/y.test.ts', 'tests/z.test.ts'].map(f =>
+      run(node, minutesAgo, [f]),
+    )
+  const b = byNode([pass('a', 20), ...gate('a', 5), ...[9, 6, 3].flatMap(m => gate('b', m))])
+  assert.deepEqual([b.a.events, b.a.failures, b.a.consecutive, b.a.tripped], [2, 1, 1, false])
+  assert.deepEqual([b.b.events, b.b.failures, b.b.consecutive, b.b.tripped], [3, 3, 3, true])
+})
+
 test('selectQuarantined: the tripped remote is quarantined; every remote tripped fails open to the healthiest', () => {
   const tripA = computeBreaker([infra('a', 3), infra('a', 2), infra('a', 1)], NOW)
   const one = selectQuarantined([remote('a'), remote('b')], tripA)
@@ -155,6 +170,61 @@ test('drainUnhealthyGateNodes: drops gateDisabled nodes and quarantined hosts wi
     lines.at(-1) ?? '',
     /^POOL_HOST_QUARANTINE_FAIL_OPEN node=a .*reason=every_gate_host_tripped/,
   )
+})
+
+const SLOW = 'tests/slow.test.ts'
+/** One shard's gate log section as the runner writes it: SLOW passed, or failed with these `failureType`s per run. */
+const section = (node: string, verdict: GateFileVerdict, runs: readonly string[] | null) => {
+  const lines = [`==== shard 1/1 @ ${node} (exit ${verdict === 'pass' ? 0 : 1})`]
+  const manifest = createGateFileManifest(l => void lines.push(l))
+  manifest.plan([SLOW])
+  manifest.settle(SLOW, verdict)
+  if (verdict === 'pass') lines.push(`GATE_FILE_MS ${JSON.stringify({ [SLOW]: 900 })}`)
+  else {
+    const causes = runs?.map(failureType => [{ failureType }])
+    if (causes) lines.push(formatFailCause(SLOW, causes))
+    lines.push(`  FAIL ${SLOW} (1 unlisted / 1 cases, 60018ms) — case — failed`)
+  }
+  return lines.join('\n')
+}
+/** Three gates in which SLOW fails on host `a` and passes on `b`, through the real recorder and the real filter. */
+function placeableAfterThreeGates(
+  t: { after(fn: () => void): void },
+  verdict: GateFileVerdict,
+  runs: readonly string[] | null,
+): { kept: string[]; rows: number } {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-timeout-evidence-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const nodes = ['a', 'b'].map(name => ({ name, host: name, online: true }))
+  const logPath = join(dir, 'gate.log')
+  writeFileSync(
+    logPath,
+    `GATE_PLACEMENT node=sharded:a+b\n${section('a', verdict, runs)}\n${section('b', 'pass', null)}\n`,
+  )
+  const say = () => {}
+  for (const minutesAgo of [9, 6, 3]) {
+    const now = () => NOW - minutesAgo * 60_000
+    const recorder = createGateHealthRecorder({
+      ...{ stateDir: dir, dryRun: false, now, say },
+      nodes: () => nodes,
+    })
+    recorder.gate({ host: 'sharded:a+b', sha: 'c'.repeat(40), logPath, unavailable: false })
+    recorder.flush()
+  }
+  const kept = drainUnhealthyGateNodes(nodes, { env: { KOVO_GATE_STATE_DIR: dir }, say, now: NOW })
+  return { kept: kept.map(n => n.name), rows: readHealthRows(dir, say).length }
+}
+
+test('three gates whose file only timed out on a host leave it placeable; an assertion failure there trips it', t => {
+  const placeable = { kept: ['a', 'b'], rows: 0 }
+  const tripped = { kept: ['b'], rows: 3 }
+  const after = (v: GateFileVerdict, runs: readonly string[] | null) =>
+    placeableAfterThreeGates(t, v, runs)
+  assert.deepEqual(after('timeout', ['timeout', 'testTimeoutFailure']), placeable)
+  assert.deepEqual(after('timeout', null), placeable, 'no cause line: the verdict says timeout')
+  assert.deepEqual(after('fail', ['testCodeFailure']), tripped)
+  assert.deepEqual(after('timeout', ['timeout', 'testCodeFailure']), tripped, 'one run asserted')
+  assert.deepEqual(after('fail', null), tripped, 'no typed cause counts')
 })
 
 interface Sandbox {
@@ -313,4 +383,31 @@ test('real process: remote-gate records a host-faulting no-verdict exit as a gat
     { kind: row.kind, node: row.node, reason: row.reason },
     { kind: 'gate_infra', node: 'kovo-test-a', reason: 'ssh_unreachable' },
   )
+})
+
+test('real process: --status prints each host, its breaker state and its counted events in the window', t => {
+  const sb = sandbox(t, ['kovo-test-a', 'kovo-test-b'])
+  const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
+  const fault = { kind: 'gate_infra', node: 'kovo-test-a', reason: 'ssh_unreachable' }
+  const rows = [
+    ...[3, 2, 1].map(m => ({ ...fault, at: ago(m) })),
+    { kind: 'gate_pass', at: ago(2), node: 'kovo-test-b' },
+  ]
+  writeFileSync(gateWorkerHealthPath(sb.gate), rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  const status = (...extra: string[]) => {
+    const cli = join(ROOT, 'scripts/lib/gate-worker-health.mts')
+    const r = spawnSync(process.execPath, [cli, '--status', ...extra], {
+      ...{ cwd: ROOT, env: sb.env },
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  assert.equal(
+    status(),
+    'GATE_WORKER_HEALTH node=kovo-test-a failures=3/3 (100%) consecutive=3 window_ms=1800000 state=quarantined\n' +
+      'GATE_WORKER_HEALTH node=kovo-test-b failures=0/1 (0%) consecutive=0 window_ms=1800000 state=healthy\n',
+  )
+  const json = JSON.parse(status('--json')) as { breaker: unknown[]; quarantined: string[] }
+  assert.deepEqual([json.breaker.length, json.quarantined], [2, ['kovo-test-a']])
 })

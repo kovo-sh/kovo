@@ -60,11 +60,7 @@ import {
   validateSafeSelector,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
-import {
-  assertBrowserTierEnabled,
-  resolveVisitTimeoutMs,
-  validateVisitTarget,
-} from './scoped-browser-visit-validation.ts'
+import { resolveVisitTimeoutMs, validateVisitTarget } from './scoped-browser-visit-validation.ts'
 import {
   browserWsPrincipalOf,
   BrowserWsVisitLedger,
@@ -79,7 +75,7 @@ import {
   type WireTapContext,
   type WireTapSite,
 } from './wire-tap.ts'
-import { isStaticResourceType } from './wire-tap-resource-types.ts'
+import { answeredSurfaceOf, carriesOperation } from './wire-tap-resource-types.ts'
 import { admitVisitSecrets, pageResponseOf } from './wire-tap-page-response.ts'
 import { bindLabVendorSession, scanFirebaseBrowser } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
@@ -240,7 +236,7 @@ export async function openIsolatedLivePage(
 ): Promise<LivePageSession> {
   const { universe } = req
   const grant = universe.kind === 'fork' ? forkConfinedGrant(pageGrant, universe.dial) : pageGrant
-  const tier = assertBrowserTierEnabled(grant)
+  const tier = grant.tier ?? 1
   signal.throwIfAborted()
   const round = req.jar.jar === 'round' ? req.jar.tap : null
   // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar);
@@ -506,7 +502,7 @@ export async function openIsolatedLivePage(
           if (delivery.kind !== 'answered')
             return roundHops.noteUndelivered(event.url, event.hop, delivery)
           const { exchange, redirect } = delivery
-          const isStatic = isStaticResourceType(record.resourceType)
+          const surface = answeredSurfaceOf(record.resourceType, event.url, exchange.respHeaders)
           const sentOrder = roundHops.sentOrderOf(event.hop)
           const chromium = hopRequestStore.getStore()
           withheld.assertAnswerable(chromium)
@@ -516,7 +512,7 @@ export async function openIsolatedLivePage(
             subresources.observeDocument(event.url.href, String(pageResponseOf(exchange, raw).body))
           const exchangeRef = req.onExchange?.(exchange, raw) ?? null
           // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
-          if (round !== null && !isStatic && sentOrder !== null) {
+          if (round !== null && carriesOperation(surface) && sentOrder !== null) {
             const { method, resourceType, headers, body } = event.hop
             const request = { method, resourceType, headers, body }
             const from = chromium === undefined ? null : redirectSourceOf(chromium)

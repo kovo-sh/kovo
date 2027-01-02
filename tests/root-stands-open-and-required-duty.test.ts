@@ -2,7 +2,7 @@
  * V7-L1 (Rung 1, `$0`): what the Root spawns and waits by never drops out of a footer delta, and `spawn_worker` takes no
  * default duty.
  *   1. a real `RootOrchestrator` footer over identical turns repeats the live worker and open lead counts;
- *   2. an omitted or `null` `duty` launches nothing, whatever source the run has and whatever else the call names;
+ *   2. an omitted or `null` `duty` launches nothing, whatever else the call names;
  *   3. no Root-facing text gives auditors a pool of their own.
  */
 import assert from 'node:assert/strict'
@@ -24,13 +24,12 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
-function rootOn(source: 'mounted' | 'black_box') {
+function rootOn() {
   const running = new Map<string, RootWorkerSpec>()
   const zero = { authz: 0, nonAuthz: 0 }
   const host: RootOrchestrationHost = {
     ...emptySurfaceHost(),
-    liveSourceDirs: () =>
-      source === 'mounted' ? { kind: 'listed', dirs: new Set(['src/']) } : { kind: 'black_box' },
+    liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['src/']) }),
     launch: spec => void running.set(spec.workerId, spec),
     isRunning: id => running.has(id),
     stopWorker: () => 'not_running',
@@ -87,12 +86,15 @@ function rootOn(source: 'mounted' | 'black_box') {
 
 describe('the footer delta of an unchanged turn', () => {
   it('repeats the worker and open lead counts, by duty once workers run', async () => {
-    const r = rootOn('mounted')
+    const r = rootOn()
     r.board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' })
     r.turn()
     for (let i = 0; i < 3; i++) {
       const text = r.turn()
-      assert.match(text, / active_children=0 open_leads=1 \(.*\) idle_worker_slots=4$/)
+      assert.match(
+        text,
+        / active_children=0 open_leads=1 \([^)]*\) idle_worker_slots=4 open_work\(open_leads=1\)$/,
+      )
       assert.doesNotMatch(text, /active_auditors|active_provers|max_children/)
     }
 
@@ -103,18 +105,23 @@ describe('the footer delta of an unchanged turn', () => {
     for (let i = 0; i < 3; i++)
       assert.match(
         r.turn(),
-        / active_children=3 open_leads=1 \(.*\) idle_worker_slots=1 active_auditors=2 active_provers=1$/,
+        / active_children=3 open_leads=1 \([^)]*\) idle_worker_slots=1 active_auditors=2 active_provers=1 open_work\(open_leads=1\)$/,
       )
 
     r.running.clear()
     assert.match(r.turn(), / active_children=0 .* active_auditors=none active_provers=none$/)
-    assert.match(r.turn(), / active_children=0 open_leads=1 \(.*\) idle_worker_slots=4$/)
+    assert.match(
+      r.turn(),
+      / active_children=0 open_leads=1 \([^)]*\) idle_worker_slots=4 open_work\(open_leads=1\)$/,
+    )
   })
 
   it('is what the legend says a later line carries', () => {
-    assert.match(
-      renderRootProgressLegend(),
-      /later ones only left, worker and open lead counts, route_coverage and changed facts/,
+    assert.ok(
+      renderRootProgressLegend().includes(
+        'later ones only left, worker and open lead counts, open_work, unsent_mutating_ops, ' +
+          'probed_unserved_ops, route_coverage and changed facts',
+      ),
     )
   })
 })
@@ -133,30 +140,29 @@ describe('spawn_worker duty', () => {
     )
   })
 
-  for (const source of ['mounted', 'black_box'] as const)
-    it(`omitted, null or unknown launches nothing on a ${source} run`, async () => {
-      const r = rootOn(source)
-      const lead = r.board.postLead('w9', 'src', 'owner check skipped', {
-        kind: 'model_authored',
-      }).event.seq
-      const attempt = { group: 'g', k: 2 }
-      for (const args of [
-        {},
-        { duty: null },
-        { duty: '' },
-        { duty: 'finder' },
-        { lead },
-        { attempt },
-      ])
-        assert.match(
-          await r.spawn(args),
-          /duty is required, auditor or prover /,
-          JSON.stringify(args),
-        )
-      assert.equal(r.running.size, 0)
-      assert.match(await r.spawn({ duty: 'prover', lead }), /^spawned w1 /)
-      assert.equal(r.running.get('w1')?.duty, 'prover')
-    })
+  it('omitted, null or unknown launches nothing', async () => {
+    const r = rootOn()
+    const lead = r.board.postLead('w9', 'src', 'owner check skipped', {
+      kind: 'model_authored',
+    }).event.seq
+    const attempt = { group: 'g', k: 2 }
+    for (const args of [
+      {},
+      { duty: null },
+      { duty: '' },
+      { duty: 'finder' },
+      { lead },
+      { attempt },
+    ])
+      assert.match(
+        await r.spawn(args),
+        /duty is required, auditor or prover /,
+        JSON.stringify(args),
+      )
+    assert.equal(r.running.size, 0)
+    assert.match(await r.spawn({ duty: 'prover', lead }), /^spawned w1 /)
+    assert.equal(r.running.get('w1')?.duty, 'prover')
+  })
 })
 
 it('no coding-swarm source gives a duty slots of its own', () => {

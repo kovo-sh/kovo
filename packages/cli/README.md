@@ -38,36 +38,40 @@ newer (0.17.0 with Docker Compose 2.40.1 or newer).
 
 ## Commands
 
-| Command                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link.                                                                                                                                     |
-| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Moves an existing stack to the version of this CLI, in place. For a newer Kovo, see [Upgrading](#upgrading). It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
-| `kovo down [--volumes] [--json]`                                                                        | Stops the stack, every running lab, and Kovo's own virtual machine or WSL distro. Lab containers and all data are kept, and the next `kovo up` or `kovo setup` starts the labs again. `--volumes` deletes your scan data.                                                                                                                  |
-| `kovo status [--url <url>] [--json]`                                                                    | Shows `docker compose ps` and the `/health` result.                                                                                                                                                                                                                                                                                        |
-| `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>] [--json]`                             | Shows or follows container logs.                                                                                                                                                                                                                                                                                                           |
-| `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]`                                         | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`).                                                                                                                                                                                                                    |
-| `kovo doctor [--url <url>] [--json]`                                                                    | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails.                                                                                                                                                                                                                                                                      |
-| `kovo scan --origin <url> [...]`                                                                        | Creates a project and a run, approves the requested origins, waits for the run to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                         |
-| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings and those seen live but not proven, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                         |
-| `kovo guide [<page>] [--json]`                                                                          | Prints the guide a coding agent follows after the install, or one of its pages. It ships with the CLI, so it needs no network and no setup.                                                                                                                                                                                                |
-| `kovo mcp [--url <url>] [--token <hex>]`                                                                | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp).                                                                                                                                                   |
+| Command                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link.                                                                                                                           |
+| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Moves an existing stack to the version of this CLI, in place. For a newer Kovo, see [Upgrading](#upgrading). It refuses while a scan is at work (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
+| `kovo down [--volumes] [--json]`                                                                        | Stops the stack, every running lab, and Kovo's own virtual machine or WSL distro. Lab containers and all data are kept, and the next `kovo up` or `kovo setup` starts the labs again. `--volumes` deletes your scan data.                                                                                                        |
+| `kovo status [--url <url>] [--json]`                                                                    | Shows `docker compose ps` and the `/health` result.                                                                                                                                                                                                                                                                              |
+| `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>] [--json]`                             | Shows or follows container logs.                                                                                                                                                                                                                                                                                                 |
+| `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]`                                         | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`).                                                                                                                                                                                                          |
+| `kovo doctor [--url <url>] [--json]`                                                                    | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails.                                                                                                                                                                                                                                                            |
+| `kovo scan [--origin <url>] [...]`                                                                      | Scans the app in its lab: starts a run, waits for it to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                                         |
+| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings and those seen live but not proven, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                               |
+| `kovo guide [<page>] [--json]`                                                                          | Prints the guide a coding agent follows after the install, or one of its pages. It ships with the CLI, so it needs no network and no setup.                                                                                                                                                                                      |
+| `kovo mcp [--url <url>] [--token <hex>]`                                                                | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp).                                                                                                                                         |
 
 Every command accepts `--dir <path>` (the Kovo home) and `--help`.
 
 ### Scanning in CI
 
 ```sh
-kovo up --no-wait && kovo status
-kovo scan --origin https://staging.example.com --fail-on high --sarif kovo.sarif
+kovo up
+kovo lab boot --json                                 # until its status is "ok" and it has no data.job
+kovo scan --fail-on high --sarif kovo.sarif
 ```
+
+Run both commands in the folder of your app. Kovo scans only an app that it runs in a lab from its source code: it refuses a
+staging or production address.
 
 Exit codes of `kovo scan`:
 
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
 - `2`: the run has verified findings at or above `--fail-on`.
 - `1`: an error, timeout, auth failure, or incomplete run.
-- `3`: the scan waits for a person: a live app nobody confirmed yet, an approval, a spent budget, or a pause.
-- `8`: invalid arguments.
+- `3`: the scan waits for a person: an approval in the dashboard, a spent budget, or a pause.
+- `8`: invalid arguments, or an address outside Kovo's labs.
 
 Findings that Kovo saw on the running app and judged, but did not prove, never change the exit code. They are in the report and
 in `data.liveVerified` of `--json`.
@@ -151,26 +155,35 @@ If you used the install script, run its line again instead, then `kovo setup`: i
 the server along. If you used `npx @kovo-sh/cli setup`, run `npx @kovo-sh/cli@latest setup` again (`@next` for a
 prerelease): it does both.
 
-`kovo upgrade` moves the server to the version of the CLI that runs it, so update the CLI first. When the
+When there is a Kovo in `~/.kovo/cli`, `npx @kovo-sh/cli@latest upgrade` does both too: it updates that Kovo, which then
+moves the server. `up` and `lab boot` do the same. A newer Kovo, or one from a git branch, is kept and runs the command
+itself. If the upgrade then stops, such as for a running scan, run the same line again later. npx cannot update a Kovo from
+`npm install -g`: when npm finds one of another version, nothing is changed, and the answer names the line to run.
+
+`kovo upgrade` of an installed Kovo moves the server to the version of that CLI, so update the CLI first. When the
 server has that version already, it says so and names the command that gets a newer Kovo for the way yours was
 installed (in `remediation` with `--json`). It does not say whether there is a newer one. For a prerelease,
 use `@next` in place of `@latest` in the lines above.
 
-It checks the running server for active scans first and stops with exit code 1 if any are running or
-queued. Pass `--force` to upgrade anyway, which interrupts those scans.
+It asks the running server for its scans first and stops with exit code 1 if one is at work. Wait for it
+(`kovo wait <run-id>`), or pass `--force` to upgrade anyway, which interrupts it. A scan that only waits for you,
+such as a paused one, is kept: the upgrade goes on, and its answer names the command that goes on with the scan.
+An older server may not tell the two apart. Then a paused scan needs `--force` too.
 
 To roll back, go back to the previous CLI, which brings its server along. `kovo upgrade --tag <previous tag>` does
 not do it: a CLI refuses a server of another version, and the running one stays as it is.
 
 ```sh
-npx @kovo-sh/cli@<X.Y.Z> upgrade                        # when you run Kovo with npx
+npx @kovo-sh/cli@<X.Y.Z> upgrade                        # when you only run Kovo with npx
 npm install -g @kovo-sh/cli@<X.Y.Z> && kovo upgrade     # when you installed it globally
 kovo uninstall && npx @kovo-sh/cli@<X.Y.Z> setup        # when Kovo is in ~/.kovo/cli (your data is kept)
 ```
 
 If the newer Kovo changed the form of the database, an older server refuses to open it. Run `kovo upgrade --back` first:
 Kovo saved a copy before it changed the database, and this puts the copy back and names the line that installs the
-version before. What you did in Kovo since the update is not in the copy.
+version before. What you did in Kovo since the update is not in the copy, so this refuses for a paused scan too, unless
+you pass `--force`.
+When that version will not find the key of your AI model, Kovo says so first, and afterwards where to give it again.
 
 In text mode, `kovo doctor` and `kovo status` print a one-line hint when a newer release exists. The
 check is one anonymous GitHub API request with a 1.5 s limit. It never changes the exit code and

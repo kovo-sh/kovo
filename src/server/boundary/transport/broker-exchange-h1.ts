@@ -7,10 +7,11 @@
 import { requireCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
-import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
+import { buildPersonaHeader } from '../custody/vault.ts'
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { nextRedirectHop } from '../egress/redirect-transition.ts'
 import { isSchemefulSameSite } from '../../public-suffix.ts'
@@ -20,7 +21,6 @@ import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
   maxRedirects,
-  normalizeRunKey,
   stageOutboundHeaders,
 } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
@@ -46,7 +46,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { reauthErrorClass } from '../auth/session-liveness.ts'
-import { credentialDigest, hopPlace, SHARED_LOGIN } from './broker-credential-place.ts'
+import { credentialDigest, hopPlace, type PageAt, SHARED_LOGIN } from './broker-credential-place.ts'
 import { readFirstHop } from './persona-custody-host.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -246,25 +246,17 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       return
     const targetPathAndQuery = `${target.pathname}${target.search}`
     const multipart = Array.isArray(req.multipartParts) && req.multipartParts.length > 0
+    // `toAdmissionRequest` is the one builder: host-stamped facts (`hopCustody`, upload mints) ride every re-admission.
+    const hop = { ...req, origin: target.origin, method: activeMethod, headers: s.activeHeaders }
     const hopDecision = this.admissionEngine.admit(
       {
-        kind: 'http',
-        origin: target.origin,
-        method: activeMethod,
-        pathAndQuery: targetPathAndQuery,
-        headers: s.activeHeaders,
+        ...this.toAdmissionRequest({ ...hop, pathAndQuery: targetPathAndQuery }, options, grant),
         normalizedHeaders: s.activeHeaders,
         checkCallerHeaders: false,
         body: multipart || typeof bodyForHop !== 'string' ? undefined : bodyForHop,
-        multipartParts: multipart ? req.multipartParts : undefined,
         personaHandle: includePersona ? (personaHandle ?? null) : null,
-        scopeHook: req.scopeHook ?? null,
+        authMutation: undefined, // screened on the first hop; the target is judged on what it is sent
         redirectHop: true,
-        isRaceBurst: options.raceBurst === true,
-        runId: req.runId,
-        assignmentId: req.assignmentId,
-        // The redirect target's write is judged under the same host-stamped custody as the original hop.
-        hopCustody: req.hopCustody,
       },
       grant,
     )
@@ -509,7 +501,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     const read = async (as: CredentialAnswer['sent']) => {
       const send = async (probe: BrokerHttpRequest) => {
         const asked = { ...probe, ...own, ...(as === 'nothing' ? {} : held) }
-        const res = await this.executePreparedHttp(null, asked, grant, signal, {
+        const res = await this.executePreparedHttpOrThrow(null, asked, grant, signal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(as === 'nothing'
             ? {}
@@ -551,17 +543,15 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     return learned.kind === 'learned' && learned.place !== sent.place && !signal.aborted
   }
 
-  /** What a `method` request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
-  credentialPlaceAt(persona: ResolvedPersona, method: string, url: URL): CredentialPlace {
-    const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
-    const at = { runKey: normalizeRunKey(null), persona, method, url }
+  /** What a `method` request of `persona` to `url` carries now in that run, for a host check that sends none itself. */
+  credentialPlaceAt(at: PageAt & { readonly method: string }): CredentialPlace {
+    const headers = buildPersonaHeader(at.persona, requireCanonicalOrigin(at.url.origin))
     return hopPlace(this.credentialPlaces, at, headers, SHARED_LOGIN)?.place ?? 'both'
   }
 
-  /** What the app answered when it was asked which of `persona`'s present credentials it takes at `url`. */
-  credentialAnswersAt(persona: ResolvedPersona, url: URL): readonly CredentialAnswer[] {
+  /** What the app answered in that run when it was asked which of `persona`'s present credentials it takes at `url`. */
+  credentialAnswersAt({ runKey, persona, url }: PageAt): readonly CredentialAnswer[] {
     const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
-    const runKey = normalizeRunKey(null)
     return this.credentialPlaces.answersAt(runKey, persona, url, credentialDigest(headers))
   }
 
@@ -591,6 +581,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       session: jar ? jar.session : null,
       authMutated: Boolean(req.authMutation),
       ephemeralObservedAuth: s.prepared.ephemeralObservedAuth,
+      hostForgedSession: req.hostForgedSession !== undefined,
       redeemedHeaderNames: redeemedHeaderNamesOf(outboundHeaders, digest =>
         this.isRedeemedTokenAdmitted(
           this.resolveScopeRunKey(req, grant),
@@ -762,6 +753,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
           plane: s.redirect === 0 ? req.egress.plane : 'broker_redirect',
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
+        if (isErr(pinned)) return pinned.error
         // On the wire the app may act on it, whoever still waits for the answer.
         if (req.askedBy) s.deadline = s.wireDeadline.arm(boundSignal(ctx), s.timeoutMs)
         const hopRawPath = s.redirect === 0 ? rawWirePathOf(s.prepared.target) : undefined
@@ -770,7 +762,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
         ctx.hop.wire = {
           protocol: 'h1',
           url: s.url,
-          ...pinned,
+          ...pinned.value,
           deadline: s.deadline,
           auditOrigin: s.url.origin,
           options: {
@@ -788,6 +780,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
             ...(hopRawPath ? { rawPath: hopRawPath } : {}),
           },
         }
+        return null
       },
       'response-capture': ctx => {
         s.response = httpResponse(ctx)
@@ -796,16 +789,20 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       },
       'session-refresh': async ctx => {
         // The refusal of a hop that left a credential out says nothing about the persona's own session.
-        if (req.hostOmitCredentialAtoms !== undefined) return
+        if (req.hostOmitCredentialAtoms !== undefined) return null
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
-          ctx.result = await this.executePreparedHttp(again, req, grant, boundSignal(ctx), options)
+          const sent = await this.executePreparedHttp(
+            ...([again, req, grant, boundSignal(ctx), options] as const),
+          )
+          if (isErr(sent)) return sent.error.refusal
+          ctx.result = sent.value
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'the app takes other credentials there; exchange retried once',
           }
-          return
+          return null
         }
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 invalid_token challenge):
         // invoke the rate-limited persona re-auth callback once, then retry with fresh Vault credentials.
@@ -824,22 +821,25 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
               ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
               : {}),
           }
-          ctx.result = await this.executePreparedHttp(
+          const sent = await this.executePreparedHttp(
             refreshedPrepared,
             req,
             grant,
             boundSignal(ctx),
             {
               ...options,
-              reauthAttempted: true,
+              reauthAttempted: refreshed.credential,
               ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
             },
           )
+          if (isErr(sent)) return sent.error.refusal
+          ctx.result = sent.value
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'persona re-authenticated; exchange retried once',
           }
         }
+        return null
       },
       'cookie-jar-capture': () => {
         // Nor does a cookie it sets or clears: the frozen jar absorbs none, and no custody ledger records it.

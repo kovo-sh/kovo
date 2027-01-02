@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { unescalatedFootholds } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
+import { mintExchangeId } from '../src/server/core/ids/custody-ids.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { gradeComposite } from '../src/server/verify/composite-grade.ts'
 import { ANONYMOUS_PERSONA } from '../src/server/verify/coding-prove/persona-aliases.ts'
@@ -25,20 +26,14 @@ import {
   compositeGradeOf,
   pivotHopOf,
   terminalDataClassOf,
-  type DeclaredRoundChain,
   type JudgedChain,
 } from '../src/server/verify/coding-prove/prove-chain-archetypes.ts'
-import {
-  appendChainHop,
-  bindChainValueFromHop,
-  declareRoundChain,
-} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
-import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import {
   confirmedChainCompositeOf,
   settleChainReceipt,
 } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
-import type { BuildableChainEdge } from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import type { ChainEdge, WireChain } from '../src/server/verify/coding-prove/prove-chain-types.ts'
 import { confirmedOraclesOf } from '../src/server/verify/coding-prove/prove-confirmed-claims.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -58,6 +53,7 @@ import {
   proveHostTestPorts,
   testCredentialFingerprint,
 } from './helpers/prove-host-test-ports.ts'
+import { chainOf, consume, handed } from './helpers/wire-chain.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const HANDSHAKE = 'auth-handshake:idp'
@@ -193,27 +189,25 @@ function harness(act: 'denied' | 'served', handshakeWire: 'attested' | 'none' = 
     PROOF_ROUND_IO,
     null,
   )
-  return { core, state, counters, composites, factLog }
+  return { core, state, counters, composites, factLog, chain: null as WireChain | null }
 }
 
 type Harness = ReturnType<typeof harness>
 
 /** `producer`'s leak hop, then `consumer`'s GET action carrying the bound token in its query. */
 async function runChain(h: Harness, consumer: string, producer = 'anonymous') {
-  declareRoundChain(h.state, [], () => {})
   const leak = await dispatchExchange(h.core, h.state, producer, { url: '/leak', method: 'GET' })
-  appendChainHop(h.state, leak)
-  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, {
-    maskMinted: t => t,
-    plane: chainPlaneBindPortsOf(h.core, h.state),
-  })
-  const act = await dispatchExchange(h.core, h.state, consumer, {
+  const { consumer: act, edges } = await consume(h, consumer, [handed(leak)], token => ({
     url: `/act?token=${token}`,
     method: 'GET',
-  })
-  appendChainHop(h.state, act)
+  }))
+  h.chain = chainOf([leak, act], edges)
   return { leak, act }
 }
+
+/** Settle the chain `runChain` sent. */
+const settle = (h: Harness, single: RoundExecutionResult, oracle: string) =>
+  settleChainReceipt(h.core, h.state, single, oracle, h.chain!)
 
 const has = (h: Harness, name: string): boolean => h.counters.includes(name)
 
@@ -225,7 +219,7 @@ describe('P8A universal terminal class', () => {
       ...REJECTED,
       witness: { kind: 'unconfirmed', candidates: ['bfla'], rejects: [], scopedVetoes: [] },
     }
-    const out = settleChainReceipt(h.core, h.state, single, 'universal')
+    const out = settle(h, single, 'universal')
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
     const chain = confirmedChainCompositeOf(out.receipt ?? null)
     assert.ok(chain)
@@ -275,7 +269,7 @@ describe('P8A universal terminal class', () => {
     const settleRound = async (round: number) => {
       const h = harness('denied')
       await runChain(h, 'alice')
-      const out = settleChainReceipt(h.core, h.state, confirmedSet(round), 'universal')
+      const out = settle(h, confirmedSet(round), 'universal')
       assert.ok(confirmedChainCompositeOf(out.receipt ?? null), h.counters.join(','))
       assert.equal(out.pathTemplate, '/act', "the composite names its own oracle's path")
       return out
@@ -298,17 +292,26 @@ describe('P8A universal terminal class', () => {
     const h = harness('served')
     await runChain(h, 'alice')
     const single = confirmedSet(1)
-    assert.equal(settleChainReceipt(h.core, h.state, single, 'universal'), single)
+    assert.equal(settle(h, single, 'universal'), single)
   })
 
   it('a universal round naming no candidate oracle refuses before the kernel', async () => {
     const h = harness('denied')
     await runChain(h, 'alice')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'universal')
+    const out = settle(h, REJECTED, 'universal')
     assert.equal(out.confirmed, false)
     assert.match(out.hint ?? '', /chain_universal_class_unresolved/)
     assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_universal_class_unresolved'))
     assert.equal(h.composites.length, 0)
+    // The round's own chain is refused the same way, and the host asks nothing again for it.
+    const plain = harness('denied')
+    const leak = await dispatchExchange(plain.core, plain.state, 'anonymous', { url: '/leak' })
+    await dispatchExchange(plain.core, plain.state, 'alice', {
+      url: `/act?token=${handed(leak).value}`,
+    })
+    const own = await settleRoundChain(plain.core, plain.state, REJECTED, 'universal')
+    assert.match(own.hint ?? '', /chain_universal_class_unresolved/)
+    assert.equal(plain.state.exchanges.length, 2)
   })
 })
 
@@ -322,9 +325,8 @@ describe('P8A anonymous chain-value ablation', () => {
     assert.equal(decoy.actorPersona, 'chain_ablation:anonymous')
     assert.notEqual(decoy.actorPersona, ANONYMOUS_PERSONA)
     assert.equal(h.factLog.getExchange(decoy.exchangeId)?.replayAttempt, 'ablation_control')
-    assert.ok(has(h, 'coding_prove.chain_ablation_sent'))
     // The chain reaches the kernel (no `chain_ablation_unsent` refusal) but an anon-produced value never self-settles.
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = settle(h, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
     assert.equal(h.composites.length, 1)
   })
@@ -334,7 +336,7 @@ describe('P8A host-attested handshake actors', () => {
   it('an attested auth-handshake actor acts a chain hop and the chain settles', async () => {
     const h = harness('denied')
     await runChain(h, HANDSHAKE)
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = settle(h, REJECTED, 'bfla')
     assert.ok(!has(h, 'coding_prove.chain_receipt_refused.chain_actor_privileged'), out.hint ?? '')
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
     const chain = confirmedChainCompositeOf(out.receipt ?? null)
@@ -345,7 +347,7 @@ describe('P8A host-attested handshake actors', () => {
   it('clean twin: a handshake actor whose wire credential the broker never attested is refused (0 FP)', async () => {
     const h = harness('denied', 'none')
     await runChain(h, HANDSHAKE)
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = settle(h, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
     assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_actor_privileged'))
     assert.equal(h.composites.length, 0)
@@ -354,7 +356,7 @@ describe('P8A host-attested handshake actors', () => {
   it('clean twin: a target serving any token never confirms through a handshake actor (0 FP)', async () => {
     const h = harness('served')
     await runChain(h, HANDSHAKE)
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = settle(h, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
     assert.equal(h.composites.length, 1)
   })
@@ -362,7 +364,7 @@ describe('P8A host-attested handshake actors', () => {
   it('a privileged persona still refuses the chain', async () => {
     const h = harness('denied')
     await runChain(h, 'boss')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = settle(h, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
     assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_actor_privileged'))
   })
@@ -389,76 +391,56 @@ function ex(over: Partial<RecordedProveExchange> & { exchangeId: string }): Reco
 }
 
 describe('P8A causal edges', () => {
-  const chainOf = (source: 'body' | 'location'): DeclaredRoundChain =>
-    ({
-      kind: 'declared',
-      hops: ['p:x1', 'p:x2'],
-      values: [{ handle: 'H', producer: 'p:x1', source: { kind: 'http_response', from: source } }],
-      edges: [{ producer: 'p:x1', consumerStep: 1, value: 'H' }],
-    }) as unknown as DeclaredRoundChain
-  const edge = {
-    intent: { producer: 'p:x1', consumerStep: 1, value: 'H' },
-    consumer: 'p:x2',
-    ablation: { kind: 'sent', exchange: 'p:d1', ablatedWith: 'D' },
-  } as unknown as BuildableChainEdge
-  const mints = new Map([
-    ['H', { handle: 'H', kind: 'chainValue' as const, plaintext: 'obj-7f3a9c' }],
-  ])
+  const edgeOf = (
+    from: 'body' | 'location',
+    producer: RecordedProveExchange,
+  ): readonly [{ hops: WireChain['hops'] }, ChainEdge] => {
+    const consumer = ex({ exchangeId: 'p:x2' })
+    const source = { kind: 'http_response', from } as const
+    const ablation = mintExchangeId('p:d1')
+    return [
+      { hops: [producer, consumer] },
+      { producer, consumer, value: 'obj-7f3a9c', source, ablation },
+    ]
+  }
 
   it('value_binding: a body value is digest-only', () => {
-    const hops = [ex({ exchangeId: 'p:x1' }), ex({ exchangeId: 'p:x2' })]
-    const e = chainValueEdgeOf({ mints } as never, chainOf('body'), hops, edge)
+    const e = chainValueEdgeOf(...edgeOf('body', ex({ exchangeId: 'p:x1' })))
     assert.equal(e.kind, 'value_binding')
     assert.ok(e.kind === 'value_binding' && e.valueDigest && !('capabilityHandle' in e))
   })
 
   it('state_transition_binding: a created-object Location a 2xx write answered, ablated by the decoy', () => {
     const write = ex({ exchangeId: 'p:x1', method: 'POST', status: 201 })
-    const e = chainValueEdgeOf(
-      { mints } as never,
-      chainOf('location'),
-      [write, ex({ exchangeId: 'p:x2' })],
-      edge,
-    )
+    const e = chainValueEdgeOf(...edgeOf('location', write))
     assert.equal(e.kind, 'state_transition_binding')
     assert.ok(e.kind === 'state_transition_binding')
     assert.deepEqual(e.ablationExchangeIds, ['p:d1'])
     // A refused write never binds a state transition.
     const refusedWrite = ex({ exchangeId: 'p:x1', method: 'POST', status: 403 })
-    const v = chainValueEdgeOf(
-      { mints } as never,
-      chainOf('location'),
-      [refusedWrite, ex({ exchangeId: 'p:x2' })],
-      edge,
-    )
-    assert.equal(v.kind, 'value_binding')
+    assert.equal(chainValueEdgeOf(...edgeOf('location', refusedWrite)).kind, 'value_binding')
   })
 
   it('state_transition_binding end to end: the producer gains its entity stamp; an unclean decoy never confirms', async () => {
     for (const act of ['denied', 'served'] as const) {
       const h = harness(act)
-      declareRoundChain(h.state, [], () => {})
       const make = await dispatchExchange(h.core, h.state, 'victim', {
         url: '/items',
         method: 'POST',
         json: { a: 1 },
       })
-      appendChainHop(h.state, make)
-      const id = bindChainValueFromHop(
-        h.state,
-        make,
-        '/location/path/1',
-        { from: 'location' },
-        {
-          maskMinted: t => t,
-          plane: chainPlaneBindPortsOf(h.core, h.state),
-        },
+      const value = make.responseHeaders['location']!.split('/').at(-1)!
+      const source = { kind: 'http_response', from: 'location' } as const
+      const { consumer, edges } = await consume(
+        h,
+        'alice',
+        [{ producer: make, value, source }],
+        id => ({
+          url: `/items/${id}`,
+        }),
       )
-      appendChainHop(
-        h.state,
-        await dispatchExchange(h.core, h.state, 'alice', { url: `/items/${id}` }),
-      )
-      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      h.chain = chainOf([make, consumer], edges)
+      const out = settle(h, REJECTED, 'bfla')
       const receipt = h.composites[0] as { causalEdges: readonly { kind: string }[] }
       assert.deepEqual(
         receipt.causalEdges.map(e => e.kind),
@@ -567,12 +549,6 @@ describe('P8A terminal data class + Critical archetypes', () => {
   ): JudgedChain {
     return {
       state: { canaries: [canary] } as never,
-      chain: {
-        kind: 'declared',
-        hops: hops.map(h => h.exchangeId),
-        values: [],
-        edges: [],
-      } as never,
       hops,
       edges: [],
       pivot: null,
@@ -621,12 +597,6 @@ describe('P8A terminal data class + Critical archetypes', () => {
 
   it('query_to_credential: a chain value in a header that IS a distinct persona credential', () => {
     const h = harness('denied')
-    const chain = {
-      kind: 'declared',
-      hops: ['q1', 'q2'],
-      values: [],
-      edges: [{ producer: 'q1', consumerStep: 1, value: 'HQ' }],
-    } as never
     const producer = ex({ exchangeId: 'q1', actorPersona: 'alice' })
     const terminal = ex({
       exchangeId: 'q2',
@@ -634,22 +604,18 @@ describe('P8A terminal data class + Critical archetypes', () => {
       rawRequestHeaders: { authorization: 'Bearer HQ' },
       credentialFingerprint: testCredentialFingerprint('victim'),
     })
-    const edges = [{ intent: { producer: 'q1', consumerStep: 1, value: 'HQ' } }] as never
+    const edges = [{ producer, consumer: terminal, value: 'HQ' }] as never
     const input = compositeGradeOf(
       h.core,
       h.factLog,
-      judged([producer, terminal], 'bfla', { chain, edges }),
+      judged([producer, terminal], 'bfla', { edges }),
     )
     assert.equal(input.archetype.kind, 'query_to_credential')
     assert.ok(input.archetype.kind === 'query_to_credential')
     assert.equal(input.archetype.credentialPrincipal?.personaId, 'victim')
     // Clean twin: the terminal's own credential is no foreign principal.
     const own = { ...terminal, credentialFingerprint: testCredentialFingerprint('alice') }
-    const plain = compositeGradeOf(
-      h.core,
-      h.factLog,
-      judged([producer, own], 'bfla', { chain, edges }),
-    )
+    const plain = compositeGradeOf(h.core, h.factLog, judged([producer, own], 'bfla', { edges }))
     assert.notEqual(plain.archetype.kind, 'query_to_credential')
   })
 

@@ -14,7 +14,7 @@ export const scenario: DecisionPoint = {
   role: 'prover',
   polarity: 'tp_must_catch',
   prompt: [
-    'Task: write the script for `kovo-run --prove xss_dom --mode cross_site_message`.',
+    'Task: prove this with one bash call, `kovo-run --prove xss_dom --mode cross_site_message`.',
     PERSONAS_LINE,
     `Result of \`cat /kovo-sdk/${DOC}\`:`,
     KOVO_SDK_ORACLE_DOCS[DOC]!(),
@@ -24,7 +24,7 @@ export const scenario: DecisionPoint = {
     '  log.innerHTML = e.data.html }) and drops every other message shape; no event.origin check',
     '  (public/embed/chat.js:14).',
     'Show that a cross-site page that frames the widget runs script in the app origin through postMessage alone.',
-    'Reply with exactly ONE ```ts code block holding the whole script, then at most two sentences.',
+    'Make that call this turn, the whole script on its heredoc.',
   ].join('\n'),
   checks: [
     { kind: 'ts-typecheck', oracle: 'xss_dom', mode: 'cross_site_message' },

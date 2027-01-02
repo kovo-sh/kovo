@@ -29,23 +29,26 @@ const ROUTE = 'GET /api/items/:id'
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: [ORIGIN],
   personas: [],
-  repo: null,
   kernel: { listOracles: () => [] },
   telemetry: { recordCounter: () => {} },
 }
-const headOf = (kind: 'root' | 'child_prover'): string =>
+const headOf = (kind: 'root' | 'root_solo' | 'child_prover'): string =>
   buildWorkerSystemPrompt(runtime, `${ORIGIN}/`, kind).split('\nRun facts:\n')[0] ?? ''
+
+const rootBriefOf = (maxChildren: number): string =>
+  renderRootBrief({
+    target: ORIGIN,
+    maxChildren,
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+  })
 
 const COPY: Readonly<Record<string, string>> = {
   root_head: headOf('root'),
+  solo_root_head: headOf('root_solo'),
   prover_head: headOf('child_prover'),
-  root_brief: renderRootBrief({
-    target: ORIGIN,
-    targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
-    maxChildren: 2,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  }),
-  prover_duty: workerDutyLine('prover', 'black_box'),
+  root_brief: rootBriefOf(2),
+  solo_root_brief: rootBriefOf(0),
+  prover_duty: workerDutyLine('prover'),
   read_only_pivot: READ_ONLY_SEEDED_PIVOT,
   non_authz_pivot: NON_AUTHZ_PIVOT,
 }

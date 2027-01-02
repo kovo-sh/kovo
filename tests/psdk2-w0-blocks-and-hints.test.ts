@@ -365,7 +365,7 @@ describe('an unknown kovo.probe option is refused before the round', () => {
     )
     return JSON.stringify(found)
   }
-  const HINT = /the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis/
+  const HINT = /the hypothesis is a CLI flag, not a script key: kovo-run --hypothesis/
   const KEYS = /keys: observe, before, after, witness, params/
 
   it('hypothesis names the --hypothesis flag', () => {

@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
@@ -19,7 +19,7 @@ import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corro
 import { settleTier2Assessment } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { bothRoles, LIVE_EFFECT, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { LIVE_EFFECT, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
 import {
   loopbackKisCapture,
@@ -129,37 +129,23 @@ async function settled(t: TestContext, round: Round) {
 
 type PreWrite = Awaited<ReturnType<typeof settled>>['preWrite']
 
-/** What the host makes of a conviction that rests on a read restriction, over the pre-write record `preWriteOwner`. */
-function convictedOnReadScope(preWriteOwner: PreWrite): string {
+/** What the host makes of a conviction that names no defect but the class of its lead, over the pre-write record `preWriteOwner`. */
+function convictedWithoutDefect(preWriteOwner: PreWrite): string {
   const cite = { path: 'src/a.ts', startLine: 1, endLine: 1 }
   const span = {
     ...{ ...cite, spanId: 's', path: repoPath('src/a.ts'), commitSha: 'c' },
     ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
   }
-  const citations = bothRoles(cite)
+  const citations = [cite]
   const assessment = settleTier2Assessment({
     ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
-    ...{ thinWire: LIVE_EFFECT, preWriteOwner },
+    ...{ thinWire: LIVE_EFFECT, preWriteOwner, probeResponse: { kind: 'none' } },
     outcome: {
       kind: 'replied',
       reply: {
-        ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        effectDataClass: 'metadata',
-        policyDisclaimerCitations: [],
-        ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
-        ...{
-          addressedDenials: [],
-          acquittalGrant: { kind: 'unstated' },
-          primaryEntity: { kind: 'unstated' },
-          citations,
-        },
+        ...{ reasoning: 'v', confidence: 'high', effectDataClass: 'metadata', citations },
       },
       checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
-      spanClaim: { kind: 'consistent' },
     },
   })
   return assessment.tier === 'judged' ? 'judged' : assessment.reason
@@ -183,11 +169,11 @@ describe('a record owner is as certain with two handles of one account as with o
     })
 
     for (const prober of adaHandles)
-      test(`CLEAN: ${prober.handle} deletes a note of ada (${name}): no read scope restricts it`, async t => {
+      test(`CLEAN: ${prober.handle} deletes a note of ada (${name}): it crossed no boundary between users`, async t => {
         const { preWrite } = await settled(t, { adaHandles, owner: 'ada', prober })
         assert.deepEqual(
-          [preWrite.actor, convictedOnReadScope(preWrite)],
-          ['is_owner', 'actor_owns_record'],
+          [preWrite.actor, convictedWithoutDefect(preWrite)],
+          ['is_owner', 'own_record_defect_unverified'],
         )
       })
   }

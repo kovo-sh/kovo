@@ -37,6 +37,7 @@ import {
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -65,6 +66,7 @@ const ex = (
   bytes,
   preview: '{}',
   bodyDigest: `sha256:${exchangeId}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
   ...extra,
 })
@@ -72,6 +74,7 @@ const ex = (
 const canaryHit = (owner: string) => [
   {
     relation: 'foreign_canary' as const,
+    carrier: 'body' as const,
     source: 'round_mint' as const,
     persona: owner,
     offset: 3,
@@ -164,7 +167,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
         runExploreScript: async () => EXPLORE,
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,

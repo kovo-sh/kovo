@@ -14,6 +14,7 @@ import test from 'node:test'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { recordPath } from '../packages/cli/src/lab-record.mjs'
+import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -30,9 +31,8 @@ const COMMANDS = {
   login: () => ['login'],
   logs: () => ['logs'],
   'lab logs': pc => ['lab', 'logs', '--repo', pc.shop],
-  'status --url': () => ['status', '--url', 'http://127.0.0.1:1'],
 }
-const JSON_COMMANDS = ['login', 'lab logs', 'status --url']
+const JSON_COMMANDS = ['login', 'lab logs']
 /** How Kovo's Docker came to be off, and whether its machine is on. */
 const OFF = {
   'the machine is off': { how: 'offByRestart', on: false },
@@ -284,6 +284,62 @@ test('kovo upgrade asks whether a scan runs before it stops a lab: refused, it h
   const forced = await upgrade(pc, { json: true, force: true }, undefined, scans)
   assert.equal(forced.code, 0, forced.said)
   assert.deepEqual(pc.world.did, ['the lab of desk stopped', 'Kovo started'])
+})
+
+test('kovo upgrade goes on with a scan that is only paused, and says how to go on with it afterwards', async t => {
+  const pc = await startedByDocker(t)
+  const paused = { id: 'run-1', status: 'paused', sendsRequests: false }
+  const answer = await upgrade(pc, { json: true }, undefined, serverWith([paused]))
+  assert.equal(answer.code, 0, answer.said)
+  assert.deepEqual(pc.world.did, ['the lab of desk stopped', 'Kovo started'])
+  const { data, warnings } = answer.envelope
+  assert.deepEqual([data.forced, data.activeScans], [false, { checked: true, count: 0 }])
+  const [kept] = warnings.filter(({ code }) => code === 'scans_kept')
+  assert.match(kept.message, /keeps .* run-1 \(paused\) with `kovo runs resume run-1 --json`\.$/)
+})
+
+const RUN = '11111111-2222-4333-8444-555555555555'
+
+for (const [what, first] of Object.entries({
+  starts: [],
+  'was paused and goes on': [{ id: RUN, status: 'paused', sendsRequests: false }],
+}))
+  test(`kovo upgrade does not cut off a scan that ${what} while the new images are pulled, and --force says so`, async t => {
+    const pc = await startedByDocker(t)
+    let open = first
+    const { runner } = pc.world
+    pc.world.runner = (cmd, args, options) => {
+      if (args.includes('pull')) open = [{ id: RUN, status: 'running', sendsRequests: true }]
+      return runner(cmd, args, options)
+    }
+    const request = url => serverWith(open)(url)
+    const refused = await upgrade(pc, { json: true, pull: true }, undefined, request)
+    assert.match(refused.envelope.data.message, /Active scan\(s\) in progress/)
+    assert.deepEqual(
+      refused.envelope.warnings.filter(({ code }) => code === 'scans_kept'),
+      [],
+    )
+    assert.equal(pc.world.did.includes('Kovo started'), false, refused.said)
+
+    open = first
+    const forced = await upgrade(pc, { pull: true, force: true }, undefined, request)
+    assert.equal(forced.code, 0, forced.said)
+    assert.match(
+      forced.said,
+      /--force: upgrading with 1 active scan\(s\); they will be interrupted/,
+    )
+  })
+
+test('kovo upgrade does not cut off a `kovo scan` that is about to approve the scope of its run', async t => {
+  const pc = await startedByDocker(t)
+  const waiting = serverWith([{ id: RUN, status: 'waiting', sendsRequests: false }])
+  recordScan(pc.home, RUN, 'http://127.0.0.1:8000', { failOn: 'high' })
+  const refused = await upgrade(pc, { json: true }, undefined, waiting)
+  const told = JSON.stringify(refused.envelope.remediation)
+  assert.ok(told.includes(`kovo wait ${RUN}`), refused.said)
+  assert.deepEqual(pc.world.did, [])
+  rmSync(join(pc.home, 'scans'), { recursive: true })
+  assert.equal((await upgrade(pc, { json: true }, undefined, waiting)).code, 0)
 })
 
 /** `desk` is setup's app, and nothing at all of its lab is on record. Kovo is off. */

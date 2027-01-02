@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,21 +10,20 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import { createRunInReview } from '../src/server/app/rpc/runs.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch, globalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { PersonaAuthManager, personaPoolKey, PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
+import { defaultScopeAssetIds } from '../src/components/run/views/start-model.ts'
 import { Store, store } from '../src/server/store.ts'
 import { listenOnFreePort, spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
-const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
-  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
-const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 function makeGrant(tenantId?: string): Grant {
   const origin = 'https://app.example.test'
@@ -271,7 +269,7 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
     allowlist: [origin],
     refresh: async () => {
       run1Refreshes += 1
-      return makeCookieSession('run1-token-v2', origin)
+      return ok(makeCookieSession('run1-token-v2', origin))
     },
   }, 'run-1')
 
@@ -280,7 +278,7 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
     allowlist: [origin],
     refresh: async () => {
       run2Refreshes += 1
-      return makeCookieSession('run2-token-v2', origin)
+      return ok(makeCookieSession('run2-token-v2', origin))
     },
   }, 'run-2')
 
@@ -352,17 +350,15 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
   const project = storage.createProject({
     requestId: randomUUID(),
     name: 'Instant Nav App',
-    seeds: ['https://instant-nav.example'],
-    environment: 'public',
-    includeSubdomains: true,
+    seeds: ['http://instant-nav.localhost:3000'],
   })
+  mountSourceRepo(dir, project.id)
 
   const t0 = performance.now()
   const created = createRunInReview(storage, {
     requestId: randomUUID(),
     projectId: project.id,
-    goal: 'Assess instant-nav.example',
-    sourceMode: 'public',
+    goal: 'Assess instant-nav.localhost',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
     approvedPersonaIds: [],
@@ -380,80 +376,25 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
   assert.equal(run.phase, 'review')
   assert.equal(run.status, 'waiting')
   // Only the project's own host: nothing looks for more.
-  assert.deepEqual(run.candidates.map(c => c.origin), ['https://instant-nav.example'])
+  assert.deepEqual(run.candidates.map(c => c.origin), ['http://instant-nav.localhost:3000'])
   const kinds = storage.eventsAfter(created.id, 0).map(e => e.kind)
   assert.ok(kinds.includes('discovery.consented'))
   assert.equal(kinds.some(kind => kind.startsWith('discovery.subdomains')), false)
 })
 
-test('Scope Review consent.tsx: pre-selects the lab\'s named hosts and opens editable', () => {
-  const consentSrc = readConsentSources()
-  assert.match(consentSrc, /useState\(!discovery\)/, 'ConsentView must default to editable state on phase === review')
-  assert.match(consentSrc, /High-signal/, 'consent.tsx must include High-signal quick-select')
-  assert.match(consentSrc, /All first-party/, 'consent.tsx must include All first-party quick-select')
-  assert.match(consentSrc, /Bind test accounts/, 'consent.tsx must render Bind test accounts section')
-
-  // Evaluate exported pure helpers from consent.tsx directly via Node's TS stripper
-  const loadExported = <T,>(name: string): T => {
-    const start = consentSrc.indexOf(`export function ${name}(`)
-    assert.notEqual(start, -1, `Expected export function ${name}`)
-    // Advance past the parameter list `(...)` first so `{` inside inline TS parameter types isn't treated as the body.
-    const openParen = consentSrc.indexOf('(', start)
-    let parenDepth = 0
-    let afterParams = -1
-    for (let i = openParen; i < consentSrc.length; i += 1) {
-      const ch = consentSrc[i]
-      if (ch === '(') parenDepth += 1
-      else if (ch === ')') {
-        parenDepth -= 1
-        if (parenDepth === 0) {
-          afterParams = i + 1
-          break
-        }
-      }
-    }
-    assert.notEqual(afterParams, -1)
-    let depth = 0
-    let bodyStart = -1
-    let end = -1
-    for (let i = afterParams; i < consentSrc.length; i += 1) {
-      const ch = consentSrc[i]
-      if (ch === '{') {
-        if (depth === 0) bodyStart = i
-        depth += 1
-      } else if (ch === '}') {
-        depth -= 1
-        if (depth === 0 && bodyStart !== -1) {
-          end = i + 1
-          break
-        }
-      }
-    }
-    assert.notEqual(end, -1)
-    const stripped = stripTypeScriptTypes(consentSrc.slice(start, end).replace(/^export\s+/, ''))
-    return new Function(`${stripped}\nreturn ${name};`)() as T
-  }
-
-  type DefaultScopeFn = (
-    run: { scopeRevision: number; approved: readonly string[]; candidates: readonly { id: string }[] },
-    serverRecommendedIds: readonly string[],
-  ) => string[]
-
-  const defaultScopeAssetIds = loadExported<DefaultScopeFn>('defaultScopeAssetIds')
-
+test('a start covers the lab\'s named hosts, as the server ranks them', () => {
   const manyCandidates = [
-    { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false, dnsSource: null },
-    { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS export · A', thirdParty: false, dnsSource: { zone: 'acme.example' } },
-    { id: 'discovered', origin: 'https://api.acme.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.example' } },
-    { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true, dnsSource: null },
+    { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false },
+    { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS export · A', thirdParty: false },
+    { id: 'discovered', origin: 'https://api.acme.example', source: 'subdomain_discovery', thirdParty: false },
+    { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true },
     ...Array.from({ length: 30 }, (_, i) => ({
       id: `svc-${i}`,
       origin: `http://svc-${i}.app-a.localhost:3000`,
       source: 'kovo lab address',
       thirdParty: false,
-      dnsSource: null,
     })),
-    { id: 'api', origin: 'http://api.app-a.localhost:3000', source: 'kovo lab address', thirdParty: false, dnsSource: null },
+    { id: 'api', origin: 'http://api.app-a.localhost:3000', source: 'kovo lab address', thirdParty: false },
   ]
 
   // Ranking is server-authoritative (`computeServerScopeRanking`); the client only filters the

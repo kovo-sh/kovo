@@ -1,7 +1,7 @@
 /**
  * pool-node-select: the placement decision of one job (`selectNode`) and the job-kind admission tiers, split from
  * scripts/pool-scheduler.mjs, which re-exports the public symbols. Pure over the probed state and in-flight load,
- * except the gate-host drain, which reads the gate-worker-health ledger. Placement rules: pool-scheduler.mjs's header.
+ * except the gate-host quarantine, which reads the gate-worker-health ledger. Placement rules: pool-scheduler.mjs's header.
  */
 import { scoreGatePlacement } from './pool-coordinator-reserve.mts'
 import type { PlaceScore } from './pool-coordinator-reserve.mts'
@@ -113,10 +113,9 @@ function partitionByJobRole<N extends PlacementNode>(
   nodes: readonly N[],
   jobKind: unknown,
   profile: JobProfile,
-  inflightByNode: Readonly<Record<string, NodeInflight>>,
 ) {
   const workloadClass = profile.workloadClass ?? 'worker'
-  return partitionByNodeRole(nodes, { jobKind, workloadClass }, inflightByNode)
+  return partitionByNodeRole(nodes, { jobKind, workloadClass })
 }
 
 /**
@@ -144,18 +143,16 @@ export function gateHostNodes<N extends PlacementNode>(
 }
 
 /**
- * The nodes whose role admits `jobKind` (GATE-NODE a) under the live leases `inflightByNode` (pool-headroom
- * `leaseInflight`; `{}`: the nodes that could ever take it), minus quarantined / drained hosts for a gate class. Every
+ * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined hosts for a gate class. Every
  * placement path that skips `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
  * filters its candidates through this first.
  */
 export function roleAdmittedNodes<N extends PlacementNode>(
   nodes: readonly N[],
   jobKind: string,
-  inflightByNode: Readonly<Record<string, NodeInflight>>,
 ): readonly N[] {
   const profile = resolveProfile(jobKind)
-  const { admitted } = partitionByJobRole(nodes, jobKind, profile, inflightByNode)
+  const { admitted } = partitionByJobRole(nodes, jobKind, profile)
   return gateHostNodes(admitted, profile, process.env)
 }
 
@@ -177,7 +174,8 @@ export function roleAdmittedNodes<N extends PlacementNode>(
  * A `cpuFloor` kind (`merge-train-check`) whose whole capable set lacks only CPU headroom is placed on the least loaded
  * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting; `opts.cpuFloor` gives one job the same rule.
  * `opts.evenly`: the machine order still comes first; inside it the job goes to the fitting node with the fewest live
- * `cpuFloor` leases, with no node-role preference, as a floor place already does.
+ * `cpuFloor` leases, with no node-role preference, as a floor place already does; a node short of CPU only takes it
+ * once one there costs less (lib/pool-cpu-floor.mts `roomIsOverShared`).
  */
 export function selectNode(
   poolState:
@@ -207,16 +205,12 @@ export function selectNode(
   const placeable = all.filter(n => !isBrokerNode(n))
   const parked = all.filter(isBrokerNode).map(n => ({ node: n.name, reason: BROKER_NODE_REASON }))
   const { capable: capableAny, rejected: incapable } = partitionByCapability(placeable, requiredCap)
-  // Node roles (pool-profiles NODE_ROLES, GATE-NODE a): what a merge_checks_first node admits, holds or refuses.
-  const roles = partitionByJobRole(capableAny, jobKind, profile, inflightByNode)
+  // Node roles (pool-profiles NODE_ROLES, GATE-NODE a): what a merge_checks_first node admits or refuses.
+  const roles = partitionByJobRole(capableAny, jobKind, profile)
   // Codex soft affinity (lib/codex-headroom-spill.mts): for a non-Codex job the codex-reserved nodes rank as if they
   // carried CODEX_SOFT_AFFINITY_LEASES more leases, so free non-attested nodes win and a loaded one spills (rank only).
   const capable = withCodexSoftAffinity(roles.admitted, { jobKind, requiredCap })
-  const rejected = [...parked, ...incapable, ...roles.refused, ...roles.waiting]
-  // A node that takes the job once its gate ends is worth a re-poll: never a refusal, never `no_eligible_node`.
-  const [held] = roles.waiting
-  if (capable.length === 0 && held)
-    return { action: 'wait', reason: held.reason, bestHeadroom: null, bestNode: null, rejected }
+  const rejected = [...parked, ...incapable, ...roles.refused]
   // Every capable node refused by role is permanent (no re-probe heals it): refuse so pollers stop instead of waiting.
   if (capable.length === 0 && roles.refused.length > 0)
     return { action: 'refuse', reason: roles.refused[0].reason, rejected }
@@ -267,11 +261,8 @@ export function selectNode(
           return d.action === 'place'
         })
       : undefined
-  const chosen = place(open ?? capable)
+  const d = place(open ?? capable)
   if (open) rejected.push(...(passed as typeof rejected))
-  // No other node is a candidate now: the wait is named after the held one, which takes the job once its gate ends.
-  const noOther = chosen.reason === 'no_eligible_node' || chosen.reason === 'nodes_unavailable'
-  const d = held && noOther ? { ...chosen, reason: held.reason } : chosen
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 

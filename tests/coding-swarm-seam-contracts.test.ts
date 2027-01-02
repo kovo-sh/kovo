@@ -1,18 +1,20 @@
 /**
- * Required seam ADTs (`seam-contracts.ts`): every variant of `RunTimeHorizon`, `TargetMode`, `RunBrowserPort` and
- * `RunRepoPort` resolves from the live seam fields, consumers switch exhaustively (`assertNever` throws on an
+ * Required seam ADTs (`seam-contracts.ts`): every variant of `RunTimeHorizon` and `RunBrowserPort`, and the
+ * readable `RunRepoPort`, resolves from the live seam fields, consumers switch exhaustively (`assertNever` throws on an
  * out-of-contract value), and the ONE canonical test factory only builds legal, internally consistent seams.
  */
 import assert from 'node:assert/strict'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   assertNever,
   horizonEngineBounds,
   resolveCodingSwarmSeamContract,
   seamContractCounters,
-  targetModeRepoRoot,
-  type TargetMode,
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
+import { createSeamRepoPort } from '../src/server/engine/coding-swarm/seam-repo-port.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import {
   createTestCodingSwarmSeam,
@@ -23,14 +25,11 @@ import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 /** A seam that declares no plain deadline / signal pair. */
-const UNDECLARED = { deadlineMs: null, signal: null } as const
+const UNDECLARED = { deadlineMs: null, signal: null, v9RepoDir: SOURCE_REPO_DIR } as const
 
 const BROWSER: ScopedBrowserRuntime = {
   openLivePage: unexpectedRuntimeLivePage,
   visitPage: async () => {
-    throw new Error('not launched')
-  },
-  runSession: async () => {
     throw new Error('not launched')
   },
 }
@@ -39,7 +38,7 @@ describe('RunTimeHorizon', () => {
   it('bounded: deadline and signal travel together', () => {
     const signal = new AbortController().signal
     const c = resolveCodingSwarmSeamContract(
-      { deadlineMs: 5_000, signal, browser: null },
+      { ...UNDECLARED, deadlineMs: 5_000, signal, browser: null },
       TEST_LIVE_BASE_URL,
     )
     assert.deepEqual(c.horizon, { kind: 'bounded', deadlineMs: 5_000, signal })
@@ -55,7 +54,7 @@ describe('RunTimeHorizon', () => {
       reason: 'seam declares no deadlineMs / signal',
     })
     const signalOnly = resolveCodingSwarmSeamContract(
-      { deadlineMs: null, signal: new AbortController().signal, browser: null },
+      { ...UNDECLARED, deadlineMs: null, signal: new AbortController().signal, browser: null },
       TEST_LIVE_BASE_URL,
     )
     assert.deepEqual(signalOnly.horizon, {
@@ -63,7 +62,12 @@ describe('RunTimeHorizon', () => {
       reason: 'seam declares no deadlineMs',
     })
     const badDeadline = resolveCodingSwarmSeamContract(
-      { deadlineMs: Number.NaN, signal: new AbortController().signal, browser: null },
+      {
+        ...UNDECLARED,
+        deadlineMs: Number.NaN,
+        signal: new AbortController().signal,
+        browser: null,
+      },
       TEST_LIVE_BASE_URL,
     )
     assert.equal(badDeadline.horizon.kind, 'unbounded_test')
@@ -91,36 +95,42 @@ describe('horizonEngineBounds (engine config projection)', () => {
   })
 })
 
-describe('TargetMode + RunRepoPort', () => {
-  it('whitebox: a mounted repo (trimmed) under container /repos', () => {
-    const c = resolveCodingSwarmSeamContract(
-      { ...UNDECLARED, browser: null, v9RepoDir: ' /tmp/app ' },
-      TEST_LIVE_BASE_URL,
-    )
-    assert.deepEqual(c.repo, { kind: 'mounted', repoRoot: '/tmp/app', containerPath: '/repos' })
-    assert.deepEqual(c.targetMode, {
-      kind: 'whitebox',
-      repoRoot: '/tmp/app',
-      liveBaseUrl: TEST_LIVE_BASE_URL,
+describe('RunRepoPort', () => {
+  const resolve = (v9RepoDir: string) =>
+    resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: null, v9RepoDir }, TEST_LIVE_BASE_URL)
+
+  it('a readable checkout (trimmed) is mounted under container /repos', () => {
+    const c = resolve(` ${SOURCE_REPO_DIR} `)
+    assert.deepEqual(c.repo, {
+      kind: 'mounted',
+      repoRoot: SOURCE_REPO_DIR,
+      containerPath: '/repos',
     })
-    assert.equal(targetModeRepoRoot(c.targetMode), '/tmp/app')
+    assert.equal(c.liveBaseUrl, TEST_LIVE_BASE_URL)
   })
 
-  it('blackbox: no / blank repo dir is an explicit absence', () => {
-    for (const v9RepoDir of [undefined, null, '', '   ']) {
-      const c = resolveCodingSwarmSeamContract(
-        { ...UNDECLARED, browser: null, v9RepoDir },
-        TEST_LIVE_BASE_URL,
-      )
-      assert.deepEqual(c.repo, { kind: 'absent_blackbox' })
-      assert.deepEqual(c.targetMode, { kind: 'blackbox', liveBaseUrl: TEST_LIVE_BASE_URL })
-      assert.equal(targetModeRepoRoot(c.targetMode), null)
+  it('a blank, missing, unreadable or non-directory checkout is refused by the contract and the repo port', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-seam-repo-'))
+    const locked = join(dir, 'locked')
+    mkdirSync(locked)
+    t.after(() => {
+      chmodSync(locked, 0o700)
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const refused: [string, RegExp][] = [
+      ['', /no source checkout/],
+      ['   ', /no source checkout/],
+      [join(dir, 'gone'), /cannot be read \(ENOENT\)/],
+      [join(SOURCE_REPO_DIR, 'src/clock.js'), /cannot be read|is not a directory/],
+    ]
+    // root lists any directory, so the unreadable case needs an ordinary user.
+    if (process.getuid?.() !== 0) {
+      chmodSync(locked, 0o000)
+      refused.push([locked, /cannot be read \(EACCES\)/])
     }
-  })
-
-  it('hybrid: reads its source root like whitebox', () => {
-    const hybrid: TargetMode = { kind: 'hybrid', repoRoot: '/src', liveBaseUrl: TEST_LIVE_BASE_URL }
-    assert.equal(targetModeRepoRoot(hybrid), '/src')
+    for (const [repoDir, message] of refused)
+      for (const open of [resolve, createSeamRepoPort])
+        assert.throws(() => open(repoDir), { name: 'SeamRepoUnavailableError', message })
   })
 })
 
@@ -146,25 +156,21 @@ describe('exhaustive switching', () => {
       () => assertNever('bogus' as never, 'RunRepoPort'),
       /unhandled RunRepoPort variant: "bogus"/,
     )
-    const rogue = { kind: 'greybox', liveBaseUrl: TEST_LIVE_BASE_URL } as unknown as TargetMode
-    assert.throws(() => targetModeRepoRoot(rogue), /unhandled TargetMode variant/)
   })
 
   it('one structured counter per contract member', () => {
     const signal = new AbortController().signal
     const bounded = resolveCodingSwarmSeamContract(
-      { deadlineMs: 1, signal, browser: BROWSER, v9RepoDir: '/r' },
+      { deadlineMs: 1, signal, browser: BROWSER, v9RepoDir: SOURCE_REPO_DIR },
       TEST_LIVE_BASE_URL,
     )
     assert.deepEqual(seamContractCounters(bounded), [
       'seam.horizon.bounded',
-      'seam.target_mode.whitebox',
       'seam.browser.available',
       'seam.repo.mounted',
     ])
     assert.deepEqual(seamContractCounters(createTestCodingSwarmSeam()), [
       'seam.horizon.unbounded_test',
-      'seam.target_mode.whitebox',
       'seam.browser.unavailable.unit_test',
       'seam.repo.mounted',
     ])
@@ -184,20 +190,10 @@ describe('createTestCodingSwarmSeam (canonical factory)', () => {
     assert.deepEqual(seam.llm, { kind: 'live' })
   })
 
-  it('derives the repo port from the target mode (no white-box target over an absent repo)', () => {
-    for (const kind of ['whitebox', 'hybrid'] as const) {
-      const seam = createTestCodingSwarmSeam({
-        targetMode: { kind, repoRoot: '/repo', liveBaseUrl: TEST_LIVE_BASE_URL },
-      })
-      assert.deepEqual(seam.repo, { kind: 'mounted', repoRoot: '/repo', containerPath: '/repos' })
-    }
-  })
-
   it('round-trips through the live-seam projection', () => {
     const signal = new AbortController().signal
     const seam = createTestCodingSwarmSeam({
       horizon: { kind: 'bounded', deadlineMs: 42, signal },
-      targetMode: { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TEST_LIVE_BASE_URL },
       browser: { kind: 'available', browser: BROWSER },
     })
     const resolved = resolveCodingSwarmSeamContract(seamFieldsFor(seam), TEST_LIVE_BASE_URL)

@@ -2,8 +2,10 @@
  * `Execution` run-lifecycle helpers: run actors and supervised tasks, liveness emission, run
  * disposal/deletion, scheduler start/stop and canary listener configuration.
  */
+import { isFixTrial } from '../../domain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
+import { unwrapOr } from '../core/fx/result.ts'
 import { redact } from '../redact.ts'
 import { emitRunLivenessViolations } from './execution-liveness.ts'
 import {
@@ -94,9 +96,9 @@ export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>):
   ctx.maintenanceTasks.add(tracked)
 }
 
-export function hasActiveRetest(ctx: ExecutionContext, runId: string): boolean {
+export function hasActiveFixTrial(ctx: ExecutionContext, runId: string): boolean {
   for (const job of ctx.active.values()) {
-    if (job.assignment.runId === runId && job.assignment.phase === 'retest') return true
+    if (job.assignment.runId === runId && isFixTrial(job.assignment.phase)) return true
   }
   return false
 }
@@ -183,14 +185,8 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
     }
   }
 
-  let run: Run | undefined = typeof runOrId === 'string' ? undefined : runOrId
-  if (!run) {
-    try {
-      run = ctx.storage.run(runId)
-    } catch {
-      run = undefined
-    }
-  }
+  // A failed read is thrown: an actor without its tenant would outlive that tenant's kill switch.
+  const run = typeof runOrId === 'string' ? unwrapOr(ctx.storage.findRun(runId), null) : runOrId
   const tenantId = run ? runTenantId(ctx, run) : null
   const initialState = run ? deriveRunActorState(run) : 'queued'
   const existingCtx = ctx.runtime.getRunContext(runId)
@@ -344,7 +340,7 @@ export function disposeRun(
  */
 export function startExecution(ctx: ExecutionContext): Promise<void> {
   if (ctx.startup) return ctx.startup
-  ctx.stopped = false
+  if (ctx.stopped) return Promise.resolve() // a stop is for good: nobody would close what starts after it
   ctx.releaseRejectionGuard ??= installRunActorRejectionGuard()
   try {
     ctx.storage.session.ensureHighConcurrencyPragmas()
@@ -392,6 +388,7 @@ async function bindCanaryListeners(
   const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
   if (probe.kind === 'live')
     throw new Error(`OOB relay socket ${relaySocketPath} is held by another live listener`)
+  if (ctx.stopped) return // stopped while the socket was probed: a stop closes only what was opened before it
   const { internalSentinel } = await ctx.canaryBroker.startListener({
     enableDns,
     relaySocketPath,
@@ -560,7 +557,10 @@ async function settleUnwindingRunTasks(
  * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
  */
 async function stopRunLabTarget(ctx: ExecutionContext, runId: string): Promise<void> {
-  if (ctx.labRunner.supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId)) return
+  const { supervisor } = ctx.labRunner
+  // A lab that failed is stopped too: its run is over, so nobody asks for the reason any more.
+  const ended = supervisor.labs.read(runId).kind === 'Failed'
+  if (!ended && (supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId))) return
   await settleOrReportAsync(
     runId,
     'lab.stop',

@@ -33,7 +33,7 @@ import {
 import { submitSignInCode } from '../packages/cli/src/signin-code.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
-import { decodePayload, encodePayload } from '../packages/cli/src/wire.mjs'
+import { decodePayload, encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { stopBackgroundProcesses } from '../packages/cli/src/uninstall.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
@@ -251,6 +251,13 @@ async function openHelper(t, sink, way, at = {}) {
   const saved = []
   const request = async (url, { body } = {}) => {
     if (url.startsWith(SERVER)) {
+      // The server has no model yet.
+      if (url.includes(serverFnId('listModels')))
+        return {
+          status: 200,
+          headers: {},
+          text: JSON.stringify(encodePayload({ result: [] }).t),
+        }
       saved.push(decodePayload(JSON.parse(body)).data.key)
       await at.save?.()
       const text = JSON.stringify(encodePayload({ result: { ok: true, id: 'p-1' } }).t)

@@ -44,6 +44,7 @@ import {
 import { Store } from '../src/server/store.ts'
 import { watchRunSecret } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 import { loadScenarioCatalog } from './helpers/tp-scenarios/record-cell.ts'
 import {
   executeTwinCell,
@@ -55,6 +56,7 @@ import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const HOST = { kind: 'host_observer' } as const
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -88,7 +90,7 @@ async function driveLiveRun(
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   if (bindLab) await bindLab(runId)
   const graph = composeRun(
     {
@@ -147,9 +149,7 @@ function labPlanes(journal: LabPhysicalSensorJournal): LabExtPlaneCapturePort {
     },
     sensors: journal,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
 }
 

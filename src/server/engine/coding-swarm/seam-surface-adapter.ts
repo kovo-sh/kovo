@@ -16,10 +16,11 @@
  * `proveDispositionOf`, keyed by origin, operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
  */
 import { join } from 'node:path'
-import type {
-  OperationIdentity,
-  OperationSpelling,
-  ScopedOperationKey,
+import {
+  sourceIdentityOf,
+  type OperationIdentity,
+  type OperationSpelling,
+  type ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
@@ -34,18 +35,12 @@ import {
   toCanonicalOrigin,
   type CanonicalOrigin,
 } from '../../core/ports/floor-and-load.ts'
-import type {
-  ExploreForeignCanaryHit,
-  ExploreScriptExchange,
-} from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import type { SentParams } from '../../protocol/sent-params.ts'
-import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
+import type { ParamName, SentParams } from '../../protocol/sent-params.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
-import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
-import { graphqlOperationSuffix } from '../../discovery/declared-spec-operation.ts'
+import { personaRanksOf } from './access-settlement.ts'
 import { frontierItemsOf, getOnlyWorkOf } from './board-frontier.ts'
 import type { FrontierItem, TracedSink } from './board-frontier.ts'
 import {
@@ -58,7 +53,14 @@ import {
   type GraphqlIntrospectionProbe,
   type IntrospectionAnswer,
 } from './graphql-introspection-probe.ts'
-import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
+import {
+  MethodSiblingFrontier,
+  unsentOperationsOf,
+  wasSent,
+  type SiblingPersona,
+} from './method-sibling-frontier.ts'
+import { sentPathOf } from './lead-wire-answer.ts'
+import { openWorkRowsOf } from './open-work-rows.ts'
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
@@ -71,6 +73,16 @@ import {
   type WireAnomaly,
 } from './seam-surface-anomaly.ts'
 import {
+  authTagOf,
+  canaryOwnersOf,
+  exchangeAnomaliesOf,
+  isTransportSent,
+  routeLedgerLineOf,
+  sentOperationsOf,
+  signedInPersonaOf,
+  type UnboundAnomaly,
+} from './seam-surface-helpers.ts'
+import {
   servedDocumentKey,
   servedSpecOpsOf,
   type ServedBody,
@@ -78,7 +90,7 @@ import {
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
-import { graphqlErrorsOf, hopFactsOf, RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
+import { RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
 import { SourceReadRanges } from './source-read-ranges.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
@@ -90,19 +102,20 @@ import type {
 } from './surface-rows.ts'
 import {
   answerFactsOf,
+  exploredRedirectOf,
+  exploredUrlOf,
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
+  mountPathOf,
   publishedSpecKeyOf,
   servedPathOf,
   spelledOperation,
   spellingOf,
-  transportOf,
   type NamedRoute,
 } from './surface-spelling.ts'
 import type { RecordedExchange } from './fact-evidence-basis.ts'
 import { tracedSinksOf, type SightedExchange } from './traced-sinks.ts'
-import { openOperationsOf } from './unproved-operations.ts'
 import { unplacedGraphqlRowsOf } from './unplaced-graphql-frontier.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 
@@ -168,8 +181,8 @@ export class RunSurfaceAdapter {
   private landings: readonly SinkLanding[] = []
   private readonly siblings = new MethodSiblingFrontier()
   private readonly personas: readonly string[]
-  /** Declared rank per persona id (`null`: none declared, so it orders no pair). */
-  private readonly ranks: ReadonlyMap<string, number | null>
+  /** A persona's declared rank and attested tenant (`null`: none, so it orders no pair and shares none). */
+  private readonly rankOf: (persona: string) => number | null
   private readonly graphql: DeclaredGraphqlSurface
   /** Asks a path that answered as GraphQL for its schema; sends nothing until {@link bindIntrospection}. */
   private probe: GraphqlIntrospectionProbe
@@ -199,9 +212,7 @@ export class RunSurfaceAdapter {
     })
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.personas = o.personas.map(p => p.id)
-    this.ranks = new Map(
-      o.personas.map(p => [p.id, declaredPersonaRank({ ...p, role: p.role ?? null })]),
-    )
+    this.rankOf = personaRanksOf(o.personas)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
   }
@@ -227,7 +238,7 @@ export class RunSurfaceAdapter {
     { method, pathTemplate }: NamedRoute,
     named: string | null,
   ): ScopedOperationSpelling {
-    const op = { method, path: pathTemplate }
+    const op = { method, path: foldSecretSegments(pathTemplate) } // as the ledger keys a sent one
     return readScopedOperation(op, named, this.allowedOrigins, this.uncoveredOrigins)
   }
 
@@ -294,7 +305,9 @@ export class RunSurfaceAdapter {
     if (read.kind === 'unparsable') return this.counter('route_ledger.introspection_unparsable')
     if (read.path === null) return this.counter('route_ledger.introspection_unplaced')
     const origin = toCanonicalOrigin(served)
-    if (origin !== null) this.probe.markIntrospected(origin, read.path)
+    // What the worker did not ask for, the host still does.
+    const isWhole = read.fields.every(f => f.paramRead === 'whole')
+    if (origin !== null && isWhole) this.probe.markIntrospected(origin, read.path)
     const named =
       route === undefined
         ? null
@@ -340,9 +353,17 @@ export class RunSurfaceAdapter {
       this.counter('route_ledger.source_routes_spelled')
   }
 
-  /** Record the verified `path:line` a taken route is anchored at. */
-  recordSourceHandler(row: NamedRoute, at: string): void {
-    this.ledger.recordSourceHandler(spellingOf(row, this.target), at)
+  /** Record the verified `path:line` a taken route is anchored at, and its guard note. */
+  recordSourceHandler(row: NamedRoute, at: string, note: string): void {
+    this.ledger.recordSourceHandler(spellingOf(row, this.target), at, note)
+  }
+
+  /** Record the inputs a worker read a taken route's handler take, each spelled in its anchored file. */
+  recordSourceInputs(row: NamedRoute, inputs: readonly ParamName[]): void {
+    const named = sourceIdentityOf(spellingOf(row, this.target))
+    if (named.kind === 'rejected') return this.counter(`route_ledger.${named.reason}`)
+    this.params.declare(named.identity.key, inputs, ['source_read_input'])
+    this.counter('route_ledger.source_inputs_registered', inputs.length)
   }
 
   /** Record the handler file of a route the ledger took; an unreadable directory is counted, never an empty one. */
@@ -412,7 +433,7 @@ export class RunSurfaceAdapter {
       return
     }
     const f = wireIndexFrameOf(rec)
-    const url = f === null ? null : URL.parse(f.url, this.target)
+    const url = f === null ? null : URL.parse(foldSecretSegments(f.url), this.target)
     if (f === null || url === null) {
       this.counter('wire_lead.wire_index_unparsable')
       return
@@ -428,22 +449,14 @@ export class RunSurfaceAdapter {
     const { origin, operation } = known.identity
     // Handed off already: the per-line transport scan below is only worth it once.
     if (this.settlement.holds('unexplored_template', { origin, route: operation.key })) return
-    if (this.transportSent(known.identity)) return
+    if (isTransportSent(known.identity, this.ledger.snapshot().operations)) return
     const bound = f.visit !== null && f.line !== null
     this.open(known.identity, {
       kind: 'unexplored_template',
       exchangeIds: bound ? [`${f.visit}#L${f.line}`] : [],
       origin: { kind: 'browser', visit: f.visit ?? '', line: f.line ?? 0 },
-      detail: `browser persona=${f.persona ?? 'none'}${this.authTag(f.persona)} status=${f.status}`,
+      detail: `browser persona=${f.persona ?? 'none'}${authTagOf(this.authenticated, f.persona)} status=${f.status}`,
     })
-  }
-
-  /** Whether `at` names a bare transport (a browser frame without a protocol op) some sent operation rides on. */
-  private transportSent({ key, operation }: OperationIdentity): boolean {
-    if (operation.dispatch !== '' || operation.opId !== '') return false
-    return this.ledger
-      .snapshot()
-      .operations.some(o => transportOf(o.identity.key) === key && wasSent(o))
   }
 
   private discover(
@@ -461,19 +474,12 @@ export class RunSurfaceAdapter {
     this.ledger.recordMount({ kind: 'served_spec', origin: this.target, path: path || '/' })
   }
 
-  private authTag(persona: string | null): string {
-    return persona !== null && this.authenticated.has(persona) ? ':auth' : ':unauth'
-  }
-
   /**
    * Hand one anomaly to the sink once per kind and operation: an empty / blank exchange id fails closed
    * (`wire_lead.unbound`, retried by a later bound sighting), an operation a settled verdict already
    * answered for this kind is never handed off.
    */
-  private open(
-    { origin, operation }: OperationIdentity,
-    a: Omit<WireAnomaly, 'servedBy' | 'route'>,
-  ): void {
+  private open({ origin, operation }: OperationIdentity, a: UnboundAnomaly): void {
     if (a.exchangeIds.length === 0 || a.exchangeIds.some(id => id.trim() === '')) {
       this.counter('wire_lead.unbound')
       return
@@ -499,8 +505,7 @@ export class RunSurfaceAdapter {
       personas: this.personas,
       unplaced: this.graphql.unplaced(),
       sourceReads: this.sourceReads,
-      verbsSent: this.verbsSent,
-      tracedSinks: this.tracedSinks(),
+      ...{ verbsSent: this.verbsSent, tracedSinks: this.tracedSinks() },
     })
   }
 
@@ -520,17 +525,22 @@ export class RunSurfaceAdapter {
   /** The run's open work, one typed row each (`kovo-board open`). */
   frontier(): readonly FrontierItem[] {
     const { operations, mounts } = this.ledger.snapshot()
-    const open = openOperationsOf(operations, mounts, this.params, this.personas)
-    const siblings = this.siblings.read(operations, mounts)
+    const open = openWorkRowsOf(operations, mounts, this.params, this.personas)
+    const siblings = this.siblings.frontierSiblings(operations)
+    const unsent = unsentOperationsOf(operations, mounts)
     const getOnlyPaths = getOnlyWorkOf(siblings.getOnlyPaths, open, operations)
     return frontierItemsOf({
-      ...{ ...siblings, open, getOnlyPaths, wireAnomalies: this.settlement.openOn(operations) },
+      ...{
+        ...siblings,
+        unsent,
+        open,
+        getOnlyPaths,
+        wireAnomalies: this.settlement.openOn(operations),
+      },
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
-      sibling2xxOf: this.siblings.sibling2xxOf(operations),
       tracedSinks: this.tracedSinks(),
-      personas: this.personas,
-      rankOf: persona => this.ranks.get(persona) ?? null,
+      rankOf: this.rankOf,
     })
   }
 
@@ -557,11 +567,7 @@ export class RunSurfaceAdapter {
     const { byExchange, prior, universes } = this.priors.claimRound(workerId, roundId, ids)
     for (const ex of fold.exchanges) {
       const hop = byExchange.get(ex.exchangeId)
-      // The tapped hop's scrubbed route: `ex.path` is the resolved wire path and may spell a round mint.
-      const url = URL.parse(
-        hop === undefined ? ex.path : `${hop.origin}${hop.wireRoute}`,
-        this.target,
-      )
+      const url = exploredUrlOf(ex, hop, this.target)
       // The tapped hop's effective method (an override carrier applied); the JSONL line keeps the raw wire one.
       const method = hop?.method ?? canonicalMethod(ex.method)
       const identified =
@@ -578,28 +584,14 @@ export class RunSurfaceAdapter {
         continue
       }
       if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
-      const { persona, status, bodyDigest, bytes, exchangeId } = ex
-      const redirectTarget = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
+      const { persona, status, exchangeId } = ex
+      const redirectTarget = exploredRedirectOf(ex, hop)
       const locationTemplate = locationTemplateOf(redirectTarget)
-      lines.push(
-        JSON.stringify({
-          workerId,
-          roundId,
-          method: canonicalMethod(ex.method),
-          pathTemplate: normalizePathTemplate(url.pathname),
-          persona,
-          status,
-          bytes,
-          bodyDigest,
-          redirectLocationTemplate: locationTemplate,
-          redirectTarget,
-          ...hopFactsOf(hop),
-          origin: url.origin,
-        }),
-      )
+      const attestedOwners = canaryOwnersOf(this.personas, ex.foreignCanaryHits)
+      lines.push(routeLedgerLineOf(fold, ex, hop, { url, redirectTarget, attestedOwners }))
       const { identity } = identified
-      this.openExchangeAnomalies(ex, identity, fold)
-      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
+      for (const anomaly of exchangeAnomaliesOf(ex, fold, this.authenticated))
+        this.open(identity, anomaly)
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
@@ -625,7 +617,7 @@ export class RunSurfaceAdapter {
         const { kind, sightings } = differential
         if (this.changed(key, differential))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
-        if (kind === 'anon_2xx_write') continue
+        if (kind === 'anon_2xx_write' || kind === 'anon_prg_write') continue
         // A lead is decided on the operation's FULL sightings at every fold, never on the deduped delta fact.
         const exchangeIds = sightings.map(s => s.exchangeId)
         const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
@@ -668,25 +660,18 @@ export class RunSurfaceAdapter {
    */
   recordSentParams(hop: RouteHop, sent: readonly SentParams[]): void {
     const spelling = hopSpellingOf(hop)
-    const { path } = splitOperationSuffix(spelling.path)
-    const beside = sent.filter(s => s.rootField === null)
-    const errors = graphqlErrorsOf(hop)
     const byKey = new Map<ScopedOperationKey, SentParams[]>()
     const refused = new Set<ScopedOperationKey>()
-    const add = (at: string, entry: readonly SentParams[], isRefused: boolean): void => {
-      const named = this.ledger.identityOf({ ...spelling, path: at }, hop.formPairs)
-      if (named.kind === 'rejected') return this.counter('route_ledger.unparsable_sent_params')
+    for (const { path, entry, isRefused } of sentOperationsOf(hop, sent)) {
+      const named = this.ledger.identityOf({ ...spelling, path }, hop.formPairs)
+      if (named.kind === 'rejected') {
+        this.counter('route_ledger.unparsable_sent_params')
+        continue
+      }
       const { key } = named.identity
       byKey.set(key, [...(byKey.get(key) ?? []), ...entry])
       if (isRefused) refused.add(key)
     }
-    add(spelling.path, beside, errors?.kind === 'refused')
-    for (const entry of sent)
-      if (entry.rootField !== null) {
-        const { opType, field } = entry.rootField
-        const isRefused = errors?.erroredFields.includes(field) === true
-        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside], isRefused)
-      }
     const explored = !hop.isProveRound && hop.status >= 200 && hop.status < 400
     for (const [key, entries] of byKey)
       this.params.observe(
@@ -694,12 +679,6 @@ export class RunSurfaceAdapter {
         { names: entries.flatMap(e => e.names), unread: entries.some(e => e.unread) },
         explored && !refused.has(key),
       )
-  }
-
-  /** The roster personas an answer's canary hits name (a seed several personas hold names each of them). */
-  private ownersOf(hits: readonly ExploreForeignCanaryHit[]): string[] {
-    const named = new Set(hits.flatMap(h => [h.persona, ...h.persona.split(',')]))
-    return this.personas.filter(id => named.has(id))
   }
 
   /** Record one answer of an operation, and what its tapped hop shows beside it (a refused answer is counted). */
@@ -722,18 +701,17 @@ export class RunSurfaceAdapter {
       authenticated,
       liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
     }
-    const out = this.ledger.recordExchange(sighting, hop?.formPairs)
+    const sentPath = hop === undefined ? null : sentPathOf(hop.wireRoute)
+    const out = this.ledger.recordExchange(sighting, hop?.formPairs, sentPath)
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     const { origin, operation } = identity
     this.sighted.set(s.exchangeId, {
-      at: {
-        ...{ origin, route: operation.key, wireObservedServedIdParams },
-        persona: s.persona,
-      },
+      at: { origin, route: operation.key, wireObservedServedIdParams, persona: s.persona },
       op: `${sighting.method} ${sighting.path}`,
     })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
+      this.ledger.recordMountPath(out.key, mountPathOf(hop))
       this.siblings.observe(identity, hop, a => this.ledger.identityOf(a, a.formPairs))
       for (const action of hop.formActions) {
         const named = this.ledger.identityOf(action, action.formPairs)
@@ -746,42 +724,11 @@ export class RunSurfaceAdapter {
     // A lab fork serves the target's own paths, and the runs that have one explore there.
     const servedAt = hop === undefined ? null : servedPathOf(hop)
     if (envelope.kind !== 'none' && servedAt !== null)
-      this.probe.observe(origin, servedAt, this.signedInPersonaFor(s.persona))
-  }
-
-  /** The highest-ranked authenticated persona; `seen` among equals, and when the roster signs nobody in. */
-  private signedInPersonaFor(seen: string): string {
-    const rankOf = (id: string): number =>
-      this.authenticated.has(id) ? (this.ranks.get(id) ?? -1) : -Infinity
-    return this.personas.reduce((best, id) => (rankOf(id) > rankOf(best) ? id : best), seen)
-  }
-
-  /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
-  private openExchangeAnomalies(
-    ex: ExploreScriptExchange,
-    identity: OperationIdentity,
-    { workerId, roundId }: RouteLedgerFold,
-  ): void {
-    const origin = { kind: 'round', workerId, roundId } as const
-    const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
-    const exchangeIds = [ex.exchangeId]
-    const vertical = verticalCanaryHitsOf(ex.foreignCanaryHits)
-    const tiers = [...new Set(vertical.map(h => h.actorPrivilege))].sort().join(',')
-    for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
-      const hits =
-        kind === 'vertical_canary'
-          ? vertical
-          : ex.foreignCanaryHits.filter(h => h.relation === kind)
-      if (hits.length === 0) continue
-      const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
-      const tier = kind === 'vertical_canary' ? ` actor_privilege=${tiers}` : ''
-      const detail = `${actor} ${kind}_owners=${owners.join(',')}${tier}`
-      this.open(identity, { kind, exchangeIds, origin, detail })
-    }
-    if (ex.redirectCanaryOrigin !== undefined) {
-      const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
-      this.open(identity, { kind: 'redirect_canary', exchangeIds, origin, detail })
-    }
+      this.probe.observe(
+        origin,
+        servedAt,
+        signedInPersonaOf(this.personas, this.authenticated, this.rankOf, s.persona),
+      )
   }
 
   /** Whether a differential's sightings differ from the ones last surfaced on the operation in its universe. */

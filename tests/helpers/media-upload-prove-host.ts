@@ -22,7 +22,10 @@ import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type { DbSnapshotPort } from '../../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
-import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
@@ -30,15 +33,37 @@ import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-type PersonaId = 'owner' | 'outsider'
-const PERSONAS: Record<
-  PersonaId,
-  { tenant: string; token: string; workspace: string; user: number }
-> = {
-  owner: { tenant: 'tenant_a', token: 'tok-owner-ku3-7c2e91b4d0', workspace: 'w1', user: 11 },
-  outsider: { tenant: 'tenant_b', token: 'tok-outsider-ku3-3f8a05c6e2', workspace: 'w2', user: 22 },
+type PersonaId = 'owner' | 'outsider' | 'manager'
+const PERSONAS: Record<PersonaId, { token: string; workspace: string; user: number }> = {
+  owner: { token: 'tok-owner-ku3-7c2e91b4d0', workspace: 'w1', user: 11 },
+  outsider: { token: 'tok-outsider-ku3-3f8a05c6e2', workspace: 'w2', user: 22 },
+  manager: { token: 'tok-manager-ku3-5d1b60e9f7', workspace: 'w1', user: 33 },
 }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
+
+interface Seat {
+  readonly id: PersonaId
+  readonly tenant: string
+  readonly role: string
+}
+/** Who the run holds: an outsider of another tenant, or only the owner's tenant (an admin who sees all, and a viewer). */
+const ROSTERS = {
+  two_tenants: [
+    { id: 'owner', tenant: 'tenant_a', role: 'member' },
+    { id: 'outsider', tenant: 'tenant_b', role: 'member' },
+  ],
+  one_tenant: [
+    { id: 'owner', tenant: 'tenant_a', role: 'member' },
+    { id: 'manager', tenant: 'tenant_a', role: 'admin' },
+    { id: 'outsider', tenant: 'tenant_a', role: 'viewer' },
+  ],
+} as const satisfies Record<string, readonly Seat[]>
+
+/** The run's roster, and how the guarded folder create answers its member. */
+export interface MediaUploadSetting {
+  readonly roster: keyof typeof ROSTERS
+  readonly folderReply: 'created' | 'post_redirect_get'
+}
 
 export type MediaUploadVariant =
   | 'vulnerable'
@@ -81,7 +106,12 @@ function filePartOf(req: IncomingMessage, body: Buffer): Buffer | null {
   return null
 }
 
-function app(file: string, variant: MediaUploadVariant, reply: AnonymousUploadReply) {
+function app(
+  file: string,
+  variant: MediaUploadVariant,
+  reply: AnonymousUploadReply,
+  folderReply: MediaUploadSetting['folderReply'],
+) {
   return (req: IncomingMessage, res: ServerResponse, body: Buffer): void => {
     const db = new DatabaseSync(file)
     const now = new Date().toISOString()
@@ -117,7 +147,10 @@ function app(file: string, variant: MediaUploadVariant, reply: AnonymousUploadRe
         if (actor === null) return refuse(401, 'folder_unauthenticated')
         if (!member || variant === 'guard_unproven') return refuse(403, 'folder_forbidden')
         db.prepare('INSERT INTO folders (workspace, name) VALUES (?, ?)').run(ws!, 'inbox')
-        return json(201, { ok: true })
+        if (folderReply === 'created') return json(201, { ok: true })
+        res.writeHead(303, { location: `${url.pathname}/${randomBytes(4).readUInt32BE()}` })
+        res.end()
+        return
       }
       if (req.method === 'POST' && route === 'media/upload') {
         const bytes = filePartOf(req, body)
@@ -165,13 +198,13 @@ function sqliteExecutor(): DbPlantExecutor {
   }
 }
 
-function persona(id: PersonaId, origin: string): ResolvedPersona {
+function persona({ id, tenant, role }: Seat, origin: string): ResolvedPersona {
   const p = PERSONAS[id]
   return {
     id: `persona-${id}`,
     handle: id,
-    roleLabel: `member:${p.tenant}`,
-    tenantRef: p.tenant,
+    roleLabel: `${role}:${tenant}`,
+    tenantRef: tenant,
     originAllowlist: [origin],
     authKind: 'header',
     headerName: 'X-Session',
@@ -181,16 +214,54 @@ function persona(id: PersonaId, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
+/** The signed-in persona of a request (`null`: anonymous) and whether it is a member of workspace `w1`. */
+export function senderOf(req: IncomingMessage) {
+  const session = String(req.headers['x-session'] ?? '')
+  const actor = IDS.find(id => PERSONAS[id].token === session) ?? null
+  return { actor, isMember: actor !== null && PERSONAS[actor].workspace === 'w1' }
+}
+
 let fixtures = 0
+/** A fresh lab database file. */
+export const newLabFile = (): string => join(dir, `lab-${++fixtures}.sqlite`)
+
 /** The real prove host over the loopback media library and its real SQLite lab file. */
 export async function mediaUploadProveHost(
   t: TestContext,
   variant: MediaUploadVariant,
   reply: AnonymousUploadReply = 'plain',
+  setting: MediaUploadSetting = { roster: 'two_tenants', folderReply: 'created' },
+  snapshots?: SnapshotPortOf,
 ) {
-  const file = join(dir, `lab-${++fixtures}.sqlite`)
+  const seats: readonly Seat[] = ROSTERS[setting.roster]
+  const file = newLabFile()
   seedDb(file)
-  const handler = app(file, variant, reply)
+  const handler = app(file, variant, reply, setting.folderReply)
+  const lab = { file, handler, seats, isRolledBack: variant === 'rolled_back' }
+  return loopbackProveHost(t, lab, snapshots)
+}
+
+/** The run's kernel snapshot port, for a test that reads the sealed capsules back (default: none bound). */
+export type SnapshotPortOf = (
+  origin: string,
+  seats: readonly Seat[],
+) => CodingProveHostOptions['kernelSnapshots']
+
+/** A loopback app over one SQLite lab file. */
+export interface LoopbackApp {
+  readonly file: string
+  readonly handler: (req: IncomingMessage, res: ServerResponse, body: Buffer) => void
+  readonly seats: readonly Seat[]
+  readonly isRolledBack: boolean
+}
+export const TWO_TENANTS: readonly Seat[] = ROSTERS.two_tenants
+
+/** The real prove host over any loopback app and its real SQLite lab file. */
+export async function loopbackProveHost(
+  t: TestContext,
+  { file, handler, seats, isRolledBack }: LoopbackApp,
+  snapshots?: SnapshotPortOf,
+) {
   const listener = await listenDisposable(t, (req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
@@ -211,7 +282,7 @@ export async function mediaUploadProveHost(
     ...lab,
     captureScope: async signal => {
       const read = await lab.captureScope(signal)
-      if (variant === 'rolled_back' && ++reads % 7 === 6) {
+      if (isRolledBack && ++reads % 7 === 6) {
         const db = new DatabaseSync(file)
         db.exec('DELETE FROM media WHERE id = (SELECT max(id) FROM media WHERE uploader IS NULL)')
         db.close()
@@ -226,8 +297,11 @@ export async function mediaUploadProveHost(
     maxRpsPerOrigin: 1000,
     canRead: o => new URL(o).origin === origin,
     audit: () => undefined,
-    personas: new Map(IDS.map(id => [id, persona(id, origin)])),
-    secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
+    personas: new Map(seats.map(seat => [seat.id, persona(seat, origin)])),
+    secrets: seats.map(({ id }) => ({
+      value: PERSONAS[id].token,
+      placeholder: `[redacted:${id}]`,
+    })),
   }
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
@@ -238,7 +312,8 @@ export async function mediaUploadProveHost(
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     dbSnapshots,
-    runId: `run-p27-ku3-${variant}`,
+    ...(snapshots === undefined ? {} : { kernelSnapshots: snapshots(origin, seats) }),
+    runId: `run-p27-ku3-${fixtures}`,
     targetOrigin: origin,
     onCounter: (name: string, delta = 1) =>
       void counters.set(name, (counters.get(name) ?? 0) + delta),
@@ -271,10 +346,8 @@ export async function mediaUploadProveHost(
       })
     },
     personas: attestedPersonas(
-      IDS.map(id => ({
-        id,
-        tenant: PERSONAS[id].tenant,
-        role: 'member',
+      seats.map(({ id, tenant, role }) => ({
+        ...{ id, tenant, role },
         authenticated: true,
         routingHeaders: {},
       })),

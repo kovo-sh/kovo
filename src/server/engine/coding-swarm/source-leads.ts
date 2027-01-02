@@ -57,6 +57,10 @@ function universeOf(fork: unknown): LeadWireUniverse {
 const isGraphqlRefused = (errors: unknown): boolean =>
   typeof errors === 'object' && errors !== null && 'kind' in errors && errors.kind === 'refused'
 
+/** A ledger line's `attestedOwners`; anything but a list of persona ids names none. */
+const ownersOf = (owners: unknown): readonly string[] =>
+  Array.isArray(owners) ? owners.filter(o => typeof o === 'string') : []
+
 /** One `route-ledger.jsonl` line; `null` for a malformed row, one naming no origin included (it is no evidence on any route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
   let r: Readonly<Record<string, unknown>>
@@ -90,6 +94,7 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
     persona,
     universe,
     answer,
+    attestedOwners: ownersOf(r['attestedOwners']),
   }
 }
 
@@ -163,7 +168,6 @@ export class SourceLeadEmitter {
         o.rt.telemetry.recordCounter('coding_swarm.board.route_ledger_row_unparsable'),
       )
     this.leadHost = {
-      repoRoot: () => o.rt.repo?.rootDir ?? null,
       readWire: this.readWire,
       recordAcquittal: a =>
         o.rt.telemetry.recordEvent(

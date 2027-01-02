@@ -3,7 +3,6 @@
  * where the nonce was sent, served and rendered, and the page's passive subresources. No kernel verdict reads them; the
  * typed reflection alone also decides whether an uninvoked binding may read as a safe target.
  */
-import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
 import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
@@ -12,19 +11,9 @@ import { exploreWirePathOf } from './prove-explore-path.ts'
 import { cspFact, nonceWireFactsOf, type NonceWireInput } from './prove-nonce-wire-facts.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { storedTwinParityHint } from './prove-browser-exec-twin-controls.ts'
+import { navigationSubresourcesOf } from './prove-browser-sweep-telemetry.ts'
 import type { StoredTwinParityDrift } from './prove-reject-facts-types.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
-
-/**
- * Passive subresource gate facts of each recorded navigation (keyed by its frozen round record, so they live and die
- * with the round's `browserAttestations`).
- */
-const navigationSubresources = new WeakMap<BrowserAttestationRecord, RuntimeBrowserSubresources>()
-
-export const recordNavigationSubresources = (
-  rec: BrowserAttestationRecord,
-  subresources: RuntimeBrowserSubresources,
-): void => void navigationSubresources.set(rec, subresources)
 
 /**
  * Raw host facts of the probe page's subresources: the parsed document's size, every origin a subrequest was refused
@@ -32,7 +21,7 @@ export const recordNavigationSubresources = (
  * pinned third-party code that did run. Empty when the port reported none.
  */
 function subresourceFacts(probe: BrowserAttestationRecord): string {
-  const facts = navigationSubresources.get(probe)
+  const facts = navigationSubresourcesOf(probe)
   if (facts === undefined) return ''
   const denied = facts.denied.map(d => `${d.origin} x ${d.count}`).join(', ')
   const pinned = facts.pinned.map(p => `${p.href} sha256:${p.sha256}`).join(', ')
@@ -145,4 +134,18 @@ export function withUnreadPages(
     return [...(facts === null ? [] : [facts]), `unreadPages=[${shown.join(', ')}]`].join('; ')
   }
   return { ...sealed, nonceReflection: 'unattested', reasonFacts }
+}
+
+/** Name the script's own pages the host could not arm (`hint`, empty: none) when a sweep judged in their place heard nothing. */
+export function withUnarmedPages(
+  sealed: SealedBrowserExecRound,
+  hint: string,
+): SealedBrowserExecRound {
+  if (sealed.kind !== 'armed' || hint === '') return sealed
+  const reasonFacts = (reason: string): string | null => {
+    const facts = sealed.reasonFacts(reason)
+    if (reason !== BINDING_NOT_INVOKED) return facts
+    return [...(facts === null ? [] : [facts]), hint].join('; ')
+  }
+  return { ...sealed, reasonFacts }
 }

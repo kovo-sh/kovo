@@ -1105,7 +1105,9 @@
             "ok": true
           },
           "requestHeaders": {
-            "content-type": "text/plain"
+            "content-type": "text/plain",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           }
         },
         "afterReadback": {

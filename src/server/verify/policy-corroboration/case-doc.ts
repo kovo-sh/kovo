@@ -7,7 +7,8 @@
  * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
  * active grant that explains the access, so it is shown under the neutral slot `prior`. So is a grant only the round's
  * window ties to the probe (`SuspectedGrantFact`), which the document also lists for the reviewer to weigh. Every exchange any other claim field
- * cites is shown. What is left out is counted, and its reviewer may read it (`omitted-exchange-tools.ts`).
+ * cites is shown, and so is the one that states whose record the probe wrote (`preWriteOwner`). What is left out is
+ * counted, and its reviewer may read it (`omitted-exchange-tools.ts`).
  * No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields it declares, so no verifier reject code,
@@ -34,12 +35,12 @@ import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operat
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
-import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
-import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import {
+  renamedRedirectOf,
   reviewerFactsOf,
   reviewerIdentityReadsOf,
   type CaseBody,
+  type CrossSiteRedirectFacts,
   type ShownSlot,
   type MintedReachRefs,
   type PriorAccountAccess,
@@ -50,10 +51,14 @@ import {
   type SymmetricSiblingSpanPool,
   type WithholdsPriorJudgment,
 } from './blindness.ts'
+import type { CaseAccessFacts } from './case-access-facts.ts'
+import { gatedCredentialOf, type GatedCredentialRefs } from './gated-credential.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
+import { redactedBodyOf, redactedUrlOf, requestTargetOf } from './case-redaction.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
+import type { OwnerIdentityRelation } from './actor-identity-reads.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { WritePersistence } from './authority-write-opening.ts'
 import {
@@ -107,11 +112,13 @@ export type CaseIdentityRead = {
   readonly responseContentType: string | null
 } & WithholdsPriorJudgment
 
-/** The same for a persona whose own account record states an id the probed record held. */
+/** The same for another persona: one the probed record's ids name, its attested counterparty, or else any other account. */
 export type CaseOwnerIdentityRead = CaseIdentityRead & {
   readonly party: CaseParty
   /** The ids of the probed record that state this persona's id. */
   readonly references: readonly OwnerReference[]
+  /** Present only when nothing recorded ties this persona to the probed object. */
+  readonly relationToProbedObject?: 'none_recorded'
 }
 
 /** The attorney's ENTIRE case input: nothing outside these fields can be projected (blindness by construction). */
@@ -134,6 +141,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   /** Case-file tokens for exchanges whose answers may have supplied a value the probe presented. */
   readonly presentedValueSources: readonly string[]
   readonly authorityGain: CaseAuthorityGain | 'none'
+  /** `none`: the effect under review is no write whose change went unobserved. */
+  readonly acceptedWrite: CaseReadAnswer | 'none'
   /** `none`: the host witnessed no stored script running in a browser. */
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
@@ -146,8 +155,12 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   readonly credentialSignIn: CaseCredentialSignIn | 'none'
   /** `none`: the host attests no recorded mint of a token the probe carried. */
   readonly mintedCredential: CaseMintedCredential
+  /** `none`: no one value the probe presented is known to have let it in. */
+  readonly gatedCredential: CaseGatedCredential
   /** Present only where the effect under review is a read that a credential issued by the probe opened. */
   readonly mintedReach?: CaseMintedReach
+  /** Present only where the effect under review is the open redirect of a cross-site round. */
+  readonly crossSiteRedirect?: CrossSiteRedirectFacts<CaseReadAnswer>
   /** Route template of the parent collection the host chose not to read as the actor; absent: it skipped none. */
   readonly unfetchedListing?: string
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
@@ -261,6 +274,17 @@ export type CaseMintedCredential =
       readonly tokenClaims: string | 'opaque'
     }
 
+/** The one value that let the probe in, in the case file's own tokens: what carried it, never the value. */
+export type CaseGatedCredential =
+  | 'none'
+  | {
+      readonly probe: string
+      readonly carrier: string
+      /** The same request without the value, and with another one in its place: both refused. */
+      readonly withoutValue: CaseReadAnswer
+      readonly withOtherValue: CaseReadAnswer
+    }
+
 /** A request that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
 export interface CaseMintedReach {
   readonly probe: string
@@ -319,27 +343,6 @@ function contractOf({ oracle, mode }: ReviewerFacts): string {
   return `${spec?.canonicalName ?? oracle}/${mode ?? 'unspecified'}`
 }
 
-/**
- * A recorded body with the run's secrets redacted. Host-minted canaries stay verbatim (even under a credential-shaped
- * key), so a canary-bearing probe body is never projected as a bare `[redacted]` beside an empty control.
- */
-function redactedBodyOf(
-  body: CaseBody,
-  secrets: readonly NamedSecret[],
-  canaries: readonly string[],
-): CaseBody {
-  switch (body.kind) {
-    case 'none':
-    case 'binary':
-      return body
-    case 'full':
-    case 'cut':
-      return { kind: body.kind, text: redactKeepingCanaries(body.text, canaries, secrets) }
-    default:
-      return assertNever(body, 'CaseBody')
-  }
-}
-
 /** What a reader is shown in place of a value the probe wrote and a session then signed in with. */
 const SIGN_IN_VALUE_MARK = '[sign-in value withheld]'
 
@@ -374,18 +377,6 @@ export interface DefenseCaseInput {
 }
 
 /**
- * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
- * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
- * redacts on the encoded target.
- */
-const requestTargetOf = (f: Pick<ReviewerFact, 'path' | 'query' | 'queryPairs'>): string => {
-  const pairs = kisQueryPairsOf(f).map(
-    ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
-  )
-  return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`
-}
-
-/**
  * Build the blinded case document from one lead's sealed snapshot (pure over the host draw). `shown`: what
  * `shownSiblingsOf` selects from the same input, which the intake computes once for the document and its acquittal key.
  * `suspectedGrants`: exchange ids of `snapshot` the intake admitted the witness beside. `credential`: the sign-in or
@@ -397,17 +388,21 @@ export const defenseCaseDocOf = (
   suspectedGrants: readonly string[] = [],
   delivery: SealedDeliveryFact | 'none' = 'none',
   credential: CredentialTakeoverWitness | MintedCredentialReachWitness | 'none' = 'none',
-  accessFacts: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+  accessFacts: CaseAccessFacts = {
     authorityGain: 'none',
     presentedValueSources: [],
+    acceptedWrite: 'none',
   },
-): DefenseCaseDoc =>
-  caseDocOf(
-    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts),
+): DefenseCaseDoc => {
+  const refs = gatedCredentialOf(snapshot, context.secrets)?.refs ?? null
+  const preWriteId = shown.preWrite?.exchangeId ?? null
+  return caseDocOf(
+    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts, refs, preWriteId),
     context,
     blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
   )
+}
 
 /** The selected sibling facts, their recorded reads already under the reviewer's projection. */
 interface BlindedSiblings {
@@ -415,6 +410,7 @@ interface BlindedSiblings {
   readonly identityReads: readonly ReviewerIdentityRead[]
   readonly ownerIdentity: readonly {
     readonly persona: ReviewerPersona
+    readonly relation: OwnerIdentityRelation
     readonly references: readonly OwnerReference[]
     readonly reads: readonly ReviewerIdentityRead[]
   }[]
@@ -441,8 +437,8 @@ function blindedSiblingsOf(
     preWrite,
     credentialOwners: credentialOwners.map(personaOf),
     identityReads: reviewerIdentityReadsOf(snapshot, identityReads),
-    ownerIdentity: ownerIdentity.map(({ persona, references, reads }) => ({
-      ...{ persona: personaOf(persona), references },
+    ownerIdentity: ownerIdentity.map(({ persona, relation, references, reads }) => ({
+      ...{ persona: personaOf(persona), relation, references },
       reads: reviewerIdentityReadsOf(snapshot, reads),
     })),
   }
@@ -555,7 +551,7 @@ function caseDocOf(
   const typeOf = (contentType: string | null): string | null =>
     contentType === null ? null : redact(contentType, secrets)
   const headersOf = (headers: readonly RecordedHeader[]): readonly RecordedHeader[] =>
-    headers.map(([name, value]) => [name, redact(value, secrets)])
+    headers.map(([name, value]) => [name, redactedUrlOf(value, secrets)])
   const recordedOf = (f: ReviewerFact) => ({
     party: partyOf(f),
     fork: forkOf(f.universe),
@@ -677,6 +673,15 @@ function caseDocOf(
       tokenClaims: minted.tokenClaims === null ? 'opaque' : redact(minted.tokenClaims, secrets),
     }
   }
+  const gatedCredentialRowOf = (gated: GatedCredentialRefs | null): CaseGatedCredential =>
+    gated === null
+      ? 'none'
+      : {
+          probe: readAnswerOf(gated.probe).exchangeId,
+          carrier: redact(gated.carrier, secrets),
+          withoutValue: answerOf(gated.withoutValue),
+          withOtherValue: answerOf(gated.withOtherValue),
+        }
   const mintedReachOf = ({
     probe: issuer,
     carrier,
@@ -702,7 +707,8 @@ function caseDocOf(
           }),
     }
   }
-  const { storedExecution: ran } = reviewed
+  const { storedExecution: ran, crossSiteRedirect: turned } = reviewed
+  const urlOf = (url: string): string => redactedUrlOf(url, secrets)
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const tokensOf = (ids: readonly string[]): readonly string[] => {
     const included = new Set(ids)
@@ -721,7 +727,7 @@ function caseDocOf(
     observedDenials: shuffled(
       denials.map(({ d, outcome, refusedParty, scope }): CaseObservedDenial => ({
         ...(d.kind === 'redirect_denial'
-          ? { outcome: 'redirected', location: redact(d.location, secrets) }
+          ? { outcome: 'redirected', location: redactedUrlOf(d.location, secrets) }
           : { outcome: outcome === 'not_found' ? 'not_found' : 'refused' }),
         refusedParty,
         scope,
@@ -733,8 +739,11 @@ function caseDocOf(
     ),
     actorIdentity: shuffled(identityReads.map(identityReadOf), draw),
     ownerIdentity: shuffled(
-      ownerIdentity.flatMap(({ persona, references, reads }) => {
-        const owner = { party: partyOfPersona(persona), references: referencesOf(references) }
+      ownerIdentity.flatMap(({ persona, relation, references, reads }) => {
+        const owner = {
+          ...{ party: partyOfPersona(persona), references: referencesOf(references) },
+          ...(relation === 'none_recorded' ? { relationToProbedObject: relation } : {}),
+        }
         return reads.map((r): CaseOwnerIdentityRead => ({ ...owner, ...identityReadOf(r) }))
       }),
       draw,
@@ -754,6 +763,8 @@ function caseDocOf(
     suspectedGrants: tokensOf(reviewed.suspectedGrants),
     presentedValueSources: tokensOf(reviewed.presentedValueSources),
     authorityGain: authorityGainOf(),
+    acceptedWrite:
+      reviewed.acceptedWrite === 'none' ? 'none' : answerOf(reviewed.acceptedWrite.probeExchangeId),
     storedExecution:
       ran === null
         ? 'none'
@@ -780,7 +791,9 @@ function caseDocOf(
           },
     credentialSignIn: credentialSignInOf(),
     mintedCredential: mintedCredentialOf(),
+    gatedCredential: gatedCredentialRowOf(reviewed.gatedCredential),
     ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
+    ...(turned === null ? {} : { crossSiteRedirect: renamedRedirectOf(turned, answerOf, urlOf) }),
     ...(reviewed.unfetchedListing === null
       ? {}
       : { unfetchedListing: redact(reviewed.unfetchedListing, secrets) }),

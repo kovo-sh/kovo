@@ -12,7 +12,7 @@ import { KONG, SUPABASE_NAME } from './lab-supabase-names.mjs'
  * @typedef {{ from: string, host: string, write: string }} WrongName `from`: the service that calls; `host`: the secure name in its log;
  *   `write`: the address to call instead, or only its name when the log has neither scheme nor port
  * @typedef {{ name: string, scheme?: string, port?: string }} Call
- * @typedef {{ code: 'secure_name_between_containers', message: string }} WrongNameWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'secure_name_between_containers'>} WrongNameWarning
  */
 
 /** curl's own words, which name what it called. */

@@ -119,15 +119,6 @@ function applyKnownSchemaDriftRepairs(
       installPromotedFindingSyncTriggers(ctx)
     } else repairStalePromotedFindingSync(ctx)
   }
-  if (ctx.tableExists('approval_leases')) {
-    ctx.ensureColumn(
-      'approval_leases',
-      'lease_scope',
-      "TEXT NOT NULL DEFAULT 'route' CHECK (lease_scope IN ('route', 'prefix', 'host_nondestructive'))",
-    )
-    ctx.ensureColumn('approval_leases', 'max_uses', 'INTEGER')
-    ctx.ensureColumn('approval_leases', 'cross_persona', 'INTEGER NOT NULL DEFAULT 0')
-  }
   if (ctx.tableExists('projects')) {
     ctx.ensureColumn('projects', 'lab_sign_in_providers', "TEXT NOT NULL DEFAULT '[]'")
     ctx.ensureColumn('projects', 'lab_vendor_routes', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`)

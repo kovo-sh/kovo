@@ -9,16 +9,12 @@ import {
   preProbeBaselineFingerprints,
 } from '../invariants/crypto-forgery.ts'
 import { ctlBound, ctlRead, sumBalance } from './econ-binding.ts'
-import {
-  KERNEL_JSON_WALK_MAX_DEPTH,
-  KERNEL_JSON_WALK_MAX_NODES,
-  leafVisitor,
-  walkJsonBounded,
-  walkJsonLeavesBounded,
-} from './bounded-json-walk.ts'
+import { walkJsonLeavesBounded } from './bounded-json-walk.ts'
+import { echoedCredit, requestCredit } from './credit-reading.ts'
 import { hostBefore, refIn, reqJsonOf, reqPlane, sealHost } from './transcript-host-view.ts'
 import { controlIdempotencyKeyOf, formBodyNamesId } from './batch-control-binding.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from './host-order.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { queryValues } from './resource-identity.ts'
 import { foldStatus, outcomeIsClientRejection, type TypedOutcome } from './typed-outcome.ts'
 import {
@@ -231,8 +227,15 @@ export function hydrateDualTenant(h: HCtx): void {
     // fail-closed request anti-reflection; pre-batch baseline corroboration on mutating deltas.
     const rMap = actor?.rolesByTenant,
       hasEnt = (t: string) => !!rMap && hasOwn(rMap, t) && ROLE_RANK[rMap[t]!] >= ROLE_RANK.member
-    type RecView = { markers: string[]; all: ReadonlySet<string>; vetoed: boolean }
-    const emptyView: RecView = { markers: [], all: new Set(), vetoed: false }
+    // `markers` counts on the strict request reading: a guessed echo that dropped one would make two ambiguous markers
+    // look like one. `unechoed` also drops every guessed echo, and only ever refuses the marker `markers` chose.
+    type RecView = {
+      markers: string[]
+      unechoed: string[]
+      all: ReadonlySet<string>
+      vetoed: boolean
+    }
+    const emptyView: RecView = { markers: [], unechoed: [], all: new Set(), vetoed: false }
     const recView = (e: HEntry | undefined, r: StrRec | null): RecView => {
       if (!e || !r) return emptyView
       const top = Object.fromEntries(Object.entries(r).filter(([, v]) => typeof v === 'string')),
@@ -245,18 +248,23 @@ export function hydrateDualTenant(h: HCtx): void {
         (own && m.has(own)) ||
         (m.size > 1 && [...m].some(hasEnt))
       )
-        return { markers: [], all: m, vetoed: true }
-      const refl = reflectedRequestTokensOf(e)
-      switch (refl.kind) {
-        case 'unreadable':
-          return { markers: [], all: m, vetoed: false }
-        case 'complete': {
-          const v = { ...e, step: { ...e.step, json: tM.size ? top : r, body: '' } }
-          const ms = [...markersOf(v)].filter(t => !refl.tokens.has(t))
-          return { markers: ms, all: m, vetoed: false }
+        return { ...emptyView, all: m, vetoed: true }
+      const shown = [...markersOf({ ...e, step: { ...e.step, json: tM.size ? top : r, body: '' } })]
+      const notIn = (refl: ReflectedRequestTokens): string[] => {
+        switch (refl.kind) {
+          case 'unreadable':
+            return []
+          case 'complete':
+            return shown.filter(t => !refl.tokens.has(t))
+          default:
+            return assertNeverReflection(refl)
         }
-        default:
-          return assertNeverReflection(refl)
+      }
+      return {
+        markers: notIn(reflectedRequestTokensOf(e)),
+        unechoed: notIn(reflectedRequestReadingsOf(e)),
+        all: m,
+        vetoed: false,
       }
     }
     const rbViews = new Map<string, RecView>(),
@@ -271,17 +279,19 @@ export function hydrateDualTenant(h: HCtx): void {
       rbV = preT && bViews.length ? (rbViews.get(preT.rbFp) ?? emptyView) : emptyView,
       mV = recView(bE, matched),
       views = preT && bViews.length ? [mV, rbV, ...bViews] : [mV]
-    const bSets = bViews.map(v => new Set(v.markers)),
-      corrob = (ms: readonly string[]) =>
-        bSets.length ? ms.filter(t => bSets.every(s => s.has(t))) : ms,
-      entSeen = new Set(views.flatMap(v => [...v.all].filter(hasEnt)))
-    const rFor = views.some(v => v.vetoed)
-      ? new Set<string>()
-      : new Set([...corrob(mV.markers), ...(bSets.length ? corrob(rbV.markers) : [])])
+    const entSeen = new Set(views.flatMap(v => [...v.all].filter(hasEnt))),
+      // The markers of the batch or its readback that every baseline also shows.
+      corroborated = (of: (v: RecView) => readonly string[]): ReadonlySet<string> =>
+        new Set(
+          (bViews.length ? [mV, rbV] : [mV])
+            .flatMap(of)
+            .filter(t => bViews.every(b => of(b).includes(t))),
+        )
+    const rFor = views.some(v => v.vetoed) ? new Set<string>() : corroborated(v => v.markers)
     const rawFor = normLow(pickStr(raw, 'foreignTenantId', 128))
     if (entSeen.size === 0 || [...rFor].every(t => entSeen.has(t))) {
-      if (rFor.size === 1) out.foreignTenantId = [...rFor][0]
-      else if (rawFor && rFor.has(rawFor)) out.foreignTenantId = rawFor
+      const chosen = rFor.size === 1 ? [...rFor][0]! : rFor.has(rawFor) ? rawFor : ''
+      if (chosen && corroborated(v => v.unechoed).has(chosen)) out.foreignTenantId = chosen
     }
   }
 }
@@ -410,66 +420,6 @@ const CREDIT_KEYS = keyVars(
   'credited deposited deposit_amount deposit credit amount amount_cents delta',
 )
 const CREDIT_KEY_SET: ReadonlySet<string> = new Set(CREDIT_KEYS)
-function requestCredit(req: unknown, seen = new Set<number>()): number | undefined {
-  if (req != null && typeof req !== 'object') return NaN
-  // QA-4C9322568-FLUSH2: a credit past the walk ceiling is unread, never "no credit" (an under-count confirms)
-  const walk = walkJsonBounded(
-    req,
-    leafVisitor(() => undefined, {
-      onEntry: (k, v) => {
-        if (!CREDIT_KEY_SET.has(k.toLowerCase())) return 'descend'
-        seen.add(typeof v === 'number' && Number.isFinite(v) ? v : NaN)
-        return 'skip'
-      },
-    }),
-  )
-  if (walk.kind === 'budget_exhausted') return NaN
-  return seen.size === 1 ? [...seen][0] : seen.size > 0 ? NaN : undefined // BH35: unread / ambiguous: NaN
-}
-/**
- * QA-B5CBADA71 n13: the credit a response echoes at the shallowest depth naming a credit key. A credit-keyed number
- * binds; a credit-keyed container binds its own unique credit-keyed value (`requestCredit`), so `{deposit: {amount}}`
- * is read in its own scope and a sibling's (or a nested sub-object's) `fee.amount` never stands in. A flag
- * (`deposited: true`, a word) names no amount. Several distinct values at that depth, a numeric string, a list or an
- * unread container is NaN. c60-81b2cc5c18: a walk stopped by the node or depth ceiling is NaN too (a partial level may
- * hide a conflicting credit); `undefined` only when the whole tree was walked and names no credit key.
- * `deep` marks a credit first named below depth 4, where an unrelated amount is likelier: see `authorizedCreditTotal`.
- */
-type EchoedCredit = { readonly amt: number | undefined; readonly deep: boolean }
-function echoedCredit(json: unknown): EchoedCredit {
-  if (json == null || typeof json !== 'object') return { amt: undefined, deep: false }
-  let level: unknown[] = [json],
-    nodes = 1
-  for (let depth = 0; depth < KERNEL_JSON_WALK_MAX_DEPTH && level.length > 0; depth++) {
-    const hits = new Set<number>(),
-      next: unknown[] = []
-    for (const node of level) {
-      if (!node || typeof node !== 'object') continue
-      for (const [k, v] of Array.isArray(node)
-        ? node.map(x => ['', x] as const)
-        : Object.entries(node)) {
-        if (nodes >= KERNEL_JSON_WALK_MAX_NODES) return { amt: NaN, deep: false }
-        nodes += 1
-        if (!CREDIT_KEY_SET.has(k.toLowerCase())) {
-          if (v !== null && typeof v === 'object') next.push(v)
-        } else if (typeof v === 'number') hits.add(Number.isFinite(v) ? v : NaN)
-        else if (v && typeof v === 'object') {
-          // R3-05 review: the container's OWN credit-keyed leaf binds, never a nested scope's (`deposit: {fee: {amount}}`)
-          const r = Array.isArray(v) ? NaN : (requestCredit(v) ?? NaN)
-          hits.add(
-            Object.entries(v).some(([ck, cv]) => CREDIT_KEY_SET.has(ck.toLowerCase()) && cv === r)
-              ? r
-              : NaN,
-          )
-        } else if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
-          hits.add(NaN)
-      }
-    }
-    if (hits.size > 0) return { amt: hits.size === 1 ? [...hits][0] : NaN, deep: depth > 4 }
-    level = next
-  }
-  return { amt: level.length > 0 ? NaN : undefined, deep: false }
-}
 const NEG_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet(
   'amount amount_cents delta credit credited debit deposit deposited deposit_amount withdraw withdrawal ' +
     'withdraw_amount transfer_amount quantity qty price total',
@@ -602,12 +552,19 @@ function authorizedCreditTotal(
     // sibling's amount). A request naming an amount under no credit key is `unread`, never "no credit" (the caller decides
     // which licenses may stand beside it); a request naming no amount at all authorizes no credit.
     const req = reqFields(e.step), // pair only in decoded form: internal transfer or external top-up, unattested
-      echo = echoedCredit(e.step.json),
-      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echo.deep ? undefined : echo.amt, // qa-05ed: two echoes = unread
-      asked = echoedAmt ?? requestCredit(req),
+      echo = echoedCredit(e.step.json, CREDIT_KEY_SET),
+      ask = requestCredit(req, CREDIT_KEY_SET),
+      // c60-719a2f2c14: equal batch rows each credit. Only the ceiling counts them; `proven` keeps the single amount.
+      rows = bound === 'at_least_authorized',
+      askAmt = rows ? ask.total : ask.amt,
+      echoAmt = rows ? echo.total : echo.amt,
+      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echo.deep ? undefined : echoAmt, // qa-05ed: two echoes = unread
+      // an echo of one row's amount never lowers what a request of several equal rows names
+      batchAsk = rows && ask.total !== ask.amt && !Number.isNaN(ask.total) ? (ask.total ?? 0) : 0,
+      asked = echoedAmt === undefined ? askAmt : Math.max(echoedAmt, batchAsk),
       named = asked === undefined && namesAnAmount(e.step, req),
       // c60-81b2cc5c18: a deep echo (`edges[0].node.fee.amount`) never lowers or explains away what the request names
-      ceiling = echo.deep && !named ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      ceiling = echo.deep && !named ? Math.max(echoAmt ?? NaN, asked ?? 0) : asked,
       // R3-05 review: an unreadable (NaN) deep echo is unread under either bound, so it never licenses as `proven`
       deepAmt = bound === 'at_least_authorized' || Number.isNaN(ceiling) ? ceiling : asked,
       amt = isInternalTransferRequest(req) ? NaN : deepAmt
@@ -953,19 +910,17 @@ function pushJsonStringLiterals(raw: string, out: unknown[]): void {
     i = j
   }
 }
-function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
+/** The decoded spellings a reflected-token walk tries for one request text. */
+type TextDecodes = (s: string) => readonly string[]
+/** One reading, the raw text beside a broken escape. A token found only past that escape is no proof of an echo. */
+const strictDecode: TextDecodes = s => [tryDec(s)]
+/** Every reading a server may give it. `&` is escaped first: here it is text, never a separator to drop. */
+const everyDecode: TextDecodes = s => [s, ...partReadings(s.replaceAll('&', '%26'), 'literal')]
+function pushLooseKvPairs(raw: string, sep: string, out: unknown[], decodes: TextDecodes): void {
   for (const seg of raw.split(sep)) {
-    if (!seg) continue
     const eq = seg.indexOf('=')
-    if (eq < 0) {
-      const dec = tryDec(seg.replaceAll('+', ' ')).trim()
-      if (dec) out.push(dec)
-      continue
-    }
-    const k = tryDec(seg.slice(0, eq).replaceAll('+', ' ')).trim()
-    const v = tryDec(seg.slice(eq + 1).replaceAll('+', ' ')).trim()
-    if (k) out.push(k)
-    if (v) out.push(v)
+    for (const part of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)])
+      for (const r of decodes(part.replaceAll('+', ' '))) if (r.trim()) out.push(r.trim())
   }
 }
 /**
@@ -983,7 +938,18 @@ function foldOnlyCut(
   const parsed = asJson(rp.text)
   return parsed !== undefined && !extractWireLeafSet({ json: parsed, headers }).truncated
 }
+/**
+ * Strict: a token this set misses also keeps vetoes up (`collectPossiblyMintedEntityIds` rejects an own create by its
+ * unechoed id; two markers are ambiguous), so a guess past a broken escape never adds one. A check where a missed echo
+ * can only credit reads {@link reflectedRequestReadingsOf}.
+ */
 export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
+  return reflectedTokensUnder(e, strictDecode)
+}
+/** Every reading of the request, past a broken escape too: only ever to refuse a credit, never to narrow a count. */
+const reflectedRequestReadingsOf = (e: HEntry): ReflectedRequestTokens =>
+  reflectedTokensUnder(e, everyDecode)
+function reflectedTokensUnder(e: HEntry, decodes: TextDecodes): ReflectedRequestTokens {
   const rp = reqPlane(e)
   if (rp.recorded && rp.text === null) return { kind: 'unreadable' }
   const ct = headerLookupCIStrict(e.step.requestHeaders, 'content-type')
@@ -1016,12 +982,13 @@ export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
       }
     }
     if (wire.bodyFormat === 'opaque' && rp.text) {
-      if (rp.text.includes('=') || rp.text.includes('%')) pushLooseKvPairs(rp.text, '&', inputs)
+      if (rp.text.includes('=') || rp.text.includes('%'))
+        pushLooseKvPairs(rp.text, '&', inputs, decodes)
       if (rp.text.includes('"')) pushJsonStringLiterals(rp.text, inputs)
       pushWordTokens(rp.text, inputs)
     }
   }
-  return { kind: 'complete', tokens: collectReflectedRequestTokens(entryUrl(e).trim(), inputs) }
+  return { kind: 'complete', tokens: collectTokensUnder(entryUrl(e).trim(), inputs, decodes) }
 }
 /**
  * Every token the request carries (URL param keys/values, hash, body keys/values/numbers, `[k]` bracket segments,
@@ -1035,8 +1002,16 @@ export function collectReflectedRequestTokens(
   rawUrl: string,
   reqs: readonly unknown[],
 ): Set<string> {
+  return collectTokensUnder(rawUrl, reqs, strictDecode)
+}
+function collectTokensUnder(
+  rawUrl: string,
+  reqs: readonly unknown[],
+  decodes: TextDecodes,
+): Set<string> {
   const out = new Set<string>(),
     seen = new Set<object>(),
+    seenDecoded = new Set<string>(),
     stack: unknown[] = [...reqs]
   const addStr = (raw: string): void => {
     const s = normLow(raw)
@@ -1056,8 +1031,11 @@ export function collectReflectedRequestTokens(
       }
     }
     if (raw.includes('%')) {
-      const dec = tryDec(raw)
-      if (dec !== raw && dec.length < raw.length) stack.push(dec)
+      for (const dec of decodes(raw))
+        if (dec.length < raw.length && !seenDecoded.has(dec)) {
+          seenDecoded.add(dec)
+          stack.push(dec)
+        }
     }
     for (let i = 0; (i = s.indexOf('[', i)) >= 0;) {
       const j = s.indexOf(']', i + 1)
@@ -1092,7 +1070,7 @@ export function collectReflectedRequestTokens(
     if (pathPart.includes(';')) {
       for (const seg of pathPart.split('/')) {
         const sc = seg.indexOf(';')
-        if (sc >= 0) pushLooseKvPairs(seg.slice(sc + 1), ';', stack)
+        if (sc >= 0) pushLooseKvPairs(seg.slice(sc + 1), ';', stack, decodes)
       }
     }
     const query =
@@ -1104,7 +1082,7 @@ export function collectReflectedRequestTokens(
           if (k.trim()) addStr(k)
           if (v.trim()) addStr(v)
         }
-    if (hash && !hash.includes('=')) addStr(tryDec(hash))
+    if (hash && !hash.includes('=')) decodes(hash).forEach(addStr)
   }
   while (stack.length) {
     const node = stack.pop()

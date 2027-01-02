@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -40,13 +40,14 @@ import {
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { Store } from '../src/server/store.ts'
-import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
+import { bootedLabEngine, startWebLab } from './helpers/booted-lab-engine.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 // One opt-in for the whole file (the booted-lab case runs a real LabRunner boot over a scripted engine).
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -84,11 +85,7 @@ async function bootedRunner(
   bootStorage: (dir: string) => { readonly storage?: Store } = () => ({}),
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-c2w1-'))
-  const [repoDir, bootRunId] = [join(dir, 'repo'), `run-c2w1-boot-${randomUUID()}`]
-  mkdirSync(repoDir)
-  writeFileSync(join(repoDir, 'server.js'), '')
-  const app = { image: 'node:24-bookworm-slim', command: 'node /app/server.js', expose: ['8080'] }
-  writeFileSync(join(repoDir, 'compose.yml'), JSON.stringify({ services: { web: app } }))
+  const bootRunId = `run-c2w1-boot-${randomUUID()}`
   const engine = bootedLabEngine(t)
   const pidReads: string[] = []
   const calls: string[] = []
@@ -116,13 +113,7 @@ async function bootedRunner(
     await disposeRunScope(bootRunId)
     rmSync(dir, { recursive: true, force: true })
   })
-  await runner.startLabTarget({
-    ...{ runId: bootRunId, environment: 'local-lab', repoDir, ...bootStorage(dir) },
-    labConfig: {
-      ...{ enabled: true, healthPath: '/health', internalPort: 8080 },
-      dockerComposeFile: 'compose.yml',
-    },
-  })
+  await startWebLab(runner, dir, { runId: bootRunId, ...bootStorage(dir) })
   return { runner, bootRunId, pidReads, calls, stall, web: engine.containerOf('web') }
 }
 
@@ -212,11 +203,6 @@ test("a booted lab's forks find the ext services its adopter bound", async t => 
   assert.equal(services.extHostFor('boot-a'), NO_CLONE_HOST)
   assert.equal(services.extHostFor('scan-a'), NO_CLONE_HOST, "a run's own binding still answers")
   assert.equal(services.extHostFor('boot-b'), undefined, 'a lab nobody adopted has none')
-  if (!linux) return
-  const release = await services.watchFork('boot-a', 'fork-app-1', t.signal)
-  await release()
-  const ops = daemon.requests.map(r => r.op).filter(op => op !== 'watch_remove')
-  assert.deepEqual(ops.slice(-2), ['watch_add', 'watch_add'], "the run's containers, then the fork")
 })
 
 test('adopt-before-bind: the run sensors stream over the adopted lab; bind-first watches nothing', async t => {
@@ -325,9 +311,11 @@ async function cloneCommand(
     ...{ live, networkNames: ['app-a_default'], fronts: () => [], signal },
   })
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  await freezeServerS0(adapter, hostForkIo({ docker, exec, supervisor }), {
-    ...{ runId: 'run-c2w1', spec, identities: [live], signal },
-  })
+  clonedOrThrow(
+    await freezeServerS0(adapter, hostForkIo({ docker, exec, supervisor }), {
+      ...{ runId: 'run-c2w1', spec, identities: [live], signal },
+    }),
+  )
   return adapter.serverCommand(spec).args
 }
 

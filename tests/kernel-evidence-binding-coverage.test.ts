@@ -22,7 +22,8 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -34,6 +35,7 @@ import {
   loadLiveShimPooling,
   loadRepoMoveLedger,
 } from '../scripts/lib/path-aliases.ts'
+import { gitScript } from './helpers/git-script.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASELINE_REL = 'scripts/evidence-binding-baseline.json'
@@ -569,21 +571,32 @@ function manifest(): { files: string[]; evaluators: string[] } {
   return { files: m.files, evaluators: [...evaluators].sort() }
 }
 
-/** The merge base's legacy oracle-file list (`null` outside git, or before the list existed). */
-function baseLegacyOracleFiles(): string[] | null {
-  const git = (...args: string[]) =>
-    spawnSync('git', ['-C', REPO_ROOT, ...args], { encoding: 'utf8' })
+/**
+ * The legacy oracle-file list at the base (`null` outside git, or before the list existed). The base is the commit named
+ * by `explicit` (`KOVO_GATE_BASE_REF`), else the merge base of HEAD and `main`: an entry that `main` has dropped since a
+ * release branch left it is no addition of that branch.
+ */
+function baseLegacyOracleFiles(root: string, explicit: string): string[] | null {
+  const git = (...args: string[]) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
   if (git('rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') return null
-  const explicit = process.env.KOVO_GATE_BASE_REF?.trim()
   const ref = git('rev-parse', '--verify', '--quiet', `${explicit || 'main'}^{commit}`)
   if (ref.status !== 0) {
-    assert.ok(!explicit, `KOVO_GATE_BASE_REF ${explicit} does not resolve to a commit`)
+    assert.equal(explicit, '', `KOVO_GATE_BASE_REF ${explicit} does not resolve to a commit`)
     return null
   }
-  const shown = git('show', `${ref.stdout.trim()}:${BASELINE_REL}`)
+  const named = ref.stdout.trim()
+  const base = explicit ? named : git('merge-base', 'HEAD', named).stdout.trim()
+  assert.notEqual(base, '', 'HEAD and main have no merge base here: fetch the full history')
+  const shown = git('show', `${base}:${BASELINE_REL}`)
   if (shown.status !== 0) return null
   const list = (JSON.parse(shown.stdout) as Record<string, unknown>).oracleFilesWithoutBindingImport
   return isStringArray(list) ? list : null
+}
+
+/** The entries of `listed` that the base does not have; none when there is no base to compare with. */
+function addedLegacyOracleFiles(root: string, explicit: string, listed: readonly string[]) {
+  const base = baseLegacyOracleFiles(root, explicit)
+  return base === null ? [] : listed.filter(f => !base.includes(f))
 }
 
 /** `file::fn` -> its live-shim group's canonical `from::fn` (identity outside a validated split). */
@@ -726,13 +739,42 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
       [],
       'stale oracleFilesWithoutBindingImport entries: prune them',
     )
-    const base = baseLegacyOracleFiles()
-    if (base !== null)
-      assert.deepEqual(
-        listed.filter(f => !base.includes(f)),
-        [],
-        'oracleFilesWithoutBindingImport may only shrink: import the evidence-binding module instead',
-      )
+    assert.deepEqual(
+      addedLegacyOracleFiles(REPO_ROOT, process.env.KOVO_GATE_BASE_REF?.trim() ?? '', listed),
+      [],
+      'oracleFilesWithoutBindingImport may only shrink: import the evidence-binding module instead',
+    )
+  })
+
+  it('an older branch keeps what main has dropped since; an entry added after the branch point still fails', t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-binding-base-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const list = (...files: string[]) => JSON.stringify({ oracleFilesWithoutBindingImport: files })
+    gitScript(
+      { cwd: root, env: process.env },
+      `git init -q -b main
+git config user.name fixture
+git config user.email fixture@example.test
+mkdir -p "$(dirname "$1")"
+commit() { printf %s "$2" > "$1"; git add "$1"; git commit -qm list; }
+commit "$1" "$2"
+git checkout -qb release
+git commit -q --allow-empty -m release
+git checkout -q main
+commit "$1" "$3"
+git checkout -q release`,
+      ...[BASELINE_REL, list('dropped.ts', 'kept.ts'), list('kept.ts')],
+    )
+    const added = (explicit: string, ...listed: string[]) =>
+      addedLegacyOracleFiles(root, explicit, listed)
+    assert.deepEqual(added('', 'dropped.ts', 'kept.ts'), [])
+    assert.deepEqual(added('', 'dropped.ts', 'kept.ts', 'new.ts'), ['new.ts'])
+    assert.deepEqual(
+      added('main', 'dropped.ts', 'kept.ts'),
+      ['dropped.ts'],
+      'a named base is taken as it is',
+    )
+    assert.throws(() => added('no-such-base', 'kept.ts'), /does not resolve/)
   })
 
   it('the analyzer rejects an unbound citation site and accepts direct, delegated and transitive binding', () => {

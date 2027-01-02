@@ -30,8 +30,15 @@ export interface WireRbacPin {
   readonly hops: readonly WireRbacHop[]
 }
 
+/** A pinned hop with the response headers it was answered with, beside its JSON `Content-Type`. */
+export interface AnsweredWireRbacHop extends WireRbacHop {
+  readonly answered?: Readonly<Record<string, string>>
+}
+
 /** The round sealed on one hermetic fork, as the kernel input, and the ref of each hop id. */
-export function wireRbacInputOf(round: WireRbacRound): {
+export function wireRbacInputOf(
+  round: Omit<WireRbacRound, 'hops'> & { readonly hops: readonly AnsweredWireRbacHop[] },
+): {
   readonly input: WireRbacInput
   readonly ref: (id: string) => AttestedExchangeRef
 } {
@@ -66,6 +73,11 @@ export function wireRbacInputOf(round: WireRbacRound): {
           headers: headersOf(h),
           attestedAuthHeaders: ['authorization'],
           body: h.body,
+        },
+        wire: {
+          requestHeaders: Object.entries(headersOf(h)),
+          responseHeaders: Object.entries({ 'content-type': 'application/json', ...h.answered }),
+          responseSetCookieTruncated: false,
         },
       }
     }),

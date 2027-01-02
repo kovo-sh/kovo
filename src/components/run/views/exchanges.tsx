@@ -23,7 +23,7 @@ import { PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorMap, InspectorProps } from '../pane.tsx'
 import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, runDdItem, runIconBtn, RW } from '../tw.ts'
-import { redactedCurlFor } from './queue-read.tsx'
+import { redactedCurlFor } from './finding-evidence.tsx'
 
 const ExchangeDetailTabs = lazy(() => import('./proof-viewers.tsx').then(m => ({ default: m.ExchangeDetailTabs })))
 
@@ -379,8 +379,8 @@ function ExchangeInspectorBody({ sel, onRetry }: InspectorProps & { onRetry: () 
   const copyCurl = async () => {
     try {
       const cmd = await redactedCurlFor(detail.run.id, id, sum)
-      if (!cmd) { toast.show('Exchange details unavailable', { tone: 'error' }); return }
-      await navigator.clipboard?.writeText(cmd)
+      if (cmd.kind === 'unread') { toast.show('Exchange details unavailable', { tone: 'error', sub: cmd.why }); return }
+      await navigator.clipboard?.writeText(cmd.curl)
       flash()
     } catch {
       toast.show('Could not copy to the clipboard', { tone: 'error' })

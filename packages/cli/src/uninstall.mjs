@@ -8,6 +8,7 @@ import { stopAllJobs } from './background-job.mjs'
 import { BYTES, isFile, replaceShellFile, withoutPathBlocks } from './install-layout.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
+import { mayNotRead, unreadableLabs } from './lab-own-files.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { elsewhereAfterUninstall } from './kovo-elsewhere.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
@@ -414,15 +415,16 @@ export const keepsSandbox = async ctx => (await hasOwnedRuntime(ctx)) || hasKept
 
 /**
  * Stop the OpenRouter sign-in listener and every background job via their `<kovoHome>/run` records.
- * @param {string} home @returns {StepResult}
+ * @param {string} home @returns {StepResult} `tell` takes what the user has to know of the jobs that got no signal
  */
-export function stopBackgroundProcesses(home, port = osProcessPort) {
+export function stopBackgroundProcesses(home, port = osProcessPort, tell = (/** @type {string[]} */ _unsure) => {}) {
   const signIn = stopSignInListener(home, port)
-  const jobs = stopAllJobs(home, port, UNINSTALLED)
+  const { stopped: jobs, unsure } = stopAllJobs(home, port, UNINSTALLED)
+  tell(unsure)
   const stopped = [...(signIn ? ['the OpenRouter sign-in listener'] : []), ...jobs.map(name => `job ${name}`)]
   return stopped.length
     ? { kind: 'done', detail: `Stopped ${stopped.join(', ')}.` }
-    : { kind: 'skipped', reason: 'No Kovo background process was running.' }
+    : { kind: 'skipped', reason: `No Kovo background process was ${unsure.length > 0 ? 'stopped' : 'running'}.` }
 }
 
 /**
@@ -461,6 +463,7 @@ function labApps(ctx, home) {
     const { app } = loadSetupState(home, ctx.now())
     if (app !== null && app.kind !== 'url') apps.add(app.path)
     for (const { restore } of bootedLabs(home)) if (restore !== null) apps.add(restore.root)
+    for (const { unread } of unreadableLabs(home)) ctx.err(`[kovo] Kovo may not name every app that it tested: ${mayNotRead(unread)}.`)
   } catch (error) {
     ctx.err(`[kovo] Could not look up the apps Kovo tested: ${redactText(error?.message ?? error)}`)
   }
@@ -484,7 +487,7 @@ function labFolders(apps, home, platform) {
  * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays and no other distro uses it.
  * `keptSandboxes`: what an uninstall without `purge` stopped and turned off, and kept with its data.
  * `labFolders`: the `.kovo/` folders in the user's apps, which stay. `docker`: what stays in the user's own Docker
- * (`DockerReport`).
+ * (`DockerReport`). `unsureJobs`: what the user has to know of the background jobs that may still run.
  */
 export async function uninstallLocal(ctx, home, purge) {
   if (purge) {
@@ -507,6 +510,8 @@ export async function uninstallLocal(ctx, home, purge) {
   let wsl = 'none'
   /** @type {KeptSandbox[]} */
   let keptSandboxes = []
+  /** @type {string[]} */
+  let unsureJobs = []
   /** @type {StepResult | null} why the stack step had nothing to stop: only another Kovo is in this Docker, or it is gone */
   let nothingThere = null
   const docker = dockerPurge(ctx, { home, config, ownedRuntime })
@@ -521,7 +526,7 @@ export async function uninstallLocal(ctx, home, purge) {
       userHome: ctx.homedir,
       platform: ctx.platform,
       progress,
-      stopBackground: async () => stopBackgroundProcesses(home),
+      stopBackground: async () => stopBackgroundProcesses(home, osProcessPort, unsure => (unsureJobs = unsure)),
       stopLabs: async () => {
         if (purge) return docker.labs()
         if (nothingThere !== null) return nothingThere
@@ -605,7 +610,7 @@ export async function uninstallLocal(ctx, home, purge) {
     { purge },
   )
   return {
-    result, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, wsl, labFolders: labFolders(apps, home, ctx.platform),
+    result, unsureJobs, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, wsl, labFolders: labFolders(apps, home, ctx.platform),
     docker: docker.report,
   }
 }

@@ -2,18 +2,17 @@
  * Context types and the `this`-free stages of `RequestAdmissionEngine.admit` (split from the
  * `request-admission.ts` facade; orchestrated by `RequestAdmissionAdmitBase` in `request-admission-admit.ts`):
  * destructive/multipart/auth-mutation payload screening (steps 5-6), the ScopePolicy + tier + approval policy +
- * lease + sandbox allowlist contract (step 9), and the Tier 3 state-change approval gate.
+ * contract (step 9), and the Tier 3 state-change approval gate.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { computeApprovalHeadersDigest } from '../../approval-pattern.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { evaluateScopeRequest } from '../../core/scope/policy.ts'
 import type { ScopeDecisionCode, ScopePolicy } from '../../core/scope/policy.ts'
-import { computeStateChangeBodyHash } from './approval-judge.ts'
+import { authorizeStateChange, computeStateChangeBodyHash } from './approval-judge.ts'
 import type { AdmittedRequestTarget } from './admitted-request-target.ts'
 import { admitUploadBody, type AdmittedUploadBody } from './admitted-upload-body.ts'
 import type {
@@ -26,7 +25,6 @@ import {
   isSyntheticAuthMutation,
   resolveSyntheticApiKeyHeaderName,
 } from './request-admission-headers.ts'
-import { matchesSandboxWriteAllowlist } from './request-admission-scope.ts'
 import type {
   AdmissionDecision,
   AdmissionOutcome,
@@ -34,7 +32,6 @@ import type {
   AdmissionRequest,
   AdmissionRequestKind,
   AdmissionTier,
-  GrantApprovalContext,
   RequestMutationClassification,
 } from './request-admission-types.ts'
 
@@ -50,23 +47,18 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
   switch (code) {
     case 'auth_origin_active_probe':
     case 'asset_origin_active_probe':
-    case 'readonly_environment':
-    case 'staging_denylist':
-    case 'staging_untagged_mutation':
       return code
     case 'invalid_path':
       return 'malformed_path'
     case 'allowed':
     case 'out_of_scope':
-    case 'invalid_scope_manifest':
       return 'out_of_scope'
   }
 }
 
-/** Internal `admit` options (static pre-flight runs static checks without consuming hooks). */
+/** Internal `admit` options: a static pre-flight (`evaluateConsumingHooks: false`) uses up no approval. */
 export interface AdmitInternalOptions {
   evaluateConsumingHooks?: boolean
-  budgetWeight?: number
 }
 
 export type AdmissionDecisionBuilder = (
@@ -93,11 +85,10 @@ export interface AdmitTargetContext {
   readonly initialOrigin: CanonicalOrigin
   readonly url: URL
   readonly normalizedPath: string
-  readonly approvalMeta: GrantApprovalContext
   readonly effectiveScopePolicy: ScopePolicy | undefined
 }
 
-/** Adds the canonical path & query once path, origin scope, and explicit denylist checks pass (step 4). */
+/** Adds the canonical path & query once path and origin scope checks pass (step 4). */
 export interface AdmitUrlContext extends AdmitTargetContext {
   readonly canonical: string
   readonly target: AdmittedRequestTarget
@@ -116,7 +107,7 @@ export interface AdmitPayloadContext extends AdmitCallerHeadersContext {
   readonly uploadBody: AdmittedUploadBody
 }
 
-/** Adds mutation classification, host risk floor, and durable-lease context (steps 7-9 setup). */
+/** Adds mutation classification, and host risk floor (steps 7-9 setup). */
 export interface AdmitClassifiedContext extends AdmitPayloadContext {
   readonly decisionHeaders: HeaderBag
   readonly confirmedGraphqlEndpoints: readonly string[] | undefined
@@ -124,13 +115,10 @@ export interface AdmitClassifiedContext extends AdmitPayloadContext {
   readonly evaluateConsuming: boolean
   readonly multipartKind: ReturnType<typeof detectMultipartRequest>
   readonly hostFloor: ReturnType<typeof computeHostApprovalRiskFloor>
-  readonly leaseMatchContext: LeaseMatchContext
-  readonly leaseEligibleForRequest: boolean
 }
 
 /** ScopePolicy contract outcome handed to the state-change approval gate. */
 export interface AdmitContractResult {
-  readonly contractApproved: boolean
   readonly approvedReasonCode: AdmissionReasonCode
   readonly approvedRule: string
 }
@@ -316,204 +304,28 @@ export function admitRequestPayload(
   return { ...ctx, hasMultipartParts, uploadBody }
 }
 
-/** ScopePolicy + Tier + Approval Policy + Leases + SandboxWriteAllowlist contract (step 9). */
+/** ScopePolicy contract (step 9): its refusal, or the reason and rule that admit a request which changes no state. */
 export function admitScopeContract(
   ctx: AdmitClassifiedContext,
 ): AdmissionDecision | AdmitContractResult {
-  const {
-    request,
-    grant,
-    kind,
-    normalizedMethod,
-    capabilityTier,
-    build,
-    localLab,
-    initialOrigin,
-    url,
-    normalizedPath,
-    approvalMeta,
-    effectiveScopePolicy,
-    canonical,
-    normalizedHeaders,
-    confirmedGraphqlEndpoints,
-    classification,
-    evaluateConsuming,
-    leaseMatchContext,
-    leaseEligibleForRequest,
-  } = ctx
-  let contractApproved = false
-  let approvedReasonCode: AdmissionReasonCode = classification.isReadOnly
-    ? 'allowed_read_only'
-    : classification.isVerifiedGraphqlRead
-      ? 'allowed_graphql_readonly'
-      : 'allowed'
-  let approvedRule = classification.isReadOnly
-    ? 'method:read_only'
-    : classification.isVerifiedGraphqlRead
-      ? 'graphql:verified_readonly'
-      : 'grant_scope'
-
+  const { request, kind, build, localLab, initialOrigin, url, normalizedPath } = ctx
+  const { effectiveScopePolicy, classification } = ctx
   if (effectiveScopePolicy) {
-    const derivedStaging =
-      effectiveScopePolicy.mode === 'staging_isolated' && !approvalMeta.explicitEnvironmentMode
     const scopeDecision = evaluateScopeRequest(effectiveScopePolicy, {
       origin: initialOrigin,
-      method: normalizedMethod,
-      pathAndQuery: canonical,
+      method: ctx.normalizedMethod,
+      pathAndQuery: ctx.canonical,
       body: request.body ?? null,
-      headers: normalizedHeaders ?? {},
-      ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
-      ...(derivedStaging ? { derivedEnvironmentMode: true } : {}),
+      headers: ctx.normalizedHeaders ?? {},
       ...(request.redirectHop !== undefined ? { redirectHop: request.redirectHop } : {}),
-      hook: request.scopeHook ?? null,
       surface: request.surface ?? (kind === 'browser' ? 'browser' : 'broker'),
     })
-    const contractApplies = effectiveScopePolicy.mode !== 'ephemeral_lab'
-    // R4-H-1: Single authoritative lease-eligibility predicate evaluated before calling
-    // `grant.approvalLeases`; any deterministic high-risk, GraphQL, JSON-RPC, or body-destructive
-    // classification is refused from lease bypass and routed to `isStateChangeApproved` / Judge.
-    const checkLease = (): boolean =>
-      leaseEligibleForRequest &&
-      grant.approvalLeases?.(
-        initialOrigin,
-        classification.effectiveMethod,
-        canonical,
-        request.personaHandle ?? null,
-        leaseMatchContext,
-      ) === true
-
-    const sandboxPostAllowed =
-      !classification.hasMultipart &&
-      !classification.hasCompressedBody &&
-      !classification.hasOverrideRisk &&
-      normalizedMethod === 'POST' &&
-      capabilityTier === 2 &&
-      grant.sandboxWriteAllowlist !== undefined &&
-      ctx.target.kind === 'canonical' &&
-      matchesSandboxWriteAllowlist(
-        initialOrigin,
-        url.pathname,
-        canonical,
-        grant.sandboxWriteAllowlist,
-      )
-
-    if (scopeDecision.allowed) {
-      if (classification.isReadOnly || classification.isVerifiedGraphqlRead) {
-        contractApproved = contractApplies
-        approvedReasonCode = classification.isVerifiedGraphqlRead
-          ? 'allowed_graphql_readonly'
-          : 'allowed_read_only'
-        approvedRule = classification.isVerifiedGraphqlRead
-          ? 'scope_policy:graphql_readonly'
-          : 'scope_policy:read_only'
-      } else if (approvalMeta.explicitEnvironmentMode) {
-        // R3-H-1(b): Even on explicit staging_isolated, method-override carriers, over-cap
-        // (>64 KiB) bodies, and unscannable bodies MUST escalate through `isStateChangeApproved`
-        // (matching `approval-judge.ts`), unless policy is explicitly `yolo`.
-        const allowExplicitContract =
-          contractApplies &&
-          (!classification.hasOverrideRisk || approvalMeta.effectivePolicy === 'yolo')
-        contractApproved = allowExplicitContract || (evaluateConsuming && checkLease())
-        if (contractApproved) {
-          approvedReasonCode = allowExplicitContract
-            ? 'allowed_environment_contract'
-            : 'allowed_approval_lease'
-          approvedRule = allowExplicitContract
-            ? `scope_policy:${effectiveScopePolicy.mode}`
-            : 'approval_lease'
-        }
-      } else if (!contractApplies) {
-        contractApproved = evaluateConsuming && checkLease()
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_approval_lease'
-          approvedRule = 'approval_lease'
-        }
-      } else if (approvalMeta.effectivePolicy === 'yolo') {
-        contractApproved = true
-        approvedReasonCode = 'allowed_environment_contract'
-        approvedRule = 'approval_policy:yolo'
-      } else if (approvalMeta.effectivePolicy === 'strict') {
-        contractApproved = evaluateConsuming && checkLease()
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_approval_lease'
-          approvedRule = 'approval_lease'
-        }
-      } else {
-        // R3-H-1(a): Derived (non-explicit) staging_isolated under `auto_review` NEVER
-        // auto-approves writes via tenant tags (neither headers nor host-injected
-        // `stagingProbeTag` / `tagStagingEntityBody` body fields) or hooks. Every non-read-only
-        // mutation without an eligible durable operator lease routes through `isStateChangeApproved`.
-        contractApproved = evaluateConsuming && checkLease()
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_approval_lease'
-          approvedRule = 'approval_lease'
-        }
-      }
-    } else {
-      // R4-H-1: Approval leases NEVER override `readonly_environment` (`prod_readonly`).
-      const leaseEligible =
-        contractApplies &&
-        leaseEligibleForRequest &&
-        scopeDecision.code !== 'readonly_environment' &&
-        scopeDecision.code !== 'out_of_scope' &&
-        scopeDecision.code !== 'staging_denylist' &&
-        scopeDecision.code !== 'invalid_path' &&
-        scopeDecision.code !== 'auth_origin_active_probe' &&
-        scopeDecision.code !== 'asset_origin_active_probe'
-      const leased = leaseEligible && evaluateConsuming && checkLease()
-      if (leased) {
-        contractApproved = true
-        approvedReasonCode = 'allowed_approval_lease'
-        approvedRule = 'approval_lease:override'
-      } else if (scopeDecision.code === 'readonly_environment' && sandboxPostAllowed) {
-        // Tier-2 project sandboxWriteAllowlist explicitly authorizes this non-multipart POST.
-        contractApproved = false
-      } else if (
-        scopeDecision.code === 'staging_untagged_mutation' &&
-        !approvalMeta.explicitEnvironmentMode &&
-        capabilityTier >= 3
-      ) {
-        contractApproved = approvalMeta.effectivePolicy === 'yolo'
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_environment_contract'
-          approvedRule = 'approval_policy:yolo'
-        }
-      } else if (
-        !evaluateConsuming &&
-        leaseEligible &&
-        typeof grant.approvalLeases === 'function'
-      ) {
-        // Defer lease evaluation to the consuming admission pass so static pre-flight
-        // doesn't reject a route that an active durable lease authorizes.
-        contractApproved = false
-      } else {
-        return build(
-          'deny',
-          scopeDenialReasonCode(scopeDecision.code),
-          `scope_policy:${scopeDecision.code}`,
-          scopeDecision.reason,
-          {
-            normalizedOrigin: initialOrigin,
-            normalizedPath,
-            localLab,
-            parsedUrl: url,
-            classification,
-          },
-        )
-      }
-    }
-
-    if (
-      contractApproved &&
-      !classification.isReadOnly &&
-      !classification.isVerifiedGraphqlRead &&
-      capabilityTier < 3
-    ) {
+    if (!scopeDecision.allowed) {
       return build(
         'deny',
-        'tier_insufficient',
-        'tier:mutation_requires_autonomous',
-        `Method ${normalizedMethod} requires Tier 3 (approval-gated state validation).`,
+        scopeDenialReasonCode(scopeDecision.code),
+        `scope_policy:${scopeDecision.code}`,
+        scopeDecision.reason,
         {
           normalizedOrigin: initialOrigin,
           normalizedPath,
@@ -524,7 +336,44 @@ export function admitScopeContract(
       )
     }
   }
-  return { contractApproved, approvedReasonCode, approvedRule }
+  // Every state-changing request goes on to `isStateChangeApproved`.
+  if (classification.isVerifiedGraphqlRead)
+    return {
+      approvedReasonCode: 'allowed_graphql_readonly',
+      approvedRule: effectiveScopePolicy
+        ? 'scope_policy:graphql_readonly'
+        : 'graphql:verified_readonly',
+    }
+  if (classification.isReadOnly)
+    return {
+      approvedReasonCode: 'allowed_read_only',
+      approvedRule: effectiveScopePolicy ? 'scope_policy:read_only' : 'method:read_only',
+    }
+  return { approvedReasonCode: 'allowed', approvedRule: 'grant_scope' }
+}
+
+const STATE_CHANGE_APPROVED = { kind: 'approved' } as const
+
+/**
+ * The host's own local-lab approval, for a write no operator rule or grant approver decides: the shared recon guard
+ * (`authorizeStateChange`) refuses a `shared_explore` hop's destructive write; every other custody is approved.
+ */
+function localLabDefaultDecision(
+  origin: CanonicalOrigin,
+  method: string,
+  pathAndQuery: string,
+  context: StateChangeApprovalContext,
+) {
+  const { refusal } = authorizeStateChange({
+    origin,
+    method,
+    pathAndQuery,
+    context,
+    localLabAutoApproval: true,
+  })
+  return refusal === undefined
+    ? STATE_CHANGE_APPROVED
+    : ({ kind: 'denied', reason: refusal.code, message: refusal.reason } as const)
 }
 
 /** Tier 3 state-change approval gate and the final allow decision (step 9 tail). */
@@ -551,38 +400,56 @@ export function admitStateChange(
     multipartKind,
     hostFloor,
   } = ctx
-  const { contractApproved } = contract
   let { approvedReasonCode, approvedRule } = contract
   if (
-    !contractApproved &&
-    ((!classification.isReadOnly && !classification.isVerifiedGraphqlRead) ||
-      classification.hasMultipart)
+    (!classification.isReadOnly && !classification.isVerifiedGraphqlRead) ||
+    classification.hasMultipart
   ) {
-    const sandboxPostAllowed =
+    const labPostAllowed =
       !classification.hasMultipart &&
       !classification.hasCompressedBody &&
       !classification.hasOverrideRisk &&
       normalizedMethod === 'POST' &&
       capabilityTier === 2 &&
-      (grant.sandboxWriteAllowlist !== undefined
-        ? ctx.target.kind === 'canonical' &&
-          matchesSandboxWriteAllowlist(
-            initialOrigin,
-            url.pathname,
-            canonical,
-            grant.sandboxWriteAllowlist,
-          )
-        : localLab)
+      localLab
 
-    if (sandboxPostAllowed) {
-      approvedReasonCode =
-        grant.sandboxWriteAllowlist !== undefined
-          ? 'allowed_sandbox_allowlist'
-          : 'allowed_local_lab'
-      approvedRule =
-        grant.sandboxWriteAllowlist !== undefined
-          ? 'sandbox_write_allowlist'
-          : 'local_lab:tier2_post'
+    const approvalContext: StateChangeApprovalContext = {
+      personaHandle: request.personaHandle ?? null,
+      body: hasMultipartParts ? null : (request.body ?? null),
+      bodyHash: computeStateChangeBodyHash(request.body, request.multipartParts),
+      headers: decisionHeaders ?? {},
+      headersDigest: computeApprovalHeadersDigest(decisionHeaders ?? {}),
+      hasMultipart: classification.hasMultipart,
+      multipartKind,
+      isRaceBurst: request.isRaceBurst === true,
+      hasCompressedBody: classification.hasCompressedBody,
+      hasMethodOverride: classification.hasMethodOverride,
+      effectiveMethod: classification.effectiveMethod,
+      hostFloor,
+      ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
+      ...(request.hopCustody !== undefined ? { hopCustody: request.hopCustody } : {}),
+    }
+    const denialFacts = {
+      normalizedOrigin: initialOrigin,
+      normalizedPath,
+      localLab,
+      parsedUrl: url,
+      classification,
+      approvalContext,
+    }
+
+    if (labPostAllowed) {
+      // The local-lab default names no route, so the hop's custody decides.
+      const decision = localLabDefaultDecision(
+        initialOrigin,
+        normalizedMethod,
+        canonical,
+        approvalContext,
+      )
+      if (decision.kind === 'denied')
+        return build('deny', decision.reason, decision.reason, decision.message, denialFacts)
+      approvedReasonCode = 'allowed_local_lab'
+      approvedRule = 'local_lab:tier2_post'
     } else {
       if (capabilityTier < 3) {
         return build(
@@ -603,40 +470,16 @@ export function admitStateChange(
           },
         )
       }
-      const approvalContext: StateChangeApprovalContext = {
-        personaHandle: request.personaHandle ?? null,
-        body: hasMultipartParts ? null : (request.body ?? null),
-        bodyHash: computeStateChangeBodyHash(request.body, request.multipartParts),
-        headers: decisionHeaders ?? {},
-        headersDigest: computeApprovalHeadersDigest(decisionHeaders ?? {}),
-        hasMultipart: classification.hasMultipart,
-        multipartKind,
-        isRaceBurst: request.isRaceBurst === true,
-        hasCompressedBody: classification.hasCompressedBody,
-        hasMethodOverride: classification.hasMethodOverride,
-        effectiveMethod: classification.effectiveMethod,
-        hostFloor,
-        ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
-        ...(request.hopCustody !== undefined ? { hopCustody: request.hopCustody } : {}),
-      }
       if (evaluateConsuming) {
         const decision: StateChangeDecision = grant.isStateChangeApproved
           ? grant.isStateChangeApproved(initialOrigin, normalizedMethod, canonical, approvalContext)
           : localLab
-            ? { kind: 'approved' }
+            ? localLabDefaultDecision(initialOrigin, normalizedMethod, canonical, approvalContext)
             : {
                 kind: 'denied',
                 reason: 'tier3_approval_required',
                 message: `Tier 3 operator approval required for ${classification.effectiveMethod} ${initialOrigin}${canonical}`,
               }
-        const denialFacts = {
-          normalizedOrigin: initialOrigin,
-          normalizedPath,
-          localLab,
-          parsedUrl: url,
-          classification,
-          approvalContext,
-        }
         if (decision.kind === 'denied') {
           switch (decision.reason) {
             case 'shared_recon_destructive_refused':

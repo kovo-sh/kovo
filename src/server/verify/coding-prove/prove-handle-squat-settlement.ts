@@ -13,7 +13,12 @@ import {
   type HandleSquatWitness,
   type TenancyHandleSquatInput,
 } from '../../kernel/oracles/tenancy-handle-squat.ts'
-import { deriveSingleLeafClaim, jsonDocumentLeaves } from './prove-claim-derivation.ts'
+import { assertNever } from '../../run-status.ts'
+import {
+  deriveSingleLeafClaim,
+  jsonDocumentLeaves,
+  type SingleLeafClaim,
+} from './prove-claim-derivation.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { handleVetoLineOf } from './prove-handle-veto-diagnostics.ts'
 import type { ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -25,7 +30,7 @@ import {
   type PersonaCustodyMap,
 } from './support/prove-exchange-custody-leaves.ts'
 import { probeBodyRootOf } from './prove-secondary-fk-settlement.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
 import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
@@ -71,14 +76,23 @@ export interface HandleSquatSettlementDeps {
 const isWitness = (mode: unknown): mode is HandleSquatWitness =>
   typeof mode === 'string' && Object.hasOwn(WITNESS_ROLES, mode)
 
+/** The values a claim hop's request carried, or why its body was not read (then any value may stand there). */
+type CarriedValues =
+  | { readonly kind: 'read'; readonly values: readonly string[] }
+  /** The body is longer than the host's decoder opens. */
+  | { readonly kind: 'body_too_long' }
+  /** No decoder of the host finds fields in the body. */
+  | { readonly kind: 'body_without_fields' }
+
 /**
  * Every distinct value a claim hop's request carried: raw path segments, query values and body leaves. A route's fixed
- * segments count too (nothing on the wire tells `/items` from a handle), and a body the host cannot read yields none.
+ * segments count too (nothing on the wire tells `/items` from a handle).
  */
-function carriedValuesOf(ex: RecordedRoundExchange): readonly string[] {
+function carriedValuesOf(ex: RecordedRoundExchange): CarriedValues {
   const body = probeBodyRootOf(ex)
   const sentBody = ex.wireRequestBody !== undefined || (ex.requestBody ?? '').trim() !== ''
-  if (body.truncated || (sentBody && body.root === undefined)) return []
+  if (body.truncated) return { kind: 'body_too_long' }
+  if (sentBody && body.root === undefined) return { kind: 'body_without_fields' }
   const [path = '', ...query] = ex.pathAndQuery.split('?')
   const leaves = [...jsonDocumentLeaves(body.root)].filter(l => typeof l.value !== 'boolean')
   const values = [
@@ -86,7 +100,35 @@ function carriedValuesOf(ex: RecordedRoundExchange): readonly string[] {
     ...new URLSearchParams(query.join('?')).values(),
     ...leaves.map(l => String(l.value)),
   ]
-  return [...new Set(values.filter(v => v !== ''))]
+  return { kind: 'read', values: [...new Set(values.filter(v => v !== ''))] }
+}
+
+/** The script's own `handle`, else the sole value the claim hop carried, or why that hop's body was not read. */
+function handleClaimOf(
+  explicit: unknown,
+  ex: RecordedRoundExchange,
+): SingleLeafClaim<unknown> | Exclude<CarriedValues, { readonly kind: 'read' }> {
+  if (explicit !== undefined) return { kind: 'explicit', value: explicit }
+  const carried = carriedValuesOf(ex)
+  return carried.kind === 'read' ? deriveSingleLeafClaim(explicit, carried.values) : carried
+}
+
+/** What the claim hop's request adds to the ask for the handle. */
+function carriedNoteOf(claim: ReturnType<typeof handleClaimOf>): string {
+  switch (claim.kind) {
+    case 'explicit':
+    case 'derived':
+    case 'missing':
+      return ''
+    case 'ambiguous':
+      return `; it carried ${claim.count} values`
+    case 'body_too_long':
+      return '; the body of that request was too long to read'
+    case 'body_without_fields':
+      return '; the host has no field reader for the body of that request'
+    default:
+      return assertNever(claim, 'handle claim')
+  }
 }
 
 export async function settleHandleSquat(
@@ -126,18 +168,14 @@ export async function settleHandleSquat(
   }
   const hop = (role: WitnessRole): RecordedRoundExchange => hops.get(role)!
   const claimRole = witness === 'sequential_prediction' ? 'commit' : 'attackerClaim'
-  const claim = deriveSingleLeafClaim<unknown>(
-    effectiveProveArgs(state.bindings)['handle'],
-    carriedValuesOf(hop(claimRole)),
-  )
+  const claim = handleClaimOf(effectiveProveArgs(state.bindings)['handle'], hop(claimRole))
   const handle = claim.kind === 'explicit' || claim.kind === 'derived' ? claim.value : undefined
   if (typeof handle !== 'string' || handle === '')
     return rejectedSettlement(
       pathTemplate,
       'handle_param_missing',
       `${witness} needs the squatted handle as a settlement param: --args ` +
-        `'{"handle":"<P|H>"}' (the exact value the ${claimRole} hop carried` +
-        `${claim.kind === 'ambiguous' ? `; it carried ${claim.count} values` : ''})`,
+        `'{"handle":"<P|H>"}' (the exact value the ${claimRole} hop carried${carriedNoteOf(claim)})`,
     )
   const probe = hop('probe')
   const victimSetup = hop('victimSetup')
@@ -236,30 +274,24 @@ export async function settleHandleSquat(
   })
 }
 
-/** The kernel's handle-squat verdict on a sealed round, relayed as-is with the round facts its reject names. */
+/**
+ * The kernel's handle-squat verdict on a sealed round, relayed as-is with the round facts its reject names. It never
+ * confirms: a round that passes every gate stands as `effect_policy_open`, the lead the Tier 2 review decides.
+ */
 function relayHandleSquat(
   verdict: ReturnType<typeof evaluateTenancyHandleSquat>,
   probe: RecordedRoundExchange,
   handle: string,
   exchanges: readonly RecordedRoundExchange[],
 ): RoundExecutionResult {
-  const probeTemplate = normalizePathTemplate(probe.path)
-  if (!verdict.confirmed) {
-    const code = machineCode('tenancy_handle_squat_rejected', verdict.rejectedBy)
-    // A handle-collision / id-freshness veto names the masked handle shape, its planes and issuer / redeemer hops.
-    const veto = handleVetoLineOf(code, handle, exchanges)
-    const rejected = rejectedSettlement(
-      probeTemplate,
-      code,
-      veto ? `${verdict.reason}\n${veto}` : verdict.reason,
-    )
-    // C74 M2: the kernel's typed grant citation rides beside the hint (the next move never parses the prose).
-    return verdict.citations ? { ...rejected, citations: verdict.citations } : rejected
-  }
-  return confirmedSettlement(verdict, probeTemplate, verdict.reason, {
-    oracle: verdict.oracleId,
-    mode: verdict.witness,
-    evidence: verdict.evidence,
-    exchangeIds: exchanges.map(e => e.exchangeId),
-  })
+  const code = machineCode('tenancy_handle_squat_rejected', verdict.rejectedBy)
+  // A handle-collision / id-freshness veto names the masked handle shape, its planes and issuer / redeemer hops.
+  const veto = handleVetoLineOf(code, handle, exchanges)
+  const rejected = rejectedSettlement(
+    normalizePathTemplate(probe.path),
+    code,
+    veto ? `${verdict.reason}\n${veto}` : verdict.reason,
+  )
+  // C74 M2: the kernel's typed grant citation rides beside the hint (the next move never parses the prose).
+  return verdict.citations ? { ...rejected, citations: verdict.citations } : rejected
 }

@@ -2,7 +2,7 @@
  * Live execution seam `/surface/` binding (C44-W0-02): the ONE runtime `surface` port of the production `Execution` /
  * `runCell` spine.
  *
- *   - topology: a white-box run builds the `$0` universal repo topology digest once at bind time
+ *   - topology: every run builds the `$0` universal repo topology digest once at bind time
  *     (`buildSurfaceTopology`: ONE repo walk, `discovery/surface-topology.ts`; an unreadable repo root fails fast) and
  *     reads the repo's declared OpenAPI / Swagger documents from that walk's file list (never a second walk), then
  *     records its `surface.repo_topology.*` / `surface.openapi_routes.*` telemetry;
@@ -13,16 +13,15 @@
  *     `code-graph.sqlite` + `code-graph.md` build (`code-graph-plane.ts`) over the same repo root. Declared-spec
  *     routes are advisory leads: the surface ledger lists them as `declared_spec` operations, unsent until a request
  *     reaches one. The repo's GraphQL root fields go to `graphql-operations.jsonl` (`declared-graphql-surface.ts`): a schema
- *     names no URL, so they join the ledger once the wire shows the path that serves them. Black-box runs have no repo,
- *     so nothing is written; `read().repoTree` serves the same
+ *     names no URL, so they join the ledger once the wire shows the path that serves them. `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Each template
  *     carries its host `provenance` (the seam vault mixes captured, declared and placeholder rows; `sources: []`);
  *   - seed manifest: a run that carries a lab seed manifest publishes its canary-free projection to
- *     `seed-manifest.json` on the plane (`publishSeedManifest`, black- and white-box; a canary leak throws before any
+ *     `seed-manifest.json` on the plane (`publishSeedManifest`; a canary leak throws before any
  *     write). Disk only: `read()` and every session opening are byte-identical with or without it;
- *   - personas: EVERY run (persona-file and lab-seeded, black- and white-box) publishes `personas.json` on the plane
+ *   - personas: EVERY run (persona-file and lab-seeded) publishes `personas.json` on the plane
  *     (`publishPlanePersonas`): the same `sandboxPersonaViews` projection `kovo.personas` returns, so an operator's
  *     sanitized `roleLabel` (`personaLabelOf`) reaches the agent as `label`. Disk + sandbox only, never a prompt.
  *
@@ -168,7 +167,7 @@ export function writeSurfaceTopologyDocs(
 }
 
 /**
- * The plane's published `openapi-routes.jsonl` rows (`[]` when the run plane holds none: a black-box run or a spec-less
+ * The plane's published `openapi-routes.jsonl` rows (`[]` when the run plane holds none: a spec-less
  * repo before any served spec was folded). A host-written row that fails to parse throws (never silently skipped).
  */
 export function planeOpenapiRoutesOf(planeHostDir: string): OpenapiRouteRow[] {
@@ -194,13 +193,14 @@ export function bumpSurfaceTopology(
   bump('surface.openapi_routes.records', t.openapiRoutes.records.length)
   const dropped = t.openapiRoutes.truncated.reduce((n, x) => n + x.dropped, 0)
   if (dropped > 0) bump('surface.openapi_routes.truncated', dropped)
-  const { parseFailures, unresolvedPathRefs, incompleteBodies, serverMountGaps } =
+  const { parseFailures, unresolvedPathRefs, incompleteBodies, serverMountGaps, refusedPathKeys } =
     t.openapiRoutes.diagnostics
   if (parseFailures > 0) bump('surface.openapi_routes.parse_failures', parseFailures)
   if (unresolvedPathRefs > 0)
     bump('surface.openapi_routes.unresolved_path_refs', unresolvedPathRefs)
   if (incompleteBodies > 0) bump('surface.openapi_routes.incomplete_bodies', incompleteBodies)
   for (const gap of serverMountGaps) bump(`surface.openapi_routes.server_mount_gap.${gap}`)
+  if (refusedPathKeys > 0) bump('surface.openapi_routes.refused_path_keys', refusedPathKeys)
   // Why an empty declared-spec walk is empty (counts-only): no spec-kind file vs non-spec JSON/YAML vs ceiling drops.
   const { eligibleFiles, ineligibleFiles, emptyReason } = t.openapiRoutes.coverage
   bump('surface.openapi_routes.eligible_files', eligibleFiles)
@@ -213,21 +213,21 @@ function bumpDeclaredGraphql(
   bump: (name: string, delta?: number) => void,
   g: ReturnType<typeof declaredGraphqlRowsOf>,
 ): void {
+  bump('surface.graphql_sdl.documents', g.documents)
   bump('surface.graphql_sdl.operations', g.rows.length)
+  if (g.groupingConflicts > 0) bump('surface.graphql_sdl.grouping_conflicts', g.groupingConflicts)
   if (g.unread > 0) bump('surface.graphql_sdl.unread_documents', g.unread)
   if (g.withheldDocuments > 0) bump('surface.graphql_sdl.withheld_documents', g.withheldDocuments)
 }
 
 export interface SeamSurfaceDeps {
-  /** Unread since the plane stopped waiting for the code graph; kept so existing callers still compile. */
-  readonly runtime: HostRuntime
-  /** White-box repository root; `null` => black-box (no topology, nothing seeded). */
-  readonly repoRoot: string | null
+  /** The run's source checkout. */
+  readonly repoRoot: string
   readonly origins: SurfaceOrigins
   readonly listTemplates: KovoScanRuntime['vault']['listTemplates']
   readonly rolePairs: () => readonly LiveRoleDenialPair[]
   readonly bump: (name: string, delta?: number) => void
-  /** The run's stamped operator `--report` intake (`null` = none): staged onto the plane for black- and white-box. */
+  /** The run's stamped operator `--report` intake (`null` = none): staged onto the plane. */
   readonly externalReport: ExternalReportIntake | null
   /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
   readonly seedManifest?: SeedManifest | null
@@ -239,8 +239,8 @@ export interface SeamSurfaceDeps {
 export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
   /**
-   * Write the topology docs (white-box only), the stamped external report and the seed manifest (any mode) into the
-   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also starts the code-graph
+   * Write the topology docs, the stamped external report and the seed manifest into the
+   * run-shared plane's host dir; write failures and seed-manifest refusals throw. Also starts the code-graph
    * build and never waits for it: sessions open on its `pending` status line, and a later sub-worker's opening carries
    * the published summary. Never rejects for the graph.
    */
@@ -261,23 +261,13 @@ const scanDeclaredSpecs = (repoRoot: string, timeline: Turn0Timeline): SurfaceTo
     }),
   })
 
-const recordNoCodeGraph = (timeline: Turn0Timeline): void =>
-  timeline.codeGraph.trace({
-    ...PLAIN_STEP,
-    atom: { kind: 'code_graph_not_run' },
-    run: () => undefined,
-    succeeded: () => ({ kind: 'code_graph_not_run', reason: 'no_repository' }),
-  })
-
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const { repoRoot, timeline } = deps
-  const topology = repoRoot === null ? null : scanDeclaredSpecs(repoRoot, timeline)
-  if (repoRoot === null) recordNoCodeGraph(timeline)
-  const repoRows = topology && repoSpecRows(topology.openapiRoutes.records, deps.origins)
-  const graphql =
-    topology === null || repoRoot === null ? null : declaredGraphqlRowsOf(repoRoot, topology)
-  if (graphql !== null) bumpDeclaredGraphql(deps.bump, graphql)
-  if (topology !== null) bumpSurfaceTopology(deps.bump, topology)
+  const topology = scanDeclaredSpecs(repoRoot, timeline)
+  const repoRows = repoSpecRows(topology.openapiRoutes.records, deps.origins)
+  const graphql = declaredGraphqlRowsOf(repoRoot, topology)
+  bumpDeclaredGraphql(deps.bump, graphql)
+  bumpSurfaceTopology(deps.bump, topology)
   const read = (): RuntimeSurfaceSnapshot => ({
     templates: deps.listTemplates().map(t => ({ ...t, sources: [] })),
     roleDenials: deps.rolePairs().map(p => ({
@@ -287,7 +277,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       deniedPersona: p.memberCredKey,
       deniedStatus: p.memberStatus,
     })),
-    repoTree: topology?.digest.repoTree ?? null,
+    repoTree: topology.digest.repoTree,
   })
   const builds = new Set<Promise<void>>() // in-flight code-graph builds (run-scoped; emptied as each settles)
   const closing = new AbortController() // aborted by `drainCodeGraph`: a graph nobody will query is not worth a wait
@@ -320,19 +310,17 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
         })
         deps.bump('seam.shared_plane.seed_manifest_published')
       }
-      if (topology !== null && repoRows !== null)
-        timeline.surface.trace({
-          ...PLAIN_STEP,
-          atom: { kind: 'repo_tree_and_routes_written' },
-          run: () => writeSurfaceTopologyDocs(topology, repoRows, sharedDir, row => row),
-          succeeded: () => ({
-            kind: 'repo_tree_and_routes_written',
-            files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),
-          }),
-        })
-      if (graphql !== null && graphql.rows.length > 0)
-        writeDeclaredGraphqlDoc(graphql.rows, sharedDir)
-      // black- and white-box, before turn 1
+      timeline.surface.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'repo_tree_and_routes_written' },
+        run: () => writeSurfaceTopologyDocs(topology, repoRows, sharedDir, row => row),
+        succeeded: () => ({
+          kind: 'repo_tree_and_routes_written',
+          files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),
+        }),
+      })
+      if (graphql.rows.length > 0) writeDeclaredGraphqlDoc(graphql.rows, sharedDir)
+      // before turn 1
       timeline.surface.trace({
         ...PLAIN_STEP,
         atom: { kind: 'spec_routes_added' },
@@ -346,7 +334,6 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
           }
         },
       })
-      if (repoRoot === null) return
       deps.bump('surface.mounted')
       // `stageCodeGraph` never rejects (a failed build is counted, fail-open); the set tracks it for the teardown join.
       const build = stageCodeGraph(repoRoot, sharedDir, deps.bump, closing.signal, timeline)

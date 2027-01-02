@@ -90,6 +90,7 @@ import {
   fileBoundaryOracleCapability,
 } from './projector/builders/file-boundary.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
+import { confirmedReadbacksOf } from './out-of-root-readback.ts'
 import { settledProofRounds, settleRound } from './prove-host-settlement.ts'
 import {
   confirmedClaimsOf,
@@ -573,6 +574,12 @@ export class CodingProveHost {
     }
   }
 
+  /** Keep what a persisted confirmation attests for the later proofs that name it with `--parent-receipt`. */
+  recordConfirmedReceipt(receiptId: string, outcome: ProofScriptOutcome): void {
+    const readbacks = confirmedReadbacksOf(outcome)
+    if (readbacks.length > 0) this.core.outOfRootReadbacks.set(receiptId, readbacks)
+  }
+
   /** The verdict + decisive probe exchange WITHOUT the `onOutcome` tap (a re-settling caller taps its final verdict). */
   async runProofScriptDecisive(
     rawInput: ProofScriptInput,
@@ -644,7 +651,7 @@ export class CodingProveHost {
       const { exchanges, probeAdjudication } = recorded
       this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
       const probe = probeExchange(recorded)
-      decisive.probe = probe?.exchangeId ?? null
+      decisive.probe = probe?.exchangeId ?? hostGap?.claims.probe ?? null
       decisive.hostGap = hostGap
       // A re-proof on part of the login that fails leaves round 1's rejection, already reported, as the answer.
       if (rounds.vaultAtomReads.kind === 'whole_login')
@@ -668,7 +675,7 @@ export class CodingProveHost {
         ],
       })
       const attestedOwners = attestedOwnersOf(exchanges, probe?.actorPersona, out.victimHandles)
-      return { ...rejection, attestedOwners }
+      return { ...rejection, attestedOwners, ...(out.copiesOnly ? { copiesOnly: true } : {}) }
     }
     const attempt1 = await runRoundInQuietWindow(
       rounds,

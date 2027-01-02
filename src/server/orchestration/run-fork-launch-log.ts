@@ -5,11 +5,16 @@
  *
  * The freeze of the run's `S_0` adds one event with the live siblings it copied, and each clone of one that serves its fork
  * another. The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
- * run falls back to cold Docker boots, each under its channel's own name.
+ * run falls back to cold Docker boots, each under its channel's own name. An
+ * image layer the run found unusable adds one, and so does the end of a background build of one.
  *
- * Each freeze of an installed lab adds one event with how long the lab stood still.
+ * Each freeze of an installed lab adds one event when the lab begins to stand still and one with how long it did, also when no copy
+ * comes of it, and one with what was copied.
  *
  * An installed lab that lost its private copies for the rest of the run adds one event with the same words as the next one.
+ *
+ * Each distinct reason a drop tree could not be walked in the user namespace adds one event. The walk serves the whole process
+ * and names no run, so every run being recorded gets it.
  *
  * Each reason an installed lab got no private copy is one `coverage.precondition_unmet` event: the coverage gaps of the
  * report repeat its words (`coverage-gaps.ts`).
@@ -20,15 +25,22 @@ import {
   LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
 } from '../runtime/lab/lab-fork-adapter-installed.ts'
+import { USERNS_WALK_FAILED } from '../runtime/lab/fs-sentinel-userns.ts'
+import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../runtime/lab/lab-copy-standstill.ts'
 import {
   FORK_LAUNCH_SETTLED,
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
 import type { CloneRestoreStepMs } from '../runtime/lab/vm/vm-clone-materializer.ts'
+import type { ImageLayerBuild, LayerRefusal } from '../runtime/lab/vm/vm-image-layer.ts'
+import type { ImageSource, ImageStage } from '../runtime/lab/vm/vm-image-stage.ts'
+import type { TemplateCaptureStepMs } from '../runtime/lab/vm/vm-template-builder.ts'
 
 const OPAQUE_S0_FROZEN = 'lab.fork.opaque_s0_frozen'
 const OPAQUE_SIBLING_READY = 'lab.fork.opaque_sibling_ready'
 const VM_TEMPLATE_CAPTURED = 'lab.fork.vm_template_captured'
+const VM_IMAGE_LAYER_REFUSED = 'lab.fork.vm_image_layer_refused'
+const VM_IMAGE_LAYER_BUILD = 'lab.fork.vm_image_layer_build'
 const VM_CLONE_SERVED = 'lab.fork.vm_clone_served'
 const VM_CLONE_FAILED = 'lab.fork.vm_clone_failed'
 const SNAPSHOT_COLD_DOCKER_ONLY = 'lab.fork.snapshot_cold_docker_only'
@@ -53,7 +65,13 @@ type VmTemplateCaptured = {
   readonly digest: string
   readonly ramBytes: number
   readonly captureMs: number
+  readonly stepMs: TemplateCaptureStepMs
+  readonly imageSource: ImageSource
+  /** One entry per image staged into the guest, in order; none when it started on a layer that has them. */
+  readonly imageStages: readonly ImageStage[]
 }
+type VmImageLayerRefused = { readonly runId: string; readonly reason: LayerRefusal }
+type VmImageLayerBuild = { readonly runId: string } & ImageLayerBuild
 type VmCloneServed = {
   readonly runId: string
   readonly forkId: string
@@ -80,6 +98,9 @@ type LabCopiesFrozen = {
   readonly pausedMs: number
   readonly copiedBytes: number
 }
+type LabStandsStill = { readonly runId: string }
+type LabStoodStill = { readonly runId: string; readonly stoodMs: number | null }
+type UsernsWalkFailed = { readonly error: unknown }
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
 /** Record `runId`'s launches and VM snapshot steps until the answered function is called. */
@@ -126,9 +147,21 @@ export function recordRunForkLaunches(
     if (of === runId) write(LAB_COPIES_LOST, noCopyText(reason), () => ({}))
   }
   subscribe(LAB_COPIES_LOST, onCopiesLost)
+  const walkFailures = new Set<string>()
+  const onWalkFailed = (raw: unknown): void => {
+    const { error } = raw as UsernsWalkFailed // the channel's one publisher
+    const reason = error instanceof Error ? error.message : String(error)
+    if (walkFailures.has(reason)) return // a proof lists one tree many times
+    walkFailures.add(reason)
+    write(USERNS_WALK_FAILED, 'A drop tree could not be read in the user namespace.', () => ({
+      reason,
+    }))
+  }
+  subscribe(USERNS_WALK_FAILED, onWalkFailed)
   const stops = [
     () => void unsubscribe(LAB_COPIES_REFUSED, onCopiesRefused),
     () => void unsubscribe(LAB_COPIES_LOST, onCopiesLost),
+    () => void unsubscribe(USERNS_WALK_FAILED, onWalkFailed),
     record<ForkLaunchSettled>(
       FORK_LAUNCH_SETTLED,
       'fork_launch.settled',
@@ -143,6 +176,18 @@ export function recordRunForkLaunches(
       LAB_COPIES_FROZEN,
       'Installed lab frozen for its private copies.',
       ({ pausedMs, copiedBytes }) => ({ pausedMs, copiedBytes }),
+    ),
+    record<LabStandsStill>(
+      LAB_STANDS_STILL,
+      LAB_STANDS_STILL,
+      'The lab stands still while its data is copied.',
+      () => ({}),
+    ),
+    record<LabStoodStill>(
+      LAB_STOOD_STILL,
+      LAB_STOOD_STILL,
+      'The lab stood still while its data was copied.',
+      ({ stoodMs }) => ({ stoodMs }),
     ),
     record<OpaqueS0Frozen>(
       OPAQUE_S0_FROZEN,
@@ -160,9 +205,22 @@ export function recordRunForkLaunches(
       VM_TEMPLATE_CAPTURED,
       VM_TEMPLATE_CAPTURED,
       'VM template captured.',
-      ({ templateId, storage, digest, ramBytes, captureMs }) => ({
-        ...{ templateId, storage, digest, ramBytes, captureMs },
+      ({ templateId, storage, digest, ramBytes, captureMs, stepMs, ...images }) => ({
+        ...{ templateId, storage, digest, ramBytes, captureMs, stepMs },
+        ...{ imageSource: images.imageSource, imageStages: images.imageStages },
       }),
+    ),
+    record<VmImageLayerRefused>(
+      VM_IMAGE_LAYER_REFUSED,
+      VM_IMAGE_LAYER_REFUSED,
+      'VM image layer unusable; the images are loaded instead.',
+      ({ reason }) => ({ reason }),
+    ),
+    record<VmImageLayerBuild>(
+      VM_IMAGE_LAYER_BUILD,
+      VM_IMAGE_LAYER_BUILD,
+      'Background build of a VM image layer ended.',
+      ({ outcome, buildMs }) => ({ outcome, buildMs }),
     ),
     record<VmCloneServed>(
       VM_CLONE_SERVED,

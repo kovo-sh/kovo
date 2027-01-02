@@ -16,10 +16,11 @@ import { labAlias, labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
 import { exportRunToRepo } from '../packages/cli/src/run-export.mjs'
-import { runLabCopies } from '../src/server/app/rpc/run-lab-copies.ts'
+import { runLabCopies, runLabStandstill } from '../src/server/app/rpc/run-lab-copies.ts'
 import type { RunLabCopies } from '../src/server/app/rpc/run-lab-copies.ts'
 import { labCopyForkId } from '../src/server/core/ports/universe-dial.ts'
 import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
+import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../src/server/runtime/lab/lab-copy-standstill.ts'
 import {
   LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
@@ -36,6 +37,8 @@ interface Scan {
   /** Copies a proof got, by number: the same number is the same copy. */
   readonly got?: readonly number[]
   readonly refused?: readonly string[]
+  /** How long the lab stood still each time; null when nobody knows. */
+  readonly stood?: readonly (number | null)[]
   /** Why it lost its copies. */
   readonly lost?: string
   /** Whether the server has a gate when the report is written. */
@@ -50,6 +53,7 @@ async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; 
   const {
     got = [],
     refused = [],
+    stood = [],
     lost,
     gate = true,
     database = { kind: 'none' },
@@ -70,17 +74,20 @@ async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; 
   const origin = `http://${labAlias(labProjectName(repo), 'web')}:3000`
   const project = store.createProject({
     ...{ requestId: 'request-project-1', name: 'shop', seeds: [origin] },
-    environment: 'local-lab',
   } as Parameters<typeof store.createProject>[0])
   const run = store.createRun({
     ...{ requestId: 'request-run-1', projectId: project.id, goal: 'test the shop' },
-    ...{ sourceMode: 'public', capabilityTier: 2 },
+    ...{ capabilityTier: 2 },
   } as Parameters<typeof store.createRun>[0])
   const asset = { id: 'a1', origin, source: 'Project seed', thirdParty: false }
   store.runsRepo.updateRun(run.id, { candidates: [asset], approved: ['a1'] })
   const stop = recordRunForkLaunches(run.id, (kind, message, detail) =>
     store.event(run.id, kind, message, detail),
   )
+  for (const stoodMs of stood) {
+    channel(LAB_STANDS_STILL).publish({ runId: run.id })
+    channel(LAB_STOOD_STILL).publish({ runId: run.id, stoodMs })
+  }
   for (const reason of refused) channel(LAB_COPIES_REFUSED).publish({ runId: run.id, reason })
   if (lost !== undefined)
     for (const name of [LAB_COPIES_REFUSED, LAB_COPIES_LOST])
@@ -104,7 +111,7 @@ async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; 
     ...{ repo: { kind: 'flag', repo }, dashboardUrl: 'http://127.0.0.1:8000' },
     runData: {
       ...{ run: { id: run.id, projectId: project.id }, findings: [] },
-      ...(older ? {} : { labCopies: copies }),
+      ...(older ? {} : { labCopies: copies, labStandstill: runLabStandstill(store, run.id) }),
     },
   })
   assert.equal(written.kind, 'written', JSON.stringify(written))
@@ -162,6 +169,23 @@ test('a scan that got no copy says why in the words of the refusal', async t => 
     `Private copies: this scan had none of the lab. Kovo could not make a private copy of the lab: ${OTHER_SERVICE} ` +
       'The scan worked on the lab itself, and proved a change to its data only when the app showed that change in its answers.',
   ])
+})
+
+test('a report says how long the lab stood still in all, also when no copy came of it', async t => {
+  const end = async (how: Scan) =>
+    / While Kovo copied .*/.exec(linesOf((await scan(t, how)).report).join())?.[0]
+  const still = ' While Kovo copied its data, the app in the lab stood still'
+  assert.equal(await end({ got: [1], stood: [61_200, 2_900] }), `${still}: 1 min 4 s in all.`)
+  assert.equal(
+    await end({ refused: [OTHER_SERVICE], stood: [400] }),
+    `${still}: less than a second in all.`,
+  )
+  assert.equal(await end({ stood: [3_000] }), `${still}: 3 s in all.`)
+  assert.equal(
+    await end({ got: [1], stood: [3_000, null] }),
+    `${still}; Kovo does not know for how long.`,
+  )
+  assert.equal(await end({ got: [1] }), undefined)
 })
 
 test('a scan that asked for none, and one of a Kovo that makes none, say so', async t => {

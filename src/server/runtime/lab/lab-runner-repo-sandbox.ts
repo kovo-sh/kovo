@@ -8,7 +8,6 @@ import {
   fchmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -151,13 +150,16 @@ export function repoStageDetail(dir: string, stats: RepoStageStats): Record<stri
   }
 }
 
-/** Stage a sanitized CoW copy of `repoReal` under the disk-backed scratch root. */
+/** Stage a sanitized CoW copy of `repoReal` under the disk-backed scratch root. `onNamed` hears the path before it exists. */
 export function stageSanitizedRepo(
   repoReal: string,
   prefix: string,
+  onNamed: (dir: string) => void,
   scratchRoot: string = resolveKovoTmpDir(),
 ): { dir: string; detail: Record<string, unknown> } {
-  const dir = mkdtempSync(join(scratchRoot, prefix))
+  const dir = join(scratchRoot, `${prefix}${randomUUID()}`)
+  onNamed(dir)
+  mkdirSync(dir, { mode: 0o700 })
   return { dir, detail: repoStageDetail(dir, copySanitizedRepo(repoReal, dir)) }
 }
 

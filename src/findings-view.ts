@@ -5,8 +5,10 @@
  * Includes canonical chain-finding deduplication and baseline HTTP security-header
  * collapse so no downstream consumer ever re-dedupes or re-filters after projection.
  */
+import { isFixTrial } from './domain.ts'
 import type { Finding, VerificationTier } from './domain.ts'
 import { ORIGIN_WIDE_CWE_KEYS } from './finding-keys.ts'
+import { workerSubjectOf } from './shared/worker-subject.ts'
 
 export const STATIC_ANALYSIS_ORIGIN = 'https://static-analysis.invalid'
 
@@ -732,8 +734,10 @@ export function indexFindingFixStates(
     const prev = latest.get(r.findingId)
     if (!prev || at >= prev.at) latest.set(r.findingId, { verdict: String(r.verdict ?? ''), at })
   }
-  const active = (src.assignments ?? []).filter((a): a is NonNullable<typeof a> =>
-    Boolean(a && a.phase === 'retest' && (a.status === 'queued' || a.status === 'running')))
+  const active = (src.assignments ?? []).flatMap(a =>
+    a?.phase && isFixTrial(a.phase) && (a.status === 'queued' || a.status === 'running')
+      ? [{ subject: workerSubjectOf({ phase: a.phase, stepId: a.stepId ?? null }), objective: a.objective }]
+      : [])
   const specByFinding = new Map<string, string>()
   for (const s of src.replaySpecs ?? []) if (s && typeof s.findingId === 'string') specByFinding.set(s.findingId, s.id)
   // Objectives cite ids in free text: match whole id tokens so `f-1` never matches `f-12` (or "replay").
@@ -741,7 +745,8 @@ export function indexFindingFixStates(
   const out = new Map<string, FindingFixInfo>()
   for (const f of findings) {
     const specId = f.replaySpecId ?? specByFinding.get(f.id)
-    const verifying = active.some((a, i) => a.stepId === f.id || tokens[i]!.has(f.id) || Boolean(specId && tokens[i]!.has(specId)))
+    const verifying = active.some(({ subject }, i) =>
+      (subject.kind === 'finding' && subject.findingId === f.id) || tokens[i]!.has(f.id) || Boolean(specId && tokens[i]!.has(specId)))
     const last = latest.get(f.id)
     out.set(f.id, {
       state: verifying ? 'verifying' : (last && RETEST_FIX_STATE[last.verdict]) || 'none',

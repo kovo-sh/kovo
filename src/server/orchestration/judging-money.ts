@@ -30,8 +30,8 @@ import { attorneyPoolOf, type ReviewerSession } from './pinned-repo-reviewer.ts'
 
 /**
  * The CVSS score the sealed effect would have as a confirmed access-control finding: a changed state, then a read of what is
- * known to be another principal's, then any other read; a stored script that ran scores as stored XSS. Every other judged
- * case claims access control, and its lead names no finer class. The reviewer never sees it.
+ * known to be another principal's, then any other read; a stored script that ran scores as stored XSS, and
+ * an open cross-site redirect as a forged request. Every other judged case claims access control, and its lead names no finer class. The reviewer never sees it.
  */
 export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
   const scoreOf = (method: 'GET' | 'POST', isAnothers: boolean): number =>
@@ -44,6 +44,9 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
     case 'authority_gain':
     case 'credential_takeover':
       return scoreOf('POST', true)
+    case 'accepted_write':
+      // Nobody saw it change anything: it takes no money from an effect the host did see.
+      return scoreOf('GET', false)
     case 'minted_credential_reach':
       return scoreOf(effect.counterparty.kind === 'record_changed' ? 'POST' : 'GET', true)
     case 'disclosure': {
@@ -54,6 +57,13 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
       return (
         deriveVerifiedCvss31({
           ...{ vulnClass: 'xss', method: 'POST', actorTier: 'low_privilege', crossTenant: false },
+        })?.score ?? 0
+      )
+    case 'cross_site_redirect_open':
+      // Another site's page drove the victim's browser: what a forged cross-site request of it scores.
+      return (
+        deriveVerifiedCvss31({
+          ...{ vulnClass: 'csrf', method: 'POST', actorTier: 'low_privilege', crossTenant: false },
         })?.score ?? 0
       )
     default:
@@ -110,13 +120,14 @@ function reviewerPricesOf(profiles: readonly ResolvedModelProfile[]): JudgingPri
   }
 }
 
-/** What a scan of the project keeps for judging before it finds anything: nothing without source, which judging reads. */
+/** What a scan of the project keeps for judging before it finds anything: nothing without source, which judging reads.
+ * Source that cannot be read now still counts: the scan may read it. */
 function keptFromStartUsd(
   storage: Store,
   projectId: string,
   profiles: readonly ResolvedModelProfile[],
 ): number {
-  if (resolveV9RepoDir(storage, projectId).kind !== 'mounted') return 0
+  if (resolveV9RepoDir(storage, projectId).kind === 'none_mounted') return 0
   let prices: JudgingPrices | null
   try {
     prices = reviewerPricesOf(profiles)

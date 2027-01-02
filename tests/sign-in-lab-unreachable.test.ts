@@ -9,15 +9,22 @@ import type { Socket } from 'node:net'
 import { resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import { defaultResolveHost } from '../src/server/boundary/egress/gateway-address.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { locatorStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { dnsError, systemDns } from './helpers/system-dns.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -48,8 +55,8 @@ function throughProxy(proxy: ProxyConfig, url: string): Promise<Answer> {
 
 /** A browser whose page shows no control and, once it loaded, fetches each of `subrequests`. */
 function browserOf(subrequests: readonly string[]) {
-  type OnRoute = (route: unknown) => Promise<void>
-  const newContext = async (options: { proxy: ProxyConfig }) => {
+  type OnRoute = (route: any) => Promise<void>
+  const newContext = async (options: { proxy: ProxyConfig }): Promise<AuthBrowserContext> => {
     let onRoute: OnRoute = async () => assert.fail('no router is installed')
     const listeners: Array<(value: unknown) => void> = []
     const send = async (url: string, resourceType: string): Promise<Answer> => {
@@ -73,16 +80,15 @@ function browserOf(subrequests: readonly string[]) {
       if (ruling !== 'continue') throw new Error(`net::ERR_BLOCKED_BY_CLIENT at ${url}`)
       return await throughProxy(options.proxy, url)
     }
-    const hidden = {
-      ...{ first: () => hidden, and: () => hidden, filter: () => hidden },
+    const hidden = locatorStandIn({
       ...{ count: async () => 0, isVisible: async () => false },
       waitFor: async () => {
         throw new Error('not visible')
       },
-    }
+    })
     let at = 'about:blank'
-    const page: object = {
-      goto: async (url: string) => {
+    const page: AuthBrowserPage = {
+      goto: async url => {
         const { status, headers } = await send(url, 'document')
         at = url
         for (const sub of subrequests) await send(sub, 'fetch').catch(() => null)
@@ -95,20 +101,20 @@ function browserOf(subrequests: readonly string[]) {
       },
       ...{ url: () => at, locator: () => hidden, getByRole: () => fakeRoleButtons() },
       ...{ waitForTimeout: async () => {}, waitForLoadState: async () => {} },
-      ...{ mainFrame: () => null, frames: () => [], evaluate: async () => [] },
-      on: (event: string, listener: (value: unknown) => void) => {
+      ...{ mainFrame: () => null, frames: () => [], evaluate: async (): Promise<any> => [] },
+      on: (event, listener) => {
         if (event === 'request') listeners.push(listener)
       },
       close: async () => {},
     }
     return {
-      route: async (_url: string, handler: OnRoute) => void (onRoute = handler),
+      route: async (_url, handler) => void (onRoute = async route => await handler(route)),
       ...{ addInitScript: async () => {}, routeWebSocket: async () => {} },
       ...{ newPage: async () => page, close: async () => {}, cookies: async () => [] },
       storageState: async () => ({ cookies: [], origins: [] }),
     }
   }
-  return async () => ({ newContext, close: async () => {} }) as unknown as AuthBrowserDriver
+  return async (): Promise<AuthBrowserDriver> => ({ newContext, close: async () => {} })
 }
 
 async function failedSignIn(
@@ -122,7 +128,7 @@ async function failedSignIn(
     ...{ timeoutMs: 1_000, launchBrowser, resolveHost },
     ...(gateway === undefined ? {} : { gateway: { origin: gateway, publicHeaders: [] } }),
   })
-  assert.ok(failed instanceof PersonaAuthError, String(failed))
+  assert.ok(failed instanceof SignInFailed, String(failed))
   assert.ok(failed.observation)
   const said = cli.parseSignInObservation(JSON.parse(JSON.stringify(failed.observation)))
   return { error: failed, observation: failed.observation, said }
@@ -147,7 +153,7 @@ describe('a sign-in page whose lab app is down', () => {
     assert.deepEqual([refused?.resourceType, refused?.url], ['document', `${origin}/login`])
     assert.match(refused?.reason ?? '', /does not resolve/)
     assert.deepEqual(others, [])
-    assert.equal(error.code, 'AUTH_FAILED')
+    assert.equal(error.kind, 'unreachable')
     assert.equal(
       error.message,
       `The lab app at ${origin} is not running (its host name does not resolve). Run \`kovo setup --json\` to restore it.`,
@@ -186,12 +192,14 @@ const RUNNING_WITHOUT_ANSWER: ReadonlyArray<{
   app: (socket: Socket) => void
   said: (url: string) => string
   pageLoad: 'timed_out' | 'failed'
+  kind: SignInFailed['kind']
 }> = [
   {
     name: 'resets the connection',
     app: socket => void socket.once('data', () => socket.resetAndDestroy()),
     said: url => `The app closed the connection before it answered GET ${url}.`,
     pageLoad: 'failed',
+    kind: 'unreachable',
   },
   {
     name: 'answers with something that is no HTTP',
@@ -199,21 +207,23 @@ const RUNNING_WITHOUT_ANSWER: ReadonlyArray<{
       void socket.once('data', () => socket.end('nonsense, not a status line\r\n\r\n')),
     said: url => `The app's answer to GET ${url} was not readable as HTTP.`,
     pageLoad: 'failed',
+    kind: 'not_completed',
   },
   {
     name: 'never answers',
     app: socket => void socket.resume(),
     said: url => `The app did not answer GET ${url} within Kovo's own time limit.`,
     pageLoad: 'timed_out',
+    kind: 'not_completed',
   },
 ]
 
 describe('a lab app that runs, and gives the sign-in page no answer', () => {
-  for (const { name, app, said, pageLoad } of RUNNING_WITHOUT_ANSWER) {
+  for (const { name, app, said, pageLoad, kind } of RUNNING_WITHOUT_ANSWER) {
     test(`an app that ${name} is not called "not running", and its own log is named`, async t => {
       const origin = `http://app-a-web:${await rawApp(t, app)}`
       const seen = await failedSignIn(origin, async () => ['127.0.0.1'])
-      assert.equal(seen.error.code, 'AUTH_FAILED')
+      assert.equal(seen.error.kind, kind)
       assert.equal(
         seen.error.message,
         `${said(`${origin}/login`)} The app's own log may say why: \`kovo lab logs\`.`,
@@ -236,7 +246,7 @@ describe('a lab app that runs, and gives the sign-in page no answer', () => {
     const failed = await signInAt(origin, {
       ...{ timeoutMs: 1_000, launchBrowser: browserOf([]), plaintext: 'https_only' },
     })
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     assert.equal(
       failed.message,
       `The app closed the connection before it answered GET ${origin}/login.`,
@@ -275,4 +285,31 @@ describe('a failure that is not a lab app being down', () => {
     assert.equal(observation.notRunning, null)
     assert.doesNotMatch(error.message, /lab app/)
   })
+})
+
+describe("the sign-in page's host, by Kovo's own name lookup", () => {
+  // `EAI_AGAIN` is what Docker's DNS gives for the name of a stopped service, and it never fails for a running one.
+  for (const code of ['ENOTFOUND', 'EAI_AGAIN'])
+    test(`${code} for the name of a lab's service is an app that is not running`, async t => {
+      systemDns(t, dnsError(code))
+      const origin = 'http://app-a-web:3000'
+      const { observation, said } = await failedSignIn(origin, defaultResolveHost)
+      const notRunning = { reason: 'lab_app_not_running', origin, observed: 'host_unresolved' }
+      assert.deepEqual(observation.notRunning, notRunning)
+      assertRestores(said, notRunning)
+    })
+
+  for (const [origin, code] of [
+    ['http://app-a-web:3000', 'EAI_FAIL'],
+    ['https://app-a.example.com', 'EAI_AGAIN'],
+  ] as const)
+    test(`${code} for ${origin} is told as a lookup that failed`, async t => {
+      systemDns(t, dnsError(code))
+      const { error, observation } = await failedSignIn(origin, defaultResolveHost)
+      assert.equal(observation.notRunning, null)
+      assert.doesNotMatch(error.message, /not running/)
+      const reasons = observation.blockedRequests.map(({ reason }) => reason)
+      assert.equal(reasons.length, 1)
+      assert.match(reasons[0] ?? '', new RegExp(`name lookup failed \\(getaddrinfo ${code}\\)`))
+    })
 })

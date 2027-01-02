@@ -21,9 +21,9 @@ import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefi
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'mounted')
-const BLACK_BOX_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover')
 
 function rootHarness(agents = 4) {
   const board = new SwarmBoard()
@@ -119,7 +119,7 @@ describe('the unified area worker', () => {
   }
 
   it('with source: an auditor reads, registers, posts and reads on; it is told nothing about proving', () => {
-    const auditor = workerDutyLine('auditor', 'mounted')
+    const auditor = workerDutyLine('auditor')
     inOrder(auditor, [
       'depth first',
       '`kovo-board route GET,POST,DELETE /path --at <file:line>`',
@@ -129,17 +129,15 @@ describe('the unified area worker', () => {
     assert.doesNotMatch(auditor, /kovo-run|kovo\.probe|kovo-board claim/)
   })
 
-  it('black box: explores, posts, then proves its own lead with kovo-run in the same session', () => {
-    inOrder(BLACK_BOX_LINE, [
-      'explore the live surface of your area',
-      '`kovo-board lead <area> --route',
-      'prove that lead right away in this same session',
+  it('a prover claims a lead, then proves it with kovo-run in the same session', () => {
+    inOrder(PROVER_LINE, [
+      'Settle the lead this brief names',
       '`kovo-board claim <lead#>`',
       'Step A, source triage',
       'Step B, live proof',
       'run it with `kovo-run`',
       '`await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`',
-      'Area covered: `kovo-board open`',
+      'post it with `kovo-board lead`, claim it and prove it here too',
     ])
   })
 
@@ -156,7 +154,7 @@ describe('the unified area worker', () => {
       const rt = {
         allowedOrigins: ['http://127.0.0.1:9'],
         personas: [],
-        repo: null,
+        repo: sourceRepoPort(),
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => {} },
       }

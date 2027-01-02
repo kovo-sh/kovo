@@ -31,7 +31,7 @@ export interface RuntimeBrowserInputFile {
   readonly encoding: 'utf8' | 'base64'
 }
 
-/** Host scratch dir a visit persists its HAR JSONL / DOM snapshots into, plus the container-visible twin. */
+/** Host scratch dir a visit persists its HAR JSONL into, plus the container-visible twin. */
 export interface RuntimeBrowserScratch {
   readonly dir: string
   readonly containerDir: string
@@ -49,7 +49,7 @@ export interface RuntimeBrowserVisitOptions {
   readonly attest?: boolean
   /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
   readonly signal: AbortSignal | undefined
-  /** Persist every captured wire frame (`<visitId>.jsonl`) and DOM snapshot under this scratch dir. */
+  /** Persist every captured wire frame (`<visitId>.jsonl`) under this scratch dir. */
   readonly scratch?: RuntimeBrowserScratch
 }
 

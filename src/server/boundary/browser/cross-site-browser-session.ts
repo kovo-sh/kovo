@@ -51,8 +51,6 @@ import {
   personaCrossSiteCookies,
   type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
-import type { PlaywrightBrowser } from './launch.ts'
-import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
 export {
@@ -129,7 +127,6 @@ export async function openCrossSiteLiveOrigin(
   broker: Pick<RequestBroker, 'effectiveCrossSiteCookies' | 'getRegisteredSecrets'>,
   launcher?: CrossSiteLauncher,
 ): Promise<CrossSiteLiveOriginOutcome> {
-  assertBrowserTierEnabled(grant)
   if (!URL.canParse(req.targetOrigin))
     return { kind: 'unavailable', reason: 'cross_site_url_invalid' }
   const target = new URL(new URL(req.targetOrigin).origin)
@@ -144,7 +141,7 @@ export async function openCrossSiteLiveOrigin(
   // Register-close-before-await (`browser-resource-custody.ts`): the teardown is attached before the first acquisition
   // and keys on the resources that exist; an abort mid-open never returns a live server or browser.
   let ownedServer: CrossSiteOriginServer | null = null
-  let ownedBrowser: PlaywrightBrowser | null = null
+  let ownedBrowser: Awaited<ReturnType<CrossSiteLauncher>> | null = null
   const sessionKey = randomBytes(32)
   const openPages = new Set<CrossSiteOriginPageSession>()
   let closed = false
@@ -164,7 +161,7 @@ export async function openCrossSiteLiveOrigin(
   const onAbort = (): void => void close()
   req.signal.addEventListener('abort', onAbort, { once: true })
   let server: CrossSiteOriginServer
-  let browser: PlaywrightBrowser
+  let browser: Awaited<ReturnType<CrossSiteLauncher>>
   try {
     server = await acquireUnderSignal(req.signal, {
       acquire: () =>
@@ -217,6 +214,12 @@ export async function openCrossSiteLiveOrigin(
     if (persona !== null && seeds.length === 0)
       throw new Error(nothingSeedable('cross_site_no_seedable_cookies', dropped))
     const sessionCookies = attestedCrossSiteCookies(cookies, sessionKey)
+    if (seeds.length > 0 && sessionCookies.length === 0)
+      throw new Error(
+        `cross_site_cookie_samesite_unattested: the host saw no Set-Cookie that issued ` +
+          `${seeds.map(s => s.name).join(', ')} of "${persona}", so their SameSite is unknown. ` +
+          'A cross-site page opens only as a user whose cookies the host saw issued; do not retry as this one',
+      )
     const channel = persona === null ? null : openCrossSiteChannel(grant, persona)
     const session = await openCrossSiteOriginPage({
       ...{ browser, server, grant, persona, seeds, sessionCookies, sessionKey },

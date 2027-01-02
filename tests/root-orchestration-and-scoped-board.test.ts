@@ -234,12 +234,10 @@ describe('RootOrchestrator control tools', () => {
 
   it('accepts call #1 after proves ran, and narration-only turns never terminate', async () => {
     const { root } = harness({ explicitOverride: 2 }, 3)
-    const n = root.narrationOnly()
-    assert.equal(n.kind, 'continue')
     assert.equal(
-      n.notice,
-      '[host notice] No tool called (narration only). active_workers=0 ' +
-        'idle_slots=1 spent=$0.25 of budget=$2.00 left=$1.75 elapsed=30s/630s.',
+      root.narrationOnly(),
+      '[host notice] No tool called (narration only). No worker is running, so nothing will wake you: ' +
+        'call a tool to go on. The scan stays open until finish_scan.',
     )
     assert.equal(root.disposition, null)
     const fin = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
@@ -399,6 +397,10 @@ describe('W5-5: Root refused writes and whole-target leads', () => {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3426,"child_auditor":564,"child_prover":2177/)
+    // The script compares each measured count with its one pin, SESSION_PROMPT_TOKEN_CEILINGS, and fails on any difference.
+    assert.match(
+      r.stdout,
+      /^PASS session prompt tokens \{"root":\d+,"root_solo":\d+,"child_auditor":\d+,"child_prover":\d+\}/,
+    )
   })
 })

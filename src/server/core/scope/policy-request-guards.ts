@@ -1,21 +1,14 @@
 /**
- * Read-only privileged-route guard, auth token-exchange detection, route denylist and tenant-tag isolation proof.
+ * Read-only privileged-route guard, auth token-exchange detection and the ambiguous-path check.
  * Split out of `policy.ts`, which re-exports the public surface unchanged.
  */
-import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
-import type { RoutePattern, ScopePolicy, ScopeRequest } from './policy-origins.ts'
+import { canonicalPathAndQuery } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import { isReadOnlyEgressRequest } from './policy-graphql.ts'
 import { decodeValidEscapes, hasDestructiveActionToken } from '../../../domain/approval.ts'
 import type { AuthCustodyRoute } from '../http/auth-custody-facts.ts'
 import { hitsSessionEndRoute } from '../http/session-end-wire.ts'
-
-/** Host-injected tracing/tagging headers that must NEVER serve as standalone isolation proof. */
-const HOST_INJECTED_TENANT_HEADERS: Readonly<Record<string, true>> = {
-  'x-kovo-tenant-tag': true,
-  'x-kovo-run-id': true,
-}
 
 /**
  * Inert static-asset suffixes: a stylesheet, source map, image or font is never an action's rendered format. Script
@@ -99,55 +92,6 @@ export function isAuthTokenExchangeRequest(
   )
 }
 
-export function isRouteDenylisted(policy: ScopePolicy, pathAndQuery: string): boolean {
-  const canonical = canonicalPathAndQuery(pathAndQuery)
-  // Ambiguous paths never inherit a safe route's denylist classification.
-  if (canonical === null) return true
-  const entries = policy.routeDenylist ?? []
-  if (!entries.length) return false
-  const requestPath: RoutePattern = routePatternForPath(canonical)
-  if (!requestPath) return true
-  for (const entry of entries) {
-    const raw = (entry ?? '').trim()
-    if (!raw) continue
-    const pattern: RoutePattern = routePatternForPath(raw.replace(/\*+$/, '') || '/')
-    if (!pattern) continue
-    const base = pattern !== '/' && pattern.endsWith('/') ? pattern.slice(0, -1) : pattern
-    if (requestPath === base) return true
-    if (base !== '/' && requestPath.startsWith(`${base}/`)) return true
-    if (base === '/') return true
-  }
-  return false
-}
-
-/**
- * Does the request carry the run-scoped synthetic tenant tag (path, body, or headers)?
- *
- * R2-H-1 / R3-H-1(a): When `ignoreHostInjected` is true (always enforced on derived `staging_isolated` runs), every
- * carrier the host itself may stamp is excluded so a host-stamped tag can never serve as standalone isolation proof:
- * the host tagging headers (`x-kovo-tenant-tag`, `x-kovo-run-id`) AND the whole request body (`tagStagingEntityBody`
- * / `tagStagingEntityForm` / `stagingProbeTag` may tag any body field, so no body field is structurally attributable to
- * the target). Only the path and non-host headers remain admissible.
- */
-export function requestCarriesTenantTag(
-  request: ScopeRequest,
-  tenantTag: string | null | undefined,
-  options: { ignoreHostInjected?: boolean } = {},
-): boolean {
-  const tag = (tenantTag ?? '').trim().toLowerCase()
-  if (!tag) return false
-  const ignoreHostInjected = options.ignoreHostInjected === true
-  const haystack = [
-    request.pathAndQuery,
-    ignoreHostInjected ? '' : (request.body ?? ''),
-    ...Object.entries(request.headers ?? {})
-      .filter(
-        ([key]) =>
-          !ignoreHostInjected || !Object.hasOwn(HOST_INJECTED_TENANT_HEADERS, key.toLowerCase()),
-      )
-      .flatMap(([key, value]) => [key, Array.isArray(value) ? value.join(' ') : (value ?? '')]),
-  ]
-    .join('\n')
-    .toLowerCase()
-  return haystack.includes(tag)
-}
+/** A path that servers may read in more than one way: it never counts as the route it seems to name. */
+export const isAmbiguousPath = (pathAndQuery: string): boolean =>
+  canonicalPathAndQuery(pathAndQuery) === null

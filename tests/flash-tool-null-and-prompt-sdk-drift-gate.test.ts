@@ -43,7 +43,7 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
-import { promptRuntimes } from './helpers/real-never-casts.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Check 1 — JSON null on optional tool arguments
@@ -226,35 +226,28 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // ---------------------------------------------------------------------------------------------------------------
 
 const TARGET = 'http://127.0.0.1:9'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'root_solo', 'child_prover']
 
-const RUNTIMES = await promptRuntimes(after, TARGET, {
+const RUNTIME = await promptRuntime(after, TARGET, {
   owner: { tenant: 't1', headers: { authorization: 'Bearer promptOwnerToken42' } },
   outsider: { tenant: 't2', headers: { authorization: 'Bearer promptOutsiderToken42' } },
 })
-const promptRuntime = (repo: boolean) => (repo ? RUNTIMES.whitebox : RUNTIMES.blackbox)
 
 /** Every model-visible prompt surface of a coding-swarm run, rendered exactly as the sessions receive it. */
 function renderedPromptSurfaces(): Readonly<Record<string, string>> {
   const out: Record<string, string> = {}
-  for (const repo of [true, false])
-    for (const kind of SESSION_KINDS)
-      out[`system:${kind}:repo=${repo}`] = buildWorkerSystemPrompt(
-        promptRuntime(repo),
-        TARGET,
-        kind,
-      )
+  for (const kind of SESSION_KINDS)
+    out[`system:${kind}`] = buildWorkerSystemPrompt(RUNTIME, TARGET, kind)
   for (const t of ROOT_SESSION_TOOLS)
     out[`tool:${t.function.name}`] =
       `${t.function.description}\n${JSON.stringify(t.function.parameters)}`
-  for (const targetMode of [
-    { kind: 'blackbox', liveBaseUrl: TARGET } as const,
-    { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TARGET } as const,
-  ])
-    out[`root-brief:${targetMode.kind}`] = renderRootBrief({
+  for (const [name, maxChildren] of [
+    ['root-brief', 4],
+    ['solo-root-brief', 0],
+  ] as const)
+    out[name] = renderRootBrief({
       target: TARGET,
-      targetMode,
-      maxChildren: 4,
+      maxChildren,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
   out['worker-brief'] = renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })

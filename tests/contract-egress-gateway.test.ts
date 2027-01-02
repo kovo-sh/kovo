@@ -639,7 +639,7 @@ describe('ScopedBrowser: EgressGateway loopback proxy', () => {
     t.after(() => scoped.close())
 
     const visit = await scoped.visitPage({
-      requestGuard: UNGUARDED_REQUESTS,
+      runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: targetOrigin,
       pathAndQuery: '/app',
     }, grant, AbortSignal.timeout(10_000))
@@ -787,14 +787,12 @@ const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = {
 }
 
 /**
- * The only production forwards of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`, the live turn
- * driver relays the run graph's `providerSeams` (whose every production source is pinned below), and the pool hands each
+ * The only production forwards of a test seam: the live turn driver relays the run graph's `providerSeams` (whose every production source is pinned below), and the pool hands each
  * attempt the seams its own caller passed.
  */
 const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = {
   'src/server/engine/live-turn-driver.ts': 1,
   'src/server/runtime/llm/provider-core-pool.ts': 1,
-  'src/server/runtime/llm/provider.ts': 1,
 }
 
 /**
@@ -825,7 +823,7 @@ describe('Contract: provider egress cannot be bypassed via production ProviderOp
     assert.deepEqual(built.timeouts, { kind: 'policy' })
   })
 
-  test('src/server never passes a ProviderTestSeams argument outside the allowlisted judge-port forward', () => {
+  test('src/server never passes a ProviderTestSeams argument outside the allowlisted forwards', () => {
     const seen: Record<string, number> = {}
     const violations: string[] = []
     for (const absPath of collectServerTsFiles(join(repoRoot, 'src/server'))) {

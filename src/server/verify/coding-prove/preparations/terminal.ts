@@ -4,12 +4,14 @@
  *     ordered replay re-send with it), then a `kovo.prove`-anchored round's host legs (Hook 2 anonymous control, ordered
  *     replay after every effect read), then a replay of several credentials' ablation (`prove-temporal-ablation.ts`);
  *   - a planted `cryptographic_scope_replay` / `parser_cache_differential` round (`prove-v8-adapter-wiring.ts`): the
- *     probe's anonymous replay, then its disclosure citation's host binding (which may send one third-tenant control);
+ *     probe's anonymous replay, then its standing as an open policy across a proven tenant line, else its disclosure
+ *     citation's host binding (which may send one third-tenant control);
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
  *   - live `economic_conservation` race twins: nothing;
  *   - an out-of-band round: the host's OOB custody attestation (with host arms);
  *   - every other round: nothing (its receipt rule settles it).
  */
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
@@ -20,16 +22,15 @@ import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-co
 import type { TerminalEvidence } from '../projector/builders/terminal.ts'
 import { settlesLiveConservation } from '../prove-conservation-producer.ts'
 import { drainCrossSiteRound, settlesCrossSite } from '../prove-cross-site-settlement.ts'
-import {
-  credentialFingerprintOf,
-  kernelVulnClassOf,
-  type ProveHostCore,
-} from '../prove-host-core.ts'
+import { credentialFingerprintOf, type ProveHostCore } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { kernelVulnClassOf } from '../prove-oracle-routing.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
 import { internalSentinelOf } from '../prove-host-ports.ts'
 import { mintRoundOobCanary, OOB_MINT_USAGE } from '../oob/carrier-mint.ts'
+import { roundOobPortOf } from '../oob/fork-target-scope.ts'
+import { replaySilentDrainLive } from '../prove-auto-fork.ts'
 import {
   attestOobRoundWithHostArms,
   attestRoundOobCustody,
@@ -43,7 +44,9 @@ import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 import { bindSensitiveDisclosureSpec } from '../prove-causal-disclosure-producer.ts'
 import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
+import { settleUnrefusedSecret } from '../prove-unrefused-foreign-read.ts'
 import {
+  crossesTenantLine,
   personaBoundedClaimOf,
   V8_DISCLOSURE_CALL,
   v8AdapterRouteOf,
@@ -55,7 +58,7 @@ function oobHostArmPort(
   state: RoundState,
   input: ProofScriptInput,
 ): OobHostArmPort {
-  const port = core.oobCustody
+  const port = roundOobPortOf(core.oobCustody, state.fork)
   // The round's ONE drain window, opened at round close: the plain attest, the brokered inert control re-attest and
   // every escalation rung settle inside it (never a fresh window per attest).
   const drain = openOobDrainWindow(effectiveRoundSignal(state.signal))
@@ -95,6 +98,7 @@ function oobHostArmPort(
         ...{ drain, rung },
         causalCore: core,
         hostOrder: id => roundHostOrder(state, id),
+        binaryCustody: id => state.exchanges.find(e => e.exchangeId === id)?.binaryCustody ?? null,
         onCounter: core.onCounter,
       }),
     sinkPersonasOf: actor =>
@@ -126,7 +130,14 @@ export async function prepareTerminalRound({
       const claim = personaBoundedClaimOf(core, state, route)
       if (claim.kind === 'gap') return { kind: 'v8_persona_bounded', round: claim }
       await armPlannedAnonReplay(core, state, V8_DISCLOSURE_CALL, claim.probe)
-      const bound = await bindSensitiveDisclosureSpec(core, state, claim.spec)
+      const { adapter, probe, plant, spec } = claim
+      if (crossesTenantLine(core, probe.actorPersona, plant.actorPersona)) {
+        const path = normalizePathTemplate(probe.path)
+        const result = await settleUnrefusedSecret(core, state, spec, path)
+        if (result !== null)
+          return { kind: 'v8_persona_bounded', round: { kind: 'standing', adapter, result } }
+      }
+      const bound = await bindSensitiveDisclosureSpec(core, state, spec)
       return { kind: 'v8_persona_bounded', round: { kind: 'bound', claim, bound } }
     }
     case 'no_adapter':
@@ -143,6 +154,8 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
+  if (attestation.kind === 'rejected' || attestation.kind === 'drain_rejected')
+    replaySilentDrainLive(core, state)
   return attestation.kind === 'none'
     ? { kind: 'terminal_receipt' }
     : { kind: 'oob_attestation', attestation }

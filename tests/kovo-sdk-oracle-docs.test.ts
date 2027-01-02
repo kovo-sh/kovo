@@ -52,7 +52,7 @@ import {
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
-import { promptRuntimes } from './helpers/real-never-casts.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
 
 /** Every LLM-facing text the run renders: SDK docs, topic docs, plane README, tool schemas, preamble, help. */
 function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
@@ -74,24 +74,19 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
 }
 
 const TARGET = 'http://127.0.0.1:9'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'root_solo', 'child_prover']
 
-/** The runtimes of a real run, white-box and black-box: what `buildWorkerSystemPrompt` renders every section from. */
-const RUNTIMES = await promptRuntimes(after, TARGET, {
+/** The runtime of a real run: what `buildWorkerSystemPrompt` renders every section from. */
+const RUNTIME = await promptRuntime(after, TARGET, {
   owner: { tenant: 't1', headers: { authorization: 'Bearer promptOwnerToken42' } },
   outsider: { tenant: 't2', headers: { authorization: 'Bearer promptOutsiderToken42' } },
 })
-const promptRuntime = (repo: boolean) => (repo ? RUNTIMES.whitebox : RUNTIMES.blackbox)
 
 /** {@link llmFacingTexts} plus every session prompt surface: system prompts, Root / coordinator tools, briefs, focus lines. */
 function liveRenders(): ReadonlyArray<readonly [string, string]> {
   const out: Array<readonly [string, string]> = [...llmFacingTexts()]
-  for (const repo of [true, false])
-    for (const kind of SESSION_KINDS)
-      out.push([
-        `system:${kind}:repo=${repo}`,
-        buildWorkerSystemPrompt(promptRuntime(repo), TARGET, kind),
-      ])
+  for (const kind of SESSION_KINDS)
+    out.push([`system:${kind}`, buildWorkerSystemPrompt(RUNTIME, TARGET, kind)])
   for (const t of ROOT_SESSION_TOOLS)
     out.push([
       `root tool:${t.function.name}`,
@@ -99,16 +94,12 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
     ])
   for (const t of COORDINATOR_SWARM_TOOLS)
     out.push([`coordinator tool:${t.name}`, JSON.stringify(t)])
-  for (const targetMode of [
-    { kind: 'blackbox', liveBaseUrl: TARGET } as const,
-    { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TARGET } as const,
-  ])
+  for (const maxChildren of [4, 0])
     out.push([
-      `root brief:${targetMode.kind}`,
+      `root brief, max_children=${maxChildren}`,
       renderRootBrief({
         target: TARGET,
-        targetMode,
-        maxChildren: 4,
+        maxChildren,
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       }),
     ])
@@ -317,7 +308,7 @@ describe('pure SDK v2 live renders', () => {
       'system:',
       'root tool:',
       'coordinator tool:',
-      'root brief:',
+      'root brief',
       'worker brief',
       'focus',
     ])

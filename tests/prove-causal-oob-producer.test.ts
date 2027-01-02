@@ -158,6 +158,8 @@ const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as con
 function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound {
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     wireAuthCustody: () => UNPROJECTED,
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     runId: RUN,
     facts: factsOf([
       {
@@ -205,6 +207,8 @@ function storedRound(
 ): OobCausalHostRound {
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     wireAuthCustody: () => UNPROJECTED,
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     runId: RUN,
     facts: factsOf([
       {

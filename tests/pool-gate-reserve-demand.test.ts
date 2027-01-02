@@ -2,8 +2,8 @@
  * PREENQUEUE-GATE-RESERVE a (lib/pool-gate-reserve-demand.mts): a pre-enqueue check borrows a live merge-gate lease's
  * reserved cores only while no merge gate is waiting; a queued ticket counts only while it could claim a gate now (a
  * free train pipeline slot, narrowed to claimable queued tickets). A missing / unreadable queue, an uncountable claim
- * group and a coding worker keep the reservation; the merge_checks_first kovo-worker-3 holds a check back while it runs a
- * gate, whatever the train holds. Real process: `node scripts/pool-scheduler.mjs pick` against
+ * group and a coding worker keep the reservation; the merge_checks_first kovo-worker-3 follows the same rule for a check
+ * and refuses a coding worker. Real process: `node scripts/pool-scheduler.mjs pick` against
  * a fixed pool (KOVO_POOL_PROBE_FIXTURE, no ssh), a temp lease ledger and a temp merge-train queue dir
  * (KOVO_STATE_DIR); the coding-worker rule also runs in process against `gateReserveInflight` directly.
  */
@@ -177,6 +177,52 @@ test('real process: queued tickets behind a full train pipeline wait for a train
   borrow('a two-ticket head and one candidate')
 })
 
+test('real process: a ticket an operator holds reserves no cores; once released or beside another ticket they stay reserved', t => {
+  const { pick, writeQueue } = fixture(t)
+  assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
+  const hold = (branch: string, untilLanded: string) => ({
+    branch,
+    untilLanded,
+    reason: 'review before landing',
+    at: '2026-12-25T05:00:00Z',
+  })
+  const check = (states: readonly string[], holds: readonly object[], extra: object[] = []) => {
+    writeQueue(JSON.stringify({ ...JSON.parse(queue(states, extra)), holds }))
+    return pick('pre-enqueue-check', '--dry-run')
+  }
+  const held = check(['in_flight', 'queued'], [hold('agents/s1', 'agents/manual-release')])
+  assert.deepEqual([held.decision.action, held.decision.node], ['place', NODE])
+  assert.match(held.stderr, /POOL_GATE_CORE_RESERVE_IDLE .* reason=no_gate_waiting$/m)
+
+  const reserved = (why: string, got: Pick) => {
+    assert.deepEqual(
+      [got.decision.action, got.decision.reason],
+      ['wait', 'gate_cores_reserved'],
+      why,
+    )
+    assert.match(got.stderr, keepLine('train_queued'), why)
+  }
+  reserved(
+    'a second ticket nobody holds can claim a gate',
+    check(['in_flight', 'queued', 'queued'], [hold('agents/s1', 'agents/manual-release')]),
+  )
+  reserved(
+    'the awaited branch landed after the hold was set, so the hold is over',
+    check(
+      ['in_flight', 'queued'],
+      [hold('agents/s1', 'agents/first')],
+      [
+        {
+          branch: 'agents/first',
+          sha: 'e'.repeat(40),
+          state: 'landed',
+          updatedAt: '2026-12-25T05:10:00Z',
+        },
+      ],
+    ),
+  )
+})
+
 test('real process: an emergency ticket or an uncountable claim group keeps the reservation behind a busy pipeline', t => {
   const { pick, writeQueue } = fixture(t)
   assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
@@ -214,7 +260,7 @@ test('real process: an emergency ticket or an uncountable claim group keeps the 
   )
 })
 
-test('real process: the merge_checks_first kovo-worker-3 holds a pre-enqueue check while it runs a gate, whatever the train holds', t => {
+test('real process: the merge_checks_first kovo-worker-3 takes a pre-enqueue check beside its gate unless a gate is queued', t => {
   const GATE_NODE = 'kovo-worker-3'
   const { pick, writeQueue } = fixture(t, GATE_NODE)
   const gate = pick('merge-gate', '--lease-pid', String(process.pid))
@@ -222,8 +268,13 @@ test('real process: the merge_checks_first kovo-worker-3 holds a pre-enqueue che
   for (const states of [[], ['queued']]) {
     writeQueue(queue(states))
     const check = pick('pre-enqueue-check', '--dry-run')
-    assert.equal(check.decision.action, 'wait', `train ${states}`)
-    assert.equal(check.decision.reason, 'node_gate_running')
+    if (states.length === 0)
+      assert.deepEqual([check.decision.action, check.decision.node], ['place', GATE_NODE])
+    else
+      assert.deepEqual(
+        [check.decision.action, check.decision.reason],
+        ['wait', 'gate_cores_reserved'],
+      )
     const coding = pick('coding-worker', '--dry-run')
     assert.equal(coding.decision.action, 'refuse', `train ${states}`)
     assert.equal(coding.decision.reason, 'node_role_gate_only')

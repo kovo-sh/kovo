@@ -6,11 +6,9 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { npmProgram } from './npm-program.mjs'
 import { commandOnPath } from './util.mjs'
-import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun, isPlaced } from './version.mjs'
+import { CLI_VERSION, INSTALL_DIR, installedRelease, installSource, isNpxRun, isPlaced } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
-
-const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /**
  * @typedef {{ platform: string, env: Record<string, string | undefined>, installDir?: string,
@@ -22,7 +20,8 @@ const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 /**
  * @typedef {{ kind: 'installer' | 'npx_setup' | 'npm_global' | 'npx_run', command: string } | { kind: 'pinned', what: string }} UpdateWay
  *   how this Kovo was installed, and the command that updates it. `installer` and `npx_setup` replace the CLI in ~/.kovo/cli, and
- *   `npx_setup` runs its setup too; `npm_global` replaces the CLI only; `npx_run` installs no CLI and moves the server
+ *   `npx_setup` runs its setup too; `npm_global` replaces the CLI only; `npx_run` moves the server, and updates a CLI in
+ *   ~/.kovo/cli first when there is one
  */
 
 /**
@@ -47,7 +46,8 @@ function pinnedTo(source) {
   const names = /^[0-9a-f]{40}$/.test(ref) || (/^[0-9a-f]{7,}$/.test(ref) && source.commit?.startsWith(ref))
   if (names) return `commit ${ref.slice(0, 12)}`
   // A release whose images were late got an older commit: installing it again does bring the newer one.
-  return RELEASE_REF_RE.test(source.ref) && source.behind === null ? `release ${source.ref}` : null
+  const release = installedRelease(source)
+  return release === null ? null : `release ${release}`
 }
 
 /**
@@ -63,6 +63,12 @@ export function updateCommand(ctx, newer = 'unknown') {
 }
 
 /**
+ * The npm tag that gets a newer Kovo. `latest` is older than a prerelease until its release is out: `next` is the newest prerelease.
+ * @param {'unknown' | 'release'} [newer] as for {@link updateCommand}
+ */
+export const npmChannel = (newer = 'unknown') => (newer === 'unknown' && CLI_VERSION.includes('-') ? 'next' : 'latest')
+
+/**
  * {@link updateCommand}, with how this Kovo was installed.
  * @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] @returns {UpdateWay}
  */
@@ -71,9 +77,8 @@ export function updateWay(ctx, newer = 'unknown') {
   const what = pinnedTo(source)
   if (what !== null) return { kind: 'pinned', what }
   if (source.kind === 'installed') return { kind: 'installer', command: reinstallCommand(ctx, source.ref) }
-  // `latest` is older than a prerelease until its release is out: `next` is the newest prerelease.
-  const stay = newer === 'unknown' && CLI_VERSION.includes('-')
-  const channel = stay ? 'next' : 'latest'
+  const channel = npmChannel(newer)
+  const stay = channel === 'next'
   // The installer, or `npx @kovo-sh/cli setup`, puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves
   // the server back.
   const dir = ctx.installDir ?? INSTALL_DIR
@@ -84,7 +89,8 @@ export function updateWay(ctx, newer = 'unknown') {
       : { kind: 'installer', command: reinstallCommand(ctx, null) }
   }
   const global = dir.split(/[\\/]/).includes('node_modules') && !isNpxRun(dir)
-  // For a CLI that npx runs, `upgrade` moves the server to the newest release and installs no CLI.
+  // For a CLI that npx runs, `upgrade` moves the server to the newest release. It installs no CLI, but updates one in ~/.kovo/cli first
+  // (`installedDoes` in self-install.mjs), so that no older Kovo stays behind.
   return global
     ? { kind: 'npm_global', command: `${npmProgram(ctx, 'npm')} install -g @kovo-sh/cli@${channel}` }
     : { kind: 'npx_run', command: `${npmProgram(ctx, 'npx')} @kovo-sh/cli@${channel} upgrade` }

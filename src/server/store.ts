@@ -24,6 +24,7 @@ import { projectDetailWithRollups, workspaceSummaryWithRollups } from './storage
 import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
 import { ModelProvidersRepository } from './storage/repos/model-providers.ts'
+import { listPublicProjectFiles } from './storage/store-facade-migrations-mvp-cleanup.ts'
 import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-providers.ts'
 import { TeamAuthRepository } from './storage/repos/team-auth.ts'
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
@@ -31,6 +32,7 @@ import { VerificationLeadsRepository } from './storage/repos/verification-leads.
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
 import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
 import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
+import { LostAnswers } from './storage/repos/lost-answers.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -41,6 +43,7 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { forceToDisk } from './core/fs/durable-file.ts'
 import { changeStoreForm } from './storage/store-before-migration.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
@@ -84,8 +87,6 @@ export {
   verificationClassForFinding,
   type AgentScriptProofRecord,
   type AppendTenantAuditLogInput,
-  type ApprovalLeaseRow,
-  type ApprovalRequest,
   type Assignment,
   type BenchmarkRunRow,
   type BoardMemberRow,
@@ -273,6 +274,7 @@ export class Store {
   readonly policyCorroborated: PolicyCorroboratedAssessmentsRepository
   /** Tier 3 Source-Evidenced findings (advisory; never wire-proven, never findings, never a CI exit code). */
   readonly sourceEvidenced: SourceEvidencedFindingsRepository
+  readonly lostAnswers: LostAnswers
   private readonly processLock: StoreProcessLock
   /** `true` when opened with `readOnly: true`: every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
@@ -368,6 +370,12 @@ export class Store {
         listProjectPersonas: projectId => listStoredProjectPersonas(this, projectId),
         busyDeadlineMs: options.busyDeadlineMs,
       })
+      if (!this.readOnly) {
+        // v22 post-commit half: the files of the public projects that the committed migration deleted.
+        listPublicProjectFiles(this.session)
+        // What a delete of an earlier server had no time for, or the disk refused.
+        this.session.filesToRemove.remove()
+      }
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)
@@ -379,6 +387,7 @@ export class Store {
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
       this.sourceEvidenced = new SourceEvidencedFindingsRepository(this)
+      this.lostAnswers = new LostAnswers(this.session)
       if (!this.readOnly && options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
     } catch (error) {
       if (rawClient) {
@@ -419,6 +428,16 @@ export class Store {
     return this.session.transaction(fn, options)
   }
 
+  /**
+   * What was committed, and which keys and sign-ins were removed, before this call is on the disk when it resolves. `scripts/serve.ts`
+   * waits for it before it answers a call that changes something, so no such call has to ask for it. A scan goes on meanwhile.
+   */
+  async forceToDisk(): Promise<void> {
+    const { logFile } = this.dbContext
+    if (logFile !== null) await forceToDisk(logFile, 'file')
+    await forceToDisk(kovoCredentialsDir(this.directory), 'folder')
+  }
+
   afterCommit(fn: () => void): void { this.session.afterCommit(fn) }
   /** Authoritative W1-B storage transaction context (`storage/db-context.ts`) behind `transaction` / `afterCommit`. */
   get dbContext() { return this.session.dbContext }
@@ -436,8 +455,10 @@ export class Store {
   emitWake() { return this.session.emitWake() }
   chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
+  unstoredEvents(runId: string): number { return this.session.unstoredEvents(runId) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }
+  forceBlobs(...args: Parameters<DbSession['forceBlobs']>) { return this.session.forceBlobs(...args) }
   readBlobBytes(...args: Parameters<DbSession['readBlobBytes']>) { return this.session.readBlobBytes(...args) }
   readBlob(...args: Parameters<DbSession['readBlob']>) { return this.session.readBlob(...args) }
 
@@ -460,7 +481,6 @@ export class Store {
   deleteProject(...args: Parameters<ProjectsRepository['deleteProject']>) { return this.projectsRepo.deleteProject(...args) }
   createProject(...args: Parameters<ProjectsRepository['createProject']>) { return this.projectsRepo.createProject(...args) }
   updateProjectLabConfig(...args: Parameters<ProjectsRepository['updateProjectLabConfig']>) { return this.projectsRepo.updateProjectLabConfig(...args) }
-  updateProjectSandboxWriteAllowlist(...args: Parameters<ProjectsRepository['updateProjectSandboxWriteAllowlist']>) { return this.projectsRepo.updateProjectSandboxWriteAllowlist(...args) }
   addProjectAsset(...args: Parameters<ProjectsRepository['addProjectAsset']>) { return this.projectsRepo.addProjectAsset(...args) }
   updateProjectAssetScope(...args: Parameters<ProjectsRepository['updateProjectAssetScope']>) { return this.projectsRepo.updateProjectAssetScope(...args) }
   setProjectTenant(...args: Parameters<ProjectsRepository['setProjectTenant']>) { return this.projectsRepo.setProjectTenant(...args) }
@@ -469,6 +489,7 @@ export class Store {
 
   // --- Runs Repository Facade ---
 
+  findRun(...args: Parameters<RunsRepository['findRun']>) { return this.runsRepo.findRun(...args) }
   run(...args: Parameters<RunsRepository['run']>) { return this.runsRepo.run(...args) }
   recover(...args: Parameters<RunsRepository['recover']>) { return this.runsRepo.recover(...args) }
   recordLabContainer(...args: Parameters<RunsRepository['recordLabContainer']>) { return this.runsRepo.recordLabContainer(...args) }
@@ -477,9 +498,6 @@ export class Store {
   deleteLabContainer(...args: Parameters<RunsRepository['deleteLabContainer']>) { return this.runsRepo.deleteLabContainer(...args) }
   listOrphanedLabContainers() { return this.runsRepo.listOrphanedLabContainers() }
   scopePolicy(...args: Parameters<RunsRepository['scopePolicy']>) { return this.runsRepo.scopePolicy(...args) }
-  hasExplicitEnvironmentMode(...args: Parameters<RunsRepository['hasExplicitEnvironmentMode']>) { return this.runsRepo.hasExplicitEnvironmentMode(...args) }
-  setEnvironmentMode(...args: Parameters<RunsRepository['setEnvironmentMode']>) { return this.runsRepo.setEnvironmentMode(...args) }
-  setRouteDenylist(...args: Parameters<RunsRepository['setRouteDenylist']>) { return this.runsRepo.setRouteDenylist(...args) }
   setOriginRole(...args: Parameters<RunsRepository['setOriginRole']>) { return this.runsRepo.setOriginRole(...args) }
   boardMember(...args: Parameters<RunsRepository['boardMember']>) { return this.runsRepo.boardMember(...args) }
   listBoardMembers(...args: Parameters<RunsRepository['listBoardMembers']>) { return this.runsRepo.listBoardMembers(...args) }
@@ -501,36 +519,22 @@ export class Store {
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
   deleteRun(...args: Parameters<RunsRepository['deleteRun']>) {
     this.oobDrain.cancel(args[0])
-    return this.runsRepo.deleteRun(...args)
+    const result = this.runsRepo.deleteRun(...args)
+    if (result.deleted) this.session.forgetUnstoredEvents(args[0])
+    return result
   }
   runDetail(...args: Parameters<RunsRepository['runDetail']>) { return this.runsRepo.runDetail(...args) }
   workerList(...args: Parameters<RunsRepository['workerList']>) { return this.runsRepo.workerList(...args) }
   runnable() { return this.runsRepo.runnable() }
   runsWithPendingRetests() { return this.runsRepo.runsWithPendingRetests() }
+  findWorker(...args: Parameters<RunsRepository['findWorker']>) { return this.runsRepo.findWorker(...args) }
   worker(...args: Parameters<RunsRepository['worker']>) { return this.runsRepo.worker(...args) }
   saveThreatModel(...args: Parameters<RunsRepository['saveThreatModel']>) { return this.runsRepo.saveThreatModel(...args) }
   latestThreatModel(...args: Parameters<RunsRepository['latestThreatModel']>) { return this.runsRepo.latestThreatModel(...args) }
   listChainSteps(...args: Parameters<RunsRepository['listChainSteps']>) { return this.runsRepo.listChainSteps(...args) }
   addChainStep(...args: Parameters<RunsRepository['addChainStep']>) { return this.runsRepo.addChainStep(...args) }
-  updateChainStep(...args: Parameters<RunsRepository['updateChainStep']>) { return this.runsRepo.updateChainStep(...args) }
-  refreshReadyChainSteps(...args: Parameters<RunsRepository['refreshReadyChainSteps']>) { return this.runsRepo.refreshReadyChainSteps(...args) }
-  createApprovalRequest(...args: Parameters<RunsRepository['createApprovalRequest']>) { return this.runsRepo.createApprovalRequest(...args) }
+  sendStep(...args: Parameters<RunsRepository['sendStep']>) { return this.runsRepo.sendStep(...args) }
   recordAutoApprovalDecision(...args: Parameters<RunsRepository['recordAutoApprovalDecision']>) { return this.runsRepo.recordAutoApprovalDecision(...args) }
-  getApprovalRequest(...args: Parameters<RunsRepository['getApprovalRequest']>) { return this.runsRepo.getApprovalRequest(...args) }
-  listApprovalRequests(...args: Parameters<RunsRepository['listApprovalRequests']>) { return this.runsRepo.listApprovalRequests(...args) }
-  grantApprovalLease(...args: Parameters<RunsRepository['grantApprovalLease']>) { return this.runsRepo.grantApprovalLease(...args) }
-  listApprovalLeases(...args: Parameters<RunsRepository['listApprovalLeases']>) { return this.runsRepo.listApprovalLeases(...args) }
-  revokeApprovalLease(...args: Parameters<RunsRepository['revokeApprovalLease']>) { return this.runsRepo.revokeApprovalLease(...args) }
-  extendApprovalLease(...args: Parameters<RunsRepository['extendApprovalLease']>) { return this.runsRepo.extendApprovalLease(...args) }
-  leaseAuthorizes(...args: Parameters<RunsRepository['leaseAuthorizes']>) { return this.runsRepo.leaseAuthorizes(...args) }
-  approvalLeaseAuthorizer(...args: Parameters<RunsRepository['approvalLeaseAuthorizer']>) { return this.runsRepo.approvalLeaseAuthorizer(...args) }
-  parkWorkerForApproval(...args: Parameters<RunsRepository['parkWorkerForApproval']>) { return this.runsRepo.parkWorkerForApproval(...args) }
-  resumeParkedWorker(...args: Parameters<RunsRepository['resumeParkedWorker']>) { return this.runsRepo.resumeParkedWorker(...args) }
-  parkedWorkerCount(...args: Parameters<RunsRepository['parkedWorkerCount']>) { return this.runsRepo.parkedWorkerCount(...args) }
-  decideApproval(...args: Parameters<RunsRepository['decideApproval']>) { return this.runsRepo.decideApproval(...args) }
-  setApprovalPolicy(...args: Parameters<RunsRepository['setApprovalPolicy']>) { return this.runsRepo.setApprovalPolicy(...args) }
-  approveSimilarEndpoint(...args: Parameters<RunsRepository['approveSimilarEndpoint']>) { return this.runsRepo.approveSimilarEndpoint(...args) }
-  approveAllPending(...args: Parameters<RunsRepository['approveAllPending']>) { return this.runsRepo.approveAllPending(...args) }
   reserveLlmSpend(...args: Parameters<RunsRepository['reserveLlmSpend']>) { return this.runsRepo.reserveLlmSpend(...args) }
   recordLlmSpend(...args: Parameters<RunsRepository['recordLlmSpend']>) { return this.runsRepo.recordLlmSpend(...args) }
   checkBudgetExceeded(...args: Parameters<RunsRepository['checkBudgetExceeded']>) { return this.runsRepo.checkBudgetExceeded(...args) }
@@ -539,11 +543,15 @@ export class Store {
   makeWorker(...args: Parameters<RunsRepository['makeWorker']>) { return this.runsRepo.makeWorker(...args) }
   updateRun(...args: Parameters<RunsRepository['updateRun']>) { return this.runsRepo.updateRun(...args) }
   updateWorker(...args: Parameters<RunsRepository['updateWorker']>) { return this.runsRepo.updateWorker(...args) }
+  sendWorker(...args: Parameters<RunsRepository['sendWorker']>) { return this.runsRepo.sendWorker(...args) }
+  send(...args: Parameters<RunsRepository['send']>) { return this.runsRepo.send(...args) }
   setStatus(...args: Parameters<RunsRepository['setStatus']>) { return this.runsRepo.setStatus(...args) }
+  recordProofAttempt(...args: Parameters<RunsRepository['recordProofAttempt']>) { return this.runsRepo.recordProofAttempt(...args) }
   writeReport(...args: Parameters<RunsRepository['writeReport']>) { return this.runsRepo.writeReport(...args) }
   command(...args: Parameters<RunsRepository['command']>) { return this.runsRepo.command(...args) }
   updateRunPhase0Completed(...args: Parameters<RunsRepository['updateRunPhase0Completed']>) { return this.runsRepo.updateRunPhase0Completed(...args) }
   setRunTenant(...args: Parameters<RunsRepository['setRunTenant']>) { return this.runsRepo.setRunTenant(...args) }
+  findRunTenant(...args: Parameters<RunsRepository['findRunTenant']>) { return this.runsRepo.findRunTenant(...args) }
   getRunTenant(...args: Parameters<RunsRepository['getRunTenant']>) { return this.runsRepo.getRunTenant(...args) }
   assertRunTenantAccess(...args: Parameters<RunsRepository['assertRunTenantAccess']>) { return this.runsRepo.assertRunTenantAccess(...args) }
   listRunsForTenant(...args: Parameters<RunsRepository['listRunsForTenant']>) { return this.runsRepo.listRunsForTenant(...args) }
@@ -587,6 +595,9 @@ export class Store {
   }
   reconcileRunLeads(...args: Parameters<VerificationLeadsRepository['reconcileRunLeads']>) {
     return this.verificationLeads.reconcileRunLeads(...args)
+  }
+  renameLeadClaims(...args: Parameters<VerificationLeadsRepository['renameLeadClaims']>) {
+    return this.verificationLeads.renameLeadClaims(...args)
   }
   supersedeVerificationLeadByOperation(...args: Parameters<VerificationLeadsRepository['supersedeVerificationLeadByOperation']>) {
     return this.verificationLeads.supersedeVerificationLeadByOperation(...args)

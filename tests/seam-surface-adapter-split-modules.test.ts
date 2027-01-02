@@ -111,7 +111,12 @@ describe('surface readings', () => {
   test('the tally counts sent, unsent, named and live operations', () => {
     const verbsSent = new Map([['GET', 2]])
     const reading = {
-      ...{ snapshot, params, siblings, personas: ['alice'] },
+      ...{
+        snapshot,
+        params,
+        siblings,
+        personas: ['alice'],
+      },
       ...{ unplaced: [], tracedSinks: [], verbsSent },
       sourceReads: new SourceReadRanges(),
     }
@@ -144,7 +149,13 @@ describe('surface readings', () => {
 
   test('the coverage lists every operation, and the open ones once', () => {
     const read = surfaceCoverageOf({
-      ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [] },
+      ...{
+        snapshot,
+        params,
+        siblings,
+        personas: ['alice'],
+        unplaced: [],
+      },
       sourceReads: new SourceReadRanges(),
     })
     assert.deepEqual(
@@ -181,7 +192,11 @@ describe('verdict intake', () => {
     } as const
     recordProveVerdict(deps, outcome, null)
     recordProveVerdict(deps, outcome, 'ex-unknown')
-    assert.deepEqual(bumps, Array(2).fill('surface.prove_outcomes_unkeyed'))
+    const [total, reason] = [
+      'surface.prove_outcomes_unkeyed',
+      'surface.prove_outcomes_unkeyed.no_recorded_exchange',
+    ]
+    assert.deepEqual(bumps, [total, reason, total, reason])
     assert.equal(JSON.stringify(ledger.snapshot()), before)
   })
 })

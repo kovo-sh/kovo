@@ -19,6 +19,7 @@ import { seedPricedModel } from './patch-budget-run.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
 
 export const REPO = 'acme/app-a'
 export const ORIGIN = 'https://lab-7.app-a.example'
@@ -104,6 +105,8 @@ export async function advisoryRun(
   t: TestContext,
   seeds: readonly FindingSeed[],
   files: Readonly<Record<string, string>> = FILES,
+  /** `running`: the test ends the run itself. */
+  left: 'stopped' | 'running' = 'stopped',
 ): Promise<AdvisoryFixture> {
   const dir = storeScratchDir('kovo-advisory-')
   const store = openPrimedStore(join(dir, 'data'))
@@ -155,7 +158,7 @@ export async function advisoryRun(
     store.db.update(findings).set(located).where(eq(findings.id, findingId)).run()
     return findingId
   })
-  store.updateRun(runId, { status: 'stopped' })
+  placeRun(store, runId, { status: left })
   return { dir, store, runId, repoDir, outDir: join(dir, 'out'), ids, release }
 }
 
@@ -174,8 +177,8 @@ export function seedLiveVerified(
   })
   const span = { spanId: 's1', path: `${REPO}/src/notes.js`, startLine: 6, endLine: 6 }
   const judged = {
-    ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    ...{ steelmanDefense: 'none', packetSha256: digest },
+    ...{ tier: 'judged', ciExitPolicy: 0, confidence: 'high' },
+    ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', reasoning: 'none', packetSha256: digest },
     citedSpans: [{ ...span, commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest }],
   } as unknown as Parameters<Store['recordPolicyCorroboratedAssessment']>[2]
   const severity = score >= 9 ? 'critical' : score >= 7 ? 'high' : 'medium'

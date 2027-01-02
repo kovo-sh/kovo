@@ -13,8 +13,8 @@ import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snaps
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import {
   crossScript,
   ONE_WORKSPACE,
@@ -199,7 +199,7 @@ describe('the AuthZ core lane seals replayable capsules', () => {
       const prior = own.claims.priorRunGrants ?? []
       const paths = own.facts.filter(f => prior.includes(f.exchangeId)).map(f => f.path)
       assert.ok(paths.includes('/api/settings'), r.why)
-      assert.equal(statePollutionOf(own, NO_RUN_AUTHORITY)?.code ?? null, code, r.why)
+      assert.equal(grantFactOf(own, NO_RUN_AUTHORITY)?.code ?? null, code, r.why)
     })
 
   test('a round with absent-object controls is captured, not thrown away', async () => {

@@ -135,11 +135,10 @@ describe('typed marker columns take a format-preserving high-entropy canary', ()
       [out.canary.plaintext, '"kovo_tc_short"'].map(plaintext => ({ owner: 'alice', plaintext })),
       { personas: [] },
       signal,
-      'one',
     )
     assert.deepEqual(located, [
       { kind: 'row', table: 'items', pk: out.canary.cell.pk, plantIndex: 0 },
-      { kind: 'refused', reason: 'row_absent' },
+      { kind: 'refused', reason: 'canary_untokened' },
     ])
   })
 

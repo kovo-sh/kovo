@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type { ProbedInput } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderFrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
@@ -25,7 +26,6 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { CANARY_ABSENT, ORIGIN, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
-import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 function surface() {
   const ledger = new RunSurfaceLedger()
@@ -60,7 +60,11 @@ function surface() {
       op: string,
       persona: string,
       reasonCode: string,
-      over: { oracle?: string; nonceReflection?: NonceReflection } = {},
+      over: {
+        oracle?: string
+        nonceReflection?: NonceReflection
+        probedInput?: ProbedInput
+      } = {},
     ) => {
       const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
       const proof = { oracle: 'tenancy_canary', persona, verdict, reasonCode, ...over }
@@ -81,7 +85,7 @@ function surface() {
     /** Each open row as `kovo-board open` prints it: its operation, then its facts. */
     rows: () =>
       adapter.frontier().map(item => {
-        const [, name = '', , ...facts] = renderFrontierItem(item, 'open').split('\t')
+        const [, name = '', , ...facts] = renderFrontierItem(item, { kind: 'open' }).split('\t')
         return { op: name.replace(` @${ORIGIN}`, ''), facts }
       }),
   }
@@ -228,13 +232,18 @@ describe('an absent canary', () => {
     assert.equal(outstandingAfter('public_resource'), 'outstanding=input_execution,header_contract')
   })
 
-  it('an uninvoked browser binding settles its family only on a page rendered without the nonce', () => {
-    const outstandingAfter = (nonceReflection?: NonceReflection) => {
+  it('an uninvoked browser binding tests its parameter only on a page rendered without the nonce', () => {
+    const testedAfter = (nonceReflection?: NonceReflection) => {
       const s = surface()
       s.answer('GET /notes/7', 'bob', 200)
-      declareClosedSchema(s.ledger, ORIGIN, 'GET /notes/7')
+      const named = s.ledger.identityOf({ origin: ORIGIN, method: 'GET', path: '/notes/7' })
+      assert.ok(named.kind === 'identified')
+      s.ledger.recordParamSlots(named.identity.key, [{ name: 'q', location: 'query' }])
       const fact = nonceReflection === undefined ? {} : { nonceReflection }
-      s.judge('GET /notes/7', 'bob', 'binding_not_invoked', { oracle: 'xss_reflected', ...fact })
+      s.judge('GET /notes/7', 'bob', 'binding_not_invoked', {
+        ...{ oracle: 'xss_reflected', ...fact },
+        probedInput: { kind: 'params', params: [{ plane: 'query', name: 'q' }] },
+      })
       // A resumed run reads the same fact back out of its checkpoint.
       const read = parseSurfaceCheckpoint(
         JSON.parse(JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot()))),
@@ -242,11 +251,12 @@ describe('an absent canary', () => {
       assert.ok(read.kind === 'loaded', read.kind)
       const [proof] = read.surface.operations.flatMap(o => o.proofs)
       assert.equal(proof?.nonceReflection, nonceReflection)
-      return s.rows()[0]?.facts.find(f => f.startsWith('outstanding='))
+      const facts = s.rows()[0]?.facts ?? []
+      assert.ok(facts.includes('outstanding=authz,input_execution,header_contract'))
+      return facts.find(f => /^(testedBy|unsentParams)=/.test(f))
     }
-    const open = 'outstanding=authz,input_execution,header_contract'
-    assert.equal(outstandingAfter('absent'), 'outstanding=authz,header_contract')
-    assert.equal(outstandingAfter('live_markup'), open)
-    assert.equal(outstandingAfter(), open)
+    assert.equal(testedAfter('absent'), 'testedBy=xss_reflected(query:q)')
+    assert.equal(testedAfter('live_markup'), 'unsentParams=query:q')
+    assert.equal(testedAfter(), 'unsentParams=query:q')
   })
 })

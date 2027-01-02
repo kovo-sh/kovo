@@ -2,7 +2,6 @@
  * kovo-dispatch shared shapes (types only): the normalized job, the parsed options, the repository context, the injected
  * dependencies of a run and a settled result row.
  */
-import type { spawnSync } from 'node:child_process'
 import type { BatchJobResult, runBatch } from '../run-batch.mjs'
 import type { AgyNodeStore } from './agy-node-registry.mts'
 import type { LeaseWidenDagNode } from './kovo-dispatch-lease-widen.mts'
@@ -30,7 +29,6 @@ import type { RunMode } from './merge-train-pressure-ledger.mts'
 import type { readUsageQuota } from './pool-disk-quota.mjs'
 import type { PoolNodeConfig, loadPoolConfig } from './pool-registry.mts'
 import type { ProofGtJobFields } from './proof-gt-enqueue-gates.mts'
-import type { RepeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
 
 export type Env = NodeJS.ProcessEnv
 export type Say = (line: string) => void
@@ -45,8 +43,7 @@ type GeminiOptIns = {
   readonly [K in (typeof GEMINI_OPT_IN_KEYS)[keyof typeof GEMINI_OPT_IN_KEYS]]?: boolean
 }
 /** One normalized job (`normalizeJob`), before its plan is cut. */
-export interface DispatchJob
-  extends JobLabels, ProofGtJobFields, RepeatPatchExemptionFields, GeminiOptIns {
+export interface DispatchJob extends JobLabels, ProofGtJobFields, GeminiOptIns {
   readonly stream: string
   readonly promptFile: string
   readonly model: string
@@ -248,7 +245,6 @@ export interface DispatchDeps {
   readonly rebaseStream?: typeof rebaseStreamOntoMain
   readonly mergeSpawn?: unknown
   readonly mergeScriptExists?: unknown
-  readonly mergeSpawnSync?: typeof spawnSync
   readonly targetSyncResolver?: ResolverRun
   readonly syncTargetEarly?: (ref: string) => Promise<unknown>
 }

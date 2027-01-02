@@ -17,6 +17,7 @@
 import { randomBytes } from 'node:crypto'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -47,6 +48,7 @@ import type {
   RenderSweepBudget,
   SweptRender,
 } from './prove-browser-render-sweep.ts'
+import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import type { StoredTwinParityDrift, TwinRequestFingerprint } from './prove-reject-facts-types.ts'
@@ -233,13 +235,9 @@ const plainSegments = (path: string, nonce: string): string =>
     .map(segment => (segment.includes(nonce) ? 'plain' : segment))
     .join('/')
 
-/** The URL the probe opened as its clean control opens it: `plain` where the payload was, secrets redacted. */
-export function plainUrlOf(
-  probe: Pick<BrowserAttestationRecord, 'committedUrls' | 'attestationNonce'>,
-): string {
-  const { committedUrls, attestationNonce: nonce } = probe
-  if (!URL.canParse(committedUrls[0])) return '<same page>'
-  const { origin, pathname, search, hash } = new URL(committedUrls[0])
+/** `href` with `plain` where the payload holding `nonce` was; every other part stays as sent. */
+export function plainHrefOf(href: string, nonce: string): string {
+  const { origin, pathname, search, hash } = new URL(href)
   const query = search === '' ? '' : `?${plainPairs(search.slice(1), nonce)}`
   // A client route (`#/search?q=`) keeps its path and keys; any other fragment that held the payload is all payload.
   const at = hash.indexOf('?')
@@ -249,8 +247,16 @@ export function plainUrlOf(
     : hash.includes(nonce)
       ? '#plain'
       : hash
-  const url = `${origin}${plainSegments(pathname, nonce)}${query}${fragment}`
-  return redactSignedUrlQueryParams(redact(url))
+  return `${origin}${plainSegments(pathname, nonce)}${query}${fragment}`
+}
+
+/** The URL the probe opened as its clean control opens it ({@link plainHrefOf}), secrets redacted for a hint. */
+export function plainUrlOf(
+  probe: Pick<BrowserAttestationRecord, 'committedUrls' | 'attestationNonce'>,
+): string {
+  const { committedUrls, attestationNonce } = probe
+  if (!URL.canParse(committedUrls[0])) return '<same page>'
+  return redactSignedUrlQueryParams(redact(plainHrefOf(committedUrls[0], attestationNonce)))
 }
 
 function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRound): string {
@@ -328,20 +334,18 @@ export function sweptRecordOf(
   render: SweptRender,
   tag: string,
 ): BrowserAttestationRecord {
-  return Object.freeze({
+  const { persona, finalPageUrl, attestationNonce, startedAtMs, endedAtMs } = render
+  const rec: BrowserAttestationRecord = Object.freeze({
     ...render.attestation,
+    ...{ persona, finalPageUrl, attestationNonce, startedAtMs, endedAtMs },
     navigationId: `${state.session}:sweep:${tag}`,
     committedUrls: [render.url] as const,
-    finalPageUrl: render.finalPageUrl,
     entry: 'visit',
     stepsCarryNonce: false,
-    persona: render.persona,
     roleTag: tag,
-    attestationNonce: render.attestationNonce,
-    startedAtMs: render.startedAtMs,
-    endedAtMs: render.endedAtMs,
     priorExchangeCount: render.priorExchangeCount,
   })
+  return recordNavigationSubresources(rec, render.subresources)
 }
 
 /** A round's pre-write clean twins, under the nonce they were armed with. */
@@ -634,6 +638,8 @@ export type InertControlBrowser =
       readonly kind: 'bound'
       readonly port: RenderSweepBrowserPort
       readonly budget: RenderSweepBudget
+      /** The run's fact log, which holds the documents the round's pages loaded (`undefined`: unbound evidence). */
+      readonly log: HostFactLog | undefined
       /** The round's live-write seal for the control page about to open. */
       readonly openWriteSeal: () => LivePageWriteSeal
       readonly emitCounter: (name: string) => void
@@ -645,16 +651,21 @@ type ObservedVisit =
   | { readonly kind: 'observed'; readonly render: SweptRender; readonly callbackCount: number }
   | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
 
+/** Whether a URL a document landed on renders `page` (`null`, a page nobody can name: never). */
+export const landsOn =
+  (page: Page | null) =>
+  (landedUrl: string): boolean =>
+    page !== null && samePage(pageOf(landedUrl), page)
+
 /**
- * Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered. `carried`
- * is the value `url` holds where `rec`'s URL held `nonce` (the inert mint of a control, `nonce` itself on a plain
- * replay): a landing path echoing it is read back under `nonce`, so only that swap, never a redirect, is forgiven.
+ * Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered: `onPage`
+ * judges the URL the document landed on, forgiving only the caller's own swap of the input, never a redirect.
  */
-async function observedVisitOf(
+export async function observedVisitOf(
   rec: BrowserAttestationRecord,
   url: string,
   nonce: string,
-  carried: string,
+  onPage: (landedUrl: string) => boolean,
   priorExchangeCount: number,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ObservedVisit> {
@@ -678,17 +689,14 @@ async function observedVisitOf(
     case 'aborted':
       return { kind: 'unrun', reason: 'visit_aborted' }
     case 'loaded': {
-      const { documentLoad, startedAtMs, endedAtMs, attestation, hydration } = visit
-      const page = wirePageOf(rec)
-      const served = documentLoad.status >= 200 && documentLoad.status < 300
-      const landed = pageOf(documentLoad.finalUrl.split(carried).join(nonce))
-      const onPage = served && page !== null && samePage(landed, page)
+      const { documentLoad, startedAtMs, endedAtMs, attestation, hydration, subresources } = visit
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
-      if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
+      if (!isHttp2xx(documentLoad.status) || !onPage(documentLoad.finalUrl))
+        return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
-      const finalPageUrl = visit.finalUrl
-      const facts = { persona, url, documentLoad, startedAtMs, endedAtMs, finalPageUrl }
-      const render = { ...facts, attestation, attestationNonce: nonce, priorExchangeCount }
+      const at = { persona, url, documentLoad, startedAtMs, endedAtMs, priorExchangeCount }
+      const facts = { ...at, attestation, subresources, attestationNonce: nonce }
+      const render = { ...facts, finalPageUrl: visit.finalUrl }
       switch (hydration.kind) {
         case 'quiesced': {
           const { callbackCount } = attestation
@@ -720,7 +728,10 @@ async function runInertControl(
 ): Promise<ReflectedInertControl> {
   const inert = inertMintOf(nonce)
   const url = probe.committedUrls[0].split(nonce).join(inert)
-  const visit = await observedVisitOf(probe, url, nonce, inert, probe.priorExchangeCount, browser)
+  const onProbePage = landsOn(wirePageOf(probe))
+  // A landing path echoing the inert mint is read back under the nonce.
+  const onPage = (landed: string) => onProbePage(landed.split(inert).join(nonce))
+  const visit = await observedVisitOf(probe, url, nonce, onPage, probe.priorExchangeCount, browser)
   if (visit.kind === 'unrun') return visit
   const { callbackCount, render } = visit
   return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent', render }
@@ -746,7 +757,7 @@ export async function observedLiveRecordOf(
     live,
     committedUrls[0],
     attestationNonce,
-    attestationNonce,
+    landsOn(wirePageOf(live)),
     priorExchangeCount,
     browser,
   )

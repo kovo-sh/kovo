@@ -19,7 +19,8 @@
  * Nor does a gate outlive its tip (`gateEnd`): once a parity lane has failed on the tip (a Docker landing suite, Layer 1),
  * no gate verdict lets it land, so the gate beside the checks is cancelled the way a dropped candidate's is. The gate
  * then ends `refused`: it names no verdict, and the landing settles the tip on the failed lane, exactly as it would have
- * after a passing gate. A lane without a verdict cancels nothing. Nor does the kernel review's verdict, which the
+ * after a passing gate. A lane without a verdict cancels nothing, and neither does one that failed only where the base fails
+ * too (`known_red`): that tip lands if its gate passes. Nor does the kernel review's verdict, which the
  * signal waits for: the landing reads it before the lanes.
  */
 import { reviewLandingTip, type TrainKernelReview } from './merge-train-kernel-review.mts'
@@ -64,6 +65,7 @@ export interface TipCheckDeps {
   readonly stateDir: string
   readonly landingChecks: (req: LandingCheckRequest) => Promise<LandingCheckResult>
   readonly kernelReview: (req: {
+    readonly kind: 'worktree'
     readonly repo: string
     readonly worktree: string
     readonly base: string
@@ -140,7 +142,7 @@ export async function handOver(checks: StartedChecks, req: GateRequest): Promise
   return false
 }
 const hasVerdict = (c: TipChecks | null): boolean =>
-  c !== null && reviewOutcome(c.kr).kind !== 'infra_fault' && (c.lc.ok || c.lc.fault === 'lane')
+  c !== null && reviewOutcome(c.kr).kind !== 'infra_fault' && (c.lc.ok || c.lc.fault !== 'infra')
 
 /** Did a parity lane fail on the tip (never one that gave no verdict)? The tip cannot land then. */
 const laneFailed = (c: TipChecks | null): boolean => c !== null && !c.lc.ok && c.lc.fault === 'lane'
@@ -193,7 +195,15 @@ export function createTipChecks(d: TipCheckDeps): RunTipChecks {
         repo: d.repo,
         base: baseSha,
         tip,
-        review: worktree => d.kernelReview({ repo: d.repo, worktree, base: baseSha, branch, stop }),
+        review: worktree =>
+          d.kernelReview({
+            kind: 'worktree',
+            repo: d.repo,
+            worktree,
+            base: baseSha,
+            branch,
+            stop,
+          }),
       })
     })
     await Promise.allSettled([kr, lc]) // never settle while one of them still runs

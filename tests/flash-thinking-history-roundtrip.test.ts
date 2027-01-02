@@ -40,6 +40,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.localhost'
 const dirs: string[] = []
@@ -145,7 +146,7 @@ describe('multi-turn worker history -> responses wire body', () => {
                 new Set(['kovo']),
               ),
             )
-            return extractActionsFromContent(script[contexts.length - 1]!, WIRE)
+            return ok(extractActionsFromContent(script[contexts.length - 1]!, WIRE))
           },
         },
         () => {},
@@ -231,7 +232,7 @@ describe('grouped turn encoding + replay scope', () => {
         contextWindow: 8_000,
         turnDriver: async req => {
           sent.push([...req.messages])
-          return extractActionsFromContent([{ type: 'text', text: 'x' }], WIRE)
+          return ok(extractActionsFromContent([{ type: 'text', text: 'x' }], WIRE))
         },
       },
       () => {},

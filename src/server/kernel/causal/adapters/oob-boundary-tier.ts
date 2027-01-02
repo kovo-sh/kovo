@@ -60,6 +60,7 @@ import {
 import {
   foldSealedOutcome,
   foldStatus,
+  outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -342,6 +343,37 @@ function receiptOk(r: OobBrokerReceipt, kinds: readonly Kind[], x: TierCtx): boo
   return isLowerHex(r.servedSecretSha256, SHA256_HEX_CHARS)
 }
 
+/** The response, closed at or after the broker served `secret` (host ms `at`), shows it verbatim. */
+const showsServed = (s: SealedPlanes, secret: string, at: number): boolean =>
+  atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
+
+/**
+ * `read` is a served read, sent after `probe` was answered, whose body shows the readback secret, and every response
+ * answered before the probe was sent (sealed host order, so the probe's own millisecond counts) is readable and free of
+ * it. It only picks the read a redirected control twin rests on: whether the secret proves a fetch stays `readbackTier`'s
+ * verdict. No twin but a redirected one is ever held to this, so it refuses nothing another control settles.
+ */
+export function servedReadShows(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  read: CustodyArm,
+  rb: Extract<OobReadbackCustody, { readonly kind: 'host_held_secret' }>,
+): boolean {
+  const s = sealedPlanesOf(p, read)
+  if (s === null || !showsServed(s, rb.responseSecret, rb.receipt.receivedAtMs)) return false
+  if (p.view.order(probe.ref, read.ref) !== 'before') return false
+  if (!outcomeAdmits(foldSealedOutcome(p.view, read.ref), 'ok', 'credit')) return false
+  return p.facts
+    .map(f => p.arm(f))
+    .filter(a => a === null || p.view.order(a.ref, probe.ref) === 'before')
+    .every(a => {
+      const earlier = sealedPlanesOf(p, a)
+      return (
+        earlier !== null && custodyWitness([earlier.responsePlane], rb.responseSecret, 'absence')
+      )
+    })
+}
+
 /** Tier A: the receipt-attested broker secret echoed by the probe's sealed response or its sealed readback. */
 function readbackTier(x: TierCtx): Tier {
   const rb = x.b.readback
@@ -375,9 +407,7 @@ function readbackTier(x: TierCtx): Tier {
       x.c.httpHitAtMs !== at)
   )
     return fail('oob_readback_unattested')
-  const echoes = (s: SealedPlanes): boolean =>
-    atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
-  if (![x.probe, ...x.afterRead].some(echoes)) return null
+  if (![x.probe, ...x.afterRead].some(s => showsServed(s, secret, at))) return null
   // Audit 12: an external `readback_served` full-read reaches internal space only from an attested-private base; a
   // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide). An
   // admin's URL tester reads a private base by design too, so both principals clear the writer gate.

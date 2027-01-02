@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import {
   canonicalizeLeadOperationKey,
@@ -26,7 +26,6 @@ import {
 } from '../src/server/verify/leads/lead-admission.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -37,15 +36,15 @@ import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/s
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { bothRoles, NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   sealed,
   select as selectOne,
@@ -210,23 +209,20 @@ describe('2. a stored script in the browser of a principal its writer does not o
     assert.equal(selectOne({ ...snapshot, facts }).leads.length, 0)
   })
 
-  test('clean twin: a rich-text editor between equals reaches the reviewer, whose standard acquits it', async () => {
+  test('clean twin: a rich-text editor between equals reaches the reviewer, who alone settles it', async () => {
     const { snapshot } = await round(PEERS)
     const intake = intakeOf(snapshot)
     assert.ok(intake.kind === 'review')
     const span = { path: 'src/editor.js', startLine: 1, endLine: 4 }
     const EDITOR = {
-      violationCase: 'The page renders the stored markup as it was sent.',
-      steelmanDefense: 'The field is a rich-text editor whose users are meant to author raw HTML.',
-      ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
-      ...{ requirementBasis: 'executable_production_code', citations: bothRoles(span) },
-      ...{ executedBranchPolicy: 'explicitly_open_branch', restrictionBasis: 'none' },
-      label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+      reasoning: 'The page renders the stored markup as it was sent.',
+      citations: [span],
+      confidence: 'open',
     }
-    const offer = offerOf(DEFENSE_ATTORNEY_LABELS as LabelPermutation, intake.case.premise)
+    const offer = offerOf(VERDICT_CONFIDENCES as ConfidenceOrder, intake.case.premise)
     assert.equal(decodeSubmitVerdict(EDITOR, offer).kind, 'parsed')
-    const convicted = { ...EDITOR, label: 'EXPLICIT_RESTRICTION_VIOLATED' }
-    assert.equal(decodeSubmitVerdict(convicted, offer).kind, 'fact_rejected')
+    const convicted = { ...EDITOR, confidence: 'high' }
+    assert.equal(decodeSubmitVerdict(convicted, offer).kind, 'parsed')
   })
 })
 
@@ -284,13 +280,6 @@ describe('3. an anonymous read of a record another operation refused', () => {
     const signedIn = capsule([{ ...PROBE, who: 'member_a' }], { oracle: 'intra_tenant_rbac' })
     const { leads, drops } = select([capsule([PROBE, REFUSED]), signedIn])
     assert.deepEqual([leads.length, drops.get('operation_anon_2xx')], [1, 1])
-  })
-
-  test('the standard states the rule once, for both sides', () => {
-    const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
-    const [, rule, ...more] = prompt.split('UNAUTHENTICATED READ. ')
-    assert.ok(rule !== undefined && more.length === 0)
-    assert.match(rule, /^.*a lead, not proof.*public page.* INTENTIONALLY_OPEN_OR_UNSPECIFIED/)
   })
 })
 

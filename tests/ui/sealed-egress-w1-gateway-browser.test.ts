@@ -83,6 +83,8 @@ import {
   type LabScheme,
 } from '../helpers/sealed-egress-lab.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
+import { placeRun } from '../helpers/place-run.ts'
+import { SOURCE_REPO_DIR } from '../helpers/source-repo.ts'
 
 const HTTP: LabScheme = { kind: 'http' }
 const SUBMIT = liveViewSubmit('Renamed')
@@ -877,7 +879,8 @@ describe('scoped browser on a real Chromium', () => {
           proxy: proxy.proxyConfig,
         },
       )
-      const safe = { browserHostSafety: async () => ({ safe: true, addresses: ['127.0.0.1'] }) }
+      const lookup = { ok: true, value: { safe: true, addresses: ['127.0.0.1'] } } as const
+      const safe = { browserHostSafety: async () => lookup }
       await installFormContextEgressGuards(
         safe as unknown as PersonaAuthStrategyDeps,
         context as unknown as AuthBrowserContext,
@@ -1037,7 +1040,7 @@ describe('the seal of a multi-origin run', () => {
     const approvedOrigins = [app.origin] as const
     sealRunEgress(broker, RUN, { authority: 'grant', approvedOrigins, personas, forkUniverse })
     const deps = gate6ProveRetestDeps({
-      ...{ runId: RUN, broker, grant, sanitizedRepoDir: null },
+      ...{ runId: RUN, broker, grant, sanitizedRepoDir: SOURCE_REPO_DIR },
       artifact: { targetOrigin: app.origin } as PersistedProveArtifact,
     })
     const patch = (session: string) =>
@@ -1105,7 +1108,7 @@ describe('the seal of a multi-origin run', () => {
     sealGrantEgress(broker, labRunner, { ...run, candidates: [], approved: [] }, new Map())
     const second = run.candidates.find(c => c.id === run.approved[1])!.origin
     assert.deepEqual(sealed.splice(0), [seeds, [second], ['http://127.0.0.1']])
-    storage.updateRun(run.id, { status: 'running' })
+    placeRun(storage, run.id, { status: 'running' })
     const execution = new Execution(storage)
     const session = openLiveTestSession(
       {

@@ -50,9 +50,12 @@ import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-for
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { podmanNetnsRouteOf } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
+import {
+  isPeerAddressOn,
+  podmanNetnsRouteOf,
+} from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
-import { awaitVmExit, launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
+import { launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { openPodmanPeerRelay } from '../src/server/runtime/lab/vm/vm-podman-peer-relay.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 // Registers the OOB relay module a broker is built with, as the composition root does.
@@ -62,7 +65,7 @@ import { spawnDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { BRIDGE_MAC, NETWORK_ID, ipv4, podmanShim, routeTable } from './helpers/podman-shim.ts'
 import type { Namespace } from './helpers/podman-shim.ts'
-import { VM_HOST, scratch } from './helpers/scripted-qemu.ts'
+import { HEALTHY, VM_HOST, scratch, scripted } from './helpers/scripted-qemu.ts'
 import {
   NO_RUN_RELAYS,
   appNetworkOf,
@@ -164,6 +167,35 @@ describe('the route to a rootless Podman bridge', () => {
     })
   })
 
+  it('is found on a TEST-NET subnet, and on no public one', async t => {
+    const candidate = await candidateOf(t)
+    const unresolved = published(t, 'lab.fork.snapshot_peer_unresolved')
+    /** The network, its bridge and its connected route, all on `prefix`.0/24. */
+    const on = (prefix: string, column: string) => ({
+      local: { ...NETWORK, subnets: [{ subnet: `${prefix}.0/24`, gateway: `${prefix}.1` }] },
+      ns: {
+        interfaces: { ...NAMESPACE.interfaces, podman7: [ipv4(`${prefix}.1`, 24)] },
+        routes: routeTable(UPLINK, ['podman7', column, '00000000', '0001', '00FFFFFF']),
+      },
+    })
+    const testNets = { '192.0.2': '000200C0', '198.51.100': '006433C6', '203.0.113': '007100CB' }
+    for (const [prefix, column] of Object.entries(testNets)) {
+      const { route } = await routeWith(t, candidate, on(prefix, column))
+      assert.ok(route?.kind === 'podman_rootless_netns_relay', prefix)
+      assert.equal(route.subnet, `${prefix}.0/24`)
+      assert.equal(route.gatewayIp, `${prefix}.1`)
+      assert.ok(isPeerAddressOn(route, `${prefix}.10`))
+      for (const end of ['0', '1', '255']) assert.ok(!isPeerAddressOn(route, `${prefix}.${end}`))
+      assert.ok(!isPeerAddressOn(route, '10.89.6.7'), 'a private address of another subnet')
+    }
+    assert.deepEqual(unresolved, [])
+    const { route } = await routeWith(t, candidate, on('203.0.114', '007200CB'))
+    assert.deepEqual(route, NONE)
+    assert.match(JSON.stringify(unresolved), /its gateway is no private or TEST-NET address/)
+    const wide = { subnet: '203.0.112.0/20', gatewayIp: '203.0.113.1' }
+    assert.ok(!isPeerAddressOn(wide, '203.0.114.7'), 'a public address of a wider subnet')
+  })
+
   it('leaves a bridge of this host to this process', async t => {
     const shim = podmanShim(t, () => NETWORK, NAMESPACE)
     const live = onEngine(await candidateOf(t), () => ({ Id: NETWORK_ID, Driver: 'bridge' }))
@@ -199,7 +231,7 @@ describe('the route to a rootless Podman bridge', () => {
         }),
         'no gateway': net({ subnets: [{ subnet: '10.89.6.0/24' }] }),
         'a public gateway': net({
-          subnets: [{ subnet: '203.0.113.0/24', gateway: '203.0.113.1' }],
+          subnets: [{ subnet: '203.0.114.0/24', gateway: '203.0.114.1' }],
         }),
         'a gateway outside the subnet': gateway('10.89.7.1'),
         'the broadcast address for a gateway': gateway('10.89.6.255'),
@@ -404,12 +436,23 @@ describe('a relay process that names the socket directory of its VM', () => {
   it('does not hold up the capture, which waits for QEMU alone', async t => {
     const vm = claimed(t)
     const relay = await helper(t, `${vm.socketDir}/r/peer-8100.sock`)
-    await awaitVmExit(vm, AbortSignal.timeout(5_000))
+    const { input, signal } = await scripted(t, HEALTHY)
+    const scope = new RunScope()
+    t.after(() => scope.dispose())
+    const { overlayDir, socketDir } = vm
+    const { qmp, ended } = await launchVm(scope, {
+      ...{ host: input.ports.host, vm, guest: input.template.guest, signal },
+      relays: { socketDir, guestForwards: [], endHelpers: async () => {}, close: async () => {} },
+      machine: {
+        ...{ mode: 'restore', ramWrites: 'private', ramFile: join(overlayDir, 'ram') },
+        ...{ overlayDisk: join(overlayDir, 'disk'), backingDisk: join(socketDir, 'disk') },
+        generationId: '00000000-0000-4000-8000-000000000000',
+      },
+    })
+    assert.equal(ended.aborted, false, 'QEMU runs')
+    assert.equal((await qmp.execute('quit', {})).kind, 'ok')
+    if (!ended.aborted) await once(ended, 'abort', { signal: AbortSignal.timeout(5_000) })
     assert.equal(relay.child.exitCode, null, 'the relay still runs')
-    const qemu = await helper(t, `${vm.overlayDir}/disk`)
-    await assert.rejects(awaitVmExit(vm, AbortSignal.timeout(200)), { name: 'AbortError' })
-    await qemu.killGroup()
-    await awaitVmExit(vm, AbortSignal.timeout(5_000))
   })
 
   it('is ended by its relays before the VM is killed, and by SIGKILL when that fails', async t => {
@@ -578,7 +621,7 @@ it('a relay dials a container on a real internal rootless Podman network, from i
     return podmanNetnsRouteOf({ networkName, networkId: doc.id, env, signal })
   }
   const route = (await routeTo(net)) ?? assert.fail('no podman')
-  await assert.rejects(routeTo(bare), /its gateway is no private address/)
+  await assert.rejects(routeTo(bare), /its gateway is no private or TEST-NET address/)
 
   const networks = JSON.parse(
     await podman('inspect', '--format', '{{json .NetworkSettings.Networks}}', peer),

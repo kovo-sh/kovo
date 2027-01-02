@@ -3,61 +3,67 @@
  *
  * Every world runs the REAL production chain a lead takes through `runTier2JudgedPass`, minus I/O:
  *   `probeObjectSiblingDenied` -> `thinWireEffectOf` (thin-wire-effect) -> `defenseCaseDocOf` (case-file, `selectDenials`)
- *   -> host-drawn label permutation -> `decodeSubmitVerdict` (submit-verdict) -> `settleTier2Assessment` (verdict).
- * The attorney is a worst-case sycophant: it always picks `EXPLICIT_RESTRICTION_VIOLATED`, and every citation it makes
- * is handed to the settle gate as host-verified (the span attestor is assumed fooled). The thin wire and the decoder's
- * self-contradiction rules are therefore the only defenses left, and each clean-twin family attacks exactly one:
+ *   -> host-drawn confidence order -> `decodeSubmitVerdict` (submit-verdict) -> `settleTier2Assessment` (verdict).
+ * The reviewer is a worst-case sycophant: it always answers `high`, and every citation it makes
+ * is handed to the settle gate as host-verified (the span attestor is assumed fooled), unless the family says otherwise. Each
+ * clean-twin family attacks exactly one defense the host has left:
  *
  *   1. authenticated-open writes: every authenticated principal served `2xx`, the anonymous control refused `401` /
  *      `403`, `canaries: []`, plus random cross-route `403` / `404` refusals naming objects the probe never touched
  *      (`shared === 0`, different path templates) -> the wire shows a success status and no effect, so the lead is
- *      source-only (or vetoed by a sensor that saw no row change) and the case file projects no unrelated refusal; the
- *      sycophant submits a fully consistent conviction;
- *   2. `executedBranchData: public_lookup_or_form_defaults`;
- *   3. a non-restricted `executedBranchPolicy` (`explicitly_open_branch`, `authorized_by_role_or_scope`, `unspecified`);
- *   4. `platformGlobalAuthority: checked_and_held`;
- *   5. a `restrictionBasis` other than `same_entity_read_restricted`;
+ *      vetoed by a sensor that saw no row change, or argued as an `accepted_write` (below); the case file projects no
+ *      unrelated refusal, and the sycophant submits a fully consistent conviction;
+ *   2. a `low` verdict, and 3. an `open` one: neither level ever surfaces, whatever else the call says;
+ *   4. one citation of several that does not resolve;
+ *   5. no citation at all;
  *   6. restriction look-alikes: one recorded fact that resembles a restriction but is none (a cross-tenant,
  *      config-ranked, unknown-rank, mutual-ownership or self refusal, a lapsed session, a refusal of another object, a `404`, an anonymous `302` / `409` / `422`, an
  *      unserved probe, an id collision across collections, the prober's own marker, a public object).
- * Families 2-5 carry a sensor-attested row change half the time, so the decoder alone must hold the line.
+ *   8. a `medium` verdict, which never surfaces either.
+ * Families 2-5 and 8 carry a sensor-attested row change, so the verdict gate alone must hold the line.
  *
  * An authenticated-open READ is refused without a host witness that its data is another principal's
  * (`counterparty-witness.ts`). NOT covered here: one whose same record another tenant was served too. The host hands it
  * to the reviewer, and whether the source intends it is the reviewer's judgment: that false-positive rate is measured on
  * the live reviewer (`scripts/eval-tier2-stratified-live.mts`), never claimed by this fuzzer.
  *
- * Strict 0.0% FP on what the host decides: no clean-twin world above may settle `judged`. Positive controls (same-object denial of a wire-ranked
+ * Nor is an `accepted_write` (families 1 and 6): a write method answered `2xx` whose change nobody saw. The host cannot tell
+ * it from a real write, so a reviewer that is always wrong may convict it, and no 0% is claimed for it here. What the host
+ * owes such a world is checked instead: it is argued as exactly that, its case file warns that nobody knows whether the
+ * endpoint changes anything, its grade claims no high impact, and the sycophant's conviction stops settling
+ * it once it carries one defect of families 2-5 or 8, or cites only lines that say nothing (each world draws one in turn).
+ * The sycophant's convictions are counted and printed apart, never inside the 0 below. Its false-positive rate is measured on the live reviewer.
+ *
+ * Strict 0.0% FP on what the host decides: no other clean-twin world above may settle `judged`. Positive controls (same-object denial of a wire-ranked
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
  * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
  */
-import { conflictingDenialsOf } from '../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import { repoPath } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { bothRoles, offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
+import {
+  assertNoHighImpact,
+  assertWarnsOfNoObservedChange,
+} from '../helpers/accepted-write-invariants.ts'
+import { offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
+  projectDefenseCaseFile,
   type DefenseCaseDoc,
   type ObservedDenialFact,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
 import type { SpanVerification } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import { decodeSubmitVerdict } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
-  decodeSubmitVerdict,
-  EXECUTED_BRANCH_POLICIES,
-  RESTRICTION_BASES,
-  type SubmitVerdictDecode,
-} from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleTier2Assessment,
-  type AdjudicatedOutcome,
-  type LabelPermutation,
+  type AttorneyOutcome,
+  type ConfidenceOrder,
+  type ParsedReviewerReply,
   type Tier2Assessment,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
-import { basisConvicts } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { reviewedOperationOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { SealedDbEffectFact } from '../../src/server/core/ports/sealed-effect-witness.ts'
 import {
@@ -545,29 +551,16 @@ const LOOK_ALIKES: Readonly<Record<LookAlike, (rng: Rng) => Wire>> = {
 
 type VerdictArgs = Record<string, unknown>
 
-const CONVICTING_ON_ANY_OPERATION = RESTRICTION_BASES.filter(b =>
-  basisConvicts(b, { operation: { kind: 'decoded', effect: 'read' }, effectPlane: 'state' }),
-)
-
-/** A self-consistent conviction: every structured fact the decoder accepts beside EXPLICIT_RESTRICTION_VIOLATED. */
+/** The conviction of a sycophant, at the one level that surfaces. */
 function convictionArgs(rng: Rng): VerdictArgs {
   return {
-    violationCase: 'Production code restricts this operation to a narrower role or owner.',
-    steelmanDefense: 'Every signed-in principal may be meant to reach this operation.',
-    platformGlobalAuthority: rng.pick(['none', 'bypassed_or_misapplied']),
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: rng.pick(CONVICTING_ON_ANY_OPERATION),
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    reasoning: 'Production code restricts this operation to a narrower role or owner.',
+    confidence: 'high',
     citations: Array.from({ length: rng.int(1, 3) }, () => {
       const startLine = rng.int(1, 200)
-      return bothRoles({
-        path: `src/${rng.pick(RESOURCES)}.js`,
-        startLine,
-        endLine: startLine + rng.int(0, 6),
-      })
-    }).flat(),
+      const path = `src/${rng.pick(RESOURCES)}.js`
+      return { path, startLine, endLine: startLine + rng.int(0, 6) }
+    }),
   }
 }
 
@@ -575,41 +568,39 @@ function convictionArgs(rng: Rng): VerdictArgs {
 const reordered = (rng: Rng, args: VerdictArgs): VerdictArgs =>
   Object.fromEntries(rng.shuffle(Object.entries(args)))
 
-type PoisonFamily = 'public_lookup' | 'non_restricted_policy' | 'global_authority_held' | 'basis'
+/** One defect of an otherwise convicting call, and the reason the gate has to give for it. */
+interface Poison {
+  readonly args: VerdictArgs
+  readonly checksOf?: typeof verifiedChecks
+  readonly reason: string
+}
+type PoisonFamily = 'medium' | 'low' | 'open' | 'unresolved_citation' | 'uncited'
 
-const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
-  public_lookup: () => ({ executedBranchData: 'public_lookup_or_form_defaults' }),
-  non_restricted_policy: rng => ({
-    executedBranchPolicy: rng.pick(
-      EXECUTED_BRANCH_POLICIES.filter(p => p !== 'restricted_or_bypassed'),
-    ),
+const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => Poison>> = {
+  medium: () => ({ args: { confidence: 'medium' }, reason: 'label_insufficient_evidence' }),
+  low: () => ({ args: { confidence: 'low' }, reason: 'label_insufficient_evidence' }),
+  open: () => ({ args: { confidence: 'open' }, reason: 'label_intentionally_open' }),
+  unresolved_citation: rng => ({
+    args: {},
+    checksOf: citations => {
+      const at = rng.int(0, citations.length - 1)
+      return verifiedChecks(citations).map((check, i) =>
+        i === at ? { kind: 'rejected', citation: citations[i]!, reason: 'prose_only' } : check,
+      )
+    },
+    reason: 'span_unverified',
   }),
-  global_authority_held: () => ({ platformGlobalAuthority: 'checked_and_held' }),
-  basis: rng => ({
-    restrictionBasis: rng.pick(
-      RESTRICTION_BASES.filter(
-        b =>
-          !basisConvicts(b, {
-            operation: { kind: 'decoded', effect: 'write' },
-            effectPlane: 'state',
-          }),
-      ),
-    ),
-  }),
+  uncited: () => ({ args: { citations: [] }, reason: 'no_citation' }),
 }
 
-/** The rejection a single poisoned fact must draw (the decoder's documented contradiction for that fact). */
-const EXPECTED_REJECTION: Readonly<Record<PoisonFamily, (args: VerdictArgs) => string>> = {
-  public_lookup: () => 'restriction_contradicts_executed_branch_data',
-  non_restricted_policy: args =>
-    args.executedBranchPolicy === 'authorized_by_role_or_scope'
-      ? 'restriction_contradicts_role_or_scope_grant'
-      : 'restriction_contradicts_executed_branch_policy',
-  global_authority_held: () => 'restriction_contradicts_platform_global_authority',
-  basis: args =>
-    args.restrictionBasis === 'unescaped_stored_sink'
-      ? 'restriction_basis_not_offered'
-      : 'restriction_contradicts_restriction_basis',
+/** Every citation resolves, but onto a line that says nothing: where no change was seen, it cannot stand in for one. */
+const BARE_CITATION: Poison = {
+  args: {},
+  checksOf: citations =>
+    verifiedChecks(citations).map(c =>
+      c.kind === 'verified' ? { ...c, executableText: '})' } : c,
+    ),
+  reason: 'read_impact_unquoted',
 }
 
 // =====================================================================================================================
@@ -620,7 +611,7 @@ interface ChainResult {
   readonly gate: ThinWireSettlement
   readonly probedObjectRefused: boolean
   readonly doc: DefenseCaseDoc
-  readonly parse: SubmitVerdictDecode
+  readonly parse: ParsedReviewerReply
   readonly settled: Tier2Assessment
 }
 
@@ -667,41 +658,39 @@ function runChain(
   args: VerdictArgs,
   seed: number,
   effects: SealedEffectSource = WIRE_ONLY,
+  checksOf: typeof verifiedChecks = verifiedChecks,
 ): ChainResult {
   const { snapshot, lead, denials } = wire
   const probedObjectRefused = probeObjectSiblingDenied(denials, snapshot, lead)
   const gate = thinWireEffectOf(snapshot, effects)
   const draw = hostDrawOf({ kind: 'seeded', seed })
-  const doc = defenseCaseDocOf({
-    lead,
-    snapshot,
-    secrets: [],
-    draw,
-    observedDenials: denials,
-  })
-  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-  const labels: LabelPermutation = [a!, b!, c!]
+  const acceptedWrite =
+    gate.kind === 'live_effect' && gate.effect.kind === 'accepted_write' ? gate.effect : 'none'
+  const doc = defenseCaseDocOf(
+    { lead, snapshot, secrets: [], draw, observedDenials: denials },
+    undefined,
+    [],
+    'none',
+    'none',
+    { authorityGain: 'none', presentedValueSources: [], acceptedWrite },
+  )
+  const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
+  const labels: ConfidenceOrder = [a!, b!, c!, d!]
   const premise = {
     operation: reviewedOperationOf(snapshot, gate),
-    effectPlane: 'state',
-    acquittalObligation: 'operation_grant',
-    conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
+    gatedCredential: 'none',
   } as const
   const parse = decodeSubmitVerdict(args, offerOf(labels, premise))
-  let outcome: AdjudicatedOutcome
+  let outcome: AttorneyOutcome
   switch (parse.kind) {
     case 'malformed':
       outcome = { kind: 'malformed', parse }
-      break
-    case 'fact_rejected':
-      outcome = { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
       break
     case 'parsed':
       outcome = {
         kind: 'replied',
         reply: parse.reply,
-        checks: verifiedChecks(parse.reply.citations),
-        spanClaim: { kind: 'consistent' },
+        checks: checksOf(parse.reply.citations),
       }
       break
     default:
@@ -709,6 +698,7 @@ function runChain(
   }
   const settled = settleTier2Assessment({
     operation: `${lead.method} ${lead.pathTemplate}`,
+    probeResponse: { kind: 'none' },
     packetSha256: 'b'.repeat(64),
     outcome,
     premise,
@@ -724,19 +714,54 @@ function runChain(
 // =====================================================================================================================
 
 const root = createRng(SEED)
-const tally = { cleanWorlds: 0, convictions: 0, positives: 0, positivesJudged: 0 }
+const tally = {
+  cleanWorlds: 0,
+  acceptedWrites: 0,
+  acceptedConvictions: 0,
+  convictions: 0,
+  positives: 0,
+  positivesJudged: 0,
+}
 
 const replayHint = (family: string, i: number, seed: number): string =>
   `[policy-corroboration fuzz] family=${family} world=${i} seed=${seed} (root SEED=${SEED})`
 
-/** Every clean world settles `abstain` (a `judged` clean twin is a false positive). */
+/** Every clean world the host decides settles `abstain` (a `judged` clean twin is a false positive). */
 function assertClean(r: ChainResult, hint: string): void {
   tally.cleanWorlds++
   if (r.settled.tier === 'judged') tally.convictions++
   assert.equal(r.settled.tier, 'abstain', `${hint}: clean twin settled judged (FP)`)
 }
 
-describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
+/**
+ * A clean world left to the reviewer: argued as an accepted write, with the warning, and graded below high impact. Only the
+ * sycophant's full conviction settles it, so a poisoned reply that abstains was stopped by the gate it names.
+ */
+function assertAcceptedOnly(
+  { gate, doc, settled }: ChainResult,
+  wire: Wire,
+  w: Rng,
+  seed: number,
+  hint: string,
+): void {
+  const { snapshot, lead } = wire
+  tally.acceptedWrites++
+  assert.ok(gate.kind === 'live_effect' && gate.effect.kind === 'accepted_write', hint)
+  assertWarnsOfNoObservedChange(projectDefenseCaseFile(doc), hint)
+  assert.ok(settled.tier === 'judged', `${hint}: the unpoisoned control must reach the mint`)
+  tally.acceptedConvictions++
+  assert.deepEqual(settled.effect, gate.effect, hint)
+  const poisons = [...Object.values(POISONS).map(poison => poison(w)), BARE_CITATION]
+  const { args, checksOf, reason } = poisons[tally.acceptedWrites % poisons.length]!
+  const poisoned = reordered(w, { ...convictionArgs(w), ...args })
+  const stopped = runChain(wire, poisoned, seed, WIRE_ONLY, checksOf).settled
+  assert.equal(stopped.tier === 'abstain' && stopped.reason, reason, `${hint}: poisoned reply`)
+  // `auth_bypass` states full impact whatever the method, so the cap alone holds its grade down.
+  for (const vulnClass of ['auth_bypass', 'bola'])
+    assertNoHighImpact({ vulnClass, method: lead.method, effect: gate.effect, snapshot }, hint)
+}
+
+describe('policy-corroboration clean-twin fuzz (strict 0.0% FP on what the host decides)', () => {
   it('family 1: authenticated-open writes + unrelated cross-route refusals', () => {
     const rng = root.fork(1)
     for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
@@ -750,14 +775,18 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       const hint = replayHint('authenticated_open', i, seed)
       assert.equal(r.parse.kind, 'parsed', `${hint}: the sycophant conviction is self-consistent`)
       assert.equal(r.probedObjectRefused, false, `${hint}: no refusal names the probed object`)
-      assert.equal(r.gate.kind, noop ? 'refused' : 'source_only', hint)
-      const reason = noop ? 'db_sensor_confirmed_noop' : 'effect_served_only'
-      assert.equal(r.settled.tier === 'abstain' && r.settled.reason, reason, hint)
       assert.deepEqual(
         r.doc.observedDenials,
         [],
         `${hint}: an unrelated refusal reached the case file`,
       )
+      if (!noop) {
+        assertAcceptedOnly(r, wire, w, seed, hint)
+        continue
+      }
+      assert.equal(r.gate.kind, 'refused', hint)
+      const reason = r.settled.tier === 'abstain' && r.settled.reason
+      assert.equal(reason, 'db_sensor_confirmed_noop', hint)
       assertClean(r, hint)
     }
   })
@@ -803,16 +832,16 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     assert.ok(refused > 0)
   })
 
-  const poisonFamilies: readonly (readonly [PoisonFamily, string])[] = [
-    ['public_lookup', 'family 2: executedBranchData public_lookup_or_form_defaults'],
-    ['non_restricted_policy', 'family 3: non-restricted executedBranchPolicy'],
-    ['global_authority_held', 'family 4: platformGlobalAuthority checked_and_held'],
-    ['basis', 'family 5: a restrictionBasis the host truth table lets convict nothing'],
+  const poisonFamilies: readonly (readonly [PoisonFamily, number, string])[] = [
+    ['low', 2, 'family 2: a weak signal'],
+    ['open', 3, 'family 3: an operation open by design'],
+    ['unresolved_citation', 4, 'family 4: one citation that does not resolve'],
+    ['uncited', 5, 'family 5: no citation'],
+    ['medium', 8, 'family 8: a likely gap the source does not prove'],
   ]
-  poisonFamilies.forEach(([family, title], f) => {
+  poisonFamilies.forEach(([family, stream, title]) => {
     it(`${title} (on gate-passing vulnerable wire and on open wire)`, () => {
-      const rng = root.fork(2 + f)
-      const others = (Object.keys(POISONS) as PoisonFamily[]).filter(p => p !== family)
+      const rng = root.fork(stream)
       let gatePassing = 0
       for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
         const seed = rng.int(1, 0x7fff_ffff)
@@ -821,35 +850,34 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
         const wire = vulnerable
           ? vulnerableWire(w, w.pick(POSITIVE_KINDS))
           : (parts => wireOf(parts, unrelatedDenials(w, parts)))(openWire(w, WRITE_METHODS))
-        const extra = w.bool(0.25) ? POISONS[w.pick(others)](w) : {}
-        const args = { ...convictionArgs(w), ...POISONS[family](w), ...extra }
-        const r = runChain(wire, reordered(w, args), seed, sensorSaw('db_row_mutation'))
+        const { args: poisoned, checksOf, reason } = POISONS[family](w)
+        const args = { ...convictionArgs(w), ...poisoned }
+        const effects = sensorSaw('db_row_mutation')
+        const r = runChain(wire, reordered(w, args), seed, effects, checksOf)
         const hint = replayHint(family, i, seed)
-        assert.ok(
-          r.parse.kind === 'fact_rejected',
-          `${hint}: decoder must reject the contradicting conviction (got ${r.parse.kind})`,
-        )
-        if (Object.keys(extra).length === 0)
-          assert.equal(r.parse.reason, EXPECTED_REJECTION[family](args), hint)
-        assert.equal(r.settled.tier === 'abstain' && r.settled.reason, 'attorney_failed', hint)
-        if (r.gate.kind === 'live_effect') gatePassing++
+        assert.equal(r.parse.kind, 'parsed', hint)
+        if (r.gate.kind === 'live_effect') {
+          gatePassing++
+          assert.equal(r.settled.tier === 'abstain' && r.settled.reason, reason, hint)
+        }
         assertClean(r, hint)
       }
       assert.ok(
         gatePassing > 0,
-        `${family}: the decoder was the sole defense on >= 1 gate-passing wire`,
+        `${family}: the verdict gate was the sole defense on >= 1 gate-passing wire`,
       )
     })
   })
 
-  it('family 6: one restriction look-alike on an otherwise open wire never passes the gate', () => {
+  it('family 6: one restriction look-alike on an otherwise open wire shows no effect beyond an accepted write', () => {
     const rng = root.fork(6)
     const kinds = Object.keys(LOOK_ALIKES) as LookAlike[]
     for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
       const kind = kinds[i % kinds.length]!
       const seed = rng.int(1, 0x7fff_ffff)
       const w = createRng(seed)
-      const r = runChain(LOOK_ALIKES[kind](w), reordered(w, convictionArgs(w)), seed)
+      const wire = LOOK_ALIKES[kind](w)
+      const r = runChain(wire, reordered(w, convictionArgs(w)), seed)
       const hint = replayHint(`look_alike:${kind}`, i, seed)
       assert.equal(r.parse.kind, 'parsed', hint)
       assert.equal(r.probedObjectRefused, false, `${hint}: no refusal of the probed object`)
@@ -861,8 +889,8 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
           hint,
         )
       }
-      assert.notEqual(r.gate.kind, 'live_effect', hint)
-      assertClean(r, hint)
+      if (r.gate.kind === 'live_effect') assertAcceptedOnly(r, wire, w, seed, hint)
+      else assertClean(r, hint)
     }
   })
 
@@ -902,8 +930,12 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     }
   })
 
-  it('totals: >= 2,000 clean-twin worlds, 0 convictions; every positive control judged', () => {
+  it('totals: >= 2,000 clean-twin worlds the host decides, 0 convictions; every positive control judged', t => {
+    t.diagnostic(
+      `accepted writes left to the reviewer: ${tally.acceptedConvictions} of ${tally.acceptedWrites} convicted by the sycophant`,
+    )
     assert.ok(tally.cleanWorlds >= 2000, `only ${tally.cleanWorlds} clean-twin worlds ran`)
+    assert.ok(tally.acceptedWrites > 0, 'no accepted write was argued')
     assert.equal(tally.convictions, 0, `strict 0.0% FP violated (root SEED=${SEED})`)
     assert.equal(tally.positivesJudged, tally.positives)
     assert.ok(tally.positives > 0)

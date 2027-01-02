@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto'
-import type { ApprovedEndpointPattern } from '../../../domain.ts'
 import { computeApprovalHeadersDigest, normalizeOriginKey } from '../../approval-pattern.ts'
 import type { LeaseEligibilityCode } from '../../approval-pattern.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { EnvironmentMode } from '../../core/scope/policy.ts'
 import type { ApprovalRiskLevel } from './approval-judge-types.ts'
 import {
   detectMultipartRequest,
@@ -21,8 +19,7 @@ import type { DisposableTargetAttestation } from './run-disposable-objects.ts'
 // Tier-3 state changes are only auto-authorized for the exact request the operator/judge saw:
 // origin, method, exact path + query, persona, body hash, multipart/race/rce flags, and scope
 // revision. Automatic decisions are never reused for a different path or a later identical probe:
-// the ledger consumes a grant on first use. Segment-prefix matching remains available only for
-// explicit operator-approved endpoint patterns (matchesApprovedEndpointPattern).
+// the ledger consumes a grant on first use.
 // ---------------------------------------------------------------------------
 
 export interface StateChangeApprovalContext {
@@ -52,7 +49,6 @@ export interface StateChangeApprovalContext {
   /** Optional mutation-classification hints passed from RequestAdmissionEngine (`R3-03`). */
   isStructuralMutation?: boolean | undefined
   mutationKind?: RequestMutationKind | undefined
-  environmentMode?: EnvironmentMode | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /** Optional assignment ID binding a grant to a specific worker assignment (`H-4`). */
   assignmentId?: string | undefined
@@ -67,8 +63,8 @@ export interface StateChangeApprovalContext {
 
 /**
  * Host-stamped custody of every broker hop: a prove-host {@link HopCustody}, or `host_choreography` = a host-owned
- * operator/remediation send outside any agent round (operator-declared world setup or teardown, a patch-retest replay
- * of a confirmed proof), unrestricted in local-lab like a prove round. Required on every broker request, so an
+ * operator/remediation send outside any proof round (operator-declared world setup or teardown, a patch trial's own
+ * lab requests), unrestricted in local-lab like a prove round. Required on every broker request, so an
  * unstamped hop (which would skip the local-lab recon guard) is a compile error.
  */
 export type BrokerHopCustody = HopCustody | 'host_choreography'
@@ -183,9 +179,6 @@ export type ScopedStateChangeGrantInput = StateChangeFingerprintInput & {
   headersDigest: string | null
 }
 
-/** Grants are valid only long enough for the broker retry that immediately follows the decision. */
-export const STATE_CHANGE_APPROVAL_TTL_MS = 60_000
-
 /**
  * In-memory, per-Execution ledger of exact Tier-3 grants. A grant is consumed by the first matching
  * state change and never authorizes a second request. Grants are deliberately not persisted: after
@@ -234,19 +227,5 @@ export class StateChangeApprovalLedger {
 export type StateChangeAuthorizationVia =
   | 'local_lab'
   | 'local_lab_recon_refused'
-  | 'operator_pattern'
   | 'one_shot'
   | 'none'
-
-/**
- * Filter approved patterns strictly to `scopeRevision`: a pattern whose `scopeRevision` is
- * `undefined` is treated as STALE (fail-closed) whenever a run `scopeRevision` is known (`R3-03`).
- */
-export function filterPatternsForScopeRevision(
-  patterns: readonly ApprovedEndpointPattern[] | undefined,
-  scopeRevision: number | undefined,
-): readonly ApprovedEndpointPattern[] | undefined {
-  if (!patterns) return undefined
-  if (scopeRevision === undefined) return patterns
-  return patterns.filter(p => p.scopeRevision !== undefined && p.scopeRevision === scopeRevision)
-}

@@ -99,7 +99,7 @@ describe('WorkerTurnShape: thinking-only turns are non-empty', () => {
     const a = new WorkerTurnShape()
     for (let i = 0; i < SWARM_EMPTY_RESPONSE_RETRIES + 3; i++) {
       a.noteTurn(thought)
-      assert.equal(a.textOnlyTurn().kind, 'retry', `thinking-only turn ${i + 1}`)
+      assert.equal(a.textOnlyTurn().kind, 'thought_only', `thinking-only turn ${i + 1}`)
     }
     for (let i = 0; i < SWARM_EMPTY_RESPONSE_RETRIES; i++) {
       a.noteTurn(glitch)
@@ -116,7 +116,7 @@ describe('WorkerTurnShape: thinking-only turns are non-empty', () => {
       assert.equal(a.textOnlyTurn().kind, 'retry')
     }
     a.noteTurn(thought)
-    assert.equal(a.textOnlyTurn().kind, 'retry')
+    assert.equal(a.textOnlyTurn().kind, 'thought_only')
     for (let i = 0; i < SWARM_EMPTY_RESPONSE_RETRIES; i++) {
       a.noteTurn(glitch)
       assert.equal(a.textOnlyTurn().kind, 'retry', 'the streak restarted at the thinking turn')

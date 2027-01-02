@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
 import { buffer } from 'node:stream/consumers'
-import { storedLeadOf } from '../../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projection.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -83,20 +83,21 @@ export async function serviceEventApp(t: TestContext, lab: Lab, people: readonly
 type LoopbackApp = Pick<Awaited<ReturnType<typeof serviceEventApp>>, 'origin' | 'personas'>
 
 /**
- * Runs `script` as one `missing_authentication` proof round, then the production lead selector and review intake over every
+ * Runs `script` as one proof round of `oracle`, then the production lead selector and review intake over every
  * capsule it sealed.
  */
 export async function reviewedRound(
   t: TestContext,
   { origin, personas }: LoopbackApp,
   script: string,
+  oracle = 'missing_authentication',
 ) {
   const kis = loopbackKisCapture(t, origin, personas)
   const { host } = loopbackProveHost(t, origin, personas, {
     kernelSnapshots: kis.port,
     redirects: 'recorded',
   })
-  const outcome = await kis.prove(host, { oracle: 'missing_authentication', script })
+  const outcome = await kis.prove(host, { oracle, script })
   assert.deepEqual(kis.failures, [])
   assert.equal(outcome.confirmed, false, 'Tier 1 stays silent')
   const [row, ...others] = kis.rows

@@ -46,6 +46,7 @@ import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const CANARY = 'kovo_tc_7c4e1a9b3d5f4e2a8b6c0d1e3f5a7b9c'
 const UNISSUED_TEAM = 9137
@@ -323,7 +324,7 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
         origin,
         pathAndQuery: step.path,
         status: res.status,
-        requestHeaders: res.reqHeaders,
+        requestHeaders: sentHeaderFields(res.reqHeaders),
         responseHeaders: res.respHeaders,
         rawRequestBody: step.json !== undefined ? JSON.stringify(step.json) : null,
         rawResponseBody: res.body,

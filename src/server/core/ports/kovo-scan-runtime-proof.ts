@@ -1,4 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
+import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { ExploreSensorFacts } from './host-sensor-digest.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type {
@@ -12,8 +13,9 @@ export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_e
 
 /**
  * One global `afterEach(fn)` cleanup failure, recorded by the host and never swallowed (never a verdict input: the
- * verdict settled before any cleanup ran): a cleanup request answered non-2xx, or the cleanup threw. `round` 0 is an
- * explore round.
+ * verdict settled before any cleanup ran): a cleanup request answered non-2xx, the cleanup threw, or the cleanup time
+ * limit ran out before it finished (`abandoned`: `in_flight` had started, so its writes may or may not have landed;
+ * `not_started` never ran). `round` 0 is an explore round.
  */
 export type ProofCleanupWarning =
   | {
@@ -28,6 +30,11 @@ export type ProofCleanupWarning =
       readonly round: 0 | 1 | 2
       readonly name: string
       readonly message: string
+    }
+  | {
+      readonly kind: 'abandoned'
+      readonly round: 0 | 1 | 2
+      readonly progress: 'in_flight' | 'not_started'
     }
 
 /**
@@ -82,7 +89,7 @@ export type RbacPremiseQueryResult =
       readonly hint: string
     }
 
-/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or a `kovo.chain` composite. */
+/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or the composite chain its wire showed. */
 export type ClaimSettlement =
   | { readonly kind: 'mode'; readonly mode: string | null }
   | { readonly kind: 'chain_composite' }
@@ -188,6 +195,13 @@ export interface ProofNavigatedTarget {
   readonly persona: string | null
 }
 
+/** One write the broker was asked to add the app's anti-forgery token to, and whether it did. Never the token. */
+export interface AntiForgeryWrite {
+  readonly persona: string
+  readonly method: string
+  readonly isBound: boolean
+}
+
 /** One confirmed claim of a proof: a verdict of its own, holding no further one. */
 export type ConfirmedProofClaim = Omit<ProofScriptOutcome, 'additionalConfirmations'>
 
@@ -197,16 +211,16 @@ export interface ProofScriptOutcome {
   readonly round: 1 | 2
   readonly pathTemplate?: string
   /**
-   * Confirmed only: the decisive receipt probe's effective method (`effectiveMethodOf`; `null`: none cited), the
-   * method-exact board subject.
+   * The decisive receipt probe's effective method (`effectiveMethodOf`; `null`: none cited), the method-exact board
+   * subject. On a rejection: that of the receipt the sink refused, or of the navigated request it judged.
    */
   readonly probeMethod?: string | null
   /**
-   * Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`), else the declarable pairs it sent
-   * (`declarableQueryOf`); `''`: neither, `null`: none cited.
+   * The decisive receipt probe's dispatch query (`dispatchQueryOf`), else the declarable pairs it sent
+   * (`declarableQueryOf`); `''`: neither, `null`: none cited. On a rejection: only of a receipt the sink refused.
    */
   readonly probeDispatch?: string | null
-  /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
+  /** That probe's decoded protocol operation (`null`: none cited, or plain REST), stamped where `probeMethod` is. */
   readonly probeProtocolOp?: string | null
   /** Origin the decisive probe exchange was recorded on (attached by the seam; absent: the host attests none). */
   readonly probeOrigin?: string
@@ -214,7 +228,7 @@ export interface ProofScriptOutcome {
   readonly attestedOwners?: readonly string[]
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
-  /** `browser_csrf` rejection only: the request it judged (absent: none observed). A confirmation's receipt holds its own. */
+  /** `browser_csrf` / `browser_sso` rejection only: the request it judged (absent: none). A confirmation's receipt holds its own. */
   readonly navigatedTarget?: ProofNavigatedTarget
   /**
    * A `query_differential` `true_arm_error` rejection only: `refused` when the target served the benign baseline and
@@ -224,12 +238,18 @@ export interface ProofScriptOutcome {
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass
+  /** `settlement_transport_error` rejection only: the transport's own code of the failed send (`ECONNRESET`, `ws_EPIPE`). */
+  readonly sendCode?: string
   readonly hint?: string
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true
+  /** Rejection only: every hop of the rejecting round dialed a lab copy, so the live target's outage cannot explain it. */
+  readonly copiesOnly?: true
   readonly receipt?: Readonly<Record<string, unknown>>
   /** Confirmed universal proof only: which claim this verdict is, so a retest of its finding judges that claim alone. */
   readonly settledClaim?: SettledProofClaim
+  /** Confirmed only: Round 1's writes that asked for an anti-forgery token; a retest compares its own round with them. */
+  readonly antiForgeryWrites?: readonly AntiForgeryWrite[]
   /** Host-minted id of the confirmed receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
   /** Rejection only: compact per-exchange lines of the rejecting round (keys and statuses, never values). */
@@ -416,6 +436,8 @@ export interface PageBundleArchive {
 
 export interface ExploreScriptExchange {
   readonly exchangeId: string
+  /** The copy of the target that answered: the live one, or the round's disposable fork. */
+  readonly universe: EgressUniverse
   readonly persona: string
   readonly method: string
   readonly path: string
@@ -434,11 +456,15 @@ export interface ExploreScriptExchange {
   readonly foreignCanaryHits: readonly ExploreForeignCanaryHit[]
 }
 
+/** Which reading of the answer a canary hit was found in: its body, a decoded archive member, or a decoded PDF string. */
+export type ExploreCanaryCarrier = 'body' | 'archive_member' | 'pdf_text'
+
 /** Where one full-body canary hit sits in the exchange (the owner it names, its byte offset and scrubbed context). */
 interface ExploreCanaryHitSite {
   /** The owning persona(s) (never the exchange's own actor; for a foreign `grant_seed` never its tenant either). */
   readonly persona: string
-  /** UTF-8 byte offset of the first occurrence in the raw response body. */
+  readonly carrier: ExploreCanaryCarrier
+  /** UTF-8 byte offset of the first occurrence in the {@link ExploreCanaryCarrier} text. */
   readonly offset: number
   /** Exact-scrubbed, `grant_seed`-masked context around the hit, bounded by `canaryHitContextBytes`. */
   readonly snippet: string
@@ -501,7 +527,7 @@ interface ExploreScriptRoundFacts {
   readonly prior?: readonly ExplorePriorRow[]
   /** The round's `afterEach` cleanup failures (absent: none). */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
-  /** The round's `kovo.targetLogs` was bound (absent: unavailable); the opaque 5xx / 422 explore hint reads it. */
+  /** `kovo.targetLogs` could read the round's log (absent: unavailable, or it ran on a lab copy); the 5xx / 422 hint reads it. */
   readonly targetLogs?: 'bound'
 }
 

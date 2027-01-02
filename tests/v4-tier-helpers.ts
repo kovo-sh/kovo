@@ -13,7 +13,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import type { ApprovedEndpointPattern, CapabilityTier, LabConfig, PersonaLoginConfig, PersonaPlantedRow, PersonaPrivilege } from '../src/domain.ts'
+import type { CapabilityTier, LabConfig, PersonaLoginConfig, PersonaPlantedRow, PersonaPrivilege } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
@@ -64,7 +64,7 @@ export function requireMethod<T extends (...args: never[]) => unknown>(
 }
 
 // ============================================================================
-// Structural v4 Interface Contracts (mirrors PROJECT.md & SPEC-v4.md)
+// Structural v4 Interface Contracts
 // ============================================================================
 
 export type RoleAffinity = 'reasoning' | 'tactical' | 'fast' | 'any'
@@ -107,7 +107,6 @@ export function asBrokerRequest(req: V4BrokerHttpRequest): BrokerHttpRequest {
 }
 
 export interface V4Grant extends Grant {
-  sandboxWriteAllowlist?: ApprovedEndpointPattern[]
   scopeRevision?: number
 }
 
@@ -317,7 +316,6 @@ export async function setupApprovedRun(
     budgetRequests?: number
     maxRpsPerOrigin?: number
     personas?: ApprovedRunPersona[]
-    sandboxWriteAllowlist?: ApprovedEndpointPattern[]
     labConfig?: V4LabConfig
     goal?: string
     /** `<owner>/<repo>` the source checkout mounts at (default `acme/app`); a test adds its own files there. */
@@ -332,7 +330,6 @@ export async function setupApprovedRun(
     seeds,
     environment,
     ...(opts.labConfig ? { labConfig: opts.labConfig } : {}),
-    ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
   }
 
   const runSetup = () => {
@@ -379,7 +376,6 @@ export async function setupApprovedRun(
       requestId: randomUUID(),
       projectId: project.id,
       goal: opts.goal ?? 'Verify v4 security surface and zero-trust invariants',
-      sourceMode: 'public',
       capabilityTier: opts.tier ?? 2,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: personaIds,

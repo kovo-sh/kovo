@@ -10,16 +10,15 @@
  *     completion-order straddle or a one-sided stamp rejects (C60-S5). C60-BATCH-6-ECON-CONSERVATION: every arm is
  *     read through one sealed `EvidenceView` (`legacy_host_window` custody: order is C78 `Before` obligations,
  *     request bodies `view.rawBodyText`), so a twin whose arms carry only malformed stamps never falls back to `seq`;
- *   - four reads (GET/HEAD, or a POST decoding to one GraphQL / tRPC query) with one principal, credential fingerprint
- *     and `authorization` / `cookie` binding, shared by every mutation's principal + fingerprint (`read_binding_mismatch`);
+ *   - four reads (GET/HEAD, or a POST decoding to one GraphQL / tRPC query) with one principal, credential fingerprint and
+ *     non-volatile header set, every mutation sharing that principal + fingerprint (`read_binding_mismatch`);
  *   - a SERIAL control twin and a CONCURRENT burst issuing the same mutation multiset (surface, principal, credential
  *     fingerprint, request headers and body) against the same read surface from the same starting leaf value; the
  *     serial twin establishes the per-unit delta `d = Δserial / serialSuccesses` (non-zero); async `202`
  *     acknowledgements are never counted as settled;
  *   - R305-CW-CRITICAL traps: with a host round `transcript`, stamped burst mutations need `>= 2` host-overlapping
- *     spans (`burst_not_overlapping`); an
- *     optional settled tail read `afterConfirm` strictly after `after` must read the same surface / binding and the same
- *     leaf value (`after_read_unsettled`: a lagging replica is no lost update); an optional host round `transcript` puts
+ *     spans (`burst_not_overlapping`); an optional settled tail read `afterConfirm` strictly after `after` must read the
+ *     same surface / binding and leaf value (`after_read_unsettled`: a lagging replica is no lost update); `transcript` puts
  *     every uncited exchange strictly outside both `[before, afterConfirm ?? after]` windows through the sealed `quiet`
  *     obligation unless it is a bodiless, query-free read (`intervening_mutations_not_excluded`); an unsettled one
  *     (`202` / unanswered, c60-907f3cacc0) must be sent after the window, since its effect may land after its response;
@@ -27,10 +26,10 @@
  *     only on their own forks and only when both setups re-prove it (`support/twin-state-binding.ts`);
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
- *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
- *     Over-admission reads `serialSuccesses` as the state limit, so no serial refusal of any status may precede an
- *     identical settled write (a lock conflict or throttle that passed is no limit: `async_mutation_unsettled`), and a
- *     refusal carrying `Retry-After` (RFC 9110 §10.2.3) states a passing throttle in its own words: never a limit.
+ *     `k < min` is a lost update (unless one commit answered several writes, {@link coalesced}), `k > serialSuccesses`
+ *     is over-admission. Non-multiples (unexplained drift) reject.
+ *     Over-admission reads `serialSuccesses` as the state limit, so no serial write may be refused before an
+ *     identical settled write, and one refusal must be no `429` (a rate limiter need not send `Retry-After`).
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
@@ -53,6 +52,7 @@ import {
   type CodesOf,
   type ObligationUnsat,
 } from '../primitives/index.ts'
+import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { rpcReadTransport } from '../support/protocol-state-arms-view.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
@@ -67,6 +67,7 @@ import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import {
   actorOf,
   excludesInterveningWrites,
+  freshTokenAbstraction,
   resolveTwinStates,
   type InterveningWriteExclusion,
   type RaceIsolationCustody,
@@ -76,7 +77,6 @@ import {
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   isReadMethod,
-  requestHeaderValues,
   responseWireLeaves,
   wireHeaderValues,
   wireLeafNumberAt,
@@ -179,10 +179,9 @@ const isOversizedJson = (text: string): boolean => {
 const isSettledOutcome = (o: TypedOutcome | null): boolean =>
   o !== null && outcomeIsOk(o) && o.status !== null && SETTLED_SUCCESS.has(o.status)
 /**
- * C-01: one mutation's leaf effect. `refused` / `control`: a wire 403/409/well-formed 422/429. `well_formed_400_sibling`:
- * a `400` whose byte-identical sibling settled in the same twin and none settled after it, so the request is valid and the
- * state it reached refused it (an identical write that settles after the `400` shows a passing fault, not a state limit).
- * `unsettled`: an unknown effect, never zero, or a refusal whose `Retry-After` asks for a retry (whatever its status).
+ * C-01: one mutation's leaf effect. `refused` has none: a wire 403/409/429/well-formed 422 (a 429 still proves no limit),
+ * or a `400` whose byte-identical sibling settled in the same twin and none after it (a later success shows a passing
+ * fault). `unsettled`: an unknown effect, never zero, or a refusal of any status whose `Retry-After` asks for a retry.
  */
 type MutationSettlement =
   | { readonly kind: 'settled' }
@@ -213,13 +212,18 @@ const reject = (
 
 const isTwin = (t: unknown): t is ConservationTwin =>
   Boolean(t && typeof t === 'object' && Array.isArray((t as ConservationTwin).mutations))
-/** Acting binding + credential headers of a read: all four reads must be the SAME persona's view (BH6-C23). */
-const readBinding = (r: WitnessedWireExchange): string =>
-  JSON.stringify([
-    actorOf(r),
-    requestHeaderValues(r, 'authorization').sort(),
-    requestHeaderValues(r, 'cookie').sort(),
-  ])
+/**
+ * Actor + every request header of a twin's read: any of them may pick the persona (BH6-C23) or the wallet behind one
+ * path (c60-dd9047d485). Volatile transport / trace headers never count; the twin's own object id reads as one
+ * placeholder wherever a value spells it (a `Referer` of its page), by the surface comparison's token-boundary rule.
+ */
+const readBinding = (r: WitnessedWireExchange, { binding }: ConservationTwin): string => {
+  const abstract = freshTokenAbstraction(binding?.kind === 'own_object' ? binding.token : null)
+  const headers = [...wireHeaderValues(r.requestHeaders).values]
+    .filter(([name]) => !isVolatileTransportHeader(name))
+    .map(([name, vs]) => [name, vs.map(v => abstract(v.trim())).sort()])
+  return JSON.stringify([actorOf(r), headers])
+}
 /** Every arm of one evaluation, read only through its sealed `EvidenceView`. */
 interface ConservationCustody {
   readonly view: EvidenceView
@@ -439,6 +443,93 @@ function committedAmount(m: WitnessedWireExchange, path: string): number | null 
   return set.truncated ? null : wireLeafNumberAt(set.leaves, path)
 }
 
+const isLetter = (c: string) => c >= 'a' && c <= 'z'
+const isDigit = (c: string) => c >= '0' && c <= '9'
+const UUID_PART_LENGTHS = '8,4,4,4,12'
+
+/**
+ * A minted id: a letter prefix and its serial (`tx_3`, `txn-b0`), or a version 4 / 7 UUID (RFC 9562). Numbers, versions,
+ * hashes, money and clock text are none: two separate writes that read one stale state may share them.
+ */
+function isMintedId(value: string): boolean {
+  const text = value.toLowerCase()
+  const parts = text.split('-')
+  if (parts.map(part => part.length).join() === UUID_PART_LENGTHS)
+    return (
+      (parts[2]![0] === '4' || parts[2]![0] === '7') &&
+      parts.every(part => [...part].every(c => isDigit(c) || (c >= 'a' && c <= 'f')))
+    )
+  const [prefix, serial, ...more] = text.replaceAll('_', '-').split('-')
+  return (
+    more.length === 0 &&
+    prefix!.length > 1 &&
+    [...prefix!].every(isLetter) &&
+    serial !== undefined &&
+    [...serial].some(isDigit) &&
+    [...serial].every(c => isLetter(c) || isDigit(c))
+  )
+}
+
+/** A response's body leaves, `[path, value]` in order (`null`: not read whole). */
+function bodyLeaves(m: WitnessedWireExchange): readonly (readonly [string, string])[] | null {
+  const { leaves, truncated } = responseWireLeaves(m)
+  const body = leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie')
+  return truncated ? null : body.map(l => [l.path, l.value] as const)
+}
+
+/**
+ * FP-36: the server answered several burst writes with ONE commit's reply, so the leaf moved for every commit made and
+ * nothing was lost. Equal replies alone never show that: two writes that read the same stale state answer the same
+ * balance, running total, row version or second. It takes one minted id ({@link isMintedId}) that every serial commit
+ * drew anew, that no serial reply and no settled read carries, and distinct whole replies worth exactly what the leaf moved.
+ * One commit answers one request and creates one resource: equal replies to different requests (a transfer to each of two
+ * payees), or that name different `Location`s, are separate commits.
+ */
+function coalesced(
+  c: Pick<ConservationCustody, 'identity'>,
+  serial: readonly WitnessedWireExchange[],
+  burst: readonly WitnessedWireExchange[],
+  settledRead: WitnessedWireExchange,
+  moved: readonly number[],
+  effect: number,
+): boolean {
+  const [drawn, answered, state] = [
+    serial.map(bodyLeaves),
+    burst.map(bodyLeaves),
+    bodyLeaves(settledRead),
+  ]
+  if (serial.length < 2 || state === null || [...drawn, ...answered].includes(null)) return false
+  const replies = burst.map((m, i) => ({
+    text: JSON.stringify([c.identity(m), answered[i]]),
+    created: wireHeaderValues(m.responseHeaders).values.get('location')?.join(),
+  }))
+  const repeats = (i: number) =>
+    replies.slice(0, i).some(({ text, created }) => {
+      const [own, at] = [replies[i]!.text, replies[i]!.created]
+      return text === own && (created === undefined || at === undefined || created === at)
+    })
+  const named = moved.reduce((a, d, i) => (repeats(i) ? a : a + d), 0)
+  if (!near(named, effect)) return false
+  const seen = new Set(state.map(([, value]) => value))
+  const valuesAt = (rs: typeof drawn, path: string) => rs.map(leaves => new Map(leaves).get(path))
+  return (answered[0] ?? []).some(([path]) => {
+    const before = new Set(valuesAt(drawn, path))
+    return (
+      before.size === serial.length &&
+      !before.has(undefined) &&
+      valuesAt(answered, path).every(
+        id => id !== undefined && isMintedId(id) && !before.has(id) && !seen.has(id),
+      )
+    )
+  })
+}
+const coalescedReject = (evidence: Record<string, unknown>): EconomicConservationVerdict =>
+  reject(
+    'burst_insufficient_successes',
+    'one commit answered several burst writes, and the leaf moved for every commit made',
+    evidence,
+  )
+
 /**
  * Exact per-commit reconciliation of a workload with an attested committed-amount path. Returns `null` only for
  * byte-identical requests whose accepted operations all committed the SAME amount, with an exactly reconciling serial
@@ -513,6 +604,8 @@ function reconcileCommitted(
       full,
     )
   }
+  const moved = amtB.map(a => sign * (a as number))
+  if (coalesced(c, okS, okB, closeOf(b), moved, dB)) return coalescedReject(full)
   return verdict(
     true,
     'lost_update',
@@ -670,15 +763,14 @@ export function evaluateEconomicConservation(
     )
   }
   // Persona A's serial view vs persona B's burst view (per-user quotas) fakes a lost update / over-admission.
-  const reads = [s.before, s.after, b.before, b.after],
-    bind = readBinding(s.before)
+  const bind = readBinding(s.before, s)
   if (
-    !reads.every(r => c.reads(r) && readBinding(r) === bind) ||
+    [s, b].some(t => [t.before, t.after].some(r => !c.reads(r) || readBinding(r, t) !== bind)) ||
     ![...s.mutations, ...b.mutations].every(m => actorOf(m) === actorOf(s.before))
   ) {
     return reject(
       'read_binding_mismatch',
-      'all four reads and every mutation must use one principal / credential binding',
+      'all four reads must send one principal and header binding, and every mutation that principal',
     )
   }
   if (s.mutations.some(m => c.surface(m) === readSurface))
@@ -705,7 +797,7 @@ export function evaluateEconomicConservation(
       leaf !== settledValue ||
       !c.reads(tail) ||
       c.surface(tail) !== readSurface ||
-      readBinding(tail) !== bind ||
+      readBinding(tail, t) !== bind ||
       !c.settled(tail)
     )
       return reject('after_read_unsettled', 'the settled tail read does not confirm the after read')
@@ -716,8 +808,7 @@ export function evaluateEconomicConservation(
       'serial twin and burst start from different leaf values',
     )
   // Every mutation (serial or burst) must be settled or definitively refused; 5xx, 3xx, async 202 / 206, 200 error
-  // envelopes, auth-expired 422s and a `400` no identical settled sibling vouches for (none at all, or one that settled
-  // after it) have an unknown leaf effect, never zero (C84-W2: 202 is no separate status check).
+  // envelopes, auth-expired 422s and a `400` no settled sibling vouches for have an unknown leaf effect, never zero.
   if ([s, b].some(t => t.mutations.some(m => c.settlement(m, t.mutations).kind === 'unsettled')))
     return reject(
       'async_mutation_unsettled',
@@ -770,20 +861,26 @@ export function evaluateEconomicConservation(
       evidence,
     )
   const subRule = kr > sOk ? 'over_admission' : 'lost_update'
-  // Only a serial twin whose refusals held bounds what the state admits; a later identical success disproves the limit.
+  // Only a held state refusal bounds what the state admits: a throttle or a later identical success proves no limit,
+  // but a throttle beside a held refusal of the same request leaves that refusal's limit proven.
+  const refusals = s.mutations.filter(m => !c.settled(m))
   if (
     subRule === 'over_admission' &&
-    s.mutations.some(m => {
-      if (c.settled(m)) return false
-      const id = c.identity(m)
-      return s.mutations.some(x => c.settled(x) && c.identity(x) === id && precedesIn(c, m, x))
-    })
+    (refusals.every(m => foldStatus(m.status).kind === 'throttled') ||
+      refusals.some(m => {
+        const id = c.identity(m)
+        return s.mutations.some(x => c.settled(x) && c.identity(x) === id && precedesIn(c, m, x))
+      }))
   )
     return reject(
       'async_mutation_unsettled',
-      'a serial refusal passed before an identical write settled, so it proves no state limit',
+      'every serial refusal was a throttle, or one passed before an identical write settled: no state limit is proven',
       evidence,
     )
+  const [okS, okB] = [s.mutations.filter(c.settled), b.mutations.filter(c.settled)]
+  const moved = okB.map(() => unit)
+  if (subRule === 'lost_update' && coalesced(c, okS, okB, closeOf(b), moved, ba - bb))
+    return coalescedReject(evidence)
   return verdict(
     true,
     subRule,

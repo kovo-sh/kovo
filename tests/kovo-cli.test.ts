@@ -649,7 +649,7 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   const report = envelope.data
   assert.equal(report.ok, true)
   assert.deepEqual(report.checks.map((c: { id: string }) => c.id), [
-    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'buildx', 'stack-files', 'health', 'isolation', 'worker-image', 'local-lab',
+    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'buildx', 'stack-files', 'health', 'isolation', 'worker-image',
     'server-image', 'scan-worker', 'container-limits',
   ])
   assert.ok(report.checks.every((c: { status: string }) => c.status === 'PASS'), JSON.stringify(report.checks))
@@ -657,6 +657,30 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   assert.equal(text.code, 0)
   assert.match(text.stdout, /^STATUS\s+CHECK\s+DETAIL/)
   assert.match(text.stdout, /all required checks passed/)
+})
+
+test('kovo doctor fails for a lost key when no other model works, and warns when one does', async t => {
+  const home = join(tempDir(t), 'stack')
+  stack.materializeStack(home)
+  rpc.writeSession(home, { url: 'http://127.0.0.1:8000', token: TOKEN })
+  const keys = [{ state: 'unreadable', error: 'The saved API key is gone.' }, { state: 'ok' }]
+  for (const [health, code, status] of [[keys.slice(0, 1), 1, 'FAIL'], [keys, 0, 'WARN']] as const) {
+    const answers: Record<string, unknown> = {
+      checkScanWorker: { kind: 'started' },
+      listModels: health.map((_, i) => ({ id: `m${i}`, providerId: `p${i}`, enabled: true })),
+      listProviders: health.map((keyHealth, i) => ({ id: `p${i}`, name: `Provider ${i}`, keyHealth })),
+    }
+    const request = async (url: string) => {
+      const name = Object.keys(answers).find(known => url.includes(wire.serverFnId(known)))
+      if (name === undefined) return healthy()
+      return { status: 200, headers: {}, text: JSON.stringify(wire.encodePayload({ result: answers[name] }).t) }
+    }
+    const out = await cli(['doctor', '--dir', home, '--json'], { runner: doctorDocker().runner, request, nodeVersion: '24.1.0' })
+    assert.equal(out.code, code, out.stdout)
+    const row = JSON.parse(out.stdout).data.checks.find(({ id }: { id: string }) => id === 'model-key')
+    assert.deepEqual([row.status, row.detail], [status, 'Provider 0: The saved API key is gone.'])
+    assert.match(row.hint, /in the dashboard/, 'no setup on record: `kovo setup` is not about this Kovo')
+  }
 })
 
 test('kovo doctor FAILs on docker.sock in kovo, docker-proxy without EXEC=0, old Node, no daemon, or missing seccomp', async t => {
@@ -990,32 +1014,28 @@ function scanServer(
   finalStatus = 'complete',
   budgetUsd = 1.5,
   budgetWarning: string | null = null,
+  reviewError: string | null = null,
 ) {
   let scoped = false
   let polls = 0
   return fakeKovo(t, {
-    createProject: (data: { name: string; seeds: string[]; environment: string; requestId: string }) => {
-      assert.deepEqual(data.seeds, ['https://target.test'])
-      assert.equal(data.environment, 'public')
-      assert.match(data.requestId, /^[0-9a-f-]{36}$/)
-      return { id: PROJECT_ID }
-    },
+    projectData: () => ({ assets: [{ origin: 'http://target-web:3000', thirdParty: false }], runs: [{ id: RUN_ID }] }),
     createRun: (data: Record<string, unknown>) => {
       assert.equal(data.projectId, PROJECT_ID)
-      assert.equal(data.sourceMode, 'public')
+      assert.equal('sourceMode' in data, false, 'the retired source mode is not sent')
       assert.equal(data.capabilityTier, 2)
       assert.equal(data.budgetUsd, budgetUsd)
       assert.equal(data.maxRpsPerOrigin, 3)
-      assert.match(String(data.goal), /Source repository for context: https:\/\/github\.com\/acme\/app/)
-      return { id: RUN_ID, budgetWarning }
+      assert.match(String(data.requestId), /^[0-9a-f-]{36}$/)
+      return { id: RUN_ID, budgetWarning, reviewError }
     },
     runData: () => {
       polls += 1
       if (!scoped) {
-        if (polls === 1) return { ...runPayload({ status: 'running', phase: 'discovery' }), subdomainDiscoveryPending: true }
+        if (polls === 1) return runPayload({ status: 'running', phase: 'discovery' })
         const p = runPayload({ status: 'waiting', phase: 'review' })
         p.run.candidates = [
-          { id: ASSET_ID, origin: 'https://target.test', thirdParty: false },
+          { id: ASSET_ID, origin: 'http://target-web:3000', thirdParty: false },
           { id: '66666666-6666-4666-8666-666666666666', origin: 'http://cdn.third.test', thirdParty: true },
         ] as never
         return p
@@ -1036,19 +1056,19 @@ function scanServer(
   })
 }
 
-const SCAN_ARGS = ['--origin', 'https://target.test/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3', '--repo', 'https://github.com/acme/app']
+const SCAN_ARGS = ['--origin', 'http://target-web:3000/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3']
 
-/** `https://target.test` is a live app (no lab record): record the user's staging permission first. */
-async function confirmedHome(dir: string) {
+/** A Kovo home with the lab that has `http://target-web:3000`. */
+function labHome(dir: string) {
   const home = join(dir, 'home')
-  const r = await cli(['target', 'confirm', 'https://target.test', '--environment', 'staging', '--owner-confirmed', '--approvals', 'review', '--dir', home])
-  assert.equal(r.code, 0, r.stderr)
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  writeFileSync(join(home, 'labs', 'kovo-lab-target.json'), JSON.stringify({ projectId: PROJECT_ID, origin: 'http://target-web:3000' }))
   return home
 }
 
-test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Markdown, exit 2 on verified >= --fail-on', async t => {
+test('kovo scan: creates a run in the project of the lab, approves scope, waits, writes SARIF/Markdown, exit 2 on verified >= --fail-on', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const fake = await scanServer(t, [HIGH_CONFIRMED, HIGH_CANDIDATE])
   const sarif = join(dir, 'reports', 'kovo.sarif')
   const markdown = join(dir, 'reports', 'kovo.md')
@@ -1070,7 +1090,7 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   assert.equal(readFileSync(sarif, 'utf8'), fakeSarif([HIGH_CONFIRMED, HIGH_CANDIDATE]))
   assert.equal(readFileSync(markdown, 'utf8'), '# r\n')
   const names = fake.calls.map(c => c.name)
-  assert.deepEqual(names.slice(0, 2), ['createProject', 'createRun'])
+  assert.deepEqual(names.slice(0, 2), ['projectData', 'createRun'])
   assert.ok(names.indexOf('commandRun') > names.indexOf('createRun'))
   for (const c of fake.calls) {
     assert.equal(c.headers.cookie, `kovo_local=${TOKEN}`)
@@ -1080,7 +1100,7 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
 
 test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when at/above; 1 when incomplete', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const base = (url: string) => ['scan', ...SCAN_ARGS, '--url', url, '--token', TOKEN, '--dir', home]
   const below = await scanServer(t, [MEDIUM_CONFIRMED, HIGH_CANDIDATE])
   const pass = await cli(base(below.url))
@@ -1105,7 +1125,7 @@ test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when 
 
 test('kovo scan --no-wait returns the run id right after scope approval', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const fake = await scanServer(t, [])
   const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
   assert.equal(r.code, 0, r.stderr)
@@ -1116,7 +1136,7 @@ test('kovo scan --no-wait returns the run id right after scope approval', async 
 })
 
 test('kovo scan passes on that its budget is too small, once, and scans all the same', async t => {
-  const home = await confirmedHome(tempDir(t))
+  const home = labHome(tempDir(t))
   const text = 'This budget of $1.50 is too small for vendor/dear: a scan needs about $9.66 to do its work.'
   const fake = await scanServer(t, [], 'complete', 1.5, text)
   const args = ['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait']
@@ -1129,9 +1149,18 @@ test('kovo scan passes on that its budget is too small, once, and scans all the 
   assert.ok(fake.calls.filter(c => c.name === 'commandRun' && c.data.action === 'scope').length >= 1)
 })
 
+test('kovo scan ends with the reason when its run did not reach scope review', async t => {
+  const home = labHome(tempDir(t))
+  const fake = await scanServer(t, [], 'complete', 1.5, null, 'database or disk is full')
+  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /did not reach scope review: database or disk is full/)
+  assert.ok(!fake.calls.some(c => c.name === 'commandRun'))
+})
+
 test('kovo scan --budget deep sends $50 on createRun + scope and reports the preset in the JSON output', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const fake = await scanServer(t, [], 'complete', 50)
   const args = ['scan', ...SCAN_ARGS.filter((_, i, a) => a[i] !== '--budget-usd' && a[i - 1] !== '--budget-usd'), '--budget', 'deep']
   const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait', '--json'])

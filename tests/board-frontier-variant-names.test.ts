@@ -47,11 +47,12 @@ function harness(t: TestContext, ...ops: string[]) {
   )
   const run = (workerId: string, ...argv: string[]) =>
     runKovoBoardCommand(board, workerId, argv, undefined, sources, boardLeadHost())
-  /** The names `workerId` reads in `kovo-board open`. */
-  const names = (workerId: string): string[] =>
+  /** The names `workerId` reads in `kovo-board open` on the rows in `state`. */
+  const names = (workerId: string, state = 'open'): string[] =>
     run(workerId, 'open')
       .text.split('\n')
-      .flatMap(l => (l.startsWith('OP\t') ? [l.split('\t')[1]!] : []))
+      .map(l => l.split('\t'))
+      .flatMap(([kind, name, held]) => (kind === 'OP' && held === state ? [name!] : []))
   return { adapter, run, names }
 }
 
@@ -68,6 +69,7 @@ describe('the open rows of one path', () => {
       assert.equal(out.exitCode, 0, out.text)
       assert.ok(out.text.startsWith(`claimed ${name} observed_wire=`), out.text)
       assert.deepEqual(h.names('w0'), at(...ops.slice(i + 1)))
+      assert.deepEqual(h.names('w0', `held_by:w${i + 1}`), [name])
       assert.match(h.run('w0', 'claim', name).text, new RegExp(` is claimed by w${i + 1}$`))
     }
   })
@@ -77,6 +79,7 @@ describe('the open rows of one path', () => {
     const out = h.run('w1', 'claim', 'POST /orders/{orderId}?command=cancel')
     assert.equal(out.exitCode, 0, out.text)
     assert.deepEqual(h.names('w2'), at(APPROVE))
+    assert.deepEqual(h.names('w2', 'held_by:w1'), at(CANCEL))
   })
 
   it('a bare path names its one open variant, or is refused with names that differ', t => {

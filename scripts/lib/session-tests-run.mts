@@ -6,7 +6,9 @@
  * channel folder. The answer file decides what still starts here:
  *
  *   {"kind":"taken","node":"m","files":[..]}        a machine took these files: none of them starts here any more
+ *                                                   again, by another machine: that one runs these (a fault list)
  *   {"kind":"back","files":[..]}                    it will not run these: they run here
+ *   {"kind":"waits","files":[..]}                   no machine has the list any more, and one is waited for to run these
  *   {"kind":"proven","files":[..]}                  every case of these ran and passed there
  *   {"kind":"open","files":[{"file":..,"reason":..}]}  it did not prove these: they run here
  *   {"kind":"end"}                                  nothing more comes: what has no verdict runs here
@@ -21,13 +23,16 @@
  * machine once nothing runs or may start here: see worker-self-check-run.mts.
  *
  * For a planted fault (`FaultRun`, session-tests-fault.mts) the snapshot is of another tree, and the request is of kind
- * `fault`. The coordinator then opens the answer at once, so that `end` comes even if no machine does, and nothing starts here
- * until a machine has the run or the answer has ended. An `open` row with a `red` is then an answer, not a file to run again.
- * In any other run `red` is not read.
+ * `fault`. The coordinator then opens the answer at once, so that `end` comes even if no machine does. The files wait for a
+ * machine first: they start here after `waitMs`, or as soon as none will have them. A machine that comes later
+ * takes what has not started, as in any other run; the session says what it starts (`<id>.started.json`), so that no machine
+ * gets or is leased for that. An `open` row with a `red` is an answer, not a file to run again. In any other run `red` is not
+ * read.
  *
  * The channel is a folder of the worktree (`SESSION_TESTS_DIR`, git-excluded with the inbox) that `worker-exec`, the
- * parent of the session, opens and removes (`openSessionTests`). It announces each request as one stderr line, and again once
- * the request is withdrawn or its session process is gone. Without the folder everything runs here.
+ * parent of the session, opens and removes (`openSessionTests`). It announces each request as one stderr line, then what the
+ * session of a fault run started, and the end: the request is withdrawn or its session process is gone. Without the folder
+ * everything runs here.
  *
  * Nobody but the session reads these verdicts: the pre-queue check and the merge gate run the files themselves.
  */
@@ -47,12 +52,23 @@ import {
 } from 'node:fs'
 import { availableParallelism, constants } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { writeFileAtomic } from './atomic-write.mts'
 import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './kovo-dispatch-timeout-rescue.mjs'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { readStateRecord } from './state-record-read.mts'
 import { SESSION_TESTS_DIR } from './worker-inbox.mts'
+
+/**
+ * Node's arguments that keep the `.test.mjs` files among `args` from forcing each small file onto the disk, as the merge gate
+ * runs them (tests/helpers/mjs-suite-run.ts). On 2027-01-02 one session's runs by hand kept a worker's disk 84% busy.
+ */
+export function noForcedWrites(root: string, args: readonly string[]): string[] {
+  const preload = join(root, 'tests/helpers/no-forced-disk-writes-preload.mjs')
+  if (!args.some(a => a.endsWith('.test.mjs')) || !existsSync(preload)) return []
+  return ['--import', pathToFileURL(preload).href]
+}
 
 type Env = NodeJS.ProcessEnv
 type Say = (line: string) => void
@@ -70,6 +86,11 @@ export interface SessionTestsRequest {
   readonly sha: string
   readonly base: string
   readonly files: readonly string[]
+  /**
+   * Of a fault list: the test file behind each of `files`, which are generated ones (session-tests-fault-list.mts). Null:
+   * they are the test files.
+   */
+  readonly behind: readonly string[] | null
 }
 export type SessionTestsNotice =
   | {
@@ -78,6 +99,13 @@ export type SessionTestsNotice =
       readonly node: string
       readonly worktree: string
       readonly request: SessionTestsRequest
+    }
+  /** The session of a fault run started these files. */
+  | {
+      readonly state: 'started'
+      readonly stream: string
+      readonly id: string
+      readonly files: readonly string[]
     }
   | { readonly state: 'over'; readonly stream: string; readonly id: string }
 
@@ -95,7 +123,7 @@ interface OpenRow {
 
 export type AnswerLine =
   | { readonly kind: 'taken'; readonly node: string; readonly files: readonly string[] }
-  | { readonly kind: 'back' | 'proven'; readonly files: readonly string[] }
+  | { readonly kind: 'back' | 'waits' | 'proven'; readonly files: readonly string[] }
   | { readonly kind: 'open'; readonly files: readonly OpenRow[] }
   | { readonly kind: 'end' }
 
@@ -107,13 +135,21 @@ export const requestPath = (worktree: string, id: string): string =>
   join(channelDir(worktree), `${id}${REQUEST}`)
 export const answerPath = (worktree: string, id: string): string =>
   join(channelDir(worktree), `${id}.answer.jsonl`)
+const startedPath = (worktree: string, id: string) =>
+  join(channelDir(worktree), `${id}.started.json`)
+const removeRequest = (worktree: string, id: string) => {
+  for (const path of [requestPath, answerPath, startedPath])
+    rmSync(path(worktree, id), { force: true })
+}
 
 function readRequest(v: unknown): SessionTestsRequest | null {
   const o = v as Partial<SessionTestsRequest> | null
   if (typeof o?.id !== 'string' || !ID_RE.test(o.id) || !isStrings(o.files)) return null
   if (!SHA_RE.test(String(o.sha)) || !SHA_RE.test(String(o.base))) return null
   const kind = o.kind === 'fault' ? 'fault' : 'tests'
-  return { id: o.id, kind, sha: String(o.sha), base: String(o.base), files: o.files }
+  const behind = o.behind ?? null // a session of an older checkout has no lists
+  if (behind !== null && !(isStrings(behind) && behind.length === o.files.length)) return null
+  return { id: o.id, kind, sha: String(o.sha), base: String(o.base), files: o.files, behind }
 }
 
 /** A request file: the request and the pid of its session process. */
@@ -140,6 +176,10 @@ export function parseSessionTestsNotice(line: string): SessionTestsNotice | null
   if (typeof o?.stream !== 'string') return null
   const { stream, state, id, node, worktree } = o
   if (state === 'over') return typeof id === 'string' ? { state, stream, id } : null
+  if (state === 'started')
+    return typeof id === 'string' && isStrings(o.files)
+      ? { state, stream, id, files: o.files }
+      : null
   const request = readRequest(o.request)
   if (state !== 'asked' || !request) return null
   if (typeof node !== 'string' || typeof worktree !== 'string') return null
@@ -169,6 +209,7 @@ function parseAnswerLine(line: string, asked: ReadonlySet<string>): AnswerLine |
     case 'taken':
       return typeof node === 'string' && known(files) ? { kind, node, files } : null
     case 'back':
+    case 'waits':
     case 'proven':
       return known(files) ? { kind, files } : null
     case 'open': {
@@ -197,20 +238,26 @@ export function openSessionTests(i: {
 }): { close(): void } {
   const worktree = resolve(i.worktree)
   const dir = channelDir(worktree)
-  /** Announced requests -> their session process. */
-  const open = new Map<string, number>()
+  /** Announced requests -> their session process, and how many started files were announced. */
+  const open = new Map<string, { readonly pid: number; started: number }>()
   const over = (id: string) => {
     open.delete(id)
     i.announce(noticeLine({ state: 'over', stream: i.stream, id }))
   }
   const scan = () => {
     const names = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith(REQUEST)) : []
-    for (const [id, pid] of open)
-      if (!names.includes(`${id}${REQUEST}`) || !legacyPidOnlyAlive(pid)) {
-        for (const path of [requestPath(worktree, id), answerPath(worktree, id)])
-          rmSync(path, { force: true })
+    for (const [id, of] of open) {
+      if (!names.includes(`${id}${REQUEST}`) || !legacyPidOnlyAlive(of.pid)) {
+        removeRequest(worktree, id)
         over(id)
+        continue
       }
+      const read = readStateRecord(startedPath(worktree, id), v => (isStrings(v) ? v : null))
+      const files = read.kind === 'parsed' ? read.value.slice(of.started) : []
+      if (files.length === 0) continue
+      of.started += files.length
+      i.announce(noticeLine({ state: 'started', stream: i.stream, id, files }))
+    }
     for (const name of names) {
       const id = name.slice(0, -REQUEST.length)
       const path = join(dir, name)
@@ -222,7 +269,7 @@ export function openSessionTests(i: {
         continue
       }
       const { request, pid } = read.value
-      open.set(id, pid)
+      open.set(id, { pid, started: 0 })
       const { stream, node } = i
       i.announce(noticeLine({ state: 'asked', stream, node, worktree, request }))
     }
@@ -329,7 +376,7 @@ function ask(
   try {
     const id = randomBytes(12).toString('hex')
     const request: SessionTestsRequest = {
-      ...{ id, kind: fault ? 'fault' : 'tests', files },
+      ...{ id, kind: fault ? 'fault' : 'tests', files, behind: fault?.behind ?? null },
       sha: snapshotWorktree(worktree, env, fault?.tree),
       base: baseOf(worktree, env),
     }
@@ -358,6 +405,8 @@ function lineReader(path: string): () => string[] {
 
 type FileState =
   | { readonly at: 'queued' | 'running' }
+  /** Of a fault run only: a machine may still come for it, so it does not start here yet. */
+  | { readonly at: 'waiting' }
   /** A machine has it. */
   | { readonly at: 'handed'; readonly node: string }
   | ({ readonly at: 'ran-here' } & RunHere)
@@ -365,7 +414,7 @@ type FileState =
   /** Of a fault run only: a machine's failure is the answer. */
   | { readonly at: 'red'; readonly node: string; readonly red: Red }
 
-interface RunHere {
+export interface RunHere {
   readonly ok: boolean
   /** What it printed; in a fault run its TAP. */
   readonly output: string
@@ -386,8 +435,12 @@ interface FaultRun {
   readonly tree: string
   /** A folder for the TAP of the files that run here. */
   readonly scratch: string
+  /** As in `SessionTestsRequest`. */
+  readonly behind: readonly string[] | null
   /** When a request that no coordinator has heard is given up. */
   readonly unheardMs: number
+  /** The files wait for a machine for so long in all, then start here. It ends nothing: a machine may still come. */
+  readonly waitMs: number
 }
 
 export interface TestFilesResult {
@@ -432,7 +485,13 @@ export async function runSessionTests(
 }
 
 /** `ran 3 here, 21 on m`. */
-export function ranWhere({ here, proven }: Pick<TestFilesResult, 'here' | 'proven'>): string {
+export function ranWhere({
+  here,
+  proven,
+}: {
+  readonly here: { readonly size: number }
+  readonly proven: TestFilesResult['proven']
+}): string {
   const there = new Map<string, number>()
   for (const node of proven.values()) there.set(node, (there.get(node) ?? 0) + 1)
   return `ran ${[`${here.size} here`, ...[...there].map(([m, n]) => `${n} on ${m}`)].join(', ')}`
@@ -454,7 +513,9 @@ export async function runTestFiles(
 ): Promise<TestFilesResult> {
   const { root, out, budget, fault } = io
   const jobs = Math.max(1, io.jobs)
-  const state = new Map<string, FileState>(files.map(f => [f, { at: 'queued' }]))
+  const state = new Map<string, FileState>(
+    files.map(f => [f, { at: fault ? 'waiting' : 'queued' }]),
+  )
   const asked = new Set(files)
   const children = new Set<ChildProcess>()
   const { NODE_TEST_CONTEXT: _parent, ...env } = io.env // else the files report to a runner around us and exit 0
@@ -463,23 +524,44 @@ export async function runTestFiles(
     !budget?.files.has(file) || performance.now() - began < budget.ms
   /** Ends the current wait of the loop below. */
   let wake = () => {}
-  /** A fault run that may still get a machine: nothing starts here. */
-  let waits = fault !== null
+  let id: string | null = null
+  /** What a fault run started here, in order. */
+  const startedHere: string[] = []
+  /** When the files were first offered to the machines. */
+  let askedAt = began
+  /** The machines that were said to have the run. */
+  const took = new Set<string>()
   /** One file is settled; a fault run says so at its end. */
   const settled: Say = line => void (fault || out(line))
 
+  /** Tell the coordinator, so that no machine gets `file`. */
+  const noteStart = (file: string) => {
+    if (!fault || id === null || !existsSync(requestPath(root, id))) return
+    startedHere.push(file)
+    try {
+      writeFileAtomic(startedPath(root, id), JSON.stringify(startedHere))
+    } catch (err) {
+      out(`session-tests: a machine may run ${file} too (${errText(err)}); the run here counts`)
+    }
+  }
   const start = (file: string) => {
     state.set(file, { at: 'running' })
+    noteStart(file)
     const t0 = performance.now()
     // One process, as on the machine: a file that does not load is then named with its error.
     const tap = fault && join(fault.scratch, `${randomBytes(6).toString('hex')}.tap`)
     const report = tap
       ? ['--test-isolation=none', '--test-reporter=tap', `--test-reporter-destination=${tap}`]
       : ['--test-reporter=spec']
-    const child = spawn(process.execPath, ['--test', ...report, file], {
-      ...{ cwd: fault?.tree ?? root, env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const cwd = fault?.tree ?? root
+    const child = spawn(
+      process.execPath,
+      [...noForcedWrites(cwd, [file]), '--test', ...report, file],
+      {
+        ...{ cwd, env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
     children.add(child)
     const chunks: Buffer[] = []
     child.stdout.on('data', (c: Buffer) => chunks.push(c))
@@ -500,24 +582,33 @@ export async function runTestFiles(
     )
   }
 
-  /** Files that a machine has, or also those it settled, run here after all. */
+  /** Files that wait for a machine or that one has, or also those it settled, run here after all. */
   const takeBack = (which: (file: string, s: FileState) => boolean) => {
     for (const [file, s] of state) if (which(file, s)) state.set(file, { at: 'queued' })
   }
   const handed = (only: readonly string[] | null) => (file: string, s: FileState) =>
-    s.at === 'handed' && (only === null || only.includes(file))
+    (s.at === 'handed' || s.at === 'waiting') && (only === null || only.includes(file))
+  const isWaiting = (_file: string, s: FileState) => s.at === 'waiting'
   /** Apply one answer line; false: nothing more is read. */
   const apply = (line: string): boolean => {
     const a = parseAnswerLine(line, asked)
-    waits = false // a machine has the run, or none will
     switch (a?.kind) {
       case 'taken':
-        for (const f of a.files)
-          if (state.get(f)?.at === 'queued') state.set(f, { at: 'handed', node: a.node })
-        out(`session-tests: ${a.node} took the run`)
+        for (const f of a.files) {
+          const at = state.get(f)?.at
+          if (at === 'queued' || at === 'waiting' || at === 'handed')
+            state.set(f, { at: 'handed', node: a.node })
+        }
+        takeBack(isWaiting) // no machine may run these
+        if (!took.has(a.node)) out(`session-tests: ${a.node} took the run`)
+        took.add(a.node)
         return true
       case 'back':
         takeBack(handed(a.files))
+        return true
+      case 'waits':
+        takeBack(handed(null)) // what it does not name, no machine will run
+        for (const f of a.files) if (state.get(f)?.at === 'queued') state.set(f, { at: 'waiting' })
         return true
       case 'open':
         for (const { file, reason, red } of a.files) {
@@ -546,7 +637,7 @@ export async function runTestFiles(
         return false
       case undefined:
         out('session-tests: the answer is damaged; its files run here')
-        takeBack((_f, s) => s.at === 'handed' || s.at === 'proven' || s.at === 'red')
+        takeBack((f, s) => handed(null)(f, s) || s.at === 'proven' || s.at === 'red')
         return false
     }
   }
@@ -554,7 +645,6 @@ export async function runTestFiles(
   const filesAt = (at: FileState['at']) =>
     [...state].flatMap(([file, s]) => (s.at === at ? [file] : []))
   const startMore = () => {
-    if (waits) return
     while (children.size < jobs) {
       // A machine starts with the last file of its list, so the two meet in the middle.
       const next = filesAt('queued').find(mayStart) ?? (budget && filesAt('handed').find(mayStart))
@@ -563,13 +653,9 @@ export async function runTestFiles(
     }
   }
 
-  let id: string | null = null
   const withdraw = () => {
-    if (id === null) return
-    rmSync(requestPath(root, id), { force: true })
-    rmSync(answerPath(root, id), { force: true })
+    if (id !== null) removeRequest(root, id)
   }
-  let askedAt = 0
   let heard = false
   /** Whether a request that nobody has answered yet can still be answered. */
   const mayBeAnswered = (request: string, unheardMs: number): boolean => {
@@ -579,6 +665,11 @@ export async function runTestFiles(
     }
     if (!existsSync(requestPath(root, request))) return false // the channel is closed
     return heard || performance.now() - askedAt < unheardMs
+  }
+  /** Why the files that wait for a machine start here now; null: they wait on. */
+  const waitIsOver = (run: FaultRun): string | null => {
+    if (id === null || !mayBeAnswered(id, run.unheardMs)) return 'nobody answers'
+    return performance.now() - askedAt < run.waitMs ? null : 'no machine is free yet'
   }
   const onSignal = (signal: NodeJS.Signals) => {
     withdraw()
@@ -590,18 +681,21 @@ export async function runTestFiles(
   try {
     startMore() // before the snapshot: no file waits for a machine that may not exist
     const offered = files.filter(f => !budget || budget.files.has(f))
-    if (offered.some(f => state.get(f)?.at === 'queued')) id = ask(root, fault, offered, env, out)
+    if (fault || offered.some(f => state.get(f)?.at === 'queued'))
+      id = ask(root, fault, offered, env, out)
     askedAt = performance.now()
-    if (id === null) waits = false
+    if (id === null) takeBack(isWaiting)
     let answer = id === null ? null : lineReader(answerPath(root, id))
     for (;;) {
       if (answer && !answer().every(apply)) answer = null
-      if (waits && fault && id !== null && !mayBeAnswered(id, fault.unheardMs)) {
-        waits = false
-        out('session-tests: nobody answers; the files run here')
+      const why = fault && filesAt('waiting').length > 0 ? waitIsOver(fault) : null
+      if (why !== null) {
+        takeBack(isWaiting)
+        out(`session-tests: ${why}; the files run here`)
       }
       startMore()
-      if (!waits && children.size === 0 && (budget || filesAt('handed').length === 0)) break
+      const elsewhere = filesAt('waiting').length + (budget ? 0 : filesAt('handed').length)
+      if (children.size === 0 && elsewhere === 0) break
       await new Promise<void>(next => {
         const timer = setTimeout(next, POLL_MS)
         wake = () => (clearTimeout(timer), next())

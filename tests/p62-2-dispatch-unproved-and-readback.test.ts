@@ -19,6 +19,7 @@ import {
   type FixtureReply,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 useAuthzLoopbackHost()
@@ -48,6 +49,7 @@ async function refusedRound(
       exchangeId: `run-${i}`,
       ...{ origin, method: 'PUT', pathAndQuery: path, status, credKey: persona, tenant: 'org-a' },
       dispatchedAfter: 0,
+      requestHeaders: sentHeadersOf({}),
       responseBody: '{"id":"ws_1"}',
       session: { kind: 'unattested' },
       hostOrder: { kind: 'unsequenced' },
@@ -124,20 +126,20 @@ async function memberWrite(script: string) {
 }
 
 describe('(c) a served same-tenant write names the superior readback that witnesses it', () => {
-  test('the printed script, run with its URL and body filled in, seals a state_delta', async () => {
+  test('the printed call, run with its write and URL filled in, seals a state_delta', async () => {
     const blind = await memberWrite(`${PLANT}
 await kovo.probe(() => kovo.user('mia').fetch('${REPORT}', { method: 'PATCH', json: { note: 'edited' } }))`)
-    assert.notEqual(blind.read.kind, 'live_effect', blind.why)
+    assert.ok(blind.read.kind === 'live_effect', blind.why)
+    assert.equal(blind.read.effect.kind, 'accepted_write', blind.why)
     assert.ok(blind.hint.includes(RECIPE), blind.why)
     const recipe = blind.hint.slice(blind.hint.indexOf(RECIPE))
     assert.deepEqual(legacyDialectsIn(recipe), [])
     const code = recipe.split('\n').filter(l => /^(const|await) /.test(l))
-    assert.equal(code.length, 4, recipe)
-    const filled = code
-      .join('\n')
-      .replace("'...'", `'${REPORT}'`)
-      .replace('{ method: "PATCH" }', `{ method: "PATCH", json: { note: 'rewritten-by-mia' } }`)
-    const seen = await memberWrite(`${PLANT}\n${filled}`)
+    assert.equal(code.length, 1, recipe)
+    const seen = await memberWrite(`${PLANT}
+const readUrl = '${REPORT}'
+const write = () => kovo.user('mia').fetch(readUrl, { method: 'PATCH', json: { note: 'rewritten-by-mia' } })
+${code[0]}`)
     assert.ok(seen.read.kind === 'live_effect', seen.why)
     assert.equal(seen.read.effect.kind, 'state_delta', seen.why)
     assert.ok(!seen.hint.includes(RECIPE), seen.hint)

@@ -8,7 +8,7 @@ import { LAB_COPY_LABEL } from './lab-copy-leftovers.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { labProjectOf } from './lab-scope.mjs'
-import { heldLabs, letLabsGo, runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
+import { heldLabs, isStartingLabs, letLabsGo, stopRunningLabs } from './lab-stop.mjs'
 import { askFirst } from './lab-without-record.mjs'
 import { closeMachineFolders, machineFolders, openMachineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
@@ -43,19 +43,21 @@ export const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs')
   container.labels[PROJECT_LABEL] === project || labProjectOf(container) !== undefined || isKovoLabelled(container.labels) ||
   LAB_COPY_LABEL in container.labels
 
-/** Stop the labs, which come back at the next step. @returns {Promise<string | null>} why one still runs, as a clause */
+/** Stop the labs, which come back at the next step. @returns {Promise<string | null>} why some still run, or may, as a clause */
 export async function stopLabs(ctx, config) {
   const labs = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, true)
-  if (labs.kind === 'failed') return `Docker in it did not list the labs (${redactText(labs.reason)})`
+  const whys = labs.unsure === null ? [] : [redactText(labs.unsure)]
+  if (labs.kind === 'failed') return [`Docker in it did not list the labs (${redactText(labs.reason)})`, ...whys].join('; ')
   const failed = labs.labs.flatMap(({ name, stop }) => (stop.kind === 'failed' ? [`${name} (${redactText(stop.reason)})`] : []))
-  return failed.length > 0 ? `Kovo could not stop the lab of ${failed.join(', ')}` : null
+  if (failed.length > 0) whys.unshift(`Kovo could not stop the lab of ${failed.join(', ')}`)
+  return whys.length > 0 ? whys.join('; ') : null
 }
 
 /**
  * What an end of Kovo's machine would interrupt, as a clause; null when nothing.
  * @param {StackConfig} config @param {() => Promise<import('./runtime/linux.mjs').ScanUse>} scanUse
  */
-export const whyNotNow = async (ctx, config, scanUse) => (runningLabJobs(config.home, ctx.now()).length > 0
+export const whyNotNow = async (ctx, config, scanUse) => (isStartingLabs(config.home, ctx.now())
   ? 'a lab is being started in it'
   : scanInTheWay(await scanUse()) ?? whyStaysOn(await usersOwnInMachine(ctx, config, isKovos(config))))
 

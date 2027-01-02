@@ -8,9 +8,6 @@
  * Queue age (merge-train-first-enqueue.mts `queueAgeStart`): the claim order and the age boost count from a ticket's
  * first enqueue across conflict repairs and train-side releases, and restart at the re-queue after the branch's own
  * failure, a refusal, an operator re-queue or a new head.
- *
- * DOCKER-BATCHES a: a claim holds only tickets whose landing runs a live-Docker suite (`needsDocker`), or only ones
- * whose does not; the lead decides, and the side left behind never starves.
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -63,6 +60,22 @@ const READY = [
   { branch: 'agents/n4', sha: sha(5), priority: 'normal', enqueuedAt: at(0) },
 ]
 const names = (xs: readonly { branch: string }[]) => xs.map(e => e.branch)
+
+test('a low ticket lands after every other one, however long it waited', () => {
+  const low = { branch: 'agents/low', sha: sha(6), priority: 'low', enqueuedAt: at(120) }
+  const normal = { branch: 'agents/normal', sha: sha(7), priority: 'normal', enqueuedAt: at(5) }
+  for (const lastLane of [null, 'critical', 'high', 'normal', 'low'] as const) {
+    const pick = (max: number) => selectPriorityBatch([low, normal], lastLane, max, AGING, null)
+    assert.deepEqual(names(pick(1).picked), ['agents/normal'], `one slot after ${lastLane}`)
+    assert.deepEqual(names(pick(2).picked), ['agents/normal', 'agents/low'], 'takes a spare slot')
+    // A high ticket leads, and the one spare slot goes to the normal one.
+    const high = { branch: 'agents/high', sha: sha(8), priority: 'high', enqueuedAt: at(1) }
+    const two = selectPriorityBatch([low, normal, high], lastLane, 2, AGING, null).picked
+    assert.ok(!names(two).includes('agents/low'), `two slots after ${lastLane}`)
+  }
+  const alone = selectPriorityBatch([low], 'normal', 2, AGING, null)
+  assert.deepEqual(names(alone.picked), ['agents/low'], 'leads when nothing else waits')
+})
 
 test('an age-boosted ticket alone in its lane leads a full batch; the oldest normals piggyback', () => {
   const sel = selectPriorityBatch(READY, null, 3, AGING, null)
@@ -132,7 +145,7 @@ test('the rotation turn never passes a ticket that waited longer and ranks highe
   assert.deepEqual(names(rotated.picked), ['agents/norm'])
 })
 
-test('a low burst never takes the rotation turn from a higher lane; it rides, leads alone or age-boosts', () => {
+test('a low burst never takes the rotation turn from a higher lane; it rides or leads alone, however old it is', () => {
   const low = (n: string, minAgo: number) => ({
     branch: `agents/${n}`,
     priority: 'low',
@@ -148,10 +161,9 @@ test('a low burst never takes the rotation turn from a higher lane; it rides, le
   const alone = selectPriorityBatch([low('l1', 9), low('l2', 8)], 'high', 2, AGING, null)
   assert.equal(alone.lane, 'low')
   assert.deepEqual(names(alone.picked), ['agents/l1', 'agents/l2'])
-  // Past the age boost it ranks `normal` and takes the rotation turn, so low never starves.
-  const aged = selectPriorityBatch([low('l1', 25), high], 'high', 1, AGING, null)
-  assert.equal(aged.lane, 'normal')
-  assert.deepEqual(names(aged.picked), ['agents/l1'])
+  const aged = selectPriorityBatch([low('l1', 120), high], 'high', 1, AGING, null)
+  assert.equal(aged.lane, 'high')
+  assert.deepEqual(names(aged.picked), ['agents/high'])
 })
 
 test('a drum batch fills its spare slots down to low instead of leaving a low burst waiting', () => {
@@ -177,7 +189,7 @@ test('a drum batch fills its spare slots down to low instead of leaving a low bu
   )
 })
 
-test('real queue claim: the boosted ticket leads an adaptive-size batch instead of a one-branch batch', (t: TestContext) => {
+test('real queue claim: the boosted ticket leads a full batch instead of a one-branch batch', (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-mtq-spare-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const env = { ...process.env, KOVO_STATE_DIR: seedThisHostTrainRecord(dir) }
@@ -376,96 +388,17 @@ test('a legacy ticket (no requeues, no firstEnqueuedAt) counts from enqueuedAt',
   assert.equal(ticketLane({ priority: 'normal' }, { boostMs: 20 * MIN, nowMs: T0 }), 'normal')
 })
 
-const DOCKER = { needsDocker: true }
-const NONE = { needsDocker: false }
-
-test('a mixed queue splits by Docker side: the lead ticket decides, the other side is the next claim', t => {
-  const f = ageQueue(t)
-  f.enqueue('agents/plain1', 1, 0, NONE)
-  f.enqueue('agents/docker1', 2, 1, DOCKER)
-  f.enqueue('agents/plain2', 3, 2, NONE)
-  f.enqueue('agents/docker2', 4, 3, DOCKER)
-  assert.deepEqual(names(f.claim()), ['agents/plain1', 'agents/plain2'])
-  assert.deepEqual(names(f.claim()), ['agents/docker1', 'agents/docker2'])
-
-  const g = ageQueue(t)
-  g.enqueue('agents/docker1', 1, 0, DOCKER)
-  g.enqueue('agents/plain1', 2, 1, NONE)
-  g.enqueue('agents/docker-high', 3, 2, { ...DOCKER, priority: 'high' })
-  g.enqueue('agents/plain-high', 4, 1, { ...NONE, priority: 'high' })
-  assert.deepEqual(
-    names(g.claim()),
-    ['agents/plain-high', 'agents/plain1'],
-    'riders of a lower lane follow the lead of the higher one',
-  )
-})
-
-test('a ticket without the Docker fact rides either side and never splits a claim', t => {
-  for (const side of [DOCKER, NONE]) {
-    const f = ageQueue(t)
-    f.enqueue('agents/legacy', 1, 0)
-    f.enqueue('agents/a', 2, 1, side)
-    f.enqueue('agents/unknown', 3, 2, { needsDocker: null })
-    f.enqueue('agents/other', 4, 3, { needsDocker: !side.needsDocker })
-    assert.deepEqual(names(f.claim()), ['agents/legacy', 'agents/a', 'agents/unknown'])
-    assert.deepEqual(names(f.claim()), ['agents/other'])
+test('real queue claim: a low ticket waits until a flood of higher ones ends, however long that takes', t => {
+  // Two flood tickets arrive every 5 minutes, one claim of two each time: the flood alone fills every batch.
+  for (const floodLane of ['high', 'normal'] as const) {
+    const f = ageQueue(t, 20 * 60)
+    f.enqueue(X, 1, 0, { priority: 'low' })
+    for (let claims = 0; claims < 30; claims++) {
+      for (const n of [0, 1])
+        f.enqueue(`agents/f${claims}-${n}`, 2 * claims + n + 2, claims * 5, { priority: floodLane })
+      const got = names(f.claim(2))
+      assert.ok(!got.includes(X) && got.length === 2, `behind ${floodLane}, claim ${claims}`)
+    }
+    assert.deepEqual(names(f.claim(2)), [X], `it lands as soon as no ${floodLane} ticket waits`)
   }
 })
-
-test('the Docker split keeps the gate-lane split: a claim is one lane and one side', t => {
-  const f = ageQueue(t)
-  f.enqueue('agents/a', 1, 0, { ...NONE, gateLane: 'scoped' })
-  f.enqueue('agents/docker', 2, 1, { ...DOCKER, gateLane: 'scoped' })
-  f.enqueue('agents/full', 3, 2, { ...NONE, gateLane: 'full' })
-  f.enqueue('agents/b', 4, 3, { ...NONE, gateLane: 'scoped' })
-  assert.deepEqual(names(f.claim()), ['agents/a', 'agents/b'])
-  assert.deepEqual(names(f.claim()), ['agents/docker'])
-  assert.deepEqual(names(f.claim()), ['agents/full'])
-})
-
-test('a same-head re-enqueue without the Docker fact keeps it; an illegal one is refused', t => {
-  const f = ageQueue(t)
-  const needsDocker = () => (f.ticket(X) as Ticket & { needsDocker?: unknown }).needsDocker
-  f.enqueue(X, 1, 0, DOCKER)
-  assert.throws(() => f.enqueue(X, 1, 1, { needsDocker: 'yes' }), /illegal needsDocker/)
-  f.fail(X, 1, 'GATE_FAILED')
-  f.enqueue(X, 1, 2, { mainSha: 'd'.repeat(40) })
-  assert.equal(needsDocker(), true)
-  f.enqueue(X, 2, 3, { needsDocker: null })
-  assert.equal(needsDocker(), null, 'a new head never inherits it')
-})
-
-for (const [waiter, flood] of [
-  [DOCKER, NONE],
-  [NONE, DOCKER],
-] as const)
-  test(`a ticket that ${waiter.needsDocker ? 'needs' : 'needs no'} Docker never starves behind a flood of the other side`, t => {
-    // Two flood tickets arrive every 5 minutes, one claim of two each time: the flood alone fills every batch.
-    // The rotation gives a lower lane its turn; at the latest three age boosts (60 minutes, 12 claims) lift it to the top.
-    for (const [lane, floodLane] of [
-      ['high', 'high'],
-      ['normal', 'high'],
-      ['low', 'high'],
-      ['low', 'normal'],
-    ] as const) {
-      const f = ageQueue(t, 20 * 60)
-      let i = 1
-      const arrive = (min: number) => {
-        for (const n of [0, 1])
-          f.enqueue(`agents/f${min}-${n}`, ++i, min, { ...flood, priority: floodLane })
-      }
-      arrive(0)
-      f.enqueue(X, 1, 0, { ...waiter, priority: lane })
-      let claims = 0
-      let got: string[] = []
-      while (!got.includes(X)) {
-        assert.ok(
-          ++claims <= 12,
-          `${lane} behind ${floodLane}: still waiting after ${claims} claims`,
-        )
-        got = names(f.claim(2))
-        assert.ok(!got.includes(X) || got.length === 1, 'it never shares the batch')
-        arrive(claims * 5)
-      }
-    }
-  })

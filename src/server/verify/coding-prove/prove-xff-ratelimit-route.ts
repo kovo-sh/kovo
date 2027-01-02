@@ -86,7 +86,8 @@ function anonymousWireIdentityOf(
 function bindArm(factLog: HostFactLog, arm: RecordedProveExchange): ArmBinding {
   const fact = factLog.getExchange(arm.exchangeId)
   if (!fact) return { kind: 'unattested', why: `${arm.exchangeId} is not in the host fact log` }
-  if (arm.egressIp === undefined)
+  const egressIp = fact.egressIp ?? arm.egressIp
+  if (egressIp === undefined)
     return {
       kind: 'unattested',
       why: `${arm.exchangeId} carries no broker-observed egress address`,
@@ -126,7 +127,7 @@ function bindArm(factLog: HostFactLog, arm: RecordedProveExchange): ArmBinding {
       requestBodyHash: createHash('sha256')
         .update(fact.rawRequestBody ?? '', 'utf8')
         .digest('hex'),
-      egressIp: arm.egressIp,
+      egressIp,
       requestHeaders: { ...fact.requestHeaders },
       responseHeaders: { ...fact.responseHeaders },
     },
@@ -175,6 +176,61 @@ function credentialDiffHint(factLog: HostFactLog, arms: readonly NamedArm[]): st
   )
 }
 
+const isRateLimitHeader = (name: string): boolean =>
+  name === 'retry-after' || name.startsWith('ratelimit') || name.startsWith('x-ratelimit')
+
+/** An answer's `Retry-After`, `RateLimit*` and `X-RateLimit*` headers, verbatim (`''`: it carried none). */
+const rateLimitHeadersOf = (exchange: XffRateLimitExchange): string =>
+  Object.entries(exchange.responseHeaders ?? {})
+    .filter(([name]) => isRateLimitHeader(name.toLowerCase()))
+    .map(([name, value]) => `${name.toLowerCase()}: ${JSON.stringify(value)}`)
+    .join(', ')
+
+/**
+ * Where the baseline run stopped being "one passing status, then only 429s". The kernel enters its throttle check only
+ * after some baseline arm answered 429, so a first 429 always exists here.
+ */
+function brokenBurstOf(baseline: readonly XffRateLimitExchange[]): string {
+  const first = baseline.findIndex(e => e.status === 429)
+  if (first === 0)
+    return 'baseline[0] already answered 429, so no request passed before the throttle'
+  const resumed = baseline.findIndex((e, i) => i > first && e.status !== 429)
+  const passing = baseline[0]!.status
+  const passedEvenly =
+    passing !== null &&
+    passing >= 200 &&
+    passing < 400 &&
+    baseline.slice(0, first).every(e => e.status === passing)
+  return passedEvenly && resumed !== -1
+    ? `baseline[${first}] answered 429 but baseline[${resumed}] answered ${baseline[resumed]!.status}, so the throttle did not hold`
+    : `the answers before the first 429 (baseline[${first}]) are not one repeated 2xx or 3xx status`
+}
+
+/** The baseline run as the host saw it: request count, sender, statuses, timing and rate-limit headers. */
+function baselineBurstHint(arms: readonly NamedArm[]): string {
+  const baseline = arms.slice(0, -SINGLE_ROLES.length)
+  const { egressIp, actor, ts: startTs } = baseline[0]!.exchange
+  const counts = new Map<string, number>()
+  for (const { exchange } of baseline) {
+    const status = String(exchange.status)
+    counts.set(status, (counts.get(status) ?? 0) + 1)
+  }
+  const answers = baseline.map(({ role, exchange }) => {
+    const headers = rateLimitHeadersOf(exchange)
+    return `${role} +${exchange.ts - startTs}ms ${exchange.status}${headers && ` {${headers}}`}`
+  })
+  const noHeaders = baseline.every(a => rateLimitHeadersOf(a.exchange) === '')
+  return (
+    ` Host-observed: ${baseline.length} baseline requests from egress IP ${egressIp} as actor ${actor} with one credential; ` +
+    `statuses: ${[...counts].map(([status, n]) => `${status} x${n}`).join(', ')}. ${answers.join('; ')}. ` +
+    (noHeaders
+      ? 'No baseline answer carried a Retry-After, RateLimit-* or X-RateLimit-* header. '
+      : '') +
+    `No throttle boundary yet: ${brokenBurstOf(baseline.map(a => a.exchange))}. ` +
+    'The baseline must pass with one repeated status, then answer 429 at least twice in a row, before spoofed.'
+  )
+}
+
 /** What the host adds to a kernel rejection it can explain from its own facts (`''`: nothing). */
 function rejectionDetailOf(
   factLog: HostFactLog,
@@ -183,6 +239,7 @@ function rejectionDetailOf(
 ): string {
   if (rejectedBy?.endsWith('credential_fingerprint_mismatch') === true)
     return credentialDiffHint(factLog, arms)
+  if (rejectedBy === 'xff_throttle_baseline_not_burst') return baselineBurstHint(arms)
   const baseMethod = arms[0]!.exchange.method
   const spoofedMethod = arms.find(a => a.role === 'spoofed')!.exchange.method
   return rejectedBy === 'xff_target_mismatch' && baseMethod !== spoofedMethod

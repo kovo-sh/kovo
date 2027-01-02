@@ -9,8 +9,11 @@ import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
 import type { ResolvedModelProfile } from "../llm/model-settings.ts"
 import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, providerPool } from "../llm/provider.ts"
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
+import type { ProviderFailureError } from '../llm/provider-core-errors.ts'
 import type { CallRecorder, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
+import { resolveSecretSource } from '../llm/provider-stream.ts'
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
 import { coordinatorInstructions } from "./agent-prompts.ts"
@@ -47,15 +50,21 @@ export interface AgentTurnJob {
   /** Defaults to the profile thinking level. */
   thinkingLevel?: ThinkingLevel
   roleAffinity: RoleAffinity
-  secrets?: SecretSource
+  /** What to hide besides the provider keys; a function is asked again at each call to the model. */
+  secrets: SecretSource
   record?: CallRecorder
-  beforeCall?: () => void
   /** The money meter of the run this turn belongs to. */
   spend: LlmSpendMeter
   onUsage?: UsageCallback
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: ProviderOptions['onProfileFailure']
 }
+
+/** Why the model gave no answer; `message` says it for the run's events. */
+export type UnansweredTurn =
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError; readonly message: string }
+  /** What is left of the run's budget does not pay for the call. */
+  | { readonly kind: 'over_budget'; readonly message: string }
 
 /** Prepare the durable transcript file (`agent-sessions/<sessionId>.sqlite`, owner-only). */
 function ensureSessionFile(baseDirectory: string, rawSessionId: string): string {
@@ -95,13 +104,8 @@ export function turnLimitFinalText<Id>(
 ): string {
   const start = inputEntry === undefined ? -1 : entries.findIndex(entry => entry.id === inputEntry)
   if (start < 0) return ''
-  for (let i = entries.length - 1; i > start; i--) {
-    const msgs = entries[i].model ?? []
-    for (let j = msgs.length - 1; j >= 0; j--) {
-      if (msgs[j].role === 'assistant') return assistantText([msgs[j]])
-    }
-  }
-  return ''
+  const final = entries.slice(start + 1).flatMap(entry => entry.model ?? []).findLast(msg => msg.role === 'assistant')
+  return final === undefined ? '' : assistantText([final])
 }
 
 /** Race `pending` against the caller's abort signal (the durable submission keeps running otherwise). */
@@ -123,7 +127,8 @@ async function waitOrAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise
   }
 }
 
-export async function agentTurn(job: AgentTurnJob): Promise<string> {
+/** The model's answer. An abort, a missing profile and an answer that is empty are thrown. */
+export async function agentTurn(job: AgentTurnJob): Promise<Result<string, UnansweredTurn>> {
   job.signal.throwIfAborted()
 
   const role = job.roleAffinity
@@ -138,25 +143,24 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
   // H-8: read the live secret set on every model-boundary scrub (never snapshot at session start).
   const staticKeySecrets: readonly NamedSecret[] = profiles.map(p => ({ value: p.key, placeholder: '[redacted]' }))
   const liveSecrets = (): readonly NamedSecret[] => {
-    const dynamic = typeof job.secrets === 'function' ? job.secrets() : (job.secrets ?? [])
+    const dynamic = resolveSecretSource(job.secrets)
     return dynamic.length ? [...dynamic, ...staticKeySecrets] : staticKeySecrets
   }
   const scrubForDisplay = (value: string) => redact(value, liveSecrets())
 
   const providerOpts: ProviderOptions = {
     signal: job.signal,
-    record: job.record,
+    ...(job.record !== undefined ? { record: job.record } : {}),
     secrets: liveSecrets,
     thinkingLevel,
     roleAffinity: role,
-    beforeCall: job.beforeCall,
     spend: job.spend,
-    onUsage: job.onUsage,
-    onProfileSuccess: job.onProfileSuccess,
-    onProfileFailure: job.onProfileFailure,
+    ...(job.onUsage !== undefined ? { onUsage: job.onUsage } : {}),
+    ...(job.onProfileSuccess !== undefined ? { onProfileSuccess: job.onProfileSuccess } : {}),
+    ...(job.onProfileFailure !== undefined ? { onProfileFailure: job.onProfileFailure } : {}),
     timeouts: defaultExplicitProviderTimeouts,
   }
-  const { models, model } = providerPool(profiles, job.scenario, providerOpts)
+  const { models, model, lastCallFailure } = providerPool(profiles, job.scenario, providerOpts)
 
   const registry = createRegistry()
   const context = withAbortSignal(job.signal, BACKGROUND_CONTEXT)
@@ -205,20 +209,24 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     if (result.status === 'unanswered' && result.reason === 'turn_limit') {
       const view = await conversation.context(context)
       const lastText = turnLimitFinalText(view.entries, inputEntry)
-      return scrubForDisplay(lastText || `Reached maxTurns (${job.maxTurns}) without a final answer.`)
+      return ok(scrubForDisplay(lastText || `Reached maxTurns (${job.maxTurns}) without a final answer.`))
     }
 
     if (result.status !== 'done' || !result.answer) {
       const detail = result.status === 'unanswered' && 'detail' in result && typeof result.detail === 'string' ? result.detail.trim() : ''
       const reason = result.status === 'unanswered' ? result.reason : 'unknown'
-      throw new Error(`The model did not finish the requested turn (${reason})${detail ? `: ${scrubForDisplay(detail)}` : '.'}`)
+      const message = `The model did not finish the requested turn (${reason})${detail ? `: ${scrubForDisplay(detail)}` : '.'}`
+      const failed = lastCallFailure()
+      // This turn sets no `maxCalls`, so it never ends on `call_limit`.
+      if (failed === null || failed.kind === 'call_limit') throw new Error(message)
+      return err({ ...failed, message })
     }
 
     const view = await conversation.context(context, { at: result.answer })
     const assistant = (view.entries.find(item => item.id === result.answer)?.model ?? []).filter(msg => msg.role === 'assistant')
     const answer = assistantText(assistant)
     if (!answer) throw new Error('The model returned an empty response.')
-    return scrubForDisplay(answer)
+    return ok(scrubForDisplay(answer))
   } finally {
     const closePromise = harness.close(BACKGROUND_CONTEXT).catch(() => undefined)
     if (job.signal.aborted) {

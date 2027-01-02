@@ -227,7 +227,7 @@ interface KovoProveResult {
 }
 
 /** \`kovo.settle\` options: the window (ms) and \`until\`, a stop-hint that must send no request. */
-interface KovoSettleOptions<R> { windowMs?: number; until?: (value: R) => boolean | Promise<boolean> }
+interface KovoSettleOptions<R> { windowMs?: number; until?: (value: R) => unknown }
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */
 interface KovoSettleResult<R> {
   readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
@@ -237,7 +237,11 @@ interface KovoSettleResult<R> {
 
 /** One \`loginAs\` external-flow step: a request the host sends (redirects followed in scope) and what it captures. */
 interface KovoLoginStep {
-  request: { method: string; url: string; headers?: Record<string, string>; body?: string }
+  request: {
+    method: string; url: string; headers?: Record<string, string>; query?: KovoHttpOptions['query']
+    /** One body carrier, encoded as in \`user.fetch\` with its Content-Type (\`body\`: text, URLSearchParams or JSON). */
+    json?: unknown; form?: KovoHttpOptions['form']; body?: KovoHttpOptions['body']
+  }
   capture?: KovoAuthCapture | readonly KovoAuthCapture[]
 }
 type KovoAuthCapture =

@@ -11,8 +11,8 @@ import {
   resolveKovoVersion,
 } from '../src/server/orchestration/execution-lanes.ts'
 import { readKovoVersion } from '../src/server/core/config/index.ts'
-import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
 import { Store } from '../src/server/store.ts'
+import { Execution } from '../src/server/execution.ts'
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-version-'))
@@ -154,22 +154,21 @@ test('each run records the version, and git is asked only once per process', t =
   process.env.KOVO_APP_ROOT = app
 
   const store = new Store(join(dir, 'data'))
-  t.after(() => store.close())
+  const execution = new Execution(store, { deterministicOnly: true, maxDurationMs: 60_000 })
+  t.after(async () => {
+    await execution.stop()
+    store.close()
+  })
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.test'] },
-    environment: 'public',
   })
-  const ctx = {
-    ...{ storage: store, deterministicOnly: true, runMaxDurationMs: () => 60_000 },
-    safeEvent: store.event.bind(store),
-  } as unknown as ExecutionContext
   const recordedDetail = () => {
     const { id } = store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
       ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
     })
-    ensureEffectiveConfigRecorded(ctx, store.run(id), [])
+    ensureEffectiveConfigRecorded(execution, store.run(id), [])
     const [event, ...more] = store.eventsOfKinds(id, ['run.effective_config'])
     assert.deepEqual(more, [])
     return event?.detail as Record<string, unknown>

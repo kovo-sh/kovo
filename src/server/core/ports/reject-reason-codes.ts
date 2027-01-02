@@ -62,6 +62,8 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   rate_limited: true,
   verify_backend_unavailable: true,
   script_verifier_unavailable: true,
+  // The engine's relabel of a round settled while the target was down (`OriginLivenessMonitor.classifyProve`).
+  infra_unavailable: true,
   // Coding-prove host settle / fallback codes (worker-fixable or non-rejections: they never settle an obligation).
   kernel_confirmed: true,
   evidence_not_in_fact_log: true,

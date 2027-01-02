@@ -4,7 +4,7 @@
  */
 import { REJECT_EXAMPLES } from './prove-reject-plain-text.ts'
 import { fence, memberOf, prose, routeOf } from './sdk-docs-page-kit.ts'
-import { CSRF_WRITE_SECTION } from './sdk-docs-recipes.ts'
+import { CSRF_WRITE_SECTION, PAGE_FORM_WRITE_RECIPE } from './sdk-docs-recipes.ts'
 
 export const domAndForms = (): readonly string[] =>
   prose(
@@ -51,7 +51,8 @@ export const browserPlaywright = (): readonly string[] =>
     "`keyboard.press`, `on('dialog' | 'console' | 'pageerror')` and `route(glob, handler)`. A response reads",
     '`status()`, `headers()`, `text()`,',
     '`json()` and `request()` (`url()`, `method()`, `postData()`, `postDataBuffer()`). Every page closes on round exit;',
-    '`user.pages()` lists the open ones.',
+    '`user.pages()` lists the open ones. The selector shorthands `page.fill(css, value)`, `click`, `textContent`,',
+    '`innerText`, `getAttribute` and `waitForSelector` act on the first match, as in Playwright.',
     '',
     ...fence(
       'const page = await owner.newPage()',
@@ -137,7 +138,7 @@ export const browserPlaywright = (): readonly string[] =>
     "inside `{ observe }`, optionally beside `{ witness: 'browser_exec' }`:",
     '`kovo.probe(() => writer.fetch(url, init), { observe: view })`, where `view` awaits `viewer.newPage()`, then',
     '`page.goto(url)`. Both users read the clean page in `kovo.setup` first; never send `browserExecNonce` there. Whole',
-    'script: `03-mint-and-handles.md`, "Stored payload, another user views it".',
+    'script: `/kovo-sdk/oracles/xss_stored.md` (`attested_visit`).',
     '',
     'When the write is an HTML form with a CSRF token, read the form in `kovo.setup`: a token read inside `kovo.probe`',
     'before the write rejects the round. This needs no `kovo.crossSite`. Whole script: `04-dom-and-forms.md`, "Stored',
@@ -149,25 +150,29 @@ export const browserPlaywright = (): readonly string[] =>
     '',
     `Type: \`${memberOf('crossSite').type}\``,
     '',
-    "`routes` maps a path to HTML (or `{ status, headers, body, contentType }`). `xs.newPage(user)` carries that user's",
-    'own cookies, `xs.newPage(anon)` none; `xs.waitForRequest(matcher)` also returns a request captured earlier.',
-    'With `owner` bound as above, the cross-site page submits a form as the anonymous twin, then as the owner. Each block',
-    'reads the owner state around its own page:',
+    'With `owner` bound as above, one form sent from a foreign origin as the anonymous twin, then as the owner. Each',
+    'block reads the owner state around its own page:',
     '',
     ...fence(
       'const { anon } = kovo.users',
       "const name = kovo.mint('mutationCanary')",
-      'const xs = await kovo.crossSite({',
-      '  \'/\': `<form method="POST" action="${kovo.origin}/settings"><input name="display_name" value="${name}"></form>',
-      '    <script>document.forms[0].submit()</script>`,',
-      '})',
-      'const visit = (user: KovoUser) => async () => {',
-      '  const page = await xs.newPage(user)',
-      '  await page.goto(xs.origin)',
-      '}',
+      'const submit = (user: KovoUser) => () =>',
+      "  kovo.crossSite.submitForm(user, { action: '/settings', fields: { display_name: name } })",
       "const observe = () => owner.fetch('/api/me')",
-      'await kovo.control(visit(anon), { observe })',
-      'await kovo.probe(visit(owner), { observe })',
+      'await kovo.control(submit(anon), { observe })',
+      'await kovo.probe(submit(owner), { observe })',
+    ),
+    '',
+    'Anything else a foreign page does (framing the target, `postMessage`, a redirect) needs a page of your own.',
+    "`routes` maps a path to HTML (or `{ status, headers, body, contentType }`). `xs.newPage(user)` carries that user's",
+    'own cookies, `xs.newPage(anon)` none; `xs.waitForRequest(matcher)` also returns a request captured earlier:',
+    '',
+    ...fence(
+      'const xs = await kovo.crossSite({',
+      '  \'/\': `<iframe src="${kovo.origin}/settings" width="600" height="400"></iframe>`,',
+      '})',
+      'const page = await xs.newPage(owner)',
+      'await page.goto(xs.origin)',
     ),
     '',
     'Page rules of `xs`; a breach throws `sandbox_api_misuse`:',
@@ -188,6 +193,12 @@ export const browserPlaywright = (): readonly string[] =>
     '`route.fulfill` (`route_fulfill_forbidden`); a callback that sets no session rejects as `sso_no_session_swap`.',
     '',
     'Worked scripts: `/kovo-sdk/oracles/browser_sso.md`.',
+    '',
+    '## Minimal proof script: one form, two users',
+    '',
+    'The app renders the form and its hidden fields for each user; `owner` and `outsider` are bound as above:',
+    '',
+    ...fence(...PAGE_FORM_WRITE_RECIPE),
   )
 
 export const websockets = (): readonly string[] =>
@@ -216,7 +227,8 @@ export const harAndArtifacts = (): readonly string[] =>
     '',
     "An opaque 5xx / empty 422? Read the target's redacted logs from that send (explore rounds only):",
     "`const log = await kovo.targetLogs({ since: res, grep: 'error' })`; `source: 'sql'` shows its query log",
-    '(literals masked, e.g. a missing tenant predicate).',
+    '(literals masked, e.g. a missing tenant predicate). A round that ran on its own copy of the lab answers',
+    "`reason: 'lab_copy_round'`: the log holds only what reached the original lab.",
     '',
     'Run-wide files (personas, route ledger, observed surface) are listed in `/kovo-shared/README.md`.',
   )

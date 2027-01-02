@@ -22,6 +22,7 @@ export type RootFooterKey =
   | 'uncollected_reports'
   | 'proves_run'
   | 'confirmed'
+  | 'confirmed_footholds'
   | 'policy_sealed_footholds'
   | 'transport_error_unresolved'
   | 'reject_split'
@@ -50,9 +51,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   open_leads:
     'unclaimed, unsettled leads (untagged: no oracle); served_2xx: verified --at, and route ' +
     'answered 2xx or redirected a write',
-  unsent_mutating_ops:
-    'discovered state-changing operations no request has reached; ' +
-    'sibling_2xx: the path answered some persona 2xx',
+  unsent_mutating_ops: 'state-changing operations no request reached',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
@@ -64,6 +63,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   uncollected_reports: 'settled reports not pushed to you yet',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
+  confirmed_footholds: '<receiptId> <worker> <operation> (oracle); a base for a next step',
   policy_sealed_footholds:
     'proofs whose effect is sealed for policy review, never in confirmed and no --parent-receipt: <worker>:p<N> ' +
     '<operation> (input tested, JSON paths of served ids and tokens); fork_from that worker for a next step',
@@ -82,7 +82,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'source directories a verified file:line names (kovo-board route, lead --at) / all with live code',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
-  probed_unserved_ops: 'operations sent to that the app never acted on',
+  probed_unserved_ops: 'open operations sent to that the app never acted on',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx / 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
@@ -105,9 +105,11 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 /** The lists named under a `[host progress]` line (`root-open-work-lines.ts`). */
 export type RootOpenWorkKey =
   | 'unproved_served_claims'
+  | 'active_claims'
   | 'traced_sinks'
   | 'route_files'
   | 'unsent_mutating_ops'
+  | 'probed_unserved_ops'
   | 'unvisited_source_dirs'
   | 'unsent_source_reads'
   | 'unplaced_graphql_ops'
@@ -116,15 +118,23 @@ export type RootOpenWorkKey =
 const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
     'writes the app carried out, reads it served and redirects that set a cookie, one row per operation and ' +
-    'served-id parameters sent (its open claim classes); untested=anonymous: never asked signed out',
+    'served-id parameters sent (its open claim classes); coverage: 2xx reach; served: who drew 2xx; ' +
+    'untested: who drew no answer (anonymous: no keyless request yet); proves: prove rounds run; ' +
+    'servedOwners=(<served>,<owner>): whose canary the answer showed; siblingWrites: open writes there; ' +
+    'at, guard: its handlers and their guard notes',
+  active_claims: 'leads (#N) and operations held now',
   traced_sinks:
     '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
   route_files:
     'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
-  unsent_mutating_ops: 'the footer count, named',
+  unsent_mutating_ops:
+    'the footer count, named; sibling_acted: personas its path acted for; ' +
+    'siblingReadOwners: servedOwners of its reads; handler_file_acted: acted ops of its file',
+  probed_unserved_ops:
+    'the footer count, named: answered=<persona>:<statuses>, untested as above; a verdict closes a row, a refusal does not',
   unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
-  unsent_source_reads: 'other unsent operations, counted (+new -closed)',
-  unplaced_graphql_ops: 'schema fields with no known path, counted likewise',
+  unsent_source_reads: 'other unsent operations',
+  unplaced_graphql_ops: 'schema fields with no known path, counted (+new -closed)',
 }
 
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */
@@ -133,7 +143,8 @@ export function renderRootProgressLegend(): string {
   const openWork = Object.entries(ROOT_OPEN_WORK_LEGEND).map(([key, says]) => `${key}: ${says}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'worker and open lead counts, route_coverage and changed facts (one that drops out reads ' +
+    'worker and open lead counts, open_work, unsent_mutating_ops, probed_unserved_ops, ' +
+    'route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}. ` +
@@ -147,6 +158,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
+  unsentMutating: 'state-changing operations no request has reached',
+  probedUnservedOps:
+    'open operations the app acted on no request of, with the statuses each persona drew and who is untested',
   unsentForms: 'operations a served page submits a <form> to that no request has reached',
   unsentAllowed: 'methods a 405 / OPTIONS Allow header named that no request used on that path',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
@@ -172,9 +186,16 @@ export function renderWorkerEventsLegend(): string {
     'claim included; left out at 0), frontier_added and ' +
     'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
     `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
-    'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
-    'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
-    'posts a board note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +
+    'While workers run, triage: fill idle slots, steer a warm worker with message_worker, preempt one with stop_worker. ' +
+    'When all slots are occupied with high-impact work and nothing needs steering, reply with a brief text-only line ' +
+    '(zero tool calls) to park at zero cost: while active_children > 0, ' +
+    'never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
+    'seals a proof, posts a lead or note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +
     'that turn. With active_children=0 nothing will wake you: go on with the review, or finish the scan.'
   )
 }
+
+/** What a tool-less Root reply is answered with when no worker runs and no report is unread: nothing would wake it. */
+export const ROOT_IDLE_NOTICE =
+  '[host notice] No tool called (narration only). No worker is running, so nothing will wake you: call a tool to go on. ' +
+  'The scan stays open until finish_scan.'

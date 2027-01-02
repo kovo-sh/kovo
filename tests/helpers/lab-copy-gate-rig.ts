@@ -34,8 +34,8 @@ import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
-import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
 import { linkFakeTool } from './fake-tool.ts'
+import { done } from './lab-copy-ends.ts'
 import { collected, readAnswer } from './lab-copy-lines.ts'
 import type { ReadDatabase } from './lab-copy-lines.ts'
 import { strangerOwned, strangerOwner } from './owner-labels.ts'
@@ -78,13 +78,21 @@ async function logs(name: string): Promise<string> {
 }
 
 const engine = new Engine(SOCKET)
+/** The results of steps that run side by side, once every one of them settled: none may make something after the clean-up. */
+async function settled<T>(steps: readonly Promise<T>[]): Promise<T[]> {
+  await Promise.allSettled(steps)
+  return Promise.all(steps)
+}
+const closedNetwork = async (name: string): Promise<void> =>
+  done(await makeClosedNetwork(engine, name, strangerOwner))
+
 /**
  * What a container does now, by the engine's list: the engine answers no `inspect` of a container while it copies files
  * out of it, so an `inspect` misses the very pause a test looks for.
  */
 export async function stateNow(id: string): Promise<string> {
   const query = { all: '1', filters: JSON.stringify({ id: [id] }) }
-  const [found] = asList(await engine.get(['containers', 'json'], query))
+  const [found] = asList(done(await engine.get(['containers', 'json'], query)))
   return found === undefined ? 'gone' : String(asRecord(found).State)
 }
 
@@ -213,7 +221,7 @@ export class Rig {
       egressFile: '/egress.mjs',
     }
     writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
-    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, strangerOwner)))
+    await settled([gate, reachNetwork].map(closedNetwork))
     const memory = String(LAB_COPY_GATE_MEMORY_BYTES)
     const waiting = `require('node:net').createServer().listen(9999)`
     await settled([
@@ -264,18 +272,34 @@ export class Rig {
   }
 
   /**
-   * Has the gate run out of its memory now: a process beside it takes all there is, and the kernel is told to end the gate first.
-   * Settles when its container ended.
+   * Has the gate run out of its memory now. The gate takes all of it itself, asked through Node's inspector: its end then gives
+   * all of it back, as in an installation, where nothing else runs beside it. A process beside it that held the memory would
+   * hold it still while `watch.ts` writes its note. The next page `watch.ts` needs is then one too many: the kernel ends that
+   * process, and before the memory of it is free, `watch.ts` too. Settles when the container ended.
    */
   async starve(): Promise<void> {
     await this.runsOut(async () => {
       const js = `const fs = require('node:fs')
         const isGate = pid => {
-          try { return fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').startsWith('node\\0--max-old') } catch { return false }
+          try { return fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').includes('/lab-copy-gate/serve.ts') } catch { return false }
         }
-        const gate = fs.readdirSync('/proc').find(name => Number(name) > 0 && isGate(name))
-        fs.writeFileSync('/proc/' + gate + '/oom_score_adj', '1000')
-        for (const all = []; ; ) all.push(Buffer.alloc(1 << 24, 1))`
+        const others = fs.readdirSync('/proc').map(Number).filter(pid => pid > 0 && pid !== process.pid)
+        process.kill(others.find(isGate), 'SIGUSR1')
+        const listed = async () => {
+          for (;;) {
+            try { return await (await fetch('http://127.0.0.1:9229/json/list')).json() } catch (err) {
+              if (err.cause?.code !== 'ECONNREFUSED') throw err
+            }
+            await new Promise(resolve => setTimeout(resolve, 5))
+          }
+        }
+        listed().then(([{ webSocketDebuggerUrl }]) => {
+          const inspector = new WebSocket(webSocketDebuggerUrl)
+          const expression = 'for (const all = []; ; ) all.push(Buffer.alloc(1 << 24, 1))'
+          inspector.onopen = () => inspector.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression } }))
+          inspector.onmessage = ({ data }) => { throw new Error('the gate did not run out of its memory: ' + data) }
+        })
+        setInterval(() => {}, 1e9)`
       await assert.rejects(docker('exec', this.gate, 'node', '-e', js), { code: 137 })
     })
   }
@@ -318,6 +342,7 @@ export class Rig {
     record: string,
     freeMemory: () => number,
     freeDisk = (): number => Infinity,
+    interim = (): void => {},
   ): (request: unknown) => Promise<LabCopyAnswer> {
     const dir = join(this.root, name)
     mkdirSync(dir)
@@ -331,7 +356,7 @@ export class Rig {
     const never = new AbortController().signal
     return async request =>
       JSON.parse(
-        String(await gate.answer(JSON.stringify(request), never, () => {}, collected().send)),
+        String(await gate.answer(JSON.stringify(request), never, interim, collected().send)),
       )
   }
 
@@ -391,7 +416,7 @@ export class Rig {
     names: LabNames = { lab: `${this.tag}-${name}`, app: 'app' },
   ): Promise<Lab> {
     const network = `${this.tag}-${name}`
-    await makeClosedNetwork(engine, network, strangerOwner)
+    await closedNetwork(network)
     const part = (suffix: string, args: readonly string[]): Promise<string> =>
       this.container(`${name}-${suffix}`, ['--network', network, ...args])
     const [appId = '', egress = '', ext = '', dbId = null] = await settled([

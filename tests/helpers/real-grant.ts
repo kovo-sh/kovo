@@ -2,7 +2,7 @@
  * The grant of a run (what it may do) for a test that needs one: made by the product's own `buildV9Grant` over the product's
  * own run graph (`composeRun`) and a real `Store` that holds the project, its accounts and the run. The test names what an
  * operator sets. What the grant allows follows from the stored run, and it follows later changes to it too: pause the run,
- * withdraw an origin (`withdraw`) or grant an approval lease on its `stored.store`, and the same grant answers differently.
+ * withdraw an origin (`withdraw`) or lower its tier on `stored.store`, and the same grant answers differently.
  *
  * Three parts are not those of a live run:
  *   - no worker backend, browser or model profile is in the graph (`composeRun` allows that): each is an outside program;
@@ -42,7 +42,6 @@ import { permitted } from '../../src/server/orchestration/execution-grants.ts'
 import { openRunDisposableObjects } from '../../src/server/orchestration/run-disposable-objects-seed.ts'
 import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
-import { deriveDefaultEnvironmentMode } from '../../src/server/storage/repos/runs-lifecycle.ts'
 import type { Store } from '../../src/server/store.ts'
 import { remoteForkUniverse } from './forkable-at-s0.ts'
 import { realRunStore, type SeededRun } from './real-run-store.ts'
@@ -64,6 +63,8 @@ export type RealPersona = {
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
+  /** The markers the operator planted in this account's data; none when absent. */
+  readonly canaryMarkers?: readonly string[]
 } & (
   | { readonly authKind: 'cookie' | 'bearer'; readonly secret: string }
   | { readonly authKind: 'header'; readonly headerName: string; readonly secret: string }
@@ -74,18 +75,21 @@ export type RealPersona = {
       readonly jsonLogin?: {
         readonly email: string
         readonly extraBodyFields?: Readonly<Record<string, string | boolean>>
+        /** The page its sign-in is checked on. */
+        readonly verifyPath?: string
       }
     }
 )
 
 /** What an operator sets for a run. */
 export interface RealGrantSetup {
+  /** The run's id, for a lab that was booted under it; a fresh one when absent. */
+  readonly runId?: string
   /** The approved origins, the run's target first. */
   readonly origins: readonly [target: string, ...others: string[]]
   readonly personas?: readonly RealPersona[]
   /** `local-lab` (the default) also needs `KOVO_ALLOW_LOCAL_LAB=1`, as in production. */
   readonly environment?: 'local-lab' | 'public'
-  readonly environmentMode?: NonNullable<SeededRun['environmentMode']>
   readonly capabilityTier?: NonNullable<SeededRun['capabilityTier']>
   readonly approvalPolicy?: NonNullable<SeededRun['approvalPolicy']>
   readonly maxRpsPerOrigin?: number
@@ -117,6 +121,7 @@ function register(
   const input = createPersona.parse({
     ...{ requestId: randomUUID(), projectId, handle, roleLabel, privilege },
     ...{ tenantRef, originAllowlist: persona.origins ?? origins, authKind: persona.authKind },
+    ...(persona.canaryMarkers ? { canaryMarkers: [...persona.canaryMarkers] } : {}),
     ...(persona.authKind === 'header' ? { headerName: persona.headerName } : {}),
     ...(persona.authKind === 'login'
       ? {
@@ -147,17 +152,20 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
     assert.ok(isLocalLabAllowed(), 'the grant of a local lab needs KOVO_ALLOW_LOCAL_LAB=1')
   const closesStore: (() => void)[] = []
   const stored = realRunStore(fn => void closesStore.push(fn), {
-    project: { environment, seeds: [...origins], defaultScope: [...origins] },
+    project: { seeds: [...origins], defaultScope: [...origins] },
   })
   const { store, projectId } = stored
   const candidates = origins.map(origin => ({
     ...{ id: randomUUID(), origin, source: 'operator', thirdParty: false },
   }))
-  const runId = randomUUID()
+  const { runId = randomUUID() } = setup
   const ended = new AbortController()
   const canaryBroker = new CanaryBroker({ storage: store })
   // Real TLS to an app of a test never has a certificate that this computer trusts.
-  const broker = new RequestBroker({ storage: store, canaryBroker, rejectUnauthorized: false })
+  const broker = new RequestBroker({
+    ...{ storage: store, canaryBroker, rejectUnauthorized: false },
+    originBudgetBreaker: {}, // as `createBroker` of the product sets it
+  })
   t.after(async () => {
     ended.abort()
     await broker.closeTransport()
@@ -168,9 +176,6 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
   stored.addRun({
     ...{ id: runId, candidates, approved: candidates.map(({ id }) => id) },
     ...{ capabilityTier, approvalPolicy, maxRpsPerOrigin },
-    environmentMode:
-      setup.environmentMode ??
-      deriveDefaultEnvironmentMode(environment, capabilityTier, approvalPolicy),
     ...(setup.authOrigins ? { authOrigins: [...setup.authOrigins] } : {}),
     approvedPersonaIds: (setup.personas ?? []).map(one => register(store, projectId, origins, one)),
   })
@@ -191,7 +196,7 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
     ...{ personas, forkUniverse: remoteForkUniverse },
   })
   const disposableObjects = openRunDisposableObjects({
-    ...{ environment, approvedOrigins: origins },
+    ...{ localLab: environment === 'local-lab', approvedOrigins: origins },
     ...{ personas, phase0Frames: graph.capturedWireVault.listReplayable() },
   })
   const { id: assignmentId } = store.makeWorker(

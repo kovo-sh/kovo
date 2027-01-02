@@ -34,7 +34,7 @@ export const MEM_PSI_WEIGHT = 4
 /** Gap between the two `/proc/stat` `cpu ` samples of a probe that has no earlier sample to compare with. */
 export const CPU_SAMPLE_WINDOW_MS = 200
 /** Youngest sample a remote `cpuBusyRatio` is measured from. Steady polling keeps the window under twice this. */
-const CPU_STEADY_WINDOW_MS = 5_000
+export const CPU_STEADY_WINDOW_MS = 5_000
 /**
  * Oldest usable sample: the time a new lease's launch charge takes to decay (pool-headroom LAUNCH_CPU_DECAY_MS). Over a
  * longer window a job would lose its charge before the measured load shows it.

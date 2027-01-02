@@ -1,3 +1,4 @@
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -19,6 +20,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
 import { routeHopOf } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { rootCaller } from './helpers/route-hops.ts'
 
@@ -104,6 +106,7 @@ async function fixture(t: TestContext, clean: boolean) {
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: persona === 'anonymous' ? { kind: 'bare' } : null,
         persona,
         status,
         exchangeId,
@@ -137,6 +140,7 @@ async function fixture(t: TestContext, clean: boolean) {
           persona,
           status,
           exchangeId,
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
           preview: responseBody,
           bytes: Buffer.byteLength(responseBody),
@@ -166,7 +170,9 @@ async function fixture(t: TestContext, clean: boolean) {
     prior = frontier
     return text
   }
-  const unsentReads = () => [...rootOpenWorkOf(adapter.tally(), []).unsent_source_reads.keys()]
+  const unsentReads = () => [
+    ...rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES).unsent_source_reads.keys(),
+  ]
   return { adapter, anomalies, exercise, ledger, push, target, unsentReads }
 }
 
@@ -182,7 +188,7 @@ test('served twin reports only frontier changes and shows raw facts for untouche
   const found = frontierItemNamed(adapter.frontier(), `POST ${SHIPMENTS}`)
   assert.equal(found.kind, 'found')
   assert.ok(
-    renderFrontierItem(found.item, 'open')
+    renderFrontierItem(found.item, { kind: 'open' })
       .split('\t')
       .includes('untestedPersonas=member,anonymous'),
   )
@@ -223,7 +229,12 @@ test('served twin reports only frontier changes and shows raw facts for untouche
   assert.deepEqual(unsentReads(), [`GET ${ADMIN}`])
   await exercise('GET', ADMIN, 'member')
   assert.deepEqual(unsentReads(), [])
-  assert.equal(push(), `[worker events e4] reports=0 running=0\n${COVERAGE}`)
+  const refused = `GET ${ADMIN} (answered=member:403 untested=anonymous,owner)`
+  assert.deepEqual(push().split('\n'), [
+    '[worker events e4] reports=0 running=0',
+    `frontier_added ${JSON.stringify({ probedUnservedOps: [refused] })}`,
+    COVERAGE,
+  ])
 })
 
 test('clean twin reports refusals and attachment headers as coverage and clears exercised work', async t => {
@@ -239,7 +250,7 @@ test('clean twin reports refusals and attachment headers as coverage and clears 
   }
   const shipments = frontierItemNamed(adapter.frontier(), `POST ${SHIPMENTS}`)
   assert.equal(shipments.kind, 'found')
-  assert.doesNotMatch(renderFrontierItem(shipments.item, 'open'), /untestedPersonas=/)
+  assert.doesNotMatch(renderFrontierItem(shipments.item, { kind: 'open' }), /untestedPersonas=/)
   const confirm = await exercise('POST', CONFIRM, 'anonymous')
   assert.equal(confirm.response.status, 403)
   assert.deepEqual(confirm.delta.facts, [])
@@ -275,8 +286,7 @@ test('clean twin reports refusals and attachment headers as coverage and clears 
       persona: 'owner',
       attestedOwners: [],
       wireObservedServedIdParams: [],
-      verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
-      reasonCode: 'public_operation_veto',
+      ...closingVerdictOf(oracle),
     })
     assert.equal(result.kind, 'recorded')
   }

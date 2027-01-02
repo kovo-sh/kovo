@@ -37,6 +37,7 @@ import {
   proveHostTestPorts,
   testCredentialFingerprint,
 } from './helpers/prove-host-test-ports.ts'
+import { putUp } from './helpers/lab-states.ts'
 
 const ALICE_PASSWORD = 'Pa55-w0rd-alice-7731xq'
 const PRINCIPAL_B_CANARY = 'kovo_tc_b71c4d8e9f3a'
@@ -463,13 +464,13 @@ if (a[0] === 'inspect') {
   if (fmt.includes('LogConfig')) out('json-file\\n')
   if (fmt === '{{json .Mounts}}') out('[]\\n')
   if (fmt === '{{json .Config.Env}}') out(JSON.stringify(ctr(ids[0]).env) + '\\n')
-  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+  if (fmt.startsWith('[{{json .ID}},{{json .NetworkSettings.Ports}}'))
     out(ids.map(id => JSON.stringify([id, ctr(id).ports, { 'com.docker.compose.project': sc.project }])).join('\\n') + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) out(JSON.stringify(['/' + ids[0], ctr(ids[0]).env, '/', [], null]) + '\\n')
 }
 // Supervisor teardown of the registered boot run (stopRun): nothing left to remove.
 if (['container', 'image', 'volume', 'network'].includes(a[0])) out('')
-if (a.includes('{{.Id}}')) out(require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'))
+if (a.includes('{{.ID}}')) out(require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'))
 if (a[0] === 'logs')
   out(ctr(a.at(-1)).logs.map(l => l.replace('@T0@', stamp(-1000)).replace('@T@', stamp(5000))).join('\\n') + '\\n')
 if (a[0] === 'exec') {
@@ -592,7 +593,7 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
     // The boot's (never-listening) host forwarder; stopRun closes it, the explicit teardown drops any socket.
     const forwarder = createServer()
     t.after(() => forwarder.closeAllConnections())
-    runner.supervisor.registerActiveRun('boot-1', {
+    putUp(runner.supervisor, 'boot-1', {
       handle: {
         targetId: 'boot-1:web-1',
         runId: 'boot-1',

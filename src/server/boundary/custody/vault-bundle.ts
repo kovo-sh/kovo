@@ -138,14 +138,18 @@ export interface MintedPersonaSession {
   bundle?: PersonaCredentialBundle
   /** Host credential-login capture custody (`signInCustodyManifest`): minter tuples only, never a value. */
   custodyManifest?: ObservedCustodyManifest
-  /** The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only. */
-  headerCustody?: SignInHeaderCustody
+  /**
+   * The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only.
+   * `undefined` = the sign-in qualified none.
+   */
+  headerCustody?: SignInHeaderCustody | undefined
   /**
    * Who the sign-in named, for a lab whose gateway takes the tokens of one user alone (`lab-gateway.ts`). Absent: nobody, or it
    * cannot be told, and then no token goes there.
    */
   signedInAs?: TokenHolder | undefined
-  updatedAt?: number
+  /** When the session file was written; `undefined` = not known. */
+  updatedAt?: number | undefined
   /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
   generation?: number
 }
@@ -380,19 +384,15 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
     const origin = sanitizeOriginPattern(rec.origin)
     if (!origin || seen.has(origin)) continue
     seen.add(origin)
-    const cookies = Array.isArray(rec.cookies)
-      ? [
-          ...new Set(
-            rec.cookies.filter(
-              (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
-            ),
-          ),
-        ]
-      : undefined
+    // A declared limit stays one: without a usable name it admits no cookie.
+    const named: unknown[] = Array.isArray(rec.cookies) ? rec.cookies : []
+    const cookies = named.filter(
+      (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
+    )
     const headers = sanitizeHeaders(rec.headers)
     out.push({
       origin,
-      ...(cookies && cookies.length ? { cookies } : {}),
+      ...(rec.cookies === undefined ? {} : { cookies: [...new Set(cookies)] }),
       ...(Object.keys(headers).length ? { headers } : {}),
       ...(rec.storage === 'local' ||
       rec.storage === 'session' ||

@@ -34,6 +34,7 @@ import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const COOLDOWN_MS = FAILURE_POLICY.cooldown.transient.firstFailureMs
@@ -91,7 +92,7 @@ function runtimeOver(
       elapsedSec: () => clock.monotonicNow() / 1000,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
   }
 }
 
@@ -315,7 +316,7 @@ describe('a sub-worker sleeps through a soft provider outage', { timeout: 5_000 
     })
 })
 
-test('the engine credits a sub-worker wait to the burn meter and finishes', async () => {
+test('the engine credits a sub-worker wait, and the Root parked on it, to the burn meter and finishes', async () => {
   const clock = virtualHostRuntime()
   const { count, c } = counterMap()
   let childCalls = 0
@@ -357,6 +358,7 @@ test('the engine credits a sub-worker wait to the burn meter and finishes', asyn
   await run
   assert.equal(c('worker.stop.finished'), 1)
   assert.equal(c('worker.provider_outage.absorbed'), 1)
-  assert.equal(c('burn_meter.credited_stall_agent_ms'), COOLDOWN_MS)
-  assert.ok(c('burn_meter.productive_samples') > 0)
+  // The Root is parked meanwhile: both agents wait at `$0`.
+  assert.equal(c('burn_meter.credited_stall_agent_ms'), 2 * COOLDOWN_MS)
+  assert.equal(c('burn_meter.productive_samples'), 0, 'time passed only while both waited')
 })

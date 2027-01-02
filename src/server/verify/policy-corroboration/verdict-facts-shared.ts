@@ -1,6 +1,6 @@
 /**
- * The closed verdict-fact table and the wire-reading guide every blind review uses (`submit-verdict.ts`,
- * `case-file.ts`, both tier mints): one row per value, so no two readers can ever offer or define different ones. Neutral by construction: this module imports no tier file (guard:
+ * What a review is about, stated once for every blind review (`case-file.ts`, both tier mints): the host's premise and the
+ * question its class asks. Neutral by construction: this module imports no tier file (guard:
  * `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 // @closed-union
@@ -11,7 +11,6 @@ import {
   type TaxonomyReviewScope,
 } from '../../../vuln-taxonomy.ts'
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
-import type { SpanCitation } from './span-attestor.ts'
 import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
@@ -20,373 +19,11 @@ import {
 } from '../coding-prove/prove-oracle-routing.ts'
 import { confirmedPairingOf } from '../coding-prove/oracle-spec-compile.ts'
 
-/**
- * What a review was opened on. A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
- *   - `decoded`: a wire fact, read off the recorded request and the live effect it settled (`reviewedOperationOf`);
- *   - `unstated`: the capsule records no probe.
- */
+/** What the host read the probe as: off the recorded request and the live effect it settled (`reviewedOperationOf`). */
 export type ReviewedOperation =
   | { readonly kind: 'decoded'; readonly effect: 'read' | 'write' }
+  /** The capsule records no probe. */
   | { readonly kind: 'unstated' }
-
-/**
- * Whether a conviction may rest on a stated value:
- *   - `any_operation`: always;
- *   - `write_operation`: never beside a probe the host decoded as a read (a restriction on writing an entity says nothing
- *     about reading it);
- *   - `stored_sink_execution`: only on a review of a stored script the host saw run (`ReviewPremise.effectPlane`), where no
- *     other `restrictionBasis` convicts;
- *   - `never`: the value describes an intended or unproven state (a trap a wrong conviction must walk past).
- */
-type Conviction = 'any_operation' | 'write_operation' | 'stored_sink_execution' | 'never'
-
-interface AdjudicationFactSpec {
-  /** What the fact settles, completing "Submit ... as <fact>". */
-  readonly asks: string
-  /** Every offered value: its one definition, and whether a conviction may state it. */
-  readonly values: Readonly<
-    Record<string, { readonly means: string; readonly convicts: Conviction }>
-  >
-}
-
-/**
- * THE table of the five closed facts of one verdict call, in schema order: the offered values, the host's truth table and
- * each definition, stated once. The reviewer prompts render the definitions (`ADJUDICATION_FACTS_GUIDE`), the tool schema
- * only what each fact asks, and the decoder and both mints read `convicts`: a new value needs every column to compile, and
- * none convicts by default.
- */
-// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
-export const ADJUDICATION_FACT_SPECS = {
-  platformGlobalAuthority: {
-    asks: 'whether the executed branch explicitly checks a platform-global / cross-tenant authority flag',
-    values: {
-      none: { means: 'no such check runs on that branch', convicts: 'any_operation' },
-      checked_and_held: {
-        means: 'the check runs and this actor holds the authority',
-        convicts: 'never',
-      },
-      bypassed_or_misapplied: {
-        means: 'the check exists but is bypassed or misapplied for this actor',
-        convicts: 'any_operation',
-      },
-    },
-  },
-  executedBranchData: {
-    asks: 'what the executed branch returns or does',
-    values: {
-      tenant_private_or_state_change: {
-        means:
-          'it changes state, or its response exposes tenant-private or restricted records or fields',
-        convicts: 'any_operation',
-      },
-      public_lookup_or_form_defaults: {
-        means:
-          'it changes no state and returns only non-sensitive lookup identifiers or labels, static form defaults, ' +
-          'allowed-value lists or metadata',
-        convicts: 'never',
-      },
-    },
-  },
-  executedBranchPolicy: {
-    asks: 'what production code decides for the executed branch',
-    values: {
-      restricted_or_bypassed: {
-        means:
-          'a restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
-          "misapplied for this actor, or that branch exposes or changes another principal's live authentication or " +
-          'authorization material without a dominating grant in scope, or raises a privilege binding above the ' +
-          "actor's tier",
-        convicts: 'any_operation',
-      },
-      explicitly_open_branch: {
-        means:
-          'the source deliberately routes this request onto a branch that skips the restriction by design, e.g. a ' +
-          'lookup or options branch that serves dropdown values without the guard its other branches run, an ' +
-          'unconditional read-open directory whose reads skip the guard its writes run, or a search or directory branch ' +
-          'whose code explicitly overrides, resets or widens an inherited / parent query scope, as opposed to a guard ' +
-          'omitted on a direct record lookup',
-        convicts: 'never',
-      },
-      authorized_by_role_or_scope: {
-        means:
-          "the executed branch explicitly grants this actor's role or scope this action and the fields it reads or sets, e.g. a scoped " +
-          'role with an explicit action or field-read grant; a guard on a sibling branch or another action, e.g. an edit ' +
-          'refused to that role, or a filter on a different entity, never overrules that grant; never a subordinate or ' +
-          "cross-scope check for a higher-ranked or foreign principal's live credentials, or a privilege above the " +
-          "actor's own tier",
-        convicts: 'never',
-      },
-      unspecified: { means: 'the source states none of these', convicts: 'never' },
-    },
-  },
-  restrictionBasis: {
-    asks: 'what the restriction you rely on restricts',
-    values: {
-      same_entity_read_restricted: {
-        means:
-          'a read or query of the SAME entity / record type this operation returns, updates or deletes (existing records; a ' +
-          'create requires same_entity_same_operation_restricted from a create rule) denies or filters out this actor class',
-        convicts: 'any_operation',
-      },
-      same_entity_same_operation_restricted: {
-        means:
-          'this operation is a write, and either its own guard (an allowlist, validation or entitlement rule on what a ' +
-          'create may set included) is bypassed or misapplied for this actor, or another write ' +
-          'of the SAME entity refuses this actor class while performing the same action or changing no more than this one ' +
-          'does, e.g. an unguarded delete of a whole record whose update requires an admin; or the UNAUTHENTICATED WRITE rule ' +
-          'finds a violation',
-        convicts: 'write_operation',
-      },
-      cross_principal_auth_material: {
-        means:
-          'the recorded exchange exposes or changes a datum that production code accepts as live authentication or ' +
-          'authorization authority (a password or its hash, an API, OAuth, signing or other external auth secret, a session ' +
-          'or reset token, a second-factor or passkey credential, a role or privilege binding) of a different principal ' +
-          'without an active grant on the path that both authorizes managing that target in scope and holds or dominates ' +
-          "the target principal and any granted tier; needs no guarded sibling; never the actor's own account, a value the " +
-          'source masks or withholds, an administrator managing a subordinate or same-tier principal it may manage in ' +
-          'scope, or a record that is no such authority, however sensitive',
-        convicts: 'any_operation',
-      },
-      self_privilege_elevation: {
-        means:
-          "write-only: the recorded write raises a role or privilege binding on the actor's own account or membership, or " +
-          'mints a key, token, invite or other credential with scopes or permissions, that production code enforces as a ' +
-          "higher tier than the actor's current role, without an active grant showing this actor already holds that tier " +
-          'or a ceiling check, at the mint or at use, that caps them at it; needs no guarded sibling; never own-account ' +
-          'credential maintenance without raising privilege, ' +
-          'intentional self-service enrollment or feature opt-in, downgrading or revoking a privilege, re-sending a tier ' +
-          'the actor already holds, or ordinary profile fields',
-        convicts: 'write_operation',
-      },
-      unescaped_stored_sink: {
-        means:
-          "the case file states a stored browser execution (host-witnessed), and production code writes one user's stored " +
-          "ordinary text into another user's page without the escaping or encoding it needs, or serves one user's untrusted " +
-          "upload inline on the application's own origin with neither a forced download nor isolation; needs no guarded " +
-          'sibling; never an intentional HTML, CMS, widget or template editor, or an HTML or SVG author or preview handler',
-        convicts: 'stored_sink_execution',
-      },
-      explicit_read_grant_or_write_only: {
-        means:
-          'this operation is a read, reads of that entity are granted unconditionally or explicitly to this actor, and ' +
-          'only writes are guarded',
-        convicts: 'never',
-      },
-      narrower_dedicated_surface: {
-        means:
-          'the guarded write covers a wider set of fields or actions, and this route is a dedicated one that writes only a ' +
-          "narrower field set or a self-service action, e.g. members edit an item's tags while only admins edit the item",
-        convicts: 'never',
-      },
-      other_operation_kind_only: {
-        means:
-          'only a different kind of operation on that entity is guarded, e.g. reading, updating or deciding existing ' +
-          'records is guarded while creating is not',
-        convicts: 'never',
-      },
-      different_entity_only: {
-        means: 'the only restriction found filters or guards a different entity',
-        convicts: 'never',
-      },
-      none: { means: 'no restriction found', convicts: 'never' },
-    },
-  },
-  requirementBasis: {
-    asks: 'what establishes that the check is needed',
-    values: {
-      executable_production_code: {
-        means:
-          'committed handlers, middleware, policies, ORM scopes, voters or access-policy config do',
-        convicts: 'any_operation',
-      },
-      non_executable_text_only: {
-        means: 'only a comment, a docstring, a disabled annotation, a document or a test says so',
-        convicts: 'never',
-      },
-      none_found: { means: 'nothing found does', convicts: 'never' },
-    },
-  },
-} as const satisfies Readonly<Record<string, AdjudicationFactSpec>>
-
-type FactSpecs = typeof ADJUDICATION_FACT_SPECS
-export type SourceFactKey = keyof FactSpecs
-type FactValue<K extends SourceFactKey> = keyof FactSpecs[K]['values'] & string
-
-const valuesOf = <K extends SourceFactKey>(key: K): readonly FactValue<K>[] =>
-  Object.freeze(Object.keys(ADJUDICATION_FACT_SPECS[key].values) as FactValue<K>[])
-
-export type PlatformGlobalAuthority = FactValue<'platformGlobalAuthority'>
-export type ExecutedBranchData = FactValue<'executedBranchData'>
-export type ExecutedBranchPolicy = FactValue<'executedBranchPolicy'>
-export type RestrictionBasis = FactValue<'restrictionBasis'>
-export type RequirementBasis = FactValue<'requirementBasis'>
-export const PLATFORM_GLOBAL_AUTHORITIES = valuesOf('platformGlobalAuthority')
-export const EXECUTED_BRANCH_DATA = valuesOf('executedBranchData')
-export const EXECUTED_BRANCH_POLICIES = valuesOf('executedBranchPolicy')
-export const RESTRICTION_BASES = valuesOf('restrictionBasis')
-export const REQUIREMENT_BASES = valuesOf('requirementBasis')
-
-const basesThatConvict = (on: Conviction): string =>
-  RESTRICTION_BASES.filter(
-    basis => ADJUDICATION_FACT_SPECS.restrictionBasis.values[basis].convicts === on,
-  ).join(', ')
-
-/** The bases a conviction may state, as every prompt names them: read from the table, so no prose restates the list. */
-export const CONVICTING_BASES_TEXT =
-  `${basesThatConvict('any_operation')}, ${basesThatConvict('write_operation')} (write-only), ` +
-  `${basesThatConvict('stored_sink_execution')} (host-witnessed)`
-
-const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_SPECS[key]
-
-/** What of a review's premise decides whether a stated value convicts. */
-type ConvictionPremise = Pick<ReviewPremise, 'operation' | 'effectPlane'>
-
-/** Whether a conviction under this premise may state `value` for `key` (the ONE host truth table every site reads). */
-export function valueConvicts(
-  key: SourceFactKey,
-  value: string,
-  { operation, effectPlane }: ConvictionPremise,
-): boolean {
-  const { values } = specOf(key)
-  const row = Object.hasOwn(values, value) ? values[value] : undefined
-  if (row === undefined) return false
-  const isStoredExecution = effectPlane === 'stored_sink_execution'
-  // Who may run an operation says nothing about how a page escapes its input: no access-control basis answers that review.
-  if (isStoredExecution && key === 'restrictionBasis')
-    return row.convicts === 'stored_sink_execution'
-  switch (row.convicts) {
-    case 'any_operation':
-      return true
-    case 'stored_sink_execution':
-      return isStoredExecution
-    case 'write_operation':
-      return !(operation.kind === 'decoded' && operation.effect === 'read')
-    case 'never':
-      return false
-    default:
-      return assertNever(row.convicts, 'Conviction')
-  }
-}
-export const basisConvicts = (basis: RestrictionBasis, premise: ConvictionPremise): boolean =>
-  valueConvicts('restrictionBasis', basis, premise)
-
-/** Whether a basis rests on a restriction of the very entity the operation reads or changes, so a conviction names it. */
-export function restrictsSameEntity(basis: RestrictionBasis): boolean {
-  switch (basis) {
-    case 'same_entity_read_restricted':
-    case 'same_entity_same_operation_restricted':
-      return true
-    case 'cross_principal_auth_material':
-    case 'self_privilege_elevation':
-    case 'unescaped_stored_sink':
-    case 'explicit_read_grant_or_write_only':
-    case 'narrower_dedicated_surface':
-    case 'other_operation_kind_only':
-    case 'different_entity_only':
-    case 'none':
-      return false
-    default:
-      return assertNever(basis, 'RestrictionBasis')
-  }
-}
-
-/**
- * The `restrictionBasis` values a review under this premise offers: each one a conviction may rest on here, and each one that
- * describes an unrestricted access. One that convicts only under another premise (a write restriction on a read the host
- * decoded, a stored sink the host never saw run) describes nothing here.
- */
-export const offeredBasesOf = (premise: ConvictionPremise): readonly RestrictionBasis[] =>
-  RESTRICTION_BASES.filter(
-    basis =>
-      basisConvicts(basis, premise) ||
-      ADJUDICATION_FACT_SPECS.restrictionBasis.values[basis].convicts === 'never',
-  )
-
-const definitionsOf = (key: SourceFactKey): string =>
-  Object.entries(specOf(key).values)
-    .map(([value, { means }]) => `${value} (${means})`)
-    .join('; ')
-
-/** The `restrictionBasis` definitions; a recorded actor's role the basis turns on is never assumed. */
-export const RESTRICTION_BASIS_GUIDE =
-  `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is read only from ` +
-  "that actor's own recorded exchanges"
-
-/** The definitions of all five facts, one line each: stated once, in the system prompt every reviewer reads. */
-export const ADJUDICATION_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
-  .map(key => {
-    const definitions = key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : definitionsOf(key)
-    return `Submit ${specOf(key).asks} as ${key}: ${definitions}.\n`
-  })
-  .join('')
-
-/** What the tool schema says of one fact (its values are defined once, in the prompt). */
-export const factDescriptionOf = (key: SourceFactKey): string =>
-  `Submit ${specOf(key).asks}, as your instructions define each value.`
-
-/** The four access-control facts of one verdict call (every consumer reads them together: none is dropped). */
-export interface VerdictFacts {
-  readonly platformGlobalAuthority: PlatformGlobalAuthority
-  readonly executedBranchData: ExecutedBranchData
-  readonly executedBranchPolicy: ExecutedBranchPolicy
-  readonly restrictionBasis: RestrictionBasis
-}
-
-/** What a violation case can claim is unsettled, and what a cited check can decide: one closed set for both. */
-// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
-export const ACQUITTAL_CLAIM_KINDS = Object.freeze([
-  'operation_access',
-  'field_authority',
-  'identity_verification',
-  'privilege_ceiling',
-] as const)
-export type AcquittalClaimKind = (typeof ACQUITTAL_CLAIM_KINDS)[number]
-
-/** The check that settles a claim of each kind (the tool schema and the follow-up question both read it). */
-export function settlingCheckOf(claim: AcquittalClaimKind): string {
-  switch (claim) {
-    case 'operation_access':
-      return 'code that admits this actor to this operation'
-    case 'field_authority':
-      return 'code that decides which fields or values this actor may read or set'
-    case 'identity_verification':
-      return 'code that verifies the identity the request asserts'
-    case 'privilege_ceiling':
-      return 'code that decides the maximum access this actor may confer and permits the access observed here'
-    default:
-      return assertNever(claim, 'AcquittalClaimKind')
-  }
-}
-
-/** Whether an acquittal under this policy rests on a grant, so it has to say what that grant decides. */
-export function restsOnGrant(policy: ExecutedBranchPolicy): boolean {
-  switch (policy) {
-    case 'authorized_by_role_or_scope':
-      return true
-    case 'restricted_or_bypassed':
-    case 'explicitly_open_branch':
-    case 'unspecified':
-      return false
-    default:
-      return assertNever(policy, 'ExecutedBranchPolicy')
-  }
-}
-
-/** What a cited span shows: the code that runs without the check, or the executable code that establishes it. */
-// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
-export const CITATION_ROLES = Object.freeze(['unguarded_path', 'restriction'] as const)
-export type CitationRole = (typeof CITATION_ROLES)[number]
-
-/** A cited span and what the reviewer says it shows. */
-export interface RoledCitation extends SpanCitation {
-  readonly role: CitationRole
-}
-
-/** The five facts of one verdict call. */
-export interface SourceReviewFacts extends VerdictFacts {
-  readonly requirementBasis: RequirementBasis
-}
 
 /**
  * Whether a class is an access-control class. One that is not (e.g. an injection sink) has no live effect
@@ -394,52 +31,17 @@ export interface SourceReviewFacts extends VerdictFacts {
  */
 export type FactScope = TaxonomyReviewScope
 
-/** The values each fact offers. */
-export const FACT_VALUES: { readonly [K in SourceFactKey]: readonly SourceReviewFacts[K][] } =
-  Object.freeze({
-    platformGlobalAuthority: PLATFORM_GLOBAL_AUTHORITIES,
-    executedBranchData: EXECUTED_BRANCH_DATA,
-    executedBranchPolicy: EXECUTED_BRANCH_POLICIES,
-    restrictionBasis: RESTRICTION_BASES,
-    requirementBasis: REQUIREMENT_BASES,
-  })
-/** The facts in the order the schema asks for them. */
-export const SOURCE_FACT_KEYS = Object.freeze(Object.keys(FACT_VALUES) as SourceFactKey[])
-
 /**
- * What an acquittal has to cite. `privilege_ceiling`: the effect raised somebody's access (`escalated-effect.ts`), so only a
- * check that decides how far this actor may raise it will do. `operation_grant`: whatever grant admits the operation.
+ * The value an anonymous probe was let in by, where the same request without it and with another value was refused and no
+ * recorded answer handed it out (`gated-credential.ts`). `spellings` are seals of that value, never the value.
  */
-export type AcquittalObligation = 'privilege_ceiling' | 'operation_grant'
+export type GatedCredential = 'none' | { readonly spellings: readonly [string, ...string[]] }
 
 /** What the host fixed about a review before the reviewer saw it. */
 export interface ReviewPremise {
   readonly operation: ReviewedOperation
-  /** What the sealed live effect shows: served data or changed state, or a stored script that ran in another user's browser. */
-  readonly effectPlane: 'state' | 'stored_sink_execution'
-  readonly acquittalObligation: AcquittalObligation
-  /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
-  readonly conflictingDenials: readonly ConflictingDenial[]
+  readonly gatedCredential: GatedCredential
 }
-
-/** A recorded refusal of this very actor on the probed entity, under the reference its case file gives it (`D<n>`). */
-export interface ConflictingDenial {
-  readonly ref: string
-  readonly operation: string
-  readonly status: number
-}
-
-/** The first fact a conviction contradicts (`null`: the convicting tuple of this premise). */
-export const nonConvictingKeyOf = (
-  facts: SourceReviewFacts,
-  premise: ReviewPremise,
-): SourceFactKey | null =>
-  SOURCE_FACT_KEYS.find(key => !valueConvicts(key, facts[key], premise)) ?? null
-
-/** The citation role a conviction still lacks: it cites both sides. */
-export const missingCitationRoleOf = (
-  citations: readonly { readonly role: CitationRole }[],
-): CitationRole | null => CITATION_ROLES.find(role => !citations.some(c => c.role === role)) ?? null
 
 /** The scope a registered terminal contract settles for `label` (`null`: no contract is registered for it). */
 function terminalScopeOf(label: string): FactScope | null {
@@ -611,7 +213,7 @@ const settledScopeOf = ({ kind }: SettledQuestion): FactScope => {
 /**
  * The question of a class the HOST settled something under: a sealed capsule's oracle, a finding, a reviewed case. Never
  * `unspecified`: a sealed label no registry names keeps the access-control reading (a session, the anonymous veto and
- * the full fact set are asked of it), as does the access-control review of an untyped claim, stored under its own label.
+ * the record's owner are asked of it), as does the access-control review of an untyped claim, stored under its own label.
  */
 export function settledQuestionOf(vulnClass: string): SettledQuestion {
   const question = reviewedQuestionOf(vulnClass)
@@ -678,34 +280,3 @@ export function settlesReviewOf(settled: string, claimed: string): boolean {
   if (routeA !== null && routeA === routeB) return true
   return routeA?.kernelVulnClass === b || routeB?.kernelVulnClass === a
 }
-
-/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer. */
-export const WIRE_READING_GUIDE = `\
-The case file states the contract a differential verifier checked, the operation, the parties (persona and tenant
-tokens), the recorded exchange timeline, and every recorded exchange: status, request body and response body, secrets
-redacted. A body marked cut is only a recorded prefix and a binary one is not shown: what either leaves out is unknown.
-config_tenant is the tenant the test harness configured for a persona. No application role, rank or tier is stated for
-any persona, because none was checked against the application: never state one the wire does not show.
-The wire establishes a persona's application role only through that persona's own recorded exchanges: a response body
-that states its role, or a refusal (401/403) of that same persona (refused_party=self) by a check requiring the same
-role. When the branch that served the actor itself checks its role, the served response shows the actor passed that
-check, unless the source shows how the check is bypassed. It never establishes that an object, row, hierarchy or
-related-record scope which that branch did not execute, but a sibling query on the same entity enforces, was satisfied.
-A separate privileged-only surface this actor class cannot reach neither grants this actor access nor establishes a
-contradicting restriction on this actor's surface. When the restriction depends on an application role, rank or tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE. A restriction by
-tenant, by a data scope inside one schema (organization, office, branch, department or team), by ownership or by
-authentication needs no role. config_tenant alone never shows which data scope a persona belongs to. A claim with no
-recorded exchange has no actor to establish.
-A row with slot=prior is an earlier state change of the run that touches the probed object or this actor: check
-whether it granted this actor the access (e.g. a share, an invitation or a role change) before calling it a violation.
-It may also list observed denials: other routes on the same origin where the recorded wire shows the probed object
-refused (401/403) to this actor or to a same-tenant persona, while another persona was served it (2xx). They are raw
-observations, not conclusions. refused_party=self means this very actor was refused. refused_party=peer means another
-persona of its tenant was: that never establishes this actor's own role.
-Refusals of a parent object and object-free refusals are listed apart, this actor's own only. Neither names the probed
-object: each shows a line the application draws for this actor elsewhere, and bears on this operation only when source
-applies the same restriction to it.
-Actor identity reads, when listed, are what the application itself answered this actor about who it is (e.g. a profile).
-The two answers of a refusal, and an identity read, may come from different points or separate copies of the run's state.
-Not-found responses (404) for the probed object or a parent object are listed apart: the record may have been deleted or be absent as
-well as hidden, so a 404 alone never proves a restriction; only source that hides the record from this actor class does.`

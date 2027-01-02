@@ -10,6 +10,7 @@ import { isSettledStatus } from '../../../boundary/transport/persona-identity-re
 import { roundEphemeralJarSessionKey } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
 import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
 import { START_PAGE_WALK_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
+import { err, isErr, type Result } from '../../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { reachesHost, storedCookiesOf } from '../../../core/http/guest-entry-page.ts'
@@ -24,11 +25,11 @@ import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { responseShows } from '../prove-tenancy-standing.ts'
-import { proveSendFailureOf, ProveHttpTransportError } from '../prove-transport-error.ts'
+import { type NoAnswer, proveSendFailureOf } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from './control-arm-builders.ts'
-import { sendWarmUp } from './csrf-surface-custody.ts'
+import { PAGE_VISIT_ACCEPT, sendWarmUp } from './csrf-surface-custody.ts'
 import { type GuestEntry, guestEntriesOf } from './guest-entry-pages.ts'
 import {
   madeUpTwinLaneOf,
@@ -76,19 +77,34 @@ export function anonCallsOf(
   )
 }
 
+/** No control was recorded: no answer came, or the send threw (a refused call shape, a bug of ours). */
+type ControlFailure = NoAnswer | { readonly kind: 'send_threw' }
+
 /** A host control send: a failure is counted, never silent; settlement judges a missing control. */
 export async function sendCounted(
   core: ProveHostCore,
-  sendOnce: () => Promise<RecordedRoundExchange>,
-  onError?: (err: unknown) => void,
-): Promise<RecordedRoundExchange | null> {
+  sendOnce: () => ReturnType<AnonControlSend>,
+  counter = 'coding_prove.anon_control_failed',
+): Promise<Result<RecordedRoundExchange, ControlFailure>> {
   try {
-    return await sendOnce()
-  } catch (err) {
-    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-    core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
-    onError?.(err)
-    return null
+    const sent = await sendOnce()
+    if (isErr(sent)) core.onCounter?.(`${counter}.transport`)
+    return sent
+  } catch {
+    core.onCounter?.(`${counter}.error`)
+    return err({ kind: 'send_threw' })
+  }
+}
+
+/** What a page twin without an answer is recorded with. */
+function twinFailureReasonOf(failure: ControlFailure): string {
+  switch (failure.kind) {
+    case 'no_answer':
+      return failure.reasonCode
+    case 'send_threw':
+      return 'send_failed'
+    default:
+      return assertNever(failure, 'ControlFailure')
   }
 }
 
@@ -107,18 +123,15 @@ async function askPageAs(
   lane: AnonControlLane,
 ): Promise<TwinAnswer> {
   const url = `${probe.origin}${probe.pathAndQuery}`
-  let reason = 'send_failed'
-  const exchange = await sendCounted(
-    core,
-    () => {
-      const { headers } = probeAnonReplayHeaders(core, probe)
-      return send({ method: probe.method.toUpperCase(), url, headers }, lane)
-    },
-    err => {
-      if (err instanceof ProveHttpTransportError) reason = err.reasonCode
-    },
-  )
-  if (exchange === null) return { kind: 'unusable', answer: { kind: 'no_response', reason } }
+  const sent = await sendCounted(core, () => {
+    const { headers } = probeAnonReplayHeaders(core, probe)
+    return send({ method: probe.method.toUpperCase(), url, headers }, lane)
+  })
+  if (isErr(sent)) {
+    const reason = twinFailureReasonOf(sent.error)
+    return { kind: 'unusable', answer: { kind: 'no_response', reason } }
+  }
+  const exchange = sent.value
   const { status, exchangeId } = exchange
   state.choreography.transcript.rewrite(state, e =>
     e.exchangeId === exchangeId ? { ...e, [PAGE_TWIN]: twin } : e,
@@ -187,10 +200,10 @@ export async function sendPageTwins(
 
   try {
     await askAsGuest(core, state, probe, send, { settle, isShown, unobserved })
-  } catch (err) {
+  } catch (cause) {
     // The caller never learns of the jar then.
     endGuest(core, state)
-    throw err
+    throw cause
   }
   return 'opened'
 }
@@ -279,14 +292,14 @@ async function walkEntryPage(
   // What a browser's first visit asks for, and the routing headers the target rejects every request without.
   const headers = asRawCallerHeaders({
     ...scriptAnonReplayHeaders(core, probe.actorPersona, {}),
-    accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+    accept: PAGE_VISIT_ACCEPT,
   })
   let dial: HopDial
   try {
     dial = roundHopDialOf(state, origin)
-  } catch (err) {
+  } catch (cause) {
     // A copy of the target serves the target's origin alone. That matters only where a cookie is known to come from there.
-    if (entry.isKnownToReach) return unansweredEntry(proveSendFailureOf(err, 'http').reasonCode)
+    if (entry.isKnownToReach) return unansweredEntry(proveSendFailureOf(cause, 'http').reasonCode)
     core.onCounter?.('coding_prove.anon_control.entry_page_off_fork')
     return { kind: 'no_guest' }
   }
@@ -304,11 +317,11 @@ async function walkEntryPage(
         e => classifyTargetLoadStatus(e.status) === 'origin_down',
         () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
       )
-    } catch (err) {
+    } catch (cause) {
       // A phase the host ended settles nothing on this read.
       effectiveRoundSignal(state.signal).throwIfAborted()
       if (hasCookie) return { kind: 'warmed' }
-      return unansweredEntry(proveSendFailureOf(err, 'http').reasonCode)
+      return unansweredEntry(proveSendFailureOf(cause, 'http').reasonCode)
     }
     const { status } = page
     const given = storedCookiesOf(page.headers ?? {}, new URL(url), Date.now()).filter(cookie =>

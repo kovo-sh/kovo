@@ -118,12 +118,10 @@ describe('a new lead wakes a parked Root', () => {
     for (const text of wokenOn) assert.doesNotMatch(text, /^report /m, 'no worker settled')
   })
 
-  it('a lead waits on the board only while every prover slot is taken', () => {
+  it('a lead wakes it without a word on free slots', () => {
     const { board } = factBoundBoard()
     const { event } = board.postLead('w1', 'src', 'x', { kind: 'model_authored' })
-    const wakes = (activeProvers: number) =>
-      shouldWakeRoot({ kind: 'board', event }, { activeProvers, liveMaxProvers: 2 })
-    assert.deepEqual([wakes(0), wakes(1), wakes(2)], [true, true, false])
+    assert.equal(shouldWakeRoot({ kind: 'board', event }), true)
   })
 
   it('no swarm module tracks the parents of running forks', () => {
@@ -154,11 +152,7 @@ describe('what the sessions read', () => {
       'Choose personas from `/kovo-shared/personas.json` that actually cross an unintended boundary (peer-to-peer across tenants, ' +
       'teams, or owners, or a lower-privilege actor invoking a higher-privilege action); proving an intended feature for an ' +
       'authorized role is never a finding.'
-    for (const line of [
-      FORKED_PROVER_LINE,
-      workerDutyLine('prover', 'mounted'),
-      workerDutyLine('prover', 'black_box'),
-    ])
+    for (const line of [FORKED_PROVER_LINE, workerDutyLine('prover'), workerDutyLine('prover')])
       assert.equal(line.split(framing).length, 2)
   })
 
@@ -168,7 +162,7 @@ describe('what the sessions read', () => {
       root,
       /already read the target area, prefer a prover forked from it .* as lead, or name it in fork_from\./,
     )
-    assert.match(root, /you are woken on each new one while a prover slot is free/)
-    assert.doesNotMatch(root, /not woken/)
+    assert.match(root, /you are woken on each new one\. /)
+    assert.doesNotMatch(root, /not woken|while a prover slot is free/)
   })
 })

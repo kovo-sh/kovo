@@ -6,9 +6,9 @@
 // layered by in-phase causal depth, wrapped into sub-columns of WF.R rows, and
 // pulled toward the rows of their parents so handoffs read left to right.
 import { useMemo, useSyncExternalStore } from 'react'
-import { workerHistory } from '../../../domain.ts'
+import { isFixTrial, workerHistory } from '../../../domain.ts'
 import { isLiveWorkerStatus } from '../../../shared/run-status.ts'
-import { isTerminalStepStatus } from '../../../step-status.ts'
+import { isOpenStep } from '../../../step-status.ts'
 import { useRunModel } from '../data.tsx'
 import type { Assignment, ChainStep, RunEvent, RunModel } from '../model.ts'
 
@@ -60,7 +60,6 @@ export interface WfLayout {
 
 export const QUEUE_ID = 'queued-steps'
 export const isLive = (a: Assignment) => isLiveWorkerStatus(a.status)
-const isOpenStep = (status: ChainStep['status']) => !isTerminalStepStatus(status) || status === 'blocked'
 
 /** ≥ 8 workers in one phase sharing one title template ("Baseline capture · host") fold into a stack. */
 export function buildStacks(assignments: readonly Assignment[]): Stacks {
@@ -81,8 +80,8 @@ export function buildStacks(assignments: readonly Assignment[]): Stacks {
   return { of, groups }
 }
 
-/** Chain steps that are planned but have no worker yet (the original trace's "Queued chain steps" lane). */
-export const queuedSteps = (m: RunModel) => m.detail.chainSteps.filter(s => !s.assignedWorkerId && isOpenStep(s.status)).sort((a, b) => a.seq - b.seq)
+/** Follow-ups of the operator that wait for the model. */
+export const queuedSteps = (m: RunModel) => m.detail.chainSteps.filter(isOpenStep).sort((a, b) => a.seq - b.seq)
 
 export function buildLayout(m: RunModel, stacks: Stacks, expanded: ReadonlySet<string>): WfLayout {
   const d = m.detail
@@ -193,7 +192,7 @@ export function buildLayout(m: RunModel, stacks: Stacks, expanded: ReadonlySet<s
 
   let report: WfNode | null = null
   if (m.report) {
-    let ins = nodes.filter(n => (n.phase === 'verification' || n.phase === 'retest') && n.kind !== 'queue')
+    let ins = nodes.filter(n => (n.phase === 'verification' || isFixTrial(n.phase)) && n.kind !== 'queue')
     if (!ins.length) { const maxPi = Math.max(...nodes.map(n => n.pi)); ins = nodes.filter(n => n.pi === maxPi && n.kind !== 'queue') }
     const avg = ins.length ? Math.round(ins.reduce((s, n) => s + n.row, 0) / ins.length) : 0
     report = { id: 'report', kind: 'report', phase: 'report', pi: heads.length, row: avg, x, y: rowY(Math.min(avg, WF.R - 1)), createdAt: m.report.createdAt }

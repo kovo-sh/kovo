@@ -35,6 +35,7 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/lib/post-merge-p0-widen.mts',
   'scripts/check-post-merge-review.mts',
   'scripts/opus-diff-review.mjs',
+  'scripts/prove-review.mts',
   // Dispatch.
   'scripts/kovo-dispatch.mjs',
   'scripts/check-worker-brief.mjs',
@@ -46,6 +47,7 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/lib/pre-enqueue-sharded.mts',
   'scripts/check-oxfmt-changed.mjs',
   'scripts/ci-auto-heal.mjs',
+  'scripts/find-red-culprit.mts',
   'scripts/kovo-steer.mts',
   'scripts/pending-signoffs.mts',
   // The pool.

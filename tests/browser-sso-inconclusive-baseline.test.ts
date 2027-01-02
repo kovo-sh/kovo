@@ -25,25 +25,27 @@ const TOKEN = 'pat_Wq7Lm2Xr9Kt4Zb8Nv3'
 const MARKER = 'seed_Hc5Tq8Rm2Lx7Wb4K'
 const CLEAN_WIRE: RuntimeWireRequestAttestation = { hostAddedHeaders: [], csrf: 'not_bound' }
 
-const rpMessage: CrossSitePostMessage = {
+const rpMessage = (token: string): CrossSitePostMessage => ({
   isTrusted: true,
   origin: RP,
   frameUrl: `${RECEIVER}/`,
   dataType: 'string',
-  data: { kind: 'text', text: JSON.stringify({ access_token: TOKEN }) },
+  data: { kind: 'text', text: JSON.stringify({ access_token: token }) },
   receivedAt: 1500,
   target: 'page',
   receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },
-}
+})
 
-const page: SsoPageRef = {
+const pageOf = (token: string): SsoPageRef => ({
   origin: RECEIVER,
   targetOrigin: RP,
   session: {
-    witnesses: rootWitness({ messageLog: () => ({ kind: 'complete', messages: [rpMessage] }) }),
+    witnesses: rootWitness({
+      messageLog: () => ({ kind: 'complete', messages: [rpMessage(token)] }),
+    }),
     wireLog: losslessWire([]),
   } as unknown as CrossSiteOriginPageSession,
-}
+})
 
 function anonRead(
   id: string,
@@ -72,22 +74,38 @@ function anonRead(
 /** Judge 3A over anonymous baselines (sent before the 1500 callback) and one bearer redemption reading `MARKER`. */
 type Baseline = readonly [number, string, Readonly<Record<string, string>>?]
 
-function judge(baselines: ReadonlyArray<Baseline>) {
-  const spans = new Map<RecordedProveExchange, { sent: number; done: number }>()
-  const exchanges = baselines.map(([status, body, headers], i) => {
-    const ex = anonRead(`x_base_${i}`, null, status, body, headers)
-    spans.set(ex, { sent: 1000 + i * 20, done: 1010 + i * 20 })
-    return ex
-  })
+function judge(
+  baselines: ReadonlyArray<Baseline>,
+  delivered = TOKEN,
+  onJudge: () => void = () => {},
+) {
+  const exchanges = baselines.map(([status, body, headers], i): TimedRead => [
+    1000 + i * 20,
+    anonRead(`x_base_${i}`, null, status, body, headers),
+  ])
   const redeem = anonRead('x_redeem', `Bearer ${TOKEN}`, 200, `{"note":"${MARKER}"}`)
-  spans.set(redeem, { sent: 2000, done: 2010 })
+  return judgeReads([...exchanges, [2000, redeem]], delivered, onJudge)?.judgement
+}
+
+/** An anonymous exchange and when it was sent (the callback lands at 1500). */
+type TimedRead = readonly [number, RecordedProveExchange]
+
+function judgeReads(
+  reads: readonly TimedRead[],
+  delivered = TOKEN,
+  onJudge: () => void = () => {},
+) {
+  const spans = new Map(reads.map(([sent, ex]) => [ex, { sent, done: sent + 10 }]))
   const core = testProveHostCore({
     targetOrigin: RP,
     personas: [{ ...testProvePersona('principal_b', null), seedMarkers: [MARKER] }],
   })
-  const state = { exchanges: [...exchanges, redeem], canaries: [] } as unknown as RoundState
+  const state = { exchanges: reads.map(([, ex]) => ex), canaries: [] } as unknown as RoundState
   const spanOf = (ex: RecordedProveExchange) => spans.get(ex) ?? null
-  return judgeCrossSiteSso3A(core, state, [page], spanOf, evaluate => evaluate())?.judgement
+  return judgeCrossSiteSso3A(core, state, [pageOf(delivered)], spanOf, evaluate => {
+    onJudge()
+    return evaluate()
+  })
 }
 
 const PUBLIC = `{"note":"${MARKER}"}`
@@ -95,6 +113,54 @@ const PUBLIC = `{"note":"${MARKER}"}`
 describe('browser_sso 3A inconclusive anonymous baseline', () => {
   it('clean twin: a 401 anonymous baseline still confirms', () => {
     assert.equal(judge([[401, '{"error":"invalid_token"}']])?.confirmed, true)
+  })
+
+  it('a delivered token the redemption never carries is refused once, not once per baseline', () => {
+    const callsOver = (n: number): number => {
+      let calls = 0
+      const baselines = Array.from({ length: n }, (): Baseline => [401, '{"error":"no"}'])
+      const v = judge(baselines, 'pat_never_redeemed_0123456789', () => calls++)
+      assert.deepEqual([v?.confirmed, v?.reasonCode], [false, 'sso_redemption_unbound'])
+      return calls
+    }
+    assert.equal(callsOver(20), callsOver(1))
+  })
+
+  it('a credential-free follow-up read does not hide a later read presenting the minted session', () => {
+    const DENIED = '{"error":"no"}'
+    const note = (id: string, cookie: string | null, status: number, body: string) => {
+      const ex = anonRead(id, null, status, body)
+      const requestHeaders = { ...ex.requestHeaders, ...(cookie === null ? {} : { cookie }) }
+      return { ...ex, pathAndQuery: '/api/note', requestHeaders } as RecordedProveExchange
+    }
+    const session = 'sid=s_Jt6Vn3Qp8Yd2Gk5R'
+    const minted = { 'set-cookie': `${session}; Path=/; HttpOnly` }
+    const roundWith = (anonymousNote: readonly [number, string]) =>
+      judgeReads([
+        [1000, anonRead('x_base', null, 401, DENIED)],
+        [1100, note('x_note_base', null, ...anonymousNote)],
+        [2000, anonRead('x_redeem', `Bearer ${TOKEN}`, 200, '{"ok":true}', minted)],
+        [2100, note('x_note_anonymous', null, ...anonymousNote)],
+        [2200, note('x_note_session', session, 200, PUBLIC)],
+      ])
+    const v = roundWith([401, DENIED])
+    assert.equal(v?.judgement.confirmed, true, v?.judgement.reason ?? 'no outcome')
+    assert.deepEqual(v?.exchangeIds, ['x_base', 'x_redeem', 'x_note_base', 'x_note_session'])
+    // Clean twin: the note is public, so the minted session adds nothing.
+    assert.equal(roundWith([200, PUBLIC])?.judgement.confirmed, false)
+  })
+
+  it('a credential-free read after the redemption does not discard its direct confirmation', () => {
+    const roundWith = (anonymous: readonly [number, string]) =>
+      judgeReads([
+        [1000, anonRead('x_base_0', null, ...anonymous)],
+        [1100, anonRead('x_base_1', null, ...anonymous)],
+        [2000, anonRead('x_redeem', `Bearer ${TOKEN}`, 200, PUBLIC)],
+        [2100, anonRead('x_after', null, ...anonymous)],
+      ])?.judgement
+    const v = roundWith([401, '{"error":"no"}'])
+    assert.equal(v?.confirmed, true, v?.reason ?? 'no outcome')
+    assert.equal(roundWith([200, PUBLIC])?.confirmed, false)
   })
 
   it('a sibling 200 baseline already leaking the canary keeps rejecting', () => {
@@ -119,7 +185,7 @@ describe('browser_sso 3A inconclusive anonymous baseline', () => {
 
   for (const status of [302, 303, 307]) {
     it(`a ${status} anonymous redirect away to a same-site sign-in page is a valid control`, () => {
-      for (const location of ['/signin?next=%2Fapi%2Fme', `${RP}/account/enter`]) {
+      for (const location of ['/signin?next=%2Fapi%2Fme', `${RP}/account/login`]) {
         const v = judge([[status, '', { location }]])
         assert.equal(v?.confirmed, true, `${status} -> ${location}: ${v?.reasonCode}`)
       }
@@ -133,6 +199,9 @@ describe('browser_sso 3A inconclusive anonymous baseline', () => {
       { location: '/en/api/me' },
       { location: '/api/me?view=public' },
       { location: '?view=public' },
+      // Another page of the site that is no sign-in page may serve the same public content.
+      { location: `${RP}/account/enter` },
+      { location: '/cookie-consent' },
       { location: 'https://idp.example.invalid/authorize' },
       { location: 'javascript:alert(1)' },
       {},

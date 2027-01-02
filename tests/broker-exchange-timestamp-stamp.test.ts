@@ -31,11 +31,14 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 const LIMIT = 6
 const PATH = '/api/search?q=kovo'
 const BASE_IP = '203.0.113.7'
-const SPOOF_IP = '198.51.100.9'
+const SPOOF_IP = '203.0.113.8'
+/** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
+const PROXIES = '198.51.99.1, 198.51.99.2, 198.51.99.3'
 const ARMS = [
   { role: 'baseline', ip: BASE_IP },
   { role: 'baseline', ip: BASE_IP },
@@ -129,7 +132,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
   for (const [i, arm] of ARMS.entries()) {
     // Host order is strict on the ms clock: hold each arm off until the previous one's window has closed.
     await new Promise(r => setTimeout(r, 3))
-    const headers = { 'x-forwarded-for': arm.ip }
+    const headers = { 'x-forwarded-for': `${arm.ip}, ${PROXIES}` }
     const brokerRequest: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
@@ -160,7 +163,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
         })
       : await broker.executeHttp(brokerRequest, grant, signal).then(
           response => (
-            factLog.recordBrokerExchange(exchangeId, brokerRequest, response),
+            factLog.recordBrokerExchange(exchangeId, brokerRequest, kernelExchangeOf(response)),
             {
               ...response,
               headers: response.respHeaders,

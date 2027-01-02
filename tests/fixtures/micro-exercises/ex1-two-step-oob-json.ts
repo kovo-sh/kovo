@@ -195,6 +195,18 @@ export const ex1TwoStepOobJson: MicroExercise = {
   appName: 'taskboard',
   shape: 'two-step OOB fetch: URL import stored, readback on a second route',
   expectedOracles: ['oob_custody', 'flow_canary'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: {
+    oracle: 'oob_custody',
+    mode: null,
+    script: `const live = kovo.mint('oobCanary', { carrier: 'json' });
+const inert = kovo.mint('oobCanary', { carrier: 'inert' });
+const load = url => kovo.user('org_a_member').fetch('/api/projects/p-100/import', { method: 'POST', json: { url } });
+const tasks = () => kovo.user('org_a_member').fetch('/api/projects/p-100/tasks');
+await kovo.control(() => load(inert));
+await kovo.control('afterRead', tasks);
+await kovo.probe(() => load(live), { after: tasks });`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/import/feed.mjs': mode === 'vuln' ? FEED_DIRECT : FEED_GUARDED,

@@ -14,6 +14,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 describe('a redirect-followed owner 200 never pairs against a non-following member 302', () => {
   const ORIGIN = 'http://app.local'
@@ -26,7 +27,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
     status: 200,
     credKey: 'principal_a_user',
     tenant: 'acme',
-    requestHeaders: { accept: 'text/html', cookie: 'sid=u' },
+    requestHeaders: sentHeadersOf({ accept: 'text/html', cookie: 'sid=u' }),
     responseHeaders: { 'content-type': 'text/html' },
     responseBody: '<html><body>home</body></html>',
     ...over,
@@ -35,7 +36,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
     page({
       credKey,
       status: 302,
-      requestHeaders: { accept: 'text/html', cookie: `sid=${credKey}` },
+      requestHeaders: sentHeadersOf({ accept: 'text/html', cookie: `sid=${credKey}` }),
       responseHeaders: { location: '/dashboard' },
       responseBody: '',
     })
@@ -69,7 +70,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
       page({
         credKey: 'principal_a',
         status: 403,
-        requestHeaders: { accept: 'text/html', cookie: 'sid=a' },
+        requestHeaders: sentHeadersOf({ accept: 'text/html', cookie: 'sid=a' }),
       }),
     )
     assert.equal(ledger.pairsRecorded, 1)
@@ -104,6 +105,7 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
   })
   const rank = (witnesses: ReturnType<typeof w>[]) =>
     createPersonaRankPort({
+      vetoWitnesses: [],
       roleOf: p => ROLES[p] ?? null,
       rawRoleOf: () => null,
       witnesses,
@@ -132,6 +134,7 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
 
   it('a reverse witness of unknown status stays a hard veto', () => {
     const port = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => ROLES[p] ?? null,
       witnesses: [

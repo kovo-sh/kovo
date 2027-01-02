@@ -1,5 +1,5 @@
 /**
- * Re-verifying a stored lead always targets the lead's own host. Once that host leaves the approved scope the request is
+ * Re-verifying a lead (stored or finding-backed) always targets the lead's own host. Once that host leaves the approved scope the request is
  * refused before any command or disposition write, instead of running on the first approved host.
  * The real store, scope command and RPC handler run over a temp folder: no network, no Docker.
  */
@@ -11,10 +11,12 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
-import type { Execution } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import { runsRepo } from '../src/server/storage/repos/runs.ts'
+import { NoStep } from '../src/server/storage/step-machine.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun, withEnv } from './v4-tier-helpers.ts'
+import { holdEnv } from './helpers/env-hold.ts'
 
 const FIRST = 'http://127.0.0.1:4310'
 const SECOND = 'http://127.0.0.1:4311'
@@ -23,8 +25,20 @@ const SECOND = 'http://127.0.0.1:4311'
 async function harness(t: TestContext, leadOrigin: string) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-reverify-scope-'))
   const store = openPrimedStore(dir)
-  t.after(() => {
+  const wakes: true[] = []
+  class WatchedExecution extends Execution {
+    override wake(): void {
+      wakes.push(true)
+      super.wake()
+    }
+  }
+  // The scan it wakes finds no container program on this computer.
+  const docker = holdEnv({ DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock' })
+  const execution = new WatchedExecution(store, { deterministicOnly: true })
+  t.after(async () => {
+    await execution.stop()
     store.close()
+    docker[Symbol.dispose]()
     rmSync(dir, { recursive: true, force: true })
   })
   const { run } = await setupApprovedRun(store, { seeds: [FIRST, SECOND] })
@@ -37,7 +51,6 @@ async function harness(t: TestContext, leadOrigin: string) {
   })
   const repo = runsRepo(store)
   const commands: Parameters<typeof repo.command>[0][] = []
-  const wakes: true[] = []
   const context = createActionContext({
     store: () => store,
     runs: () => ({
@@ -47,7 +60,7 @@ async function harness(t: TestContext, leadOrigin: string) {
         return repo.command(input)
       },
     }),
-    execution: () => ({ wake: () => wakes.push(true) }) as unknown as Execution,
+    execution: () => execution,
   })
   const assetOn = (origin: string): string => {
     const asset = run.candidates.find(c => c.origin === origin)
@@ -56,16 +69,22 @@ async function harness(t: TestContext, leadOrigin: string) {
   }
   const reverify = () =>
     leadsRpc.reverifyLead(context, { runId: run.id, leadId: lead.id, title: 'ignored' })
+  /** A finding-backed lead has no stored row: the browser sends its title and, when known, its origin. */
+  const reverifyFindingBacked = (origin?: string) =>
+    leadsRpc.reverifyLead(context, {
+      ...{ runId: run.id, title: 'Draft finding' },
+      ...(origin ? { origin } : {}),
+    })
   const disposition = () =>
     store.listVerificationLeadsForRun(run.id).find(l => l.id === lead.id)?.operatorDisposition
-  return { store, run, commands, wakes, assetOn, reverify, disposition }
+  return { store, run, commands, wakes, assetOn, reverify, reverifyFindingBacked, disposition }
 }
 
 type Harness = Awaited<ReturnType<typeof harness>>
 
-function assertRefusedUntouched(h: Harness, host: string) {
+function assertRefusedUntouched(h: Harness, host: string, reverify: () => unknown = h.reverify) {
   const steps = h.store.listChainSteps(h.run.id).length
-  assert.throws(h.reverify, (error: Error) => {
+  assert.throws(reverify, (error: Error) => {
     assert.match(error.message, /no longer in the approved scope/)
     assert.ok(error.message.includes(host), 'the error names the lead host')
     return true
@@ -114,4 +133,37 @@ test('a lead on an approved host targets that host, not the first approved one',
   assert.deepEqual(step?.targetAssetIds, [h.assetOn(SECOND)])
   assert.equal(h.wakes.length, 1)
   assert.equal(h.disposition(), 'reverify_requested')
+})
+
+const hintSteps = (h: Harness) =>
+  h.store.listChainSteps(h.run.id).filter(s => s.title.startsWith('Operator hint'))
+
+test('a finding-backed lead on a host outside the approved scope is refused before any write', async t => {
+  const h = await harness(t, SECOND)
+  const away = 'http://127.0.0.1:4999'
+  assertRefusedUntouched(h, '127.0.0.1:4999', () => h.reverifyFindingBacked(away))
+})
+
+test('a finding-backed lead targets its own approved host, or none when its host is unknown', async t => {
+  const h = await harness(t, SECOND)
+  h.reverifyFindingBacked(SECOND)
+  h.reverifyFindingBacked()
+  assert.deepEqual(
+    hintSteps(h).map(s => [s.targetAssetIds, s.sourceOrigins]),
+    [
+      [[h.assetOn(SECOND)], [SECOND]],
+      [[], []],
+    ],
+  )
+})
+
+test('a follow-up sent for a host that is not approved is refused, and nothing is stored', async t => {
+  const h = await harness(t, SECOND)
+  const send = () =>
+    h.store.command({
+      ...{ requestId: randomUUID(), runId: h.run.id, action: 'inject_hint' },
+      ...{ hint: 'Look again', targetAssetId: randomUUID() },
+    })
+  assert.throws(send, { message: NoStep.OutOfScope })
+  assert.deepEqual(hintSteps(h), [])
 })

@@ -181,7 +181,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
         '--enable-experimental-regexp-engine-on-excessive-backtracks',
         '--regexp-backtracks-before-fallback=10000',
         'scripts/cli.ts',
-        ...['scan', '--local-lab', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
+        ...['scan', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
         ...['--output-dir', out, '--timeout-sec', '60', '--worker-concurrency', '1'],
         ...extra,
       ],
@@ -190,7 +190,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   const cli = await scan()
   const report = [cli.stderr, ...engine.refusals, ...outputs, ...progress].join('\n')
 
-  assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
+  assert.match(outputs[1] ?? '', /claimed #\d+ observed_wire=/, report)
   assert.match(outputs[3] ?? '', /kovo-board acquit: acquit_source_disabled: /, report)
   const facts = progress.flatMap(line => /anchored_dirs=\S+/.exec(line)?.[0] ?? [])
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/3'], report)

@@ -373,6 +373,27 @@ test('a typed key that is refused after a skipped step, or beside another setup,
   }
 })
 
+test('a typed key is refused while the code of a sign-in is awaited: the line with the code is the first next step', async t => {
+  for (const [args, isBeside] of [
+    [[], false],
+    [[], true],
+    [['--skip-model-key', '--app-current'], false],
+  ]) {
+    const h = harness(t)
+    withCodeSignIn(t, h)
+    if (args.length > 0) await h.cli(['setup', '--json', ...args])
+    await h.cli(['setup', '--json', '--model-key'], { env: SSH })
+    const lock = isBeside ? acquireSetupLock(h.home, Date.now(), process.ppid) : null
+    const refuse = () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH)
+    const { data, envelope } = await wait(h, refuse, { env: SSH })
+    lock?.release()
+    const again = args.length > 0 ? REDO : SETUP
+    assert.equal(data.next.command, again)
+    const commands = envelope.remediation.map(({ command }) => command)
+    assert.deepEqual(commands.slice(0, 2), [`${SETUP} --signin-code <code>`, again])
+  }
+})
+
 test('a refused key of another provider ends the wait, also when only the Kovo server refuses it', async t => {
   const reason = 'This key may not run models.'
   const refused = { kind: 'blocked', reason, remediation: [] }

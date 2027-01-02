@@ -15,6 +15,7 @@ import {
   loopbackLoginProject as project,
 } from '../helpers/persona-loopback-login-lab.ts'
 import { assertLayoutGates } from './_gates.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 test('real Chromium browser_session login succeeds on a plaintext loopback lab through the egress proxy', async t => {
   const executable = chromium.executablePath()
@@ -22,7 +23,7 @@ test('real Chromium browser_session login succeeds on a plaintext loopback lab t
   const origin = await loopbackLoginApp(t)
   const { storage, projectId, personaId } = project(t, origin)
   const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-  const result = await manager.authenticatePersona(storage, projectId, personaId)
+  const result = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   assert.equal(result.adapterUsed, 'browser_session')
   assert.equal(result.headerType, 'cookie')
   const sessionCookie = result.session?.value ?? ''

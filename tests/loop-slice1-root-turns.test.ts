@@ -38,6 +38,7 @@ import {
 } from '../src/server/api/routes/run-timeline.ts'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamTranscript } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
@@ -71,6 +72,7 @@ import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -108,7 +110,7 @@ async function runRoot(t: TestContext, turns: readonly Turn[]) {
   const { seam, run } = cell.cell
   const store = seam.storage as Store
   const pool = createWorkerShellPool({
-    ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 2 },
+    ...{ assignmentId: 'a1', runId: run.id, reposDir: SOURCE_REPO_DIR, capacity: 2 },
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => undefined,
     backend: {
@@ -338,8 +340,8 @@ test('the records hold no reply or tool output, and a planted credential is save
   const session = createSessionQuery(run.store.directory).session(
     parseSessionId(run.transcript.sessionId)!,
   )
-  assert.ok(session.kind === 'read')
-  const saved = JSON.stringify(session.turns)
+  assert.ok(session.ok && session.value.kind === 'read')
+  const saved = JSON.stringify(session.value.turns)
   assert.ok(saved.includes('REPLY-MARK') && !saved.includes('Board update'))
   const served = JSON.stringify(everything)
   assert.ok(served.includes('REPLY-MARK') && served.includes('ARG-MARK'))
@@ -417,8 +419,9 @@ test('saving host messages changes nothing a transcript reader sees', async t =>
     await say(4, 'assistant', 'second')
     await say(5, 'tool', 'out')
     await binding.close()
-    const read = createSessionQuery(directory).session(parseSessionId(sessionId)!)
-    assert.ok(read.kind === 'read')
+    const session = createSessionQuery(directory).session(parseSessionId(sessionId)!)
+    assert.ok(session.ok && session.value.kind === 'read')
+    const read = session.value
     const { recorded, committed, dropped } = binding.durability()
     return {
       ...{ observed, executed: binding.turnsExecuted(), recorded, committed, dropped },
@@ -671,10 +674,8 @@ test('every new endpoint keeps the run-ID and tenant checks', async t => {
     ({ kind: 'agent', runId, agentId, start, end }) as const
   const queries: RunTimelineQuery[] = [chatOf('root'), chatOf('missing', '-20')]
   const foreign = Object.create(store, {
-    getRunTenant: {
-      value: () => {
-        throw new Error('another tenant')
-      },
+    findRunTenant: {
+      value: () => err({ kind: 'run_of_other_tenant', tenantId: 'tenant-b', owner: 'tenant-a' }),
     },
   }) as Store
   const missing = await runTimelineResponse(() => store, {

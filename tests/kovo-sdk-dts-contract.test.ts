@@ -22,6 +22,7 @@ import {
   kovoCrossSiteApi,
   type KovoCrossSiteDeps,
 } from '../src/server/verify/coding-prove/prove-cross-site.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
@@ -87,14 +88,16 @@ async function openLoopbackCrossSite() {
     },
     controller.signal,
   )
-  const deps = {
+  const deps: KovoCrossSiteDeps = {
     gate: <T>(op: () => Promise<T>) => op(),
     callScript: () => assert.fail('no script callback is passed'),
     onCounter: undefined,
     port: {
       kind: 'bound',
+      dial: async () => CANONICAL_DIAL,
       open: async () => ({
         kind: 'open',
+        dial: CANONICAL_DIAL,
         origin: server.origin,
         targetOrigin,
         setRoutes: server.setRoutes.bind(server),
@@ -126,7 +129,10 @@ async function openLoopbackCrossSite() {
     emitCounter: () => undefined,
     onOriginOpened: () => undefined,
     onPageOpened: () => undefined,
-  } as unknown as KovoCrossSiteDeps
+    uncoveredOrigins: new Set(),
+    sinkNonce: () => ({ kind: 'unarmed' }),
+    liveEntry: (_persona, _custody, op) => op(),
+  }
   const api = await kovoCrossSiteApi(deps)()
   const get = (path: string) =>
     new Promise<void>((resolve, reject) => {
@@ -148,6 +154,7 @@ async function runtimeSurface() {
     oracle: 'tenancy_canary',
     script: `
       console.log('members', Object.keys(kovo).sort().join(','))
+      console.log('crossSite', Object.keys(kovo.crossSite).sort().join(','))
       // Computed kind: the static pre-flight linter rejects literal unknown kinds before any round runs.
       const probeKind = ['__unknown', 'kind__'].join('_')
       try { kovo.mint(probeKind) } catch (e) {
@@ -165,7 +172,7 @@ async function runtimeSurface() {
     )
     return list
   }
-  return { members: note('members'), mintKinds: note('mintKinds') }
+  return { members: note('members'), mintKinds: note('mintKinds'), crossSite: note('crossSite') }
 }
 
 function compile(files: Readonly<Record<string, string>>): string[] {
@@ -276,6 +283,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       ${exact('canonicalOracles', 'KovoCanonicalOracle', CANONICAL_PROVE_ORACLES)}
       ${exact('mintKinds', 'KovoMintKind', surface.mintKinds)}
       ${exact('members', 'keyof typeof kovo', surface.members)}
+      ${exact('crossSiteMembers', 'keyof KovoCrossSiteApi', surface.crossSite)}
       const dialectOracles: KovoOracleName[] = [${lit(oracles.flatMap(r => r.dialects.map(d => d.oracle)))}]
       const noteRoles: KovoExchangeRole[] = [${lit(noteRoles)}]
       async function proof(): Promise<void> {
@@ -389,6 +397,21 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         await xsAnonPage.close()
         await xsOwnerPage.close()
         await xs.close()
+        const sent = await kovo.crossSite.submitForm(kovo.users.anon, {
+          action: '/x', method: 'POST', enctype: 'multipart/form-data', fields: { a: canary }, timeout: 1000,
+          files: [{ name: 'f', filename: 'f.txt', contentType: 'text/plain', content: 'x' }],
+        })
+        const sentStatus: number = sent.status
+        const heard = await kovo.crossSite.ws('attacker', {
+          url: '/ws', protocol: ['v1'], messages: ['hi'], waitMessages: 1, timeout: 1000,
+        })
+        const heardAll: [boolean, number | null, readonly string[], string] =
+          [heard.connected, heard.closeCode, heard.messages, heard.origin]
+        console.log('transports', [sentStatus, sent.origin, heardAll])
+        // @ts-expect-error: a form sends GET or POST only
+        await kovo.crossSite.submitForm(kovo.users.anon, { action: '/x', method: 'PUT', fields: {} })
+        // @ts-expect-error: a browser socket takes no headers
+        await kovo.crossSite.ws(kovo.users.anon, { url: '/ws', headers: {} })
         console.log('xs', [xs.origin, xsMethod, xsPageMethod, xsReqs.length])
         // @ts-expect-error: the old CSRF-only wrapper options are gone
         await kovo.crossSite({ victim: kovo.users.anon, method: 'POST', url: '/x', read: '/me' })
@@ -396,7 +419,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       // SDK v2: every user carries { id, role, tenant } metadata and (await res.json()) is any (read fields directly).
       const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
       const jsonIsAny: 0 extends 1 & Awaited<ReturnType<KovoResponse['json']>> ? true : false = true
-      void [oracleNames, canonicalOracles, mintKinds, members, dialectOracles]
+      void [oracleNames, canonicalOracles, mintKinds, members, crossSiteMembers, dialectOracles]
       void [noteRoles, proof, userMeta, jsonIsAny]
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.ts': sample }), [])

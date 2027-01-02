@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,14 +15,18 @@ import { Execution } from '../src/server/execution.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
+import { On } from '../src/server/storage/run-machine.ts'
+import { lookAtStore } from '../src/server/storage/store-before-migration.ts'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { STORE_COLUMNS } from './fixtures/store-columns.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
-const ORIGIN = 'https://app.old-store.example'
+const ORIGIN = 'https://app.old-store.localhost'
 const NOW = 1_700_000_000_000
 
 /**
@@ -43,6 +47,13 @@ const ADDED_COLUMNS: readonly (readonly [table: string, columns: string])[] = [
   ['replay_specs', 'proof_kind proof_verdict proof_runtime proof_script_sha256'],
   ['replay_specs', 'proof_artifact_id proof_receipt'],
 ]
+
+/** Those of them that steps v22 and v24 dropped again. */
+const DROPPED_COLUMNS: ReadonlySet<string> = new Set([
+  'environment_mode',
+  'route_denylist',
+  'sandbox_write_allowlist',
+])
 
 const FINDING = {
   ...{ id: 'find-1', origin: ORIGIN, title: 'Old finding', status: 'pending', severity: 'high' },
@@ -176,12 +187,11 @@ test('a database of every earlier form opens with its rows, the newer columns an
       for (const [table, columns] of ADDED_COLUMNS) {
         const present = columnsOf(storage.client, table)
         for (const column of columns.split(' '))
-          assert.ok(present.includes(column), `${table}.${column}`)
+          assert.equal(present.includes(column), !DROPPED_COLUMNS.has(column), `${table}.${column}`)
       }
       assertColumnsOfTheForm(storage.client)
 
       assert.equal(storage.listWorkspace().projects[0]?.name, 'Old project')
-      assert.deepEqual(storage.project('proj-1').sandboxWriteAllowlist, [])
       const [profile] = storage.modelProfileRows.list()
       assert.deepEqual([profile?.name, profile?.roleAffinity], ['Old profile', 'any'])
       const run = storage.run('run-1')
@@ -234,6 +244,80 @@ const MISSES: Record<FailureTaxonomyBucket, number> = {
   ...{ context_reset: 0, tier_blocked: 0, trigger_miss: 1, jq_assertion_bug: 1 },
   ...{ spa_catchall_fp: 0, replay_spec_miss: 1, budget_exhausted: 0 },
 }
+
+test('before form 15, where each model names its own key: a look at the database says whether each model that is on finds it', t => {
+  const dir = tempDir(t)
+  writeOldDatabase(dir, 14)
+  const credentials = join(dir, 'credentials')
+  mkdirSync(credentials, { mode: 0o700 })
+  const modelKey = () => {
+    const look = lookAtStore(dir)
+    return look.kind === 'database' && look.modelKey
+  }
+  const withKey = () => {
+    const look = lookAtStore(dir)
+    return look.kind === 'database' && look.modelsWithKey
+  }
+  assert.equal(modelKey(), 'missing')
+  assert.deepEqual(withKey(), [])
+  writeFileSync(join(credentials, 'cred-1'), 'key', { mode: 0o600 })
+  assert.equal(modelKey(), 'there')
+  const db = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  db.exec(`INSERT INTO model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, updated_at, enabled)
+    VALUES ('mp-2', 'ws-1', 'Second', 'https://api.example/v1', 'm2', 'responses', 'cred-2', ${NOW}, 0)`)
+  assert.equal(modelKey(), 'there', 'one that is off needs none')
+  db.exec("UPDATE model_profiles SET enabled = 1 WHERE id = 'mp-2'")
+  assert.equal(modelKey(), 'missing')
+  assert.deepEqual(withKey(), [
+    String(db.prepare("SELECT id FROM model_profiles WHERE credential_id = 'cred-1'").get()?.id),
+  ])
+  db.close()
+})
+
+test('a run under a status word of an older Kovo does not keep the store from opening, and its row stays as it was', t => {
+  for (const [word, ended] of [
+    ['queued', false],
+    ['completed', true],
+    ['cancelled', true],
+    ['canceled', true],
+  ] as const) {
+    const dir = tempDir(t)
+    writeOldDatabase(dir, 2)
+    const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+    old.prepare('UPDATE runs SET status = ?').run(word)
+    old.close()
+    const storage = openStore(t, dir)
+    assert.equal(storage.run('run-1').status, word)
+    const stop = () => storage.send('run-1', On.Stop())
+    if (ended) assert.throws(stop, /already ended/)
+    else assert.equal(stop().status, 'stopped')
+  }
+})
+
+test('the trial of a patch that an older Kovo stored as a Verify Fix ends at the next start, and a real Verify Fix goes on', t => {
+  const dir = tempDir(t)
+  writeOldDatabase(dir, 18)
+  const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  old.exec("UPDATE runs SET status = 'complete', phase = 'complete'")
+  const insert =
+    old.prepare(`INSERT INTO assignments (id, run_id, phase, status, lease, lease_expires_at, scope_revision,
+      goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
+    VALUES (?, 'run-1', 'retest', 'running', 'dead', 1, 1, 1, ?, '[]', '[]', ?, 'Obj', ${NOW})`)
+  insert.run('trial', 'sess-2', 'Patch Gate 6 retest · Cross-tenant read')
+  insert.run('asked', 'sess-3', 'Verify Fix · Cross-tenant read')
+  old.close()
+
+  const storage = openStore(t, dir)
+  storage.recover()
+  const left = ['trial', 'asked'].map(id => storage.worker(id))
+  assert.deepEqual(
+    left.map(w => [w.phase, w.status, w.lease]),
+    [
+      ['patch_trial', 'canceled', null],
+      ['retest', 'queued', null],
+    ],
+  )
+})
 
 test('the tables a later form added take and merge rows in an upgraded database', t => {
   const dir = tempDir(t)
@@ -345,10 +429,10 @@ function approvedRun(t: TestContext) {
   t.after(() => storage.close())
   const requestId = () => ({ requestId: randomUUID() })
   const { id: projectId } = storage.createProject({
-    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN], environment: 'public' },
+    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN] },
   })
   const { id: runId } = storage.createRun({
-    ...{ ...requestId(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 2 },
+    ...{ ...requestId(), projectId, goal: 'g', capabilityTier: 2 },
     ...{ budgetUsd: 5, budgetRequests: 100, maxRpsPerOrigin: 5, workerConcurrency: 1 },
     ...{ workerMaxTurns: 10 },
   })
@@ -361,11 +445,11 @@ function approvedRun(t: TestContext) {
   })
   const run = storage.run(runId)
   const worker = storage.makeWorker(run, 'investigation', asset, 'Old work', 'Old work')
-  storage.updateWorker(worker.id, { status: 'complete' })
+  placeWorker(storage, worker.id, { status: 'complete' })
   return { storage, run, asset, worker }
 }
 
-test('a run an older Kovo left waiting for a replay finishes: the replay is retired unsent, and once', async t => {
+test('a run an older Kovo left waiting for a replay finishes: the finding is dismissed, and no replay starts', async t => {
   const { storage, run, asset, worker } = approvedRun(t)
 
   const request = { origin: ORIGIN, method: 'GET' as const, followRedirects: false }
@@ -383,7 +467,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   const stored = storage.createReplaySpec(run, worker, findingId, spec, [ORIGIN])
   const finding = { ...FINDING, id: findingId, status: 'pending', severity: 'high' } as const
   storage.upsertChainFinding(run, asset.id, finding, stored.id, [ORIGIN])
-  storage.updateRun(run.id, { phase: 'verification', status: 'running' })
+  placeRun(storage, run.id, { phase: 'verification', status: 'running' })
 
   const { promise: finished, resolve } = Promise.withResolvers<void>()
   t.after(
@@ -394,7 +478,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   let sent = 0
   const execution = new Execution(storage, {
     broker: new SealedRunBroker({
-      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       transport: async () => {
         sent += 1
         throw new Error('a retired replay sends nothing')
@@ -419,11 +503,10 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
     .find(f => f.id === findingId)
   assert.equal(row?.finding.status, 'dismissed')
   assert.match(row?.finding.reason ?? '', /retired_legacy_spec_kind/)
-  assert.equal(storage.getReplaySpec(run.id, stored.id).lastVerificationDiff?.verdict, 'dismissed')
-  const replays = storage.workerList(run.id).filter(w => w.stepId === stored.id)
   assert.deepEqual(
-    replays.map(w => [w.phase, w.status]),
-    [['verification', 'complete']],
+    storage.workerList(run.id).filter(w => w.stepId === stored.id),
+    [],
+    'no worker is made for the replay',
   )
 })
 

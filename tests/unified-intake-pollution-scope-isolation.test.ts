@@ -22,7 +22,6 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -30,11 +29,13 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf, grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { evidenceOf, leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const DOC = '/api/docs/7'
@@ -110,6 +111,8 @@ const recordedAs = (...ids: readonly string[]): RunAuthority => ({
 function decide(
   attempts: readonly KernelInputSnapshotV1[],
   authority: RunAuthority = NO_RUN_AUTHORITY,
+  /** The earlier exchanges the reviewer must be shown as possible grants, whenever the lead is argued. */
+  shown: readonly string[] = [],
 ): string {
   const decideIn = (ordered: readonly KernelInputSnapshotV1[]): string => {
     const [entry] = selectUnifiedReviewCandidates(
@@ -122,6 +125,7 @@ function decide(
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),
     )
+    if (entry?.kind === 'review') assert.deepEqual(entry.suspectedGrantIds, shown)
     if (entry?.kind === 'review') return `review:${entry.case.effect.probeExchangeId}`
     return entry?.kind === 'excluded' ? entry.reason : String(entry?.kind)
   }
@@ -135,7 +139,7 @@ const RENAME = fact('w', 'owner_a', ['PATCH', DOC], 200, LIVE, sending({ title: 
 const shareOn = (at: StateUniverse): KisFact =>
   fact('g', 'owner_a', ['POST', `${DOC}/shares`], 201, at, sending({ to: 'viewer' }))
 const scopeOf = (s: KernelInputSnapshotV1, run: RunAuthority = NO_RUN_AUTHORITY) =>
-  statePollutionOf(s, run)?.scope
+  grantReadingOf(s, run).refused?.scope
 const clean = round({ id: 'p2' })
 
 describe("1. a write between an attempt's own reads", () => {
@@ -148,15 +152,27 @@ describe("1. a write between an attempt's own reads", () => {
     assert.equal(decide([renamed, clean], recordedAs('w', 'p1', 'p2')), 'review:p2')
   })
 
-  test('CLEAN: a change of authority or a grant-window exchange taints the later attempt', () => {
-    for (const [code, scope] of [
-      ['intervening_share_or_grant', 'principal_authority'],
-      ['grant_window_single_use_redemption', 'grant_window'],
-      ['grant_window_token_relay', 'grant_window'],
-      ['grant_window_set_cookie', 'grant_window'],
-      ['grant_window_write', 'grant_window'],
-    ] as const) {
+  test('a change of authority or a grant-window exchange the kernel cites is shown beside the later attempt', () => {
+    for (const code of [
+      'intervening_share_or_grant',
+      'grant_window_single_use_redemption',
+      'grant_window_token_relay',
+      'grant_window_set_cookie',
+      'grant_window_write',
+    ]) {
       const granted = round({ id: 'p1', beside: [RENAME], rejected: [code, 'w'] })
+      assert.equal(scopeOf(granted), undefined, code)
+      for (const run of [NO_RUN_AUTHORITY, recordedAs('w', 'p1', 'p2')])
+        assert.equal(decide([granted, clean], run, ['w']), 'review:p2', code)
+    }
+  })
+
+  test('CLEAN: one that cites no exchange taints the later attempt, by its own scope', () => {
+    for (const [code, scope] of [
+      ['intervening_role_mutation', 'principal_authority'],
+      ['grant_window_token_relay', 'grant_window'],
+    ] as const) {
+      const granted = round({ id: 'p1', beside: [RENAME], rejected: [code, 'nothing'] })
       assert.equal(scopeOf(granted), scope, code)
       for (const run of [NO_RUN_AUTHORITY, recordedAs('w', 'p1', 'p2')])
         assert.equal(decide([granted, clean], run), 'state_pollution', code)
@@ -172,10 +188,12 @@ describe("1. a write between an attempt's own reads", () => {
         round({ id: 'p1', beside: [RENAME, share], rejected: ['intervening_mutation', 'w'] }),
       ],
     ] as const) {
-      assert.equal(scopeOf(polluted), 'principal_authority', name)
-      assert.equal(decide([polluted, clean]), 'state_pollution', name)
-      // The first attempt came after its rename, yet the uncited grant came before both.
-      assert.equal(decide([polluted, clean], recordedAs('g', 'p2', 'w', 'p1')), 'state_pollution')
+      assert.equal(scopeOf(polluted), 'round_readback_window', name)
+      // The spoiled attempt proves nothing, yet the reviewer of the other one is shown the grant it recorded.
+      assert.equal(decide([polluted, clean], NO_RUN_AUTHORITY, ['g']), 'review:p2', name)
+      assert.equal(decide([polluted, clean], recordedAs('g', 'p2', 'w', 'p1'), ['g']), 'review:p2')
+      assert.equal(scopeOf(withProvenFlip(polluted, 'g')), 'principal_authority', name)
+      assert.equal(decide([withProvenFlip(polluted, 'g'), clean]), 'state_pollution', name)
     }
   })
 
@@ -199,12 +217,9 @@ describe("1. a write between an attempt's own reads", () => {
 })
 
 describe('2. a grant on another fork behind a later attempt', () => {
-  /** The later attempt on the live target is polluted by a grant that ran before the clean one. */
+  /** The later attempt is polluted by a grant that ran before the clean one and lifted a refusal of its probe. */
   const later = (at: StateUniverse): KernelInputSnapshotV1 =>
-    round({
-      ...{ id: 'p2', beside: [shareOn(at)] },
-      rejected: ['intervening_share_or_grant', 'g'],
-    })
+    withProvenFlip(round({ id: 'p2', at, beside: [shareOn(at)] }), 'g')
   const order = recordedAs('g', 'p1', 'p2')
 
   test('TP: taints no earlier clean witness of the live target or of another fork', () => {
@@ -278,7 +293,7 @@ describe('3. what the run already knew before the round (real store)', () => {
         ...{ run, assignmentId: worker.id, secrets: [] },
         exchange: {
           ...{ origin: ORIGIN, method, pathAndQuery, personaHandle: who, status },
-          reqHeaders: brokerHeaderFields(JSON_TYPE),
+          reqHeaders: sentHeadersOf(JSON_TYPE),
           respHeaders: brokerHeaderFields(JSON_TYPE),
           ...{ mediaType: 'application/json', body: JSON.stringify(answer), bodyTruncated: false },
           reqBody:
@@ -295,7 +310,7 @@ describe('3. what the run already knew before the round (real store)', () => {
     assert.ok(grant && probe)
     const base = round({ id: probe.exchangeId, beside: [grant] })
     const snapshot = { ...base, ...custody, facts: [probe, grant] }
-    const pollution = statePollutionOf(snapshot, evidence.authority)
+    const pollution = grantFactOf(snapshot, evidence.authority)
     evidence.release()
     return pollution?.code ?? null
   }

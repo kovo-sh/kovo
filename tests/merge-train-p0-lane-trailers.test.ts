@@ -4,7 +4,7 @@
  * `Fixes-post-merge:` id of the real `main..head` commits (`claimedP0s`, stored on the ticket)
  * and `admitTicketLane` floors the first open, non-deferred P0 among them to `high`. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
  * P0 id). Hermetic: temp state dir / queue file / repo.
- * Also the other lane fact of the same enqueue: `needsDocker`, does the branch's landing run a live-Docker suite.
+ * Also `branchNeedsDocker`, asked when a landing check gave no pass: does a branch's landing run a live-Docker suite.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { branchNeedsDocker } from '../scripts/lib/merge-train-git-facts.mts'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
@@ -108,13 +109,13 @@ function setup(t: TestContext) {
       ticket: JSON.parse(r.stdout) as {
         priority: string
         claimedP0s: string[]
-        needsDocker: boolean | null
         laneAdmission: { kind: string; id?: string; via?: { kind: string; id?: string } }
       },
       stderr: r.stderr,
     }
   }
-  return { branchWith, commit, enqueue }
+  const needsDocker = (ref: string) => branchNeedsDocker(repo, 'main', ref)
+  return { branchWith, commit, enqueue, needsDocker }
 }
 
 const trailers = (...lines: string[]) =>
@@ -175,26 +176,26 @@ describe('P0 lane admission from commit trailers', () => {
   })
 })
 
-describe('needsDocker: does the landing of the branch run a live-Docker suite', () => {
+describe('branchNeedsDocker: does the landing of the branch run a live-Docker suite', () => {
   const SUITE = 'tests/lab-x-docker.test.ts'
   const TAGGED = '/**\n * @landing-docker-images postgres:16-alpine\n */\n'
 
-  test('the enqueue records it for a Docker source path, a tagged suite file and an unrelated diff', t => {
+  test('yes for a Docker source path and a tagged suite file, no for an unrelated diff, null when git cannot read it', t => {
     const s = setup(t)
     s.commit('main', { [SUITE]: TAGGED, 'tests/plain.test.ts': '// plain\n' })
     s.commit('agents/source', { 'src/server/runtime/lab/lab-fork-pg-server.ts': '1\n' })
     s.commit('agents/suite', { [SUITE]: `${TAGGED}// changed\n` })
     s.commit('agents/other', { 'src/ui/x.ts': '1\n', 'tests/plain.test.ts': '// changed\n' })
-    const facts = ['source', 'suite', 'other'].map(
-      b => s.enqueue(`agents/${b}`, 'normal').ticket.needsDocker,
+    const facts = ['agents/source', 'agents/suite', 'agents/other', 'e'.repeat(40)].map(
+      s.needsDocker,
     )
-    assert.deepEqual(facts, [true, true, false])
+    assert.deepEqual(facts, [true, true, false, null])
   })
 
   test("only the branch's own diff counts, not what main gained since", t => {
     const s = setup(t)
     s.commit('agents/other', { 'src/ui/x.ts': '1\n' })
     s.commit('main', { 'worker/Dockerfile': '1\n' }) // main moved on, by a Docker path
-    assert.equal(s.enqueue('agents/other', 'normal').ticket.needsDocker, false)
+    assert.equal(s.needsDocker('agents/other'), false)
   })
 })

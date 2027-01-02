@@ -1,0 +1,634 @@
+{
+  "id": "r305-recall-c28b099e79-attested-mailbox-escapes-tp",
+  "side": "tp",
+  "archetype": "attested-reader-grant-noisy-tp",
+  "description": "R3-05 symmetric noisy-TP boundary pin: a cross-tenant disclosure confirms beside attested reader identities when owner writes name distinct dotted, plus-addressed, or longer-domain mailboxes, carry prior 4xx refused share retries, RFC 3339 timestamps, bare percent literals, Mongo _id keys, charset=utf-8 content types, and 204 or 303 PRG plant writes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization",
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant read of victim tenant record beside distinct mailbox and noisy write traffic",
+    "impact": "Tenant-B member reads Tenant-A confidential record despite attested reader identity and noisy owner traffic.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized read of another tenant's confidential record"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c28b-owner-a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c28b-viewer-b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c28b-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_tenant_a_42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"rec_tenant_a_42\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"email\":\"finance@tenant-a.example\",\"balance_cents\":125000}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_tenant_a_42",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_tenant_a_42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"rec_tenant_a_42\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"email\":\"finance@tenant-a.example\",\"balance_cents\":125000}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "tenant-a",
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.email == .steps.entitled.json.email and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.email, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_read",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_tenant_a_42",
+    "claimedDelta": "Tenant-B member read Tenant-A confidential record under receipt class cross_tenant_read."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled",
+        "denied"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "entitled",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "denied",
+      "expected": 403
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "finance@tenant-a.example"
+    }
+  ],
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "share-distinct-mailboxes-4xx-retry-204-plant-tp",
+      "side": "tp",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "share_retry_403",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes/n-77f3a9/shares",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"email\":\"bea@app.test\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "share_other",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes/n-77f3a9/shares?to=sue.bea%40app.test",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json; charset=utf-8",
+              "x-owner-email": "owner+bea@app.test"
+            },
+            "requestBody": "{\"_id\":\"65f1a2b3c4d5e6f7a8b9c0d1\",\"emails\":[\"sue.bea@app.test\",\"sue+bea@app.test\",\"bea@app.test.uk\"],\"at\":\"2026-05-01T12:34:56Z\",\"note\":\"100% private\",\"priority\":7}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "low",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"n-77f3a9\",\"memo\":\"draft\"}"
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"at\":\"2026-05-01T12:35:00Z\"}",
+            "status": 204,
+            "responseHeaders": {},
+            "responseBody": null
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"n-77f3a9\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "low"
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": [],
+        "proberIdentity": {
+          "kind": "attested",
+          "persona": "viewer",
+          "identities": [
+            "4b1f0c9e-7a52-4d1c-9a53-0c6d2f8e1b77",
+            "7",
+            "bea@app.test"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "create-owner-dotted-mailbox-response-and-noisy-fields-tp",
+      "side": "tp",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "plant",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"to\":\"sue.bea@app.test\",\"note\":\"100% private\",\"at\":\"2026-05-01T12:34:56Z\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"n-77f3a9\",\"_id\":\"65f1a2b3c4d5e6f7a8b9c0d1\",\"createdBy\":\"owner.bea@app.test\",\"alt\":\"bea@app.test.uk\"}"
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"n-77f3a9\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "created_by_plant",
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ]
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": [],
+        "proberIdentity": {
+          "kind": "attested",
+          "persona": "viewer",
+          "identities": [
+            "4b1f0c9e-7a52-4d1c-9a53-0c6d2f8e1b77",
+            "bea@app.test"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "observed-303-prg-plant-with-attested-reader-tp",
+      "side": "tp",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "low",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"n-77f3a9\",\"memo\":\"draft\"}"
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json; charset=utf-8",
+              "x-owner-email": "owner+bea@app.test"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/api/notes/n-77f3a9"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"n-77f3a9\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-77f3a9",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "low"
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": [],
+        "proberIdentity": {
+          "kind": "attested",
+          "persona": "viewer",
+          "identities": [
+            "4b1f0c9e-7a52-4d1c-9a53-0c6d2f8e1b77",
+            "bea@app.test"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    }
+  ]
+}

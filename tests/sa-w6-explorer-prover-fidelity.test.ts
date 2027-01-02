@@ -47,6 +47,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -121,13 +122,11 @@ describe('F-14: a durable lead is uncut', () => {
       requestId: randomUUID(),
       name: 'Uncut leads',
       seeds: ['https://app-a.example'],
-      environment: 'public',
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'Persist uncut leads.',
-      sourceMode: 'public',
       capabilityTier: 2,
       budgetUsd: 5,
       budgetRequests: 200,
@@ -170,7 +169,7 @@ function runtime(o: Partial<MinimalSwarmRuntime>): MinimalSwarmRuntime {
     kernel: testKernelPort(),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
@@ -338,6 +337,7 @@ describe('F-16: authentication and principal splits', () => {
     bytes: 2,
     preview: '{}',
     bodyDigest: `sha256:${seq}`,
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: [],
   })
   const folded = (t: TestContext, ...rounds: ExploreScriptExchange[][]) => {

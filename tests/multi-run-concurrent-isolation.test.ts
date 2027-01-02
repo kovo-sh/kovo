@@ -54,6 +54,8 @@ import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -166,7 +168,7 @@ async function sharedHost(t: TestContext) {
   const open = async (tag: Tag): Promise<OpenRun> => {
     const cell = await createInProcessExecutionSeam({
       storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       services,
       target: origin,
       environment: 'local-lab',
@@ -415,19 +417,23 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
       fronts: () => [],
       signal,
     })
-    const s0 = await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal })
-    const iso = await startForkIsolation(
-      io,
-      {
-        runId,
-        servers: [s0],
-        peers: [],
-        resolver: ENGINE,
-        ...noSiblings(LIVE_NET),
-        readyTimeoutMs: 2_000,
-        signal,
-      },
-      ledgers[tag],
+    const s0 = clonedOrThrow(
+      await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal }),
+    )
+    const iso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [s0],
+          peers: [],
+          resolver: ENGINE,
+          ...noSiblings(LIVE_NET),
+          readyTimeoutMs: 2_000,
+          signal,
+        },
+        ledgers[tag],
+      ),
     )
     return { s0, iso }
   }
@@ -544,7 +550,7 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
       }
       return ''
     }
-    if (verb === 'inspect' && args.includes('{{.Id}}')) {
+    if (verb === 'inspect' && args.includes('{{.ID}}')) {
       const name = args.at(-1) ?? ''
       if (!containers.has(name)) throw new Error(`Error: No such container: ${name}`)
       ids += 1

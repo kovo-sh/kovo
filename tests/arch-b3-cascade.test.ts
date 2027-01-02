@@ -13,6 +13,8 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import * as schema from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -34,8 +36,7 @@ function withTempStore(
 
 const RUN_SCOPED_TABLES = [
   'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
-  'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
-  'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
+  'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
   'evidence', 'findings', 'patch_proposals', 'reports',
   'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
   'second_order_canaries', 'board_members', 'board_messages',
@@ -60,7 +61,7 @@ function seedFullRunGraph(
   const sessionId = `sess-${randomUUID()}`
   const assignmentId = randomUUID()
 
-  store.db.insert(schema.assignments).values({
+  insertWorker(store, {
     id: assignmentId,
     runId: run.id,
     phase: 'investigation',
@@ -73,7 +74,7 @@ function seedFullRunGraph(
     title: 'Investigate target',
     objective: 'Check endpoints',
     createdAt: now,
-  }).run()
+  })
 
   const factId = randomUUID()
   store.db.insert(schema.facts).values({
@@ -125,7 +126,7 @@ function seedFullRunGraph(
     skills: [],
     dependsOnFactIds: [],
     dependsOnStepIds: [],
-    status: 'complete',
+    status: 'ready',
     sourceOrigins: [origin],
     createdAt: now,
     updatedAt: now,
@@ -161,34 +162,6 @@ function seedFullRunGraph(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(exchangeId, run.id, origin, 'GET', '/api/items', '{}', '{}', '{"ok":true}')
   }
-
-  store.db.insert(schema.approvalRequests).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    rationale: 'Verify write path',
-    requestPreview: 'POST /api/items',
-    status: 'denied',
-    expiresAt: now + 60_000,
-    createdAt: now,
-  }).run()
-
-  store.db.insert(schema.approvalLeases).values({
-    id: randomUUID(),
-    runId: run.id,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    routePattern: '/api/items',
-    status: 'revoked',
-    createdBy: 'operator',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
 
   const evidenceId = randomUUID()
   store.db.insert(schema.evidence).values({
@@ -676,8 +649,6 @@ test('raw SQL DELETE FROM runs cascades every child table while preserving sibli
     requestId: randomUUID(),
     name: 'Cascade Run Target',
     seeds: ['https://run-cascade.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const runA = seedFullRunGraph(store, dir, project.id, 'https://run-cascade.example.com')
   const runB = seedFullRunGraph(store, dir, project.id, 'https://run-cascade.example.com')
@@ -723,15 +694,11 @@ test('raw SQL DELETE FROM projects cascades runs, specs, personas, assets, and a
     requestId: randomUUID(),
     name: 'Project Alpha',
     seeds: ['https://alpha-cascade.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Project Beta',
     seeds: ['https://beta-cascade.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
 
   const runA1 = seedFullRunGraph(store, dir, projectA.id, 'https://alpha-cascade.example.com')
@@ -806,8 +773,6 @@ test('raw SQL intermediate cascades on assignments, endpoints, and replay_specs'
     requestId: randomUUID(),
     name: 'Intermediate Cascade',
     seeds: ['https://mid.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const seeded = seedFullRunGraph(store, dir, project.id, 'https://mid.example.com')
 
@@ -829,9 +794,9 @@ test('raw SQL intermediate cascades on assignments, endpoints, and replay_specs'
     0,
   )
 
-  // 3. Deleting an assignment cascades facts, broker_exchanges, approval_requests, evidence
+  // 3. Deleting an assignment cascades facts, broker_exchanges, evidence
   store.client.prepare('DELETE FROM assignments WHERE id = ?').run(seeded.assignmentId)
-  for (const table of ['facts', 'broker_exchanges', 'approval_requests', 'evidence'] as const) {
+  for (const table of ['facts', 'broker_exchanges', 'evidence'] as const) {
     const count = Number(
       (store.client.prepare(`SELECT count(*) AS c FROM ${table} WHERE assignment_id = ?`).get(seeded.assignmentId) as { c: number }).c,
     )
@@ -844,8 +809,6 @@ test('raw SQL DELETE FROM runs works cleanly when ftsMode is off (no FTS table)'
     requestId: randomUUID(),
     name: 'No-FTS Target',
     seeds: ['https://nofts.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const seeded = seedFullRunGraph(store, dir, project.id, 'https://nofts.example.com', { skipFts: true })
 
@@ -869,15 +832,11 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
     requestId: randomUUID(),
     name: 'Fresh Project A',
     seeds: ['https://fresh-a.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Fresh Project B',
     seeds: ['https://fresh-b.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
 
   const sharedBlob = `shared-blob-${randomUUID()}`
@@ -930,10 +889,10 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
   )
 }))
 
-/** Bootstrap a genuine pre-cascade SQLite DB from the legacy v2 Drizzle migration SQL (0 ON DELETE CASCADE!). */
+/** Bootstrap a genuine pre-cascade SQLite DB from the frozen first v2 schema (0 ON DELETE CASCADE!). */
 function bootstrapLegacyDb(dir: string): void {
   const legacySql = readFileSync(
-    join(REPO_ROOT, 'drizzle', '20261120220711_guardian_v2_initial', 'migration.sql'),
+    join(REPO_ROOT, 'tests', 'fixtures', 'legacy-v2-initial-schema.sql'),
     'utf8',
   )
   const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
@@ -966,15 +925,11 @@ test('Store.deleteRun and Store.deleteProject stay 100% backward-compatible on l
         requestId: randomUUID(),
         name: 'Legacy Alpha',
         seeds: ['https://legacy-a.example.com'],
-        environment: 'public',
-        includeSubdomains: true,
       })
       const projectB = store.createProject({
         requestId: randomUUID(),
         name: 'Legacy Beta',
         seeds: ['https://legacy-b.example.com'],
-        environment: 'public',
-        includeSubdomains: true,
       })
 
       const runA1 = seedFullRunGraph(store, dir, projectA.id, 'https://legacy-a.example.com')
@@ -1070,8 +1025,6 @@ test('legacy Store.deleteRun and Store.deleteProject tolerate absent child table
         requestId: randomUUID(),
         name: 'Partial Schema',
         seeds: ['https://partial.example.com'],
-        environment: 'public',
-        includeSubdomains: true,
       })
       const runA = seedFullRunGraph(store, dir, project.id, 'https://partial.example.com')
       const runB = seedFullRunGraph(store, dir, project.id, 'https://partial.example.com')
@@ -1183,8 +1136,6 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     requestId: randomUUID(),
     name: 'Fail-Closed Safety Target',
     seeds: ['https://safety.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const createdRun = store.createRun(newRun.parse({
     requestId: randomUUID(),
@@ -1195,12 +1146,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
   const run = store.run(createdRun.id)
   const origin = 'https://safety.example.com'
 
-  // 1. Store.hasExplicitEnvironmentMode public hook (R2-01 completion)
-  assert.equal(store.hasExplicitEnvironmentMode(run.id), false)
-  store.setEnvironmentMode(store.run(run.id), 'staging_isolated')
-  assert.equal(store.hasExplicitEnvironmentMode(run.id), true)
-
-  // 2. getDeclinedOrigins / isOriginDeclined / admitDynamicOrigin fail closed on corrupt JSON
+  // 1. getDeclinedOrigins / isOriginDeclined / admitDynamicOrigin fail closed on corrupt JSON
   store.runsRepo.setOriginRole(store.run(run.id), 'https://declined.safety.example.com', 'asset')
   assert.equal(store.runsRepo.isOriginDeclined(run.id, 'https://declined.safety.example.com'), true)
 
@@ -1227,7 +1173,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
   // 3. artifact-ttl protects messages.evidence_ids
   const oldTs = Date.now() - 10 * 24 * 60 * 60_000
   const assignmentId = randomUUID()
-  store.db.insert(schema.assignments).values({
+  insertWorker(store, {
     id: assignmentId,
     runId: run.id,
     phase: 'investigation',
@@ -1240,7 +1186,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     title: 'TTL check',
     objective: 'Seed evidence',
     createdAt: oldTs,
-  }).run()
+  })
 
   const msgEvId = `ev-msg-${randomUUID()}`
   const orphanEvId = `ev-orphan-${randomUUID()}`
@@ -1266,7 +1212,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     evidenceIds: [msgEvId],
     createdAt: oldTs,
   }).run()
-  store.client.prepare("UPDATE runs SET status = 'complete' WHERE id = ?").run(run.id)
+  placeRun(store, run.id, { status: 'complete' })
 
   // 4. Corrupt JSON in a citing column MUST abort the entire TTL prune with ZERO deletions!
   store.client.prepare('UPDATE messages SET evidence_ids = ? WHERE id = ?').run('{not-valid-json', msgId)

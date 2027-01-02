@@ -36,20 +36,15 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalLeases",
-          "approvalPolicy",
           "audit",
           "canRead",
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
-        "tier3CoordinatorWired": true,
-        "stateChangeLedgerWired": true,
-        "burstApprovalInstancesWired": true
+        "stateChangeLedgerWired": true
       }
     },
     "dood": {
@@ -87,20 +82,15 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalLeases",
-          "approvalPolicy",
           "audit",
           "canRead",
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
-        "tier3CoordinatorWired": true,
-        "stateChangeLedgerWired": true,
-        "burstApprovalInstancesWired": true
+        "stateChangeLedgerWired": true
       }
     },
     "local-jq": {
@@ -138,20 +128,15 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalLeases",
-          "approvalPolicy",
           "audit",
           "canRead",
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
-        "tier3CoordinatorWired": true,
-        "stateChangeLedgerWired": true,
-        "burstApprovalInstancesWired": true
+        "stateChangeLedgerWired": true
       }
     }
   }

@@ -17,6 +17,7 @@ import {
   type FieldRestrictionTarget,
 } from '../src/server/verify/coding-prove/prove-field-restriction-premises.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const OPENAPI = {
   openapi: '3.0.3',
@@ -156,7 +157,7 @@ describe('field-restriction premise verifier', () => {
           text: JSON.stringify(OPENAPI),
         },
       },
-      source: { kind: 'unavailable', reason: 'no repo' },
+      source: TEST_SOURCE_REPO,
     })
     assert.ok(r.kind === 'resolved' && r.premise.kind === 'schema_read_only')
     assert.equal(r.premise.file, 'https://app.test/openapi.json')
@@ -169,60 +170,6 @@ describe('field-restriction premise verifier', () => {
       source: mounted(),
     })
     assert.equal(escape.kind, 'rejected')
-  })
-
-  it('verifies whitebox anchors by the field identifier on the anchored line', () => {
-    const declared = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['grade']),
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/member.ts', line: 3 },
-        restriction: 'x',
-      },
-      source: mounted(),
-    })
-    assert.ok(
-      declared.kind === 'resolved' && declared.premise.kind === 'whitebox_declared_restriction',
-    )
-    const wrongLine = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['grade']),
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/member.ts', line: 2 },
-        restriction: 'x',
-      },
-      source: mounted(),
-    })
-    assert.deepEqual(wrongLine.kind === 'rejected' && wrongLine.reason, 'field_token_absent')
-  })
-
-  it('needs a foreign-tenant mint of another persona for cross_tenant_reference', () => {
-    const mint = {
-      canary: 'c7a1f0e2-4b1d-4c55-9a3e-1f2d3c4b5a69',
-      ownerPersona: 'victim',
-      ownerTenant: 't-victim',
-      purpose: 'victim_seed' as const,
-    }
-    const ok = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['teamRef']),
-      evidence: {
-        kind: 'cross_tenant_reference',
-        mint,
-        writer: { principalId: 'attacker', tenant: 't-attacker' },
-      },
-      source: mounted(),
-    })
-    assert.equal(ok.kind, 'resolved')
-    const sameTenant = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['teamRef']),
-      evidence: {
-        kind: 'cross_tenant_reference',
-        mint,
-        writer: { principalId: 'attacker', tenant: 't-victim' },
-      },
-      source: mounted(),
-    })
-    assert.deepEqual(sameTenant.kind === 'rejected' && sameTenant.reason, 'mint_not_foreign')
   })
 
   it('mints a self-grant authority premise only for a low-priv writer on its own record', () => {
@@ -284,7 +231,7 @@ describe('field-restriction premise: concrete request media type', () => {
           text: JSON.stringify({ openapi: '3.0.3', ...root, paths: { '/settings': { post: op } } }),
         },
       },
-      source: { kind: 'unavailable', reason: 'no repo' },
+      source: TEST_SOURCE_REPO,
     })
   const resolveContent = (content: Json, mediaType: string, fieldPath?: string[]) =>
     resolveOp({ requestBody: { content } }, mediaType, fieldPath)

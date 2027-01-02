@@ -7,6 +7,7 @@ import type { StoredVerificationLead } from '../../storage/repos/verification-le
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReviewPacket } from '../../observability/post-loop-review.ts'
+import { claimViewOf } from '../replay/kis-sealed-claims-codec.ts'
 import { drained } from '../../core/async/sliced-steps.ts'
 import { ContractViolationError } from '../../core/contracts/index.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
@@ -15,11 +16,12 @@ import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
 import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
 import { defenseAttorneySystemPromptOf, projectDefenseCaseFile } from './case-file.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
+import { writtenRecordOwnerOf } from './own-record-defect.ts'
 import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
-import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
+import { VERDICT_CONFIDENCES, type ConfidenceOrder } from './reviewer-reply.ts'
 import { spanClaimProbeOf } from './span-claim-check.ts'
-import { exchangeCountsOf, submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
+import { submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
 import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   exclusionDetailOf,
@@ -28,6 +30,7 @@ import {
   type LeadWitnesses,
   type ReviewIntake,
   type SealedEffectCase,
+  type SourceReviewFactsOfRun,
   type UnifiedIntakeInput,
 } from './unified-intake.ts'
 import { thinWireGapOf, type AbstainAssessment } from './verdict.ts'
@@ -40,18 +43,18 @@ export type IntakePass = Pick<
   | 'snapshotOf'
   | 'observedDenialsOf'
   | 'settledChoices'
-  | 'source'
   | 'effects'
   | 'authority'
   | 'secrets'
->
+> & { readonly source: SourceReviewFactsOfRun }
 
-export const operationOf = (lead: StoredVerificationLead): string =>
-  `${lead.method.toUpperCase()} ${lead.pathTemplate}`
+export const operationOf = (
+  lead: Pick<StoredVerificationLead, 'method' | 'pathTemplate'>,
+): string => `${lead.method.toUpperCase()} ${lead.pathTemplate}`
 
-const labelsOf = (draw: HostDraw): LabelPermutation => {
-  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-  return [a!, b!, c!]
+const confidenceOrderOf = (draw: HostDraw): ConfidenceOrder => {
+  const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
+  return [a!, b!, c!, d!]
 }
 
 /** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
@@ -61,7 +64,7 @@ export function witnessesOf(
 ): LeadWitnesses {
   const read = (ref: StoredWitnessRef): LeadWitness | null => {
     const snapshot = snapshotOf(lead, ref)
-    return snapshot === null ? null : { ref, snapshot }
+    return snapshot === null ? null : { ref, snapshot: claimViewOf(snapshot, lead.oracle) }
   }
   const ownRef = ownWitnessRefOf(lead)
   const own = ownRef === null ? null : read(ownRef)
@@ -91,14 +94,18 @@ function withoutProbes(
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
 export function briefOfCase(
-  { doc, premise }: SealedEffectCase,
+  { doc, effect, premise }: SealedEffectCase,
   call: {
     readonly leadId: string
-    readonly labels: LabelPermutation
+    readonly confidenceOrder: ConfidenceOrder
   },
 ): AttorneyBrief {
   const { omittedExchanges, omittedCatalogSha256 } = doc
-  const offer: VerdictOffer = { labels: call.labels, ...exchangeCountsOf(doc), ...premise }
+  const offer: VerdictOffer = {
+    confidenceOrder: call.confidenceOrder,
+    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner, effect),
+    ...premise,
+  }
   return {
     leadId: call.leadId,
     system: defenseAttorneySystemPromptOf(),
@@ -116,8 +123,8 @@ export interface PreparedPass {
   readonly decided: readonly LeadJudgedOutcome[]
   /** In intake order. */
   readonly briefed: readonly BriefedCase[]
-  /** The label order of each case's second review, should it earn one (index-aligned with `briefed`). */
-  readonly reopenLabels: readonly LabelPermutation[]
+  /** The level order of each case's second review, should it earn one (index-aligned with `briefed`). */
+  readonly reopenOrders: readonly ConfidenceOrder[]
   readonly witnessesSettled: number
 }
 
@@ -156,7 +163,10 @@ function packetFor(
   draw: HostDraw,
 ): BuiltPacket {
   try {
-    const brief = briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) })
+    const brief = briefOfCase(sealedCase, {
+      leadId: lead.id,
+      confidenceOrder: confidenceOrderOf(draw),
+    })
     return { kind: 'built', brief, named: packetOf(brief) }
   } catch (error) {
     return { kind: 'faulted', error }
@@ -255,7 +265,7 @@ export function* prepareInSteps(
         })
         break
       case 'review': {
-        const { lead, case: sealedCase, question, shownDenials, shownIdentityKeys } = entry
+        const { lead, route, case: sealedCase, question, shownDenials, shownIdentityKeys } = entry
         const probe = spanClaimProbeOf(sealedCase.doc)
         if (probe === null) {
           decided.push(PROBE_UNRESOLVED)
@@ -272,6 +282,7 @@ export function* prepareInSteps(
           ...packet.named,
           entry,
           lead,
+          route,
           question,
           shownDenials,
           shownIdentityKeys,
@@ -282,7 +293,7 @@ export function* prepareInSteps(
             suspectedGrants: sealedCase.doc.suspectedGrants.length,
           },
           brief,
-          review: { kind: 'sealed_effect', probe },
+          probe,
           effect: sealedCase.effect,
           bearing: sealedCase.bearing,
         })
@@ -294,7 +305,7 @@ export function* prepareInSteps(
     }
   }
   // Drawn after every first brief, so a second review never moves the draw of a first one.
-  const reopenLabels = briefed.map(() => labelsOf(draw))
+  const reopenOrders = briefed.map(() => confidenceOrderOf(draw))
   const planned = intake.filter(entry => !unbriefed.has(entry))
-  return { intake: planned, decided, briefed, reopenLabels, witnessesSettled }
+  return { intake: planned, decided, briefed, reopenOrders, witnessesSettled }
 }

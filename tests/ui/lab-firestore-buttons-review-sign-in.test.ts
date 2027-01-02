@@ -10,6 +10,7 @@ import { before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { RefreshTrigger } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { pause, startReview, until } from '../helpers/lab-firestore-buttons-review.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 // A missing browser fails here, by name, and not as a sign-in that did not work.
@@ -53,7 +54,9 @@ test('a sign-in in the middle of a scan', async t => {
   await t.test('that belongs to no run marks nothing, and saves its own record', async t => {
     const [count, marks] = [changes().length, run.marks().length]
     const verdict = await run.proves(() =>
-      kovo.manager.authenticatePersona(kovo.store, kovo.projectId, ada, undefined, undefined, {}),
+      kovo.manager
+        .authenticatePersona(kovo.store, kovo.projectId, ada, undefined, undefined, {})
+        .then(succeeded),
     )
     assert.ok(changes().length > count)
     assert.ok(changes().every(({ body }) => JSON.stringify(body).includes('/kc_signed/ada')))

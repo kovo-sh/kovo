@@ -26,7 +26,6 @@ const NEW_TABLES = [
 ]
 const NEW_COLUMNS = {
   model_profiles: ['role_affinity'],
-  projects: ['sandbox_write_allowlist'],
   runs: ['dynamic_step_budget', 'multi_trial_enabled', 'phase0_completed_at'],
   chain_steps: ['specialist_profile', 'trial_group_id', 'trial_index'],
   replay_specs: ['attempt_count', 'verified_inline', 'last_verification_diff'],
@@ -150,6 +149,8 @@ test('a database from before these tables is upgraded without losing a row, and 
        VALUES ('old-1', ?, 'asset-1', 1, 'chain', 'old-1', 'multi_step_chain', ?, ?)`,
     )
     .run(runId, JSON.stringify([ORIGIN]), JSON.stringify(oldFinding))
+  // What v22 dropped is back.
+  raw.exec("ALTER TABLE projects ADD COLUMN environment TEXT NOT NULL DEFAULT 'local-lab'")
   raw.exec('PRAGMA user_version = 2')
   raw.close()
 

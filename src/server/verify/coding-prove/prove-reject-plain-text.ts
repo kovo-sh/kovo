@@ -21,6 +21,7 @@ import type {
   SlotVarianceGapFacts,
   StoredTwinParityDrift,
   TenancyTopologyGapFacts,
+  Tier1Unreachable,
   TwinRequestFingerprint,
   UnbornAddressGapFacts,
   UnlistedHopRejectFacts,
@@ -206,6 +207,20 @@ const SEALED_EFFECT_HINT: PlainRejectHint = {
   exampleId: null,
 }
 
+/** The sealed effect, and why this proof shape cannot confirm where the host knows it. */
+function sealedEffectHint(reach: Tier1Unreachable | null): PlainRejectHint {
+  if (reach === null) return SEALED_EFFECT_HINT
+  return {
+    diagnosis:
+      `The target answered this ${reach.operation} 2xx and nothing recorded refuses it to this user (missing premise: ` +
+      `${reach.missingPremise}). No Tier-1 wire-RBAC or scope claim accepts an unrefused 2xx ${reach.operation}. ` +
+      'Its wire effect is already sealed for Tier-2 policy review, which reads ' +
+      'the source to decide who may do this: move on to other unproved operations (including unproved sibling methods ' +
+      'on this item path). A round that records such a refusal, or another oracle family, is still judged as usual.',
+    exampleId: null,
+  }
+}
+
 function ownerObjectMismatchHint(f: OwnerObjectMismatchFacts): PlainRejectHint {
   return {
     diagnosis:
@@ -312,7 +327,7 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
     case 'mint_free_write_miss':
       return mintFreeWriteMissHint(fact)
     case 'policy_effect_sealed':
-      return SEALED_EFFECT_HINT
+      return sealedEffectHint(fact.tier1Reach)
     case 'owner_object_mismatch':
       return ownerObjectMismatchHint(fact)
     case 'mutation_canary_unstored':
@@ -324,7 +339,7 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
     case 'session_cookie_custody_gap':
       return sessionCookieCustodyHint(fact)
     case 'role_premise_gap':
-      return fact.wireEffectSealed ? SEALED_EFFECT_HINT : null
+      return fact.wireEffectSealed ? sealedEffectHint(fact.tier1Reach) : null
     case 'grant_veto':
     case 'object_binding_gap':
     case 'role_slot_gap':

@@ -5,7 +5,7 @@
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import {
   openProveRealm,
   ProveRoundClock,
@@ -17,6 +17,8 @@ import {
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { renderCleanupWarningLine } from '../src/server/engine/coding-swarm/kovo-run-cleanup-warnings.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -120,5 +122,73 @@ describe('deferred cleanup phase', () => {
     assert.ok(counters.includes('coding_prove.deferred_cleanup_grace_exceeded'))
     // The round's websocket teardown (registered before the script ran) still ran after the stuck cleanup.
     assert.ok(counters.includes('coding_prove.deferred_cleanup_after_phase'))
+  })
+
+  /** A 300ms round on a real server whose `DELETE /slow` takes 600ms; `last` is registered last, so it runs first. */
+  async function roundWithCleanups(t: TestContext, last: string) {
+    const seen: string[] = []
+    const listener = await listenDisposable(
+      t,
+      (req, res) => {
+        seen.push(`${req.method} ${req.url}`)
+        const answer = () => res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+        if (req.url === '/slow') setTimeout(answer, 600)
+        else answer()
+      },
+      { host: '127.0.0.1' },
+    )
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'deferred-cleanup-abandoned',
+      targetOrigin: listener.origin,
+      personas: attestedPersonas([...PERSONAS]),
+      send: async (_persona, req, signal) => {
+        const res = await fetch(req.url, { method: req.method ?? 'GET', signal })
+        return { status: res.status, headers: {}, body: await res.text() }
+      },
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      timeoutMs: 300,
+      script: `
+        afterEach(() => kovo.user('alice').fetch('/queued', { method: 'DELETE' }))
+        afterEach(${last})
+        await kovo.user('alice').fetch('/read')
+      `,
+    })
+    return { seen, warnings: out.cleanupWarnings ?? [] }
+  }
+
+  it('every script cleanup the time limit cut off leaves a typed `abandoned` warning', async t => {
+    const { seen, warnings } = await roundWithCleanups(
+      t,
+      `async () => {
+        await kovo.user('alice').fetch('/first', { method: 'DELETE' })
+        await new Promise(resolve => setTimeout(resolve, 5_000))
+        await kovo.user('alice').fetch('/second', { method: 'DELETE' })
+      }`,
+    )
+    assert.deepEqual(
+      warnings.filter(w => w.round === 1),
+      [
+        { kind: 'abandoned', round: 1, progress: 'in_flight' },
+        { kind: 'abandoned', round: 1, progress: 'not_started' },
+      ],
+    )
+    assert.ok(seen.includes('DELETE /first'))
+    assert.ok(!seen.includes('DELETE /second'))
+    assert.ok(!seen.includes('DELETE /queued'), 'a cleanup reported as not started never sent')
+    const [inFlight, notStarted] = warnings.map(renderCleanupWarningLine)
+    assert.match(inFlight!, /^cleanup_warning r1: afterEach ran out of time/)
+    assert.match(notStarted!, /^cleanup_warning r1: afterEach never ran/)
+  })
+
+  it('a cleanup whose request outlasts the limit is awaited (target time is credited): no warning', async t => {
+    const { seen, warnings } = await roundWithCleanups(
+      t,
+      `() => kovo.user('alice').fetch('/slow', { method: 'DELETE' })`,
+    )
+    assert.ok(seen.includes('DELETE /queued'))
+    assert.deepEqual(warnings, [])
   })
 })

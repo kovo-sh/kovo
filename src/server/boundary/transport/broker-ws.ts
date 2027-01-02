@@ -9,7 +9,6 @@ import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-tr
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
-import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import {
   hasDestructiveContent,
   isValidWebsocketSubprotocol,
@@ -19,6 +18,7 @@ import { boundSignal, requireWebsocketResult, websocketResponse } from './pipeli
 import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
+import { loadSourceOf } from './broker-fork-admission.ts'
 import { quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { openPersonaChannel } from './broker-jar-incarnation.ts'
 import type {
@@ -44,11 +44,18 @@ import {
   hostCredentialHeadersOf,
   type WsUpgradeCredentials,
 } from './broker-ws-upgrade-credentials.ts'
-import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
+import {
+  BrokerWsSession,
+  type WsLiveHooks,
+  type WsMutationGate,
+  wsBudgetErrorOf,
+  wsSendErrorOf,
+} from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
+import { heldBackError } from './broker-errors.ts'
+import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import {
-  type FrameLog,
   type WsCaptureAccounting,
   type WsEgress,
   type WsWireFrame,
@@ -59,6 +66,7 @@ import {
   type GraphqlWsConversationSummary,
   type GraphqlWsSubscriptionPlan,
   graphqlWsAdmissionFrames,
+  graphqlWsFrameType,
   graphqlWsSubprotocol,
   isGraphqlWsDialect,
 } from './ws-broker.ts'
@@ -243,18 +251,6 @@ const wsAbortedMessage = 'WebSocket probe aborted.'
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** GraphQL-over-WS message `type` of a JSON text frame (`connection_init` / `connection_ack` gating); else `null`. */
-function graphqlWsFrameType(text: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(text)
-    const type =
-      parsed !== null && typeof parsed === 'object' ? (parsed as { type?: unknown }).type : null
-    return typeof type === 'string' ? type : null
-  } catch {
-    return null
-  }
-}
-
 /** Recorded text view of one wire frame: UTF-8 text, or the binary payload base64-encoded. */
 export function wsFrameText(frame: Pick<WsWireFrame, 'opcode' | 'rawBytes'>): string {
   return frame.rawBytes.toString(frame.opcode === 'binary' ? 'base64' : 'utf8')
@@ -269,15 +265,6 @@ function originMatchesAttestation(
   if (attestation === undefined) return true
   if (attestation.kind === 'same_origin') return originHeader === targetOrigin
   return originHeader === attestation.canaryOrigin && originHeader !== targetOrigin
-}
-
-/** Fail-closed budget report: the dropped frames/bytes are surfaced, never silently truncated. */
-function budgetFailure(
-  log: FrameLog,
-  exhausted: 'frame_budget_exhausted' | 'byte_budget_exhausted',
-) {
-  const budget = exhausted === 'byte_budget_exhausted' ? 'byte' : 'frame'
-  return `WebSocket ${budget} budget exhausted (${log.truncatedFrames} frame(s) / ${log.truncatedBytes} byte(s) not recorded).`
 }
 
 /**
@@ -299,7 +286,8 @@ async function runRawWsScript(
   const sendAll = async (messages: readonly WsOutboundMessage[]): Promise<string | null> => {
     for (const message of messages) {
       const outcome = await session.send(outboundFrameOf(message), { kind: 'until_close' })
-      if (outcome.kind === 'budget_exhausted') return budgetFailure(log, outcome.exhausted)
+      const error = wsSendErrorOf(log, outcome)
+      if (error !== null) return error
       sent += 1
     }
     return null
@@ -326,8 +314,8 @@ async function runRawWsScript(
       if (session.socketError) return failed(session.socketError.message)
       return quietBound ? { kind: 'full_quiet_window' } : { kind: 'deadline' }
     }
-    if (outcome.kind === 'budget_exhausted') return failed(budgetFailure(log, outcome.exhausted))
-    if (outcome.kind === 'session_failed') return failed(outcome.message)
+    if (outcome.kind === 'budget_exhausted') return failed(wsBudgetErrorOf(log, outcome.exhausted))
+    if (outcome.kind === 'session_failed') return failed(outcome.failure.message)
     const message = outcome.message
     received += 1
     if (
@@ -394,7 +382,11 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
     if (connected) {
       const end = await runRawWsScript(session, options, endsAt, signal)
       if (end.kind === 'error') error = end.message
-      else stop = await wsScriptStop(session, end, endsAt, signal)
+      else {
+        const stopped = await wsScriptStop(session, end, endsAt, signal)
+        if (isErr(stopped)) error = stopped.error.message
+        else stop = stopped.value
+      }
     } else error = wsUpgradeErrorOf(handshake.verdict)
   } catch (err) {
     error = errorMessage(err)
@@ -435,9 +427,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
   ): Promise<BrokerWebsocketResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (single hop) -> ws Transport -> PROJECTORS.
     const hooks = this.wsExchangeHooks(req, grant)
-    return requireWebsocketResult(
-      await this.runPipeline({ protocol: 'ws', websocket: req, grant, signal }, hooks, 0),
-    )
+    const done = await this.runPipeline({ protocol: 'ws', websocket: req, grant, signal }, hooks, 0)
+    return requireWebsocketResult(unwrapOrThrow(done, heldBackError))
   }
 
   /**
@@ -469,14 +460,14 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       maxFrames!: number,
       maxBytes!: number,
       timeoutMs!: number,
-      started!: number
-    let deadline!: AbortSignal,
-      secrets!: NamedSecret[],
-      targetClassOverride: TargetClass | undefined
-    let wsTargetClass!: TargetClass,
-      wsScopeRunKey!: string,
-      admissionLane!: string,
-      wsTelemetryRunId!: string | null
+      started!: number,
+      wireStartedAt!: number
+    let deadline!: AbortSignal, secrets!: NamedSecret[]
+    const restartDeadline = (caller: AbortSignal): void => {
+      const limit = AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs)
+      deadline = AbortSignal.any([caller, limit])
+    }
+    let wsScopeRunKey!: string, admissionLane!: string, wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     let wsLive!: ReturnType<WsConversationCustody['begin']>
     const deny: (origin: string, reason: string, code?: string) => never = (
@@ -560,20 +551,12 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       },
       // WS binds its deadline and snapshots redaction secrets + target class once the scope is bound.
       'dns-pin': async ctx => {
-        deadline = AbortSignal.any([
-          boundSignal(ctx),
-          AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
-        ])
+        restartDeadline(boundSignal(ctx))
         wsScopeRunKey = this.resolveScopeRunKey(
           req.custody.kind === 'run' ? { runId: req.custody.runId } : undefined,
           grant,
         )
         secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
-        targetClassOverride = this.resolveTargetClassOverride(grant)
-        wsTargetClass = classifyTargetClass(initialOrigin, {
-          allowLocalLab: localLab,
-          ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-        })
         wsTelemetryRunId = wsScopeRunKey === 'default' ? null : wsScopeRunKey
         const addresses = await this.resolveAndCheckAddresses(
           url.hostname,
@@ -598,6 +581,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           personaHandle,
           vaultHeaders,
           deadline,
+          reason => deny(initialOrigin, reason, 'exchange_hop_refused'),
         )
         secrets.push(...credentials.secrets)
         wsHeaders = { ...cleanHeaders, ...Object.fromEntries(credentials.headers) }
@@ -632,28 +616,27 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           this.enterOriginQuiesce({
             runKey: wsScopeRunKey,
             origins: [lane],
-            mode: 'EXPLORE_MUTATION',
-            mutating: true,
             leaseToken,
             workerId: hold ? hold.workerId : 'broker:ws',
             signal,
             event: {
               kind: 'broker.quiesce.ws_gated',
-              targetClass: () => wsTargetClass,
+              from: loadSourceOf(initialOrigin, lane),
               reason,
               storage: grant.storage,
             },
           })
         const quiesce = await quiesceHop(
-          deadline,
+          boundSignal(ctx),
           'WebSocket upgrade admitted at the origin quiesce barrier',
         )
+        restartDeadline(boundSignal(ctx)) // its turn has come: the wait for it cost no time
         req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
         admissionLane = this.forkAdmission.laneOf(wsScopeRunKey, {
           origin: initialOrigin,
           forkDial,
         })
-        const releaseSlot = await this.admitWithinBudget(
+        const slot = await this.admitWithinBudget(
           initialOrigin,
           admissionLane,
           boundSignal(ctx),
@@ -665,11 +648,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
               deadline,
               false,
               undefined,
-              localLab,
               wsScopeRunKey,
               {
-                resolvedIp: chosen.address,
-                targetClassOverride,
                 storage: grant.storage,
                 admissionBudgetMs: timeoutMs,
                 lane: admissionLane,
@@ -679,6 +659,11 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           quiesce.release()
           throw err
         })
+        if (isErr(slot)) {
+          quiesce.release()
+          return slot.error
+        }
+        const releaseSlot = slot.value
         const channel = openPersonaChannel(this.lineageRegistry, wsScopeRunKey, personaHandle) // DJ-RCP S2 CE-16
         const sentFrames = sendMessages.length + gqlFrames.length > 0
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
@@ -710,10 +695,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           `${initialOrigin}${redact(decision.normalizedPath, secrets)}`,
           () => this.now(),
         )
-        deadline = AbortSignal.any([
-          boundSignal(ctx),
-          AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
-        ]) // wire clock starts after admission
+        restartDeadline(boundSignal(ctx)) // wire clock starts after admission
+        wireStartedAt = this.runtime.monotonicNow()
         ctx.hop.method = 'WS'
         ctx.hop.wire = {
           protocol: 'ws',
@@ -739,6 +722,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           },
           graphqlWs: gqlPlan,
         }
+        return null
       },
       'response-capture': ctx => {
         raw = websocketResponse(ctx)
@@ -746,9 +730,9 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
         if (raw.upgradeStatus !== null) {
           this.recordStatus(initialOrigin, raw.upgradeStatus, grant.audit, {
             runId: wsTelemetryRunId,
-            targetClass: wsTargetClass,
             storage: grant.storage,
             lane: admissionLane,
+            dial: { wireMs: this.runtime.monotonicNow() - wireStartedAt, ownBurst: false },
           })
         }
       },

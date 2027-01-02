@@ -18,7 +18,7 @@ import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover')
 
 const STEP_B = PROVER_LINE.slice(PROVER_LINE.indexOf('Step B,'))
 const ORIGIN = 'http://127.0.0.1:9'
@@ -74,7 +74,7 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
   const { lead: posted } = board.leads.openRows()[0]!
   const messagesOf = (lead: typeof posted | null): SwarmLlmMessage[] => {
     const brief = focusedWorkerBrief(
-      { duty: 'prover', source: 'black_box', attempt: null, forkFrom: null, lead, packet: null },
+      { duty: 'prover', attempt: null, forkFrom: null, lead, packet: null },
       null,
       'B',
     )
@@ -82,7 +82,6 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
       {
         allowedOrigins: [ORIGIN],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => {} },
       },

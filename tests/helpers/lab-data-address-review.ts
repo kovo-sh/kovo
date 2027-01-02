@@ -16,6 +16,7 @@ import { listenDisposable } from './disposable.ts'
 import { labBootRpc } from './lab-boot-rpc.ts'
 import { scriptedFirebase } from './scripted-firebase-service.ts'
 import type { PageScript } from './scripted-sign-in-browser.ts'
+import { succeeded } from './sign-in-result.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-data-address-review-'))
 process.env.KOVO_DATA_DIR = DATA
@@ -154,7 +155,7 @@ export async function dataAddressLab(
       ...{ timeoutMs: 5_000, resolveHost: async () => ['127.0.0.1'] },
     })
     t.after(() => manager.stopAll())
-    return manager.authenticatePersona(store(), projectId, id)
+    return manager.authenticatePersona(store(), projectId, id).then(succeeded)
   }
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const usual = [app.origin, data.origin]

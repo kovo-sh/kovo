@@ -39,7 +39,7 @@ const JUDGED = {
   tier: 'judged',
   ciExitPolicy: 0,
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  steelmanDefense: 'none',
+  reasoning: 'none',
   citedSpans: [
     {
       ...{ spanId: 's1', path: 'src/docs.js', startLine: 1, endLine: 1 },
@@ -173,7 +173,7 @@ function rootOver() {
 }
 
 describe('the pushed read frontier', () => {
-  it('names unproved served reads until judged, and holds nothing', async () => {
+  it('names an unproved served read until its first verdict, and holds nothing', async () => {
     const { answer, judge, call, frontier } = rootOver()
     assert.deepEqual(frontier(), { writes: [], reads: [] })
     answer('GET /orders/7', 'mia', 200)
@@ -187,11 +187,9 @@ describe('the pushed read frontier', () => {
       reads: ['GET /orders/:id', 'GET /reports'],
     })
     judge('GET /orders/7', 'mia')
+    assert.deepEqual(frontier(), { writes: ['PATCH /orders/:id'], reads: ['GET /reports'] })
     judge('GET /reports', 'mia')
-    assert.deepEqual(frontier(), {
-      writes: ['PATCH /orders/:id'],
-      reads: ['GET /reports'],
-    })
+    assert.deepEqual(frontier(), { writes: ['PATCH /orders/:id'], reads: [] }, 'max was served too')
     const done = { disposition: 'inconclusive', summary: 'done' }
     assert.deepEqual(await call('finish_scan', done), { kind: 'finished', ...done })
   })

@@ -6,6 +6,7 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import { foldStatus, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isScrubPlaceholder } from '../replay/kis-fingerprint.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
@@ -38,6 +39,22 @@ export const replayHeadersOf = (headers: HeaderBag): readonly RecordedHeader[] =
     const value = headerCI(headers, name)
     return value === '' ? [] : [[name, value] as const]
   })
+
+/**
+ * The response headers a reader is shown: the replay ones, and where a `3xx` sent its caller. A redirect is often the whole
+ * answer of a form handler, and its target tells a completed write from a bounce.
+ */
+export const shownResponseHeadersOf = (
+  f: Pick<KisFact, 'status' | 'responseHeaders'>,
+): readonly RecordedHeader[] => {
+  const location = outcomeIsRedirect(foldStatus(f.status))
+    ? headerCI(f.responseHeaders, 'location')
+    : ''
+  return [
+    ...replayHeadersOf(f.responseHeaders),
+    ...(location === '' ? [] : [['location', location] as const]),
+  ]
+}
 
 /** The keys a request sent; a redacted one equals nothing. */
 const keysOf = (f: KisFact): readonly string[] =>

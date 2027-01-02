@@ -5,8 +5,8 @@
  * 3. Zero `GUARDIAN_*` env lookups and zero `guardian.sqlite` references in `src/`, `worker/` and `scripts/serve.ts`
  *    (the pre-rename data dir and env surface never come back as silent fallbacks).
  * 4. Removed duplicative UI controls stay removed: no worker concurrency / max-turns / scan-depth knobs in the new-run
- *    sheet, no user-facing handle or canary-marker inputs in the `PersonaFormModal` family, no GET write-rule option
- *    in the guardrails tab, no "Model settings" entry in the app shell.
+ *    sheet, no user-facing handle or canary-marker inputs in the `PersonaFormModal` family, no environment choice
+ *    in the project forms (Kovo scans only local labs), no "Model settings" entry in the app shell.
  */
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
@@ -14,7 +14,10 @@ const SCAN_ROOTS = ['src', 'worker'] as const
 const SERVE = 'scripts/serve.ts'
 const MIN_SCANNED = 50
 const NEW_RUN_SHEET = 'src/components/project/ProjectNewRunSheet.tsx'
-const GUARDRAILS_TAB = 'src/components/project/ProjectGuardrailsTab.tsx'
+const PROJECT_FORMS = [
+  'src/routes/index.tsx',
+  'src/components/project/ProjectEditModal.tsx',
+] as const
 const APP_SHELL = 'src/components/shell/AppShell.tsx'
 /** `PersonaFormModal.tsx` (entry point) followed by the sibling modules it is split into. */
 const MODAL_FILES = [
@@ -36,10 +39,9 @@ const REMOVED_UI: ReadonlyArray<readonly [readonly string[], RegExp, string]> = 
   [MODAL_FILES, /name=["']canaryMarkers["']/, 'a canaryMarkers input'],
   [MODAL_FILES, /\bsetCanaryMarkers\b/, 'setCanaryMarkers state'],
   [MODAL_FILES, /canary\s+markers?/i, 'canaryMarkers UI copy'],
-  [[GUARDRAILS_TAB], /<option[^>]*value=["']GET["']/i, 'GET as a write rule option'],
+  [PROJECT_FORMS, /name=["']environment["']/, 'an environment choice'],
   [[APP_SHELL], /model\s+settings/i, '"Model settings"'],
 ]
-const POST_OPTION = '<option value="POST">POST</option>'
 
 const CLEAN = {
   ...Object.fromEntries(
@@ -49,7 +51,7 @@ const CLEAN = {
   [SERVE]: 'export const serve = 1\n',
   [NEW_RUN_SHEET]: 'export const Sheet = () => null\n',
   ...Object.fromEntries(MODAL_FILES.map(f => [f, 'export const roleLabel = 1\n'])),
-  [GUARDRAILS_TAB]: `export const Tab = () => <select>${POST_OPTION}</select>\n`,
+  ...Object.fromEntries(PROJECT_FORMS.map(f => [f, 'export const Form = () => null\n'])),
   [APP_SHELL]: 'export const Shell = () => null\n',
 }
 
@@ -72,8 +74,6 @@ export const invariant: RepoInvariant = {
       const text = group.map(f => ctx.read(f)).join('\n')
       if (re.test(text)) out.push(`${group[0]} must not reintroduce ${what}`)
     }
-    if (!ctx.read(GUARDRAILS_TAB).includes(POST_OPTION))
-      out.push(`${GUARDRAILS_TAB} should still offer POST write rules`)
     return out
   },
   fixtures: {
@@ -82,7 +82,7 @@ export const invariant: RepoInvariant = {
       ...CLEAN,
       'worker/bridge.ts': "const dataDir = process.env.GUARDIAN_DATA_DIR ?? 'guardian.sqlite'\n",
       [MODAL_FILES[4]]: 'const [h, setHandle] = useState("")\n',
-      [GUARDRAILS_TAB]: 'export const Tab = () => <option value="GET">GET</option>\n',
+      [PROJECT_FORMS[0]]: '<select name="environment" />\n',
     },
   },
 }

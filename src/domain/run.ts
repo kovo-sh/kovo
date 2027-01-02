@@ -1,12 +1,6 @@
 /** Run command union, run/worker lifecycle states, and run phase predicates. */
 import { z } from 'zod'
-import {
-  approvalPolicies,
-  approvalScopes,
-  MAX_APPROVAL_LEASE_TTL_MS,
-  MAX_APPROVAL_LEASE_USES,
-  MIN_APPROVAL_LEASE_TTL_MS,
-} from './approval.ts'
+import { approvalPolicies, capabilityTiers } from './approval.ts'
 import {
   goalText,
   id,
@@ -40,7 +34,7 @@ export const runCommand = z.discriminatedUnion('action', [
     expectedScopeRevision: z.number().int().nonnegative(),
     consent: z.literal(true),
     saveProject: z.boolean().optional(),
-    capabilityTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    capabilityTier: z.literal(capabilityTiers).optional(),
     approvalPolicy: z.enum(approvalPolicies).optional(),
     approvedPersonaIds: z.array(id).max(32).optional(),
     budgetUsd: z.number().min(0.1).max(500).optional(),
@@ -62,50 +56,6 @@ export const runCommand = z.discriminatedUnion('action', [
     action: z.literal('inject_hint'),
     hint: goalText,
     targetAssetId: id.optional(),
-  }),
-  commandBase.extend({
-    action: z.literal('decide_approval'),
-    approvalId: id,
-    decision: z.enum(['approved', 'denied']),
-    scope: z.enum(approvalScopes).optional(),
-    expiresInMs: z
-      .number()
-      .int()
-      .min(MIN_APPROVAL_LEASE_TTL_MS)
-      .max(MAX_APPROVAL_LEASE_TTL_MS)
-      .optional(),
-    maxUses: z.number().int().min(1).max(MAX_APPROVAL_LEASE_USES).optional(),
-    crossPersona: z.boolean().optional(),
-  }),
-  commandBase.extend({
-    action: z.literal('set_approval_policy'),
-    approvalPolicy: z.enum(approvalPolicies),
-  }),
-  commandBase.extend({ action: z.literal('approve_similar_endpoint'), approvalId: id }),
-  // Bulk approval carries the exact ids the operator saw; the server never widens it to unseen rows.
-  // No invented id-count cap: the list is bounded by the pending rows the client rendered.
-  commandBase.extend({
-    action: z.literal('approve_all_pending'),
-    approvalIds: z.array(id).min(1),
-  }),
-  commandBase.extend({ action: z.literal('revoke_approval_lease'), leaseId: id }),
-  commandBase.extend({
-    action: z.literal('extend_approval_lease'),
-    leaseId: id,
-    extendMs: z
-      .number()
-      .int()
-      .min(MIN_APPROVAL_LEASE_TTL_MS)
-      .max(MAX_APPROVAL_LEASE_TTL_MS)
-      .optional(),
-    addUses: z.number().int().min(0).max(MAX_APPROVAL_LEASE_USES).optional(),
-  }),
-  commandBase.extend({
-    action: z.literal('remove_approved_pattern'),
-    origin: z.string().trim().min(1).max(253),
-    method: z.string().trim().min(1).max(16),
-    pathPattern: z.string().trim().min(1).max(512),
-    scopeRevision: z.number().int().nonnegative().optional(),
   }),
   commandBase.extend({ action: z.literal('rename_run'), label: runLabelText }),
   commandBase.extend({ action: z.literal('cancel_step'), stepId: id }),
@@ -139,7 +89,16 @@ export type RunStatus =
   | 'stopped'
   | 'failed'
   | 'complete'
-export type WorkerPhase = 'discovery' | 'threat_model' | 'investigation' | 'verification' | 'retest'
+export type WorkerPhase =
+  | 'discovery'
+  | 'threat_model'
+  | 'investigation'
+  | 'verification'
+  | 'retest'
+  | 'patch_trial'
+/** The check of the user's fix, and the trial of a patch Kovo proposes: both also run on a completed run. */
+export const isFixTrial = (phase: string): phase is 'retest' | 'patch_trial' =>
+  phase === 'retest' || phase === 'patch_trial'
 export type WorkerStatus =
   | 'queued'
   | 'running'
@@ -177,7 +136,8 @@ export function canReviewScope(phase: Phase, status: RunStatus) {
     ? status === 'waiting'
     : ['threat_model', 'investigation', 'verification'].includes(phase) &&
         status !== 'complete' &&
-        status !== 'failed'
+        status !== 'failed' &&
+        status !== 'stopped'
 }
 
 /**

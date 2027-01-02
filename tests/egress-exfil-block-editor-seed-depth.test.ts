@@ -43,6 +43,7 @@ import {
   tryParseJson,
 } from '../src/server/verify/coding-prove/support/json-leaves.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked'
 
@@ -98,6 +99,9 @@ before(async () => {
           notes.set(id, { owner: persona, body: JSON.stringify(body['body']) })
           return void res.end(JSON.stringify({ id }))
         }
+        // The host asks whether the sender may read the note itself: only its owner may, in every mode.
+        const read = req.method === 'GET' && notes.get(String(req.url).replace('/api/notes/', ''))
+        if (read && read.owner === persona) return void res.end(JSON.stringify({ body: read.body }))
         const note = notes.get(String(body['noteId']))
         if (!note || (mode === 'owner_checked' && note.owner !== persona)) {
           res.statusCode = 403
@@ -232,7 +236,7 @@ async function proveEgress(id: string, targetMode: TargetMode) {
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, hostNow),
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
     declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: boundKernelSnapshotTestPort({
       onDirectKernelEvaluated: ids => void judged.push(ids),

@@ -14,7 +14,7 @@
  * Only fixture code the calling test wrote ever runs here: never point it at a third-party app.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import { hostname, release } from 'node:os'
@@ -32,6 +32,7 @@ import {
 import { fromTest } from './disposable.ts'
 import { loopbackApp, serveForkSocket, type ForkSocketServer } from './fork-ingress-engine.ts'
 import { ATTACH_SCRIPT, shimReply } from './process-container-shim.ts'
+import { templateKey } from './go-json-template.ts'
 import { tetheredArgs } from './spawn-async.ts'
 
 const WORKER_BRIDGE = fileURLToPath(new URL('../../worker/bridge.ts', import.meta.url))
@@ -193,7 +194,10 @@ function renderTemplate(format: string, doc: Readonly<Record<string, unknown>>):
     path
       .split('.')
       .filter(Boolean)
-      .reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], doc)
+      .reduce<unknown>(
+        (v, k) => (v as Record<string, unknown> | undefined)?.[templateKey(v ?? {}, k)],
+        doc,
+      )
   return format.replace(/\{\{(.*?)\}\}/g, (_all, raw: string) => {
     const [head = '', ...args] = raw.trim().split(/\s+/)
     const quoted = JSON.parse(args.at(-1)?.startsWith('"') ? args.at(-1)! : '""') as string
@@ -377,6 +381,8 @@ class ProcessContainerEngine implements ContainerEngine {
       case 'unpause':
         for (const name of rest) this.#setPaused(this.#container(name), verb === 'pause')
         return ok()
+      case 'diff':
+        return ok(this.#changedRootfs(this.#container(rest[0]!)).join(''))
       case 'stop':
       case 'kill':
       case 'rm':
@@ -648,7 +654,8 @@ class ProcessContainerEngine implements ContainerEngine {
         `Error response from daemon: Container ${container.name} is paused, unpause the container before exec`,
       )
     const [bin = '', ...args] = argv.map(a => this.#inHost(container, a))
-    const env = { PATH: process.env.PATH ?? '', ...pairsOf(extraEnv) }
+    const given = pairsOf(extraEnv.map(e => this.#inHost(container, e)))
+    const env = { PATH: process.env.PATH ?? '', ...given }
     const file = bin === 'node' ? process.execPath : bin
     const paths = this.#pathsOf(container)
     if (interactive) return { attach: { argv: [file, ...args], env, paths, session: null } }
@@ -681,6 +688,26 @@ class ProcessContainerEngine implements ContainerEngine {
       )
     process.kill(target.child.pid, paused ? 'SIGSTOP' : 'SIGCONT')
     container.paused = paused
+  }
+
+  /**
+   * What changed in the root file system of `container` since it was made, its mounts left out: all a host process has of
+   * one is the directory of its image. Every change reads as `C`; an engine without `commit` then refuses to freeze it.
+   */
+  #changedRootfs({ image, mounts, createdAt }: Container): string[] {
+    const rootfs = this.#images.get(image)
+    if (rootfs === undefined) return []
+    const mounted = new Set(mounts.flatMap(({ target, hostDir }) => [target, hostDir]))
+    const since = Date.parse(createdAt)
+    const changedIn = (hostPath: string, path: string): string[] => {
+      if (mounted.has(hostPath) || mounted.has(path)) return []
+      const stat = lstatSync(hostPath)
+      const below = stat.isDirectory()
+        ? readdirSync(hostPath).flatMap(name => changedIn(join(hostPath, name), join(path, name)))
+        : []
+      return [...(stat.mtimeMs > since ? [`C ${path}\n`] : []), ...below]
+    }
+    return changedIn(rootfs.hostDir, rootfs.workdir)
   }
 
   async #stop(ref: string, remove: boolean): Promise<void> {

@@ -26,6 +26,14 @@ import type {
 } from '../../boundary/browser/cross-site-cdp-witness.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
+import type { BrowserClickjackingRejectCode } from '../../kernel/oracles/browser-clickjacking.ts'
+import {
+  redirectAwayTarget,
+  redirectHop,
+  type RedirectAnswer,
+} from '../../kernel/support/redirect-away-target.ts'
+import { compareSchemefulSite } from '../../kernel/support/schemeful-site.ts'
+import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
 import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import { assertNever } from '../../run-status.ts'
 import { completeExchangesOf, unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
@@ -48,6 +56,15 @@ export interface CrossSiteClickjackingRecord {
   readonly twin: CrossSiteClickjackingArm | null
 }
 
+/** A framed load that only the signed-out browser was redirected on, to an address the kernel does not read as a refusal. */
+export interface OpenFramedRedirect {
+  /** The load the owner clicked into. */
+  readonly framed: SealedFramedDocument
+  /** The same load by the `control` arm. */
+  readonly redirected: SealedFramedDocument
+  readonly location: URL
+}
+
 /** The host's relayed clickjacking kernel judgement (never synthesized outside the kernel). */
 export type CrossSiteClickjackingJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_clickjacking'
@@ -61,12 +78,15 @@ export type CrossSiteClickjackingJudgement = KernelWitnessRelay & {
     readonly point: { readonly x: number; readonly y: number }
     readonly actionTranscriptSha256: string
   } | null
+  /** The one open question of a rejection whose every other gate held (`null`: confirmed, or rejected on more). */
+  readonly openRedirect: OpenFramedRedirect | null
 }
 
 const UNSPANNED = { sent: Number.NaN, done: Number.NaN }
 
 const UNSEALED_DOC: SealedFramedDocument = {
   sealed: false,
+  browserContextId: '',
   frameId: '',
   url: '',
   status: 0,
@@ -77,6 +97,7 @@ const UNSEALED_DOC: SealedFramedDocument = {
 
 const UNSEALED_CLICK_ACTION: SealedClickAction = {
   sealed: false,
+  browserContextId: '',
   hasUserGesture: false,
   frameId: '',
   hostSpan: UNSPANNED,
@@ -123,6 +144,7 @@ function framedDocumentBefore(
   const ex = loads[0]!.exchange
   return {
     sealed: ex.sealed && !ex.loadFailed,
+    browserContextId: ex.browserContextId,
     frameId,
     url: ex.url,
     status: ex.status,
@@ -148,6 +170,17 @@ function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
       : null
   const inputsInContext = Math.max(clicks.length, session.dispatchedInputs())
   return { click, frameId, framedDoc, inputsInContext }
+}
+
+/** The click's sealed activation, in the browser context whose own CDP witness recorded it. */
+const clickActionOf = (
+  session: CrossSiteOriginPageSession,
+  click: CrossSiteDispatchedClick | undefined,
+): SealedClickAction => {
+  const action = click?.clickAction() ?? null
+  return action === null
+    ? UNSEALED_CLICK_ACTION
+    : { ...action, browserContextId: session.browserContextId }
 }
 
 /** The arm's click site: the dispatched click's CDP embedder URL and point plus the page's action transcript. */
@@ -183,6 +216,7 @@ function refusedDocumentOf(
   if (only.status < 300 || only.status >= 500) return null
   return {
     sealed: only.sealed,
+    browserContextId: only.browserContextId,
     frameId: only.frameId,
     url: only.url,
     status: only.status,
@@ -214,7 +248,7 @@ function unauthFramedTwinOf(
     ...context,
     actionSite: actionSiteOf(click, arm.actions()),
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
-    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    clickActionCdp: clickActionOf(arm.session, click),
   }
 }
 
@@ -228,6 +262,47 @@ function opacityOf(rendering: ControlRendering): number {
     default:
       return assertNever(rendering, 'ControlRendering')
   }
+}
+
+/** Folded last path segment (`''`: the root path). */
+const lastSegmentOf = (url: URL): string => normRedirectPath(url.pathname).split('/').at(-1) ?? ''
+
+/**
+ * Where a signed-out `3xx` sent its caller, when nothing recorded says what that address is: one readable same-site hop
+ * that the kernel does not read as a sign-in redirect. A hop from or to the root path, or one that keeps the last path
+ * segment (a locale, mount or trailing-slash move), may re-serve the very page that was asked for: `null`, like any other
+ * answer.
+ */
+export function unknownRedirectTargetOf(answer: RedirectAnswer, siteOrigin: string): URL | null {
+  const hop = redirectHop(answer)
+  const request = URL.parse(answer.url)
+  if (hop === null || request === null || redirectAwayTarget(hop, answer, siteOrigin)) return null
+  const { target } = hop
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return null
+  const site = compareSchemefulSite(target.origin, siteOrigin).kind
+  if (site !== 'same-origin' && site !== 'same-site') return null
+  const [asked, landed] = [lastSegmentOf(request), lastSegmentOf(target)]
+  return asked === '' || landed === '' || asked === landed ? null : target
+}
+
+/**
+ * The open redirect behind a rejected control arm. The kernel is asked once more, in memory alone, with that one status as
+ * a `403`: only a round it would then confirm leaves nothing but the redirect open. The answer is never a verdict.
+ */
+function openRedirectOf(
+  input: BrowserClickjackingInput,
+  reasonCode: string,
+): OpenFramedRedirect | null {
+  const { unauthFramedTwin: twin, framedDocumentCdp: framed, targetOrigin } = input
+  const isTwinRejected =
+    reasonCode === ('clickjacking_unauth_twin_invalid' satisfies BrowserClickjackingRejectCode)
+  if (!isTwinRejected || twin?.kind !== 'document_refused') return null
+  const redirected = twin.framedDocumentCdp
+  const location = unknownRedirectTargetOf(redirected, targetOrigin)
+  if (location === null) return null
+  const unauthFramedTwin = { ...twin, framedDocumentCdp: { ...redirected, status: 403 } }
+  const isOnlyGap = evaluateBrowserClickjacking({ ...input, unauthFramedTwin }).confirmed
+  return isOnlyGap ? { framed, redirected, location } : null
 }
 
 /** Assemble the host-sealed `BrowserClickjackingInput` and judge it through `evaluateBrowserClickjacking`. */
@@ -255,13 +330,14 @@ export function judgeCrossSiteClickjacking(
     targetOrigin: record.targetOrigin,
     embedderOrigin: record.embedderOrigin,
     browserContextId: session.browserContextId,
+    targetAuthenticated: session.authenticated,
     childFrameId: frameId ?? '',
     beforeReadback: record.victim.beforeReadback,
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
     preClickStabilityReadback: record.preClickStabilityReadback ?? MISSING_READBACK,
     hitTest,
     click: { dispatchedClicksInContext: inputsInContext, hostSpan: click?.hostSpan ?? UNSPANNED },
-    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    clickActionCdp: clickActionOf(session, click),
     actionSite,
     afterReadback: record.victim.afterReadback,
     dialogEventsCount: session.witness.dialogEventsCount(),
@@ -299,5 +375,6 @@ export function judgeCrossSiteClickjacking(
             .digest('hex'),
         }
       : null,
+    openRedirect: v.confirmed ? null : openRedirectOf(input, v.reasonCode),
   }
 }

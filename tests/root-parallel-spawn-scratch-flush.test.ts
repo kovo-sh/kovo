@@ -106,51 +106,56 @@ test('a multi-tool turn ending in finish_scan commits its whole fan-out before t
   assert.deepEqual(turn.order, ['c0', 'c1', 'c2', 'c3'])
 })
 
-test('Root prompts own the full loop over the shared plane pointers, with a condition-gated spawn opening', () => {
-  const brief = renderRootBrief({
-    target: 'http://127.0.0.1:9/',
-    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
-    maxChildren: 14,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  })
+test('Root prompts delegate while workers run, and a solo Root owns the full loop, over the shared plane pointers, with a condition-gated spawn opening', () => {
+  const briefOf = (maxChildren: number): string =>
+    renderRootBrief({
+      target: 'http://127.0.0.1:9/',
+      maxChildren,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+  const brief = briefOf(14)
   assert.equal(
     brief.includes('call spawn_worker several times'),
     false,
     'the spawn order lives once',
   )
-  assert.match(brief, /prove each differential with a kovo\.probe script/)
+  assert.match(briefOf(0), /prove each differential with a kovo\.probe script/)
+  assert.doesNotMatch(brief, /kovo\.probe/)
   assert.match(brief, /idle worker slots = max_children minus the running ones;/)
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])
     assert.ok(brief.includes(pointer), pointer)
   assert.equal(brief.includes('/kovo-shared/surface/'), false, 'no phantom plane pointer')
 
-  const root = buildWorkerSystemPrompt(
-    {
-      allowedOrigins: ['http://127.0.0.1:9'],
-      personas: [],
-      repo: null,
-      kernel: { listOracles: () => [] },
-      telemetry: { recordCounter: () => {} },
-    },
-    'http://127.0.0.1:9/',
-    'root',
-  )
+  const headOf = (kind: 'root' | 'root_solo'): string =>
+    buildWorkerSystemPrompt(
+      {
+        allowedOrigins: ['http://127.0.0.1:9'],
+        personas: [],
+        kernel: { listOracles: () => [] },
+        telemetry: { recordCounter: () => {} },
+      },
+      'http://127.0.0.1:9/',
+      kind,
+    )
+  const root = headOf('root')
   assert.ok(
     !root.includes(WORKER_WORKFLOW_LINE),
     'no child probe-first workflow line in the Root head',
   )
   assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
-  assert.match(root, /you own the full loop/)
+  assert.match(headOf('root_solo'), /With max_children=0 you own the full loop/)
+  assert.doesNotMatch(root, /max_children=0/)
   // Fan-out comes before solo work, conditional on the raw host facts and with no worker count.
   assert.match(
     root,
     /spawn deep auditors across every disjoint unvisited area in parallel with spawn_worker/,
   )
-  assert.match(root, /one cohesive module or directory each, before you deep-dive an area alone/)
+  assert.match(root, /one cohesive module or directory each/)
   assert.match(
     brief,
-    /Fan-out over disjoint unvisited areas comes before your own deep-dives: spawn_worker/,
+    /While max_children > 0, delegate source reading and live probing: spawn_worker delegates/,
   )
+  assert.match(root, /With every slot taken, send a graver lead to the warm worker closest to it/)
   assert.match(
     SESSION_OPENING_TAIL.root,
     /^If the target has multiple disjoint areas, fan out with parallel spawn_worker calls/,

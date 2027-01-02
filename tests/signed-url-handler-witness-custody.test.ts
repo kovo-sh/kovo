@@ -1,14 +1,13 @@
 /**
  * Signed-URL handler witness custody: the white-box handler witness (`handlerFile`, `handlerSymbol`,
  * `missingSizeBoundInSource`, `allowedBuckets`) is host-attested over the mounted repo, never relayed from script args.
- * A fabricated handler, script-chosen buckets, or a black-box run (no repo) never confirms; a real handler in the
+ * A fabricated handler or script-chosen buckets never confirm; a real handler in the
  * mounted repo still confirms (clean twin, 0 FN). Runs through `createSeamScanRuntime` -> prove host -> kernel.
  */
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it, type TestContext } from 'node:test'
-import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
@@ -18,6 +17,7 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -67,28 +67,19 @@ async function startMintServer(bucket: string): Promise<string> {
 
 async function proveWith(opts: {
   readonly mintedBucket: string
-  readonly repoBucket: string | null
+  readonly repoBucket: string
   readonly handler: unknown
 }) {
   const origin = await startMintServer(opts.mintedBucket)
-  const repo = opts.repoBucket === null ? null : createSignedUrlHandlerRepo(opts.repoBucket)
-  if (repo) disposers.push(repo.dispose)
+  const repo = createSignedUrlHandlerRepo(opts.repoBucket)
+  disposers.push(repo.dispose)
   const rt = await createSeamScanRuntime({
     target: origin,
-    ...(repo === null ? {} : { repoDir: repo.repoDir }),
+    repoDir: repo.repoDir,
     personas: { member: { tenant: 't1', role: 'member', headers: { authorization: TOKEN } } },
   })
   disposers.push(() => rt.dispose())
-  // A cell always mounts source; the kernel port bound without it must still refuse.
-  const sourceless =
-    repo === null
-      ? buildCodingSwarmRuntimeFromSeam(
-          { ...rt.cell.seam, v9RepoDir: null },
-          { id: rt.cell.run.id },
-        )
-      : null
-  if (sourceless) disposers.push(() => sourceless.close())
-  return (sourceless?.runtime ?? rt).kernel.runProofScript({
+  return rt.kernel.runProofScript({
     oracle: 'signed_url_upload_policy',
     script:
       "await kovo.probe(() => kovo.user('member').fetch('/presign', { method: 'POST', json: { filename: 'report.bin' } }))",
@@ -126,21 +117,6 @@ describe('signed_url_upload_policy: handler witness is host-attested', () => {
     assert.equal(out.receiptId, undefined)
   })
 
-  it('a black-box run (no mounted repo) fails closed even for a well-formed handler claim', async () => {
-    const out = await proveWith({
-      mintedBucket: 'uploads-bucket',
-      repoBucket: null,
-      handler: {
-        ...SIGNED_URL_HANDLER_REF,
-        missingSizeBoundInSource: true,
-        allowedBuckets: ['uploads-bucket'],
-      },
-    })
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.failedStage, 'signed_url_handler_unattested')
-    assert.match(out.hint ?? '', /no_source_repo/)
-  })
-
   it('clean twin: the real handler in the mounted repo still confirms the unbounded URL', async () => {
     const out = await proveWith({
       mintedBucket: 'uploads-bucket',
@@ -155,7 +131,7 @@ describe('signed_url_upload_policy: handler witness is host-attested', () => {
 })
 
 describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab workspace (mode parity)', () => {
-  const retestWith = async (t: TestContext, sanitizedRepoDir: string | null) => {
+  const retestWith = async (t: TestContext, sanitizedRepoDir: string) => {
     const origin = await startMintServer('uploads-bucket')
     const artifact = buildPersistedProveArtifact({
       proof: {
@@ -194,10 +170,10 @@ describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab 
     assert.equal(res.verdict, 'reproduced', JSON.stringify(res))
   })
 
-  it('no lab workspace fails closed (inconclusive, never a false fixed)', async t => {
-    const res = await retestWith(t, null)
+  it('a lab workspace without the handler fails closed (inconclusive, never a false fixed)', async t => {
+    const res = await retestWith(t, SOURCE_REPO_DIR)
     assert.equal(res.verdict, 'inconclusive', JSON.stringify(res))
     assert.equal(res.settled?.failedStage, 'signed_url_handler_unattested')
-    assert.match(res.settled?.hint ?? '', /no_source_repo:gate6_lab_no_sanitized_repo/)
+    assert.match(res.settled?.hint ?? '', /handler_file_unreadable/)
   })
 })

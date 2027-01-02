@@ -4,11 +4,10 @@
  * lab says.
  *
  * What a copy needs is kept in memory only, since it holds the lab's settings. So a gate that starts lets go on what an
- * earlier one left paused, removes all that one made, and knows no frozen data and no copy. It asks the engine whether that one
- * ran out of its memory, for the caller who got no answer.
+ * earlier one left paused, removes all that one made, and knows no frozen data and no copy. Whether that one ran out of its
+ * memory is in the journal, for the caller who got no answer (`watch.ts`).
  */
 import { randomBytes } from 'node:crypto'
-import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { isCopyId, isFrozenId, readLabCopyRequest } from '../../../domain/lab-copies.ts'
 import type {
@@ -21,6 +20,8 @@ import type {
 } from '../../../domain/lab-copies.ts'
 import { LAB_COPY_GATE_MEMORY_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { readCopy, startCopy } from './copy.ts'
 import type { Copy, CopySetup } from './copy.ts'
 import { Engine } from './engine.ts'
@@ -29,7 +30,8 @@ import type { Frozen } from './freeze.ts'
 import { Journal } from './journal.ts'
 import type { Made } from './journal.ts'
 import { containersOf, recordedLab, recordedLabs } from './lab-record.ts'
-import { Refused } from './refusal.ts'
+import { refused } from './refusal.ts'
+import type { Refused, Undone } from './refusal.ts'
 import type { Send } from './row-sums.ts'
 import { Workshop } from './workshop.ts'
 import type { Log } from './workshop.ts'
@@ -83,24 +85,13 @@ export class LabCopyGate {
   recover(): Promise<void> {
     const work = this.#turn.then(async () => {
       await this.#shop.resume(this.#leftPaused())
-      await this.#lookBack()
+      const { work: left } = this.#journal
+      if (left?.end === 'out_of_memory') this.#ranOutOn = left.lab
+      this.#journal.idle()
       await this.#shop.removeEverything()
     })
     this.#turn = work.catch(() => {})
     return work
-  }
-
-  /** Finds out whether an earlier gate ran out of its memory. Without an answer of the engine nobody is told that it did. */
-  async #lookBack(): Promise<void> {
-    const { work } = this.#journal
-    if (work === null) return
-    try {
-      // Docker gives a container the start of its id as its name.
-      if (await this.#shop.engine.ranOutOfMemory(hostname(), work.since)) this.#ranOutOn = work.lab
-    } catch (err) {
-      this.#setup.log('end_not_known', err)
-    }
-    this.#journal.idle()
   }
 
   /** What an earlier gate may have left paused. Without a journal to say so, it may be any lab a gate could have frozen. */
@@ -122,11 +113,12 @@ export class LabCopyGate {
   }
 
   /**
-   * The answer to one request body, as JSON. Requests take turns: `begins` is called when this one has its turn, and `signal`
-   * fires when nobody waits for it any more. What goes before the answer, the rows of a copy, is given to `send` within the turn:
-   * a gate that runs out of memory over it was at work on this lab, and not on the next.
+   * The answer to one request body, as JSON. Requests take turns: `interim` is called when this one has its turn, and
+   * for a freeze also when the lab begins to stand still and when it goes on. `signal` fires when nobody waits for it
+   * any more. What goes before the answer, the rows of a copy, is given to `send` within the turn: a gate that runs out
+   * of memory over it was at work on this lab, and not on the next.
    */
-  answer(body: string, signal: AbortSignal, begins: () => void, send: Send): Promise<Buffer> {
+  answer(body: string, signal: AbortSignal, interim: () => void, send: Send): Promise<Buffer> {
     const written = (answer: LabCopyAnswer): Buffer => Buffer.from(JSON.stringify(answer))
     const read = readLabCopyRequest(body)
     if (read.kind === 'malformed_request') return Promise.resolve(written(read))
@@ -139,10 +131,13 @@ export class LabCopyGate {
       if (piece.length > 0) isCut = piece.at(-1) !== NEWLINE
       await send(piece)
     }
+    const says = (): void => {
+      if (!either.aborted) interim()
+    }
     const mine = this.#turn.then(async () => {
-      if (!either.aborted) begins()
+      says()
       try {
-        const answer = written(await this.#answered(request, either, sending))
+        const answer = written(await this.#answered(request, either, sending, says))
         // A refusal may come in the middle of a row. It still has a line of its own.
         return isCut ? Buffer.concat([Buffer.of(NEWLINE), answer]) : answer
       } finally {
@@ -162,64 +157,89 @@ export class LabCopyGate {
   }
 
   /** Whether `frozen` is of the containers its lab has now. The same name may be another app's by now. */
-  #isOfToday({ recorded }: Frozen): boolean {
-    return isDeepStrictEqual(recordedLab(this.#setup.recordFile, recorded.lab), recorded)
+  #isOfToday({ recorded }: Frozen): Result<boolean, Refused> {
+    return mapResult(recordedLab(this.#setup.recordFile, recorded.lab), now =>
+      isDeepStrictEqual(now, recorded),
+    )
   }
 
-  async #answered(request: LabCopyWork, signal: AbortSignal, send: Send): Promise<LabCopyAnswer> {
-    try {
-      signal.throwIfAborted()
-      return await this.#do(request, signal, send)
-    } catch (err) {
-      if (err instanceof Refused) return err.refusal
-      this.#setup.log('request_failed', err)
+  async #answered(
+    request: LabCopyWork,
+    signal: AbortSignal,
+    send: Send,
+    interim: () => void,
+  ): Promise<LabCopyAnswer> {
+    const failed = (cause: unknown): LabCopyAnswer => {
+      this.#setup.log('request_failed', cause)
       return {
         kind: 'engine_error',
         reason:
           'The container engine did not do a step of this request. The log of the gate has the cause.',
       }
     }
+    try {
+      signal.throwIfAborted()
+      const done = await this.#do(request, signal, send, interim)
+      if (!isErr(done)) return done.value
+      return done.error.kind === 'refused' ? done.error.refusal : failed(done.error.said)
+    } catch (err) {
+      return failed(err)
+    }
   }
 
-  async #do(request: LabCopyWork, signal: AbortSignal, send: Send): Promise<LabCopyAnswer> {
+  async #do(
+    request: LabCopyWork,
+    signal: AbortSignal,
+    send: Send,
+    interim: () => void,
+  ): Promise<Result<LabCopyAnswer, Undone>> {
     const { recordFile } = this.#setup
     switch (request.kind) {
       case 'freeze': {
         const id = newId(isFrozenId)
-        const lab = recordedLab(recordFile, request.lab)
+        const found = recordedLab(recordFile, request.lab)
+        if (isErr(found)) return found
+        const lab = found.value
         if (this.#ranOutOn === lab.lab) this.#ranOutOn = null
         this.#journal.working(lab.lab)
         return this.#making(id, signal, async () => {
-          const { frozen, answer } = await freeze(this.#shop, lab, id, this.#setup, signal)
-          return { answer, keep: () => this.#frozen.set(id, frozen) }
+          const made = await freeze(this.#shop, lab, id, this.#setup, signal, interim)
+          return mapResult(made, ({ frozen, answer }) => ({
+            ...{ answer, keep: () => this.#frozen.set(id, frozen) },
+          }))
         })
       }
       case 'copy': {
         const id = newId(isCopyId)
         const frozen = this.#frozen.get(request.frozen)
         if (frozen === undefined)
-          throw new Refused('unknown_frozen', 'The gate holds no frozen data under this id.')
-        if (!this.#isOfToday(frozen))
-          throw new Refused('unknown_frozen', 'The lab was started anew since its data was frozen.')
+          return refused('unknown_frozen', 'The gate holds no frozen data under this id.')
+        const isOfToday = this.#isOfToday(frozen)
+        if (isErr(isOfToday)) return isOfToday
+        if (!isOfToday.value)
+          return refused('unknown_frozen', 'The lab was started anew since its data was frozen.')
         this.#journal.working(frozen.recorded.lab)
         return this.#making(id, signal, async () => {
-          const { copy, answer } = await startCopy(this.#shop, this.#setup, frozen, id, signal)
-          return { answer, keep: () => this.#copies.set(id, { copy, from: request.frozen }) }
+          const made = await startCopy(this.#shop, this.#setup, frozen, id, signal)
+          return mapResult(made, ({ copy, answer }) => ({
+            ...{ answer, keep: () => this.#copies.set(id, { copy, from: request.frozen }) },
+          }))
         })
       }
       case 'read': {
         const known = this.#copies.get(request.copy)
         const from = this.#frozen.get(known?.from ?? '')
         if (known === undefined || from === undefined)
-          throw new Refused('unknown_copy', 'The gate runs no copy under this id.')
-        if (!this.#isOfToday(from))
-          throw new Refused('unknown_copy', 'The lab was started anew since this copy was made.')
+          return refused('unknown_copy', 'The gate runs no copy under this id.')
+        const isOfToday = this.#isOfToday(from)
+        if (isErr(isOfToday)) return isOfToday
+        if (!isOfToday.value)
+          return refused('unknown_copy', 'The lab was started anew since this copy was made.')
         this.#journal.working(from.recorded.lab)
         return readCopy(this.#shop, known.copy, send, signal)
       }
       case 'remove':
-        await this.#remove(request.what)
-        return { kind: 'removed' }
+        return this.#remove(request.what)
       default:
         return assertNever(request)
     }
@@ -229,26 +249,31 @@ export class LabCopyGate {
   async #making(
     id: FrozenId | CopyId,
     signal: AbortSignal,
-    make: () => Promise<{ readonly answer: LabCopyAnswer; readonly keep: () => unknown }>,
-  ): Promise<LabCopyAnswer> {
+    make: () => Promise<
+      Result<{ readonly answer: LabCopyAnswer; readonly keep: () => unknown }, Undone>
+    >,
+  ): Promise<Result<LabCopyAnswer, Undone>> {
+    let isKept = false
     try {
-      const { answer, keep } = await make()
+      const made = await make()
+      if (isErr(made)) return made
       signal.throwIfAborted()
-      keep()
-      return answer
-    } catch (err) {
-      try {
-        await this.#shop.remove(made => made.owner === id)
-      } catch (left) {
-        // It stays in the journal: a `remove` of the lab, or the next start of the gate, tries again.
-        this.#setup.log('left_behind', left)
-      }
-      throw err
+      made.value.keep()
+      isKept = true
+      return ok(made.value.answer)
+    } finally {
+      if (!isKept)
+        try {
+          await this.#shop.remove(made => made.owner === id)
+        } catch (left) {
+          // It stays in the journal: a `remove` of the lab, or the next start of the gate, tries again.
+          this.#setup.log('left_behind', left)
+        }
     }
   }
 
   /** A lab need not be recorded any more to have its copies removed. */
-  async #remove(what: LabCopyRemoval): Promise<void> {
+  async #remove(what: LabCopyRemoval): Promise<Result<LabCopyAnswer, Undone>> {
     const copiesOf = (frozen: string): string[] =>
       [...this.#copies].filter(([, { from }]) => from === frozen).map(([id]) => id)
     let is: (made: Made) => boolean
@@ -269,13 +294,14 @@ export class LabCopyGate {
     }
     const owners = new Set(this.#journal.made.filter(is).map(made => made.owner as string))
     if (owners.size === 0 && what.kind === 'copy')
-      throw new Refused('unknown_copy', 'The gate runs no copy under this id.')
+      return refused('unknown_copy', 'The gate runs no copy under this id.')
     if (owners.size === 0 && what.kind === 'frozen')
-      throw new Refused('unknown_frozen', 'The gate holds no frozen data under this id.')
+      return refused('unknown_frozen', 'The gate holds no frozen data under this id.')
     await this.#shop.remove(is)
     for (const owner of owners) {
       this.#frozen.delete(owner)
       this.#copies.delete(owner)
     }
+    return ok({ kind: 'removed' })
   }
 }

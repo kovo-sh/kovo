@@ -2,15 +2,13 @@
  * Phase-0 contracts: one raw root fetch + origin reachability per origin (legacy dead-host / edge-wall quarantine facts
  * until W1-S3), declared spec ingestion, and the discovery SPI tail. No crawler state, no heuristic harvest results.
  */
-import type { CapabilityTier, CodeLocation, ParamLocation } from '../../../../domain.ts'
+import type { CodeLocation, ParamLocation } from '../../../../domain.ts'
 import type {
   BrokerExchangeResult,
   Grant,
   RequestBroker,
 } from '../../../boundary/transport/broker.ts'
 import type { MountPrefixEvidence } from '../../../core/url/mount-prefix.ts'
-import type { BrowserHandle } from '../../../boundary/browser/port.ts'
-import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
 import type { ServerMountGap } from '../../graph/world-graph-openapi.ts'
 import type { SurfaceMapTimeline } from './surface-map-trace.ts'
@@ -19,18 +17,12 @@ export interface Phase0ReconParams {
   storage: Store
   runId: string
   scopeRevision: number
-  /** Capability tier; Tier 0 sends zero live requests. */
-  tier: CapabilityTier
   /** Target origins in priority order (persona-allowlisted first). */
   origins: readonly string[]
   /** Operator request budget (`runs.budget_requests`); `<= 0` means unlimited. */
   budgetRequests: number
   reposDir: string | undefined
-  /** Persona handles (lowest privilege first), forwarded to the discovery SPI. */
-  personas: readonly string[]
   broker: RequestBroker
-  /** Leased run browser forwarded to the discovery SPI (`null` when the tier/host has none). */
-  browser: BrowserHandle | null
   grant: Grant
   signal: AbortSignal
   assignmentId: string
@@ -38,7 +30,6 @@ export interface Phase0ReconParams {
   onExchange: (ex: BrokerExchangeResult) => string
   /** Records each surface-mapping step; it never changes what the step does. */
   timeline: SurfaceMapTimeline
-  staticSnapshot?: StaticWorkspaceSnapshot
   requestTimeoutMs?: number
 }
 
@@ -69,7 +60,7 @@ export interface Phase0DeadHostRecord {
 export interface Phase0ActiveDiscoveryHandoff {
   /**
    * Tier >= 1: every target origin except the proven negatives (`transport_dead`, `broker_denied`). 401 / 403 / 52x
-   * roots and origins left unprobed or half-probed by a request-ceiling / circuit stop are included. Tier 0: empty.
+   * roots and origins left unprobed or half-probed by a request-ceiling / circuit stop are included.
    */
   readonly liveOrigins: readonly string[]
   /**
@@ -117,6 +108,8 @@ export type DeclaredReadCompleteness =
       readonly incompleteBodies: number
       /** Why some declared servers were not fully read. */
       readonly serverMountGaps: readonly ServerMountGap[]
+      /** Declared `paths` keys refused as malformed routes: their operations are missing. */
+      readonly refusedPathKeys: number
       /** GraphQL SDL files that were found but could not be read. */
       readonly unreadSdlDocuments: number
     }

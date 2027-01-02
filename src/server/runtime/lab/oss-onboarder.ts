@@ -14,7 +14,11 @@ import {
   resolveDoodScratchConfig,
 } from '../sandbox/worker-backend-docker.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
-import { LAB_FS_SENTINEL_HEX_BYTES, snapshotFsSentinelDir } from './fs-sentinel-snapshot.ts'
+import {
+  LAB_FS_SENTINEL_HEX_BYTES,
+  LAB_READ_SENTINEL_DIR_PREFIX,
+  snapshotFsSentinelDir,
+} from './fs-sentinel-snapshot.ts'
 import type { LabFsSentinelHostView, LabFsSentinelMount } from './lab-runner-types.ts'
 
 export {
@@ -67,7 +71,7 @@ export function mintLabFsSentinel(input: {
   mkdirSync(join(hostDir, 'write'))
   chmodSync(join(hostDir, 'write'), 0o777)
   return {
-    readPath: `/var/lib/kovo-sentinel-${tag}/secret`,
+    readPath: `${LAB_READ_SENTINEL_DIR_PREFIX}${tag}/secret`,
     readSecret,
     writeDir: `/var/tmp/kovo-sentinel-${tag}`,
     hostDir,

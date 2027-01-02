@@ -2,6 +2,7 @@
  * The explore path behind `CodingProveHost.runExploreScript` (`layer: verify`): preflight, one zero-custody sandbox
  * round, then its jar key and explore fork released. It never settles: no kernel, no finding.
  */
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { preflightExploreScript } from './prove-script-preflight.ts'
 import { ownedPersonaCanariesOf, ownedPlantedCanariesOf } from './prove-explore-foreign-canary.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
@@ -15,6 +16,7 @@ import { releaseRoundFork } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { exploreSensorsOf } from './prove-host-sensor-digest.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { logsOfRound } from './prove-logs.ts'
 import {
   HOST_PROMISE_HOOKS_ACTIVE,
   HOST_PROMISE_HOOKS_ACTIVE_HINT,
@@ -96,6 +98,7 @@ export async function runHostExploreScript(
         cleanupWarnings,
         notes,
         exchanges,
+        universeOf: id => egressUniverseOf(state.fork.scopes.find(s => s.exchangeId === id)),
         consoleSnapshot: () => state.console.snapshot(),
         redirectCanaryOrigins: () => mintedRedirectCanaryOrigins(state.mints.values()),
         personaCanaries: () => [
@@ -103,6 +106,7 @@ export async function runHostExploreScript(
           ...ownedPlantedCanariesOf(core.personaMap.values()),
         ],
         sensors: () => exploreSensorsOf(core, state),
+        logsOf: () => logsOfRound(state.fork, core.targetLogs),
         scrub: t => scrubMintedSecretsFromBody(t, state),
       }
     },

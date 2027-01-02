@@ -48,18 +48,16 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
     approved: ['c1'],
     capabilityTier: 3,
     approvalPolicy: 'auto_review',
-    environmentMode: 'staging_isolated',
     status: 'running',
     scopeRevision: 1,
     maxRpsPerOrigin: 10,
   } as unknown as Run
   const host = {
     storage: {
-      project: () => ({ environment, tenantId: 't1' }),
-      scopePolicy: () => undefined,
+      project: () => ({ seeds: [origin], tenantId: 't1' }),
+      scopePolicy: () => ({ mode: 'ephemeral_lab', targetOrigins: [origin] }),
       run: () => run,
       worker: () => undefined,
-      approvalLeaseAuthorizer: () => () => false,
       event: (_runId: string, kind: string, _msg: string, meta: Record<string, unknown>) =>
         events.push({ kind, meta }),
     },
@@ -77,6 +75,8 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
     UNTRACKED_DISPOSABLE_OBJECTS,
   )
   assert.ok(grant.isStateChangeApproved)
+  // Admission is asked without a scope policy, so the answer is the approver's own and not that of a read-only scope.
+  Object.assign(grant, { scopePolicy: undefined })
   return { grant, approve: grant.isStateChangeApproved, events }
 }
 
@@ -179,11 +179,10 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
         recordAutoApprovalDecision: (...args: unknown[]) => recorded.push(args),
       },
       stateChangeApprovals: undefined,
-      burstApprovalInstances: new Map(),
     } as unknown as ExecutionContext
-    const job = { assignment: { id: 'asg-exec', stepId: 'step-1' } } as unknown as Parameters<
-      typeof grantStateChangeApprover
-    >[1]
+    const job = {
+      assignment: { id: 'asg-exec', phase: 'investigation', stepId: 'step-1' },
+    } as unknown as Parameters<typeof grantStateChangeApprover>[1]
     const project = { environment: 'local-lab' } as unknown as Parameters<
       typeof grantStateChangeApprover
     >[3]
@@ -226,7 +225,7 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
     const { grant, approve, events } = v9Grant('production', PUBLIC_ORIGIN)
     const verdict = approve(PUBLIC_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore'))
     assert.equal(deniedReason(verdict), 'tier3_approval_required')
-    assert.equal(events[0]?.meta.code, 'state_change_requires_approval')
+    assert.deepEqual(events, [])
 
     const engine = new RequestAdmissionEngine()
     const decision = engine.admit(

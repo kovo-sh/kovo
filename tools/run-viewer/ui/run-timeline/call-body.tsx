@@ -258,6 +258,7 @@ const LEAD_EVENTS: Record<Lead['later'][number]['kind'], string> = {
   claimed: 'claimed',
   reopened: 'opened again',
   acquitted: 'ruled out',
+  reproduced_unadmitted: 'reproduced, no proof admitted yet',
   routed: 'given its request',
   confirmed: 'confirmed',
   policy_sealed: 'sent to policy review',

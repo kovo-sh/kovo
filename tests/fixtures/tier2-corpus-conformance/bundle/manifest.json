@@ -1,0 +1,94 @@
+{
+  "schema": "kovo.tier2-corpus/v1",
+  "corpusDigest": "060532727215518074729009b58251be1260cbf92d111580fd0d7acae4556d27",
+  "cases": [
+    {
+      "id": "catalog-list",
+      "cluster": "app-a",
+      "split": "dev",
+      "label": {
+        "kind": "decoy",
+        "basis": "The catalog is shared by every tenant.",
+        "stratum": "read"
+      },
+      "intakeCommitSha": "c91dc3648de02bf1562d158265a731163d948b76",
+      "repoArchive": {
+        "path": "repos/app-a.bundle",
+        "sha256": "bcab074aec35368261329e4b30afc76b235b77417d223f0ace959bb26cc9655c"
+      },
+      "recording": {
+        "path": "recordings/catalog-list.json",
+        "sha256": "d1eeaace1efdbda9f3dae0e78d0e73781b555fdeeef37308ed2435ad21e0720d"
+      }
+    },
+    {
+      "id": "project-delete",
+      "cluster": "app-a",
+      "split": "dev",
+      "label": {
+        "kind": "violation",
+        "severity": "high",
+        "truthCitations": [
+          {
+            "path": "src/routes.js",
+            "startLine": 7,
+            "endLine": 10
+          }
+        ]
+      },
+      "intakeCommitSha": "c91dc3648de02bf1562d158265a731163d948b76",
+      "repoArchive": {
+        "path": "repos/app-a.bundle",
+        "sha256": "bcab074aec35368261329e4b30afc76b235b77417d223f0ace959bb26cc9655c"
+      },
+      "recording": {
+        "path": "recordings/project-delete.json",
+        "sha256": "55a9a478295ebc1f5c762342c92c0635f9183a34abda357a6db21a1dc90e1ae9"
+      }
+    },
+    {
+      "id": "preferences-update",
+      "cluster": "app-b",
+      "split": "heldout",
+      "label": {
+        "kind": "decoy",
+        "basis": "Each user edits their own preferences.",
+        "stratum": "write"
+      },
+      "intakeCommitSha": "d08b66c3abcae522bcfb1ab0cd02fcf795ad3547",
+      "repoArchive": {
+        "path": "repos/app-b.bundle",
+        "sha256": "0608456571da1dfe72c76527e9d1720768b1049e3dc5484130f509ccfb10e2c2"
+      },
+      "recording": {
+        "path": "recordings/preferences-update.json",
+        "sha256": "08fbdec6f2f8be031e6d13715062736bba01620c358bedce3b119909e826baa5"
+      }
+    },
+    {
+      "id": "document-cross-tenant-read",
+      "cluster": "app-b",
+      "split": "heldout",
+      "label": {
+        "kind": "violation",
+        "severity": "critical",
+        "truthCitations": [
+          {
+            "path": "src/routes.js",
+            "startLine": 8,
+            "endLine": 10
+          }
+        ]
+      },
+      "intakeCommitSha": "d08b66c3abcae522bcfb1ab0cd02fcf795ad3547",
+      "repoArchive": {
+        "path": "repos/app-b.bundle",
+        "sha256": "0608456571da1dfe72c76527e9d1720768b1049e3dc5484130f509ccfb10e2c2"
+      },
+      "recording": {
+        "path": "recordings/document-cross-tenant-read.json",
+        "sha256": "8c7943787b68c81ed49e611065d0b7521a6ae0a59f6f10df472515b096dd786f"
+      }
+    }
+  ]
+}

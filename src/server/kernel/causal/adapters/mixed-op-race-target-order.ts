@@ -70,6 +70,8 @@ interface SlotAtom {
   readonly at: string
   readonly value: string
   readonly names: boolean
+  /** It sits in the request target (path or query), not in the body. */
+  readonly inTarget: boolean
 }
 interface SentCookie {
   readonly name: string
@@ -175,11 +177,13 @@ function raceOperation(
           at: JSON.stringify([carrier, valueType]),
           value: fold(exact),
           names: valueType !== 'json_literal' && valueType !== 'graphql_document',
+          inTarget: carrier.plane === 'path' || carrier.plane === 'query',
         }))
       : [fact.pathAndQuery, body ?? ''].map((t, i) => ({
           at: `raw:${i}`,
           value: fold(t),
           names: false,
+          inTarget: i === 0,
         }))
   atoms.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   const headers = shapingHeaders(arm, fold)
@@ -342,19 +346,24 @@ function relateOperation(
   return { to, from, at, ops }
 }
 
-/** `twin` is `burst` with its objects renamed one to one: slots that share an object in one run share it in the other. */
+/**
+ * `twin` is `burst` slot for slot, its objects renamed one to one: slots that share an object in one run share it in the
+ * other.
+ */
 function sameObjectRelation(
   burst: readonly RaceOperation[],
   twin: readonly RaceOperation[],
 ): Renaming | null {
   // One key may be sent by several actors (two members redeem one code), so a slot's twin has its sender too.
   const pairs = (x: RaceOperation, y: RaceOperation) => x.key === y.key && sameSender(x, y)
-  if (!twin.every(t => burst.some(b => pairs(b, t)))) return null
+  if (twin.length !== burst.length) return null
+  const matched = new Set<number>()
   let known: Renaming | null = NO_RENAMING
   for (const b of burst) {
-    const t = twin.find(o => pairs(b, o))
-    if (t === undefined) return null
-    known = relateOperation(b, t, known, (x, y) => x.names || x.value === y.value)
+    const at = twin.findIndex((o, i) => !matched.has(i) && pairs(b, o))
+    if (at < 0) return null
+    matched.add(at)
+    known = relateOperation(b, twin[at]!, known, (x, y) => x.names || x.value === y.value)
     if (known === null) return null
   }
   return known
@@ -953,6 +962,41 @@ function fixedValues(
 }
 
 /**
+ * Some burst slot's own operation, on its target by its actor, goes first in no twin: a one-way exclusion (a manager may
+ * still approve after a member, never the reverse) then reads as a race. The leaf's own coverage counts keys alone.
+ */
+function slotNeverFirst(burst: readonly RaceOperation[], relations: readonly Renaming[]): boolean {
+  const slot = (o: RaceOperation) => JSON.stringify([o.exact, o.actor])
+  const firsts = new Set(
+    relations.flatMap(({ ops }) => {
+      const [first] = [...ops].sort(([, a], [, b]) => a.sent - b.sent)
+      return first === undefined ? [] : [slot(first[0])]
+    }),
+  )
+  return !burst.every(o => firsts.has(slot(o)))
+}
+
+/**
+ * The twin hands one burst slot's own target to another slot: `buy(0), transfer(1)` is no `transfer(0), buy(1)`, so that
+ * twin never shows `transfer(1)` going first. An object every burst slot targets tells none of them apart (a fresh team
+ * may take the id of the burst's shift). Only the path and query count: a client may number its bodies in send order.
+ * Read only when no setup served a value the runs send: else every renamed value is proven fresh ({@link freshSlot}), and
+ * order 6 of a twin is not booking 6 of the burst, though two tables count alike.
+ */
+function tradesTargets(burst: readonly RaceOperation[], { ops }: Renaming): boolean {
+  const targets = burst.map(
+    o => new Set(o.atoms.flatMap(a => (a.inTarget && a.names ? [a.value] : []))),
+  )
+  const isOneSlots = (v: string) => targets.some(t => t.has(v)) && !targets.every(t => t.has(v))
+  return ops.some(([b, t]) =>
+    b.atoms.some((x, i) => {
+      const y = t.atoms[i]!
+      return x.inTarget && x.value !== y.value && isOneSlots(y.value)
+    }),
+  )
+}
+
+/**
  * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
  * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
  * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A twin on its own
@@ -1001,12 +1045,12 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
       const sent = new Set([...burst, ...twins[i]!].flatMap(o => o.atoms.map(a => a.value)))
       return values.some(([, v]) => sent.has(v))
     }
+    if (relations.some((known, i) => !served(i) && tradesTargets(burst, known))) return true
     if (relations.some(({ to }, i) => served(i) && ![...to].every(([x, y]) => isFresh(i, x, y))))
       return true
-    return diverge(relations, served)
+    return diverge(relations, served) || slotNeverFirst(burst, relations)
   }
   const fixed = fixedValues(burst, twins)
-  const firsts = new Set<string>()
   const relations: Renaming[] = []
   for (const [i, twin] of twins.entries()) {
     const admits = (x: SlotAtom, y: SlotAtom) =>
@@ -1017,7 +1061,7 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
         !fixed.has(y.value) &&
         isFresh(i, x.value, y.value))
     // Burst slots of one key differ only in fixed values, so a slot's twin is unique up to an identical request.
-    const matched = new Map<RaceOperation, RaceOperation>()
+    const matched = new Set<RaceOperation>()
     let known = NO_RENAMING
     for (const b of burst) {
       const hit = twin.flatMap(t => {
@@ -1026,15 +1070,11 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
         return next === null ? [] : [{ t, next }]
       })[0]
       if (hit === undefined) return true
-      matched.set(hit.t, b)
+      matched.add(hit.t)
       known = hit.next
     }
     if (matched.size !== twin.length) return true
     relations.push(known)
-    const [first] = [...twin].sort((a, b) => a.sent - b.sent)
-    const target = first && matched.get(first)
-    if (target === undefined) return true
-    firsts.add(target.exact)
   }
-  return diverge(relations, () => true) || !burst.every(o => firsts.has(o.exact))
+  return diverge(relations, () => true) || slotNeverFirst(burst, relations)
 }

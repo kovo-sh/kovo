@@ -32,12 +32,11 @@ const rootRequestBytes = (): number => {
   const brief = renderRootBrief({
     ...{
       target: '',
-      targetMode: { kind: 'blackbox', liveBaseUrl: '' },
       maxChildren: 0,
       wireIndex: { path: '' },
     },
   })
-  return estimatedRequestBytes([SESSION_STATIC_HEAD.root, brief, ROOT_SESSION_TOOLS])
+  return estimatedRequestBytes([SESSION_STATIC_HEAD.root_solo, brief, ROOT_SESSION_TOOLS])
 }
 
 const workerRequestBytes = (): number =>

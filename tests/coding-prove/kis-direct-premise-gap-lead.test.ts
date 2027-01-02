@@ -155,6 +155,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
           reason: reasonCode,
           missingFact: null,
           openClaims: [],
+          rejection: 'own_capsule',
           scopedVetoes: [],
           deliveries: [],
           custody: capsuleCustodyOf(undefined, '', undefined),
@@ -173,7 +174,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
           claims: { probe, anonControls: [], controls: [], transcript: [probe] },
           canaries: [],
         })
-        return kis.linkage.linkOf(probe, false).kind === 'linked'
+        return kis.linkage.linkOf(probe, false, []).kind === 'linked'
       }
       for (const code of [
         'authority_twin_mass_assign_restricted_premise_unbound',

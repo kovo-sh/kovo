@@ -36,6 +36,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -152,7 +153,7 @@ function start(w: World) {
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         await w.onShell?.(command)
@@ -385,7 +386,7 @@ describe('event-driven Root', () => {
     assert.equal(fresh!.id, `${ROOT}.r1`)
     assert.equal(pushesIn(rejected!).length, 1)
     for (const { messages } of [rejected!, next!])
-      assert.ok(messages.some(m => m.includes('[host facts] unsent_source_reads=1 (rows: ')))
+      assert.ok(messages.some(m => m.includes('[host facts] unsent_source_reads=1 [')))
     assert.deepEqual(pushesIn(fresh!), pushesIn(rejected!), 'byte-identical')
     assert.equal(pushesIn(next!).length, 1, 'acknowledged: never pushed a third time')
     assert.equal(run.c('root.finish.inconclusive'), 1)

@@ -82,8 +82,6 @@ export interface SeamScanRuntimeOptions {
   readonly personas?: Readonly<Record<string, SeamScanPersonaWire>>
   /** The source checkout, CoW-mounted under the run's `/repos` root; absent => `SOURCE_REPO_DIR`. */
   readonly repoDir?: string
-  /** `true`: the operator gave the run no source to read (only for a case about exactly that). */
-  readonly withoutSource?: true
   readonly fsSentinel?: SeamFsSentinelBinding
   /** `host_process`: the target is a plain process of this host (no lab forks it); absent => the cell's `unattested`. */
   readonly targetHosting?: InProcessExecutionSeamOptions['targetHosting']
@@ -95,7 +93,7 @@ export interface SeamScanRuntimeOptions {
   /** The run's lab ext capture planes (physical sensor journal + exec observer fence); default: the cell's own. */
   readonly planeCaptures?: ProvePlaneCapturePort
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
-  readonly capabilityTier?: 0 | 1 | 2 | 3
+  readonly capabilityTier?: 1 | 2 | 3
   readonly goal?: string
   readonly maxDurationMs?: number
   /** Shared listening canary broker (OOB custody tests); absent => a fresh per-cell broker. */
@@ -299,9 +297,7 @@ async function bindSeamScanRuntime(
     cell = await withSeeds(storage, opts.siblingOrigins ?? [], () =>
       createInProcessExecutionSeam({
         storage,
-        repo: opts.withoutSource
-          ? { kind: 'blackbox' }
-          : { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
+        repo: { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
         services: {
           broker,
           personaAuth,

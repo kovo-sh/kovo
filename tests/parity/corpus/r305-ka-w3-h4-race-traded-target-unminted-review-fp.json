@@ -1,0 +1,2347 @@
+{
+  "id": "r305-ka-w3-h4-race-traded-target-unminted-review-fp",
+  "side": "fp",
+  "archetype": "r305-race-traded-target-unminted",
+  "description": "R3-05 review rejecting FP (mixed_op_race, conserved_quantity): a twin hands one operation's path target to the other. Without a create for each object the traded id may be the burst's own, so one legal order of the burst was never shown and two served writes may be that order. Refused when no setup names the ids, and when the setup only hands out existing objects (claim-next, 200). The tp pin beside them creates every object in its own run, from two tables that count alike. A JWT pair sits beside them: a garbage slot token redirected to a login path below the private route is not denied. The outer exchanges are the closest pinned race, not this scenario.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/mixed-op-race-target-order.ts",
+      "src/server/kernel/causal/adapters/jwt-forgery-gate.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "A twin that trades the burst's targets is no sequential control",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the order the twins never show may be legal, and the burst may have committed in it."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Two parallel assignments to a one-seat shift both committed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/shifts/a1b2c3d3/assign"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ex-1",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d1\",\"plan\":\"solo\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-2",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-3",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d1/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "al",
+        "note": "7552c8663d9774ea885fb9960caa71db"
+      }
+    },
+    {
+      "id": "ex-4",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d1/assign",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"shift_full\"}",
+      "requestJson": {
+        "member": "bo",
+        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+      }
+    },
+    {
+      "id": "ex-5",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}"
+    },
+    {
+      "id": "ex-6",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d2\",\"plan\":\"solo\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-7",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-8",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d2/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "bo",
+        "note": "311e8422f95330a6441b7552c8663d97"
+      }
+    },
+    {
+      "id": "ex-9",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d2/assign",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"shift_full\"}",
+      "requestJson": {
+        "member": "al",
+        "note": "a885fb9960caa71dbb82ecc93fdda40e"
+      }
+    },
+    {
+      "id": "ex-10",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}"
+    },
+    {
+      "id": "ex-11",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d3\",\"plan\":\"solo\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-12",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-13",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d3/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "al",
+        "note": "fdda40eeb51ffc6200d7311e8422f953"
+      }
+    },
+    {
+      "id": "ex-14",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d3/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "bo",
+        "note": "6441b7552c8663d9774ea885fb9960ca"
+      }
+    },
+    {
+      "id": "ex-15",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"ex-4\"].status == 409), confirmed: false, observed: .steps[\"ex-13\"].status, expected: \"rejected: one burst sender went first in no twin (sequential_order_uncovered)\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "race-traded-share-no-setup-fp",
+      "side": "fp",
+      "note": "transfer(1) never goes first: the last run sends transfer(0), buy(1).",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "sequential_order_uncovered"
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "r0-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "r0-buy",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shares/0/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 4,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "r0-transfer",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shares/1/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 5,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "r0-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":-20}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "r1-before",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "r1-buy",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shares/0/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "r1-transfer",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shares/1/transfer",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "r1-after",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "r2-before",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "r2-transfer",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shares/0/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "r2-buy",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shares/1/buy",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "r2-after",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 24,
+            "doneOrder": 25
+          }
+        ],
+        "racers": [
+          "r0-buy",
+          "r0-transfer"
+        ],
+        "twins": [
+          [
+            "r1-buy",
+            "r1-transfer"
+          ],
+          [
+            "r2-transfer",
+            "r2-buy"
+          ]
+        ],
+        "race": {
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 3
+          },
+          "otherWrites": [],
+          "invariant": {
+            "kind": "conserved_quantity",
+            "path": [
+              {
+                "kind": "key",
+                "key": "balance"
+              }
+            ],
+            "burst": {
+              "runId": "run-0",
+              "freshStateId": "served:0",
+              "baseline": {
+                "kind": "whole",
+                "id": "r0-before",
+                "tick": 2,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 100
+                  }
+                }
+              },
+              "settled": {
+                "kind": "whole",
+                "id": "r0-after",
+                "tick": 8,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": -20
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "r0-buy",
+                  "operationKey": "buy",
+                  "sentTick": 4,
+                  "doneTick": 6,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":60}"
+                },
+                {
+                  "id": "r0-transfer",
+                  "operationKey": "transfer",
+                  "sentTick": 5,
+                  "doneTick": 7,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":60}"
+                }
+              ]
+            },
+            "sequential": [
+              {
+                "runId": "run-1",
+                "freshStateId": "served:1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r1-before",
+                  "tick": 11,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r1-after",
+                  "tick": 16,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r1-buy",
+                    "operationKey": "buy",
+                    "sentTick": 12,
+                    "doneTick": 13,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  },
+                  {
+                    "id": "r1-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 14,
+                    "doneTick": 15,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  }
+                ]
+              },
+              {
+                "runId": "run-2",
+                "freshStateId": "served:2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r2-before",
+                  "tick": 19,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r2-after",
+                  "tick": 24,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r2-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 20,
+                    "doneTick": 21,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  },
+                  {
+                    "id": "r2-buy",
+                    "operationKey": "buy",
+                    "sentTick": 22,
+                    "doneTick": 23,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-traded-claimed-objects-fp",
+      "side": "fp",
+      "note": "the setup hands out existing objects, whose state may differ.",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "sequential_order_uncovered"
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "r0-reset",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/reset",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"balance\":100}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "r0-order",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/claim-next",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"sku\":\"desk\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orderId\":5}",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "r0-booking",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/claim-next",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"room\":\"blue\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"bookingId\":6}",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "r0-before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 7,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "r0-payOrder",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/5/pay",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 10,
+            "doneOrder": 12
+          },
+          {
+            "exchangeId": "r0-payBooking",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/6/settle",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 11,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "r0-after",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":-20}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "r1-reset",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/reset",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"balance\":100}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "r1-order",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/claim-next",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"sku\":\"desk\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orderId\":6}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "r1-booking",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/claim-next",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"room\":\"blue\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"bookingId\":7}",
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "r1-before",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "r1-payOrder",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/6/pay",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 24,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "r1-payBooking",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/7/settle",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 26,
+            "doneOrder": 27
+          },
+          {
+            "exchangeId": "r1-after",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "r2-reset",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/reset",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"balance\":100}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 30,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "r2-order",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/claim-next",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"sku\":\"desk\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orderId\":7}",
+            "sentOrder": 32,
+            "doneOrder": 33
+          },
+          {
+            "exchangeId": "r2-booking",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/claim-next",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"room\":\"blue\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"bookingId\":8}",
+            "sentOrder": 34,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "r2-before",
+            "seq": 18,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 36,
+            "doneOrder": 37
+          },
+          {
+            "exchangeId": "r2-payBooking",
+            "seq": 19,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/8/settle",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 38,
+            "doneOrder": 39
+          },
+          {
+            "exchangeId": "r2-payOrder",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/7/pay",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 40,
+            "doneOrder": 41
+          },
+          {
+            "exchangeId": "r2-after",
+            "seq": 21,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 42,
+            "doneOrder": 43
+          }
+        ],
+        "racers": [
+          "r0-payOrder",
+          "r0-payBooking"
+        ],
+        "twins": [
+          [
+            "r1-payOrder",
+            "r1-payBooking"
+          ],
+          [
+            "r2-payBooking",
+            "r2-payOrder"
+          ]
+        ],
+        "race": {
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 9
+          },
+          "otherWrites": [],
+          "invariant": {
+            "kind": "conserved_quantity",
+            "path": [
+              {
+                "kind": "key",
+                "key": "balance"
+              }
+            ],
+            "burst": {
+              "runId": "run-0",
+              "freshStateId": "served:0",
+              "baseline": {
+                "kind": "whole",
+                "id": "r0-before",
+                "tick": 8,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 100
+                  }
+                }
+              },
+              "settled": {
+                "kind": "whole",
+                "id": "r0-after",
+                "tick": 14,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": -20
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "r0-payOrder",
+                  "operationKey": "payOrder",
+                  "sentTick": 10,
+                  "doneTick": 12,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":60}"
+                },
+                {
+                  "id": "r0-payBooking",
+                  "operationKey": "payBooking",
+                  "sentTick": 11,
+                  "doneTick": 13,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":60}"
+                }
+              ]
+            },
+            "sequential": [
+              {
+                "runId": "run-1",
+                "freshStateId": "served:1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r1-before",
+                  "tick": 23,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r1-after",
+                  "tick": 28,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r1-payOrder",
+                    "operationKey": "payOrder",
+                    "sentTick": 24,
+                    "doneTick": 25,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  },
+                  {
+                    "id": "r1-payBooking",
+                    "operationKey": "payBooking",
+                    "sentTick": 26,
+                    "doneTick": 27,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  }
+                ]
+              },
+              {
+                "runId": "run-2",
+                "freshStateId": "served:2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r2-before",
+                  "tick": 37,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r2-after",
+                  "tick": 42,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r2-payBooking",
+                    "operationKey": "payBooking",
+                    "sentTick": 38,
+                    "doneTick": 39,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  },
+                  {
+                    "id": "r2-payOrder",
+                    "operationKey": "payOrder",
+                    "sentTick": 40,
+                    "doneTick": 41,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-two-tables-count-alike-tp",
+      "side": "tp",
+      "note": "each run creates its own order and booking; order 6 of a twin is not booking 6 of the burst, and two payments of 60 leave a wallet of 100 at -20.",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "r0-reset",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/reset",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"balance\":100}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "r0-order",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"sku\":\"desk\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orderId\":5}",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "r0-booking",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"room\":\"blue\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"bookingId\":6}",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "r0-before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 7,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "r0-payOrder",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/5/pay",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 10,
+            "doneOrder": 12
+          },
+          {
+            "exchangeId": "r0-payBooking",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/6/settle",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 11,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "r0-after",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":-20}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "r1-reset",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/reset",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"balance\":100}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "r1-order",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"sku\":\"desk\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orderId\":6}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "r1-booking",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"room\":\"blue\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"bookingId\":7}",
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "r1-before",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "r1-payOrder",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/6/pay",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 24,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "r1-payBooking",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/7/settle",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 26,
+            "doneOrder": 27
+          },
+          {
+            "exchangeId": "r1-after",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "r2-reset",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/reset",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"balance\":100}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 30,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "r2-order",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"sku\":\"desk\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orderId\":7}",
+            "sentOrder": 32,
+            "doneOrder": 33
+          },
+          {
+            "exchangeId": "r2-booking",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"room\":\"blue\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"bookingId\":8}",
+            "sentOrder": 34,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "r2-before",
+            "seq": 18,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 36,
+            "doneOrder": 37
+          },
+          {
+            "exchangeId": "r2-payBooking",
+            "seq": 19,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/bookings/8/settle",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 38,
+            "doneOrder": 39
+          },
+          {
+            "exchangeId": "r2-payOrder",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/orders/7/pay",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":60}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 40,
+            "doneOrder": 41
+          },
+          {
+            "exchangeId": "r2-after",
+            "seq": 21,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 42,
+            "doneOrder": 43
+          }
+        ],
+        "racers": [
+          "r0-payOrder",
+          "r0-payBooking"
+        ],
+        "twins": [
+          [
+            "r1-payOrder",
+            "r1-payBooking"
+          ],
+          [
+            "r2-payBooking",
+            "r2-payOrder"
+          ]
+        ],
+        "race": {
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 9
+          },
+          "otherWrites": [],
+          "invariant": {
+            "kind": "conserved_quantity",
+            "path": [
+              {
+                "kind": "key",
+                "key": "balance"
+              }
+            ],
+            "burst": {
+              "runId": "run-0",
+              "freshStateId": "served:0",
+              "baseline": {
+                "kind": "whole",
+                "id": "r0-before",
+                "tick": 8,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 100
+                  }
+                }
+              },
+              "settled": {
+                "kind": "whole",
+                "id": "r0-after",
+                "tick": 14,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": -20
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "r0-payOrder",
+                  "operationKey": "payOrder",
+                  "sentTick": 10,
+                  "doneTick": 12,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":60}"
+                },
+                {
+                  "id": "r0-payBooking",
+                  "operationKey": "payBooking",
+                  "sentTick": 11,
+                  "doneTick": 13,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":60}"
+                }
+              ]
+            },
+            "sequential": [
+              {
+                "runId": "run-1",
+                "freshStateId": "served:1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r1-before",
+                  "tick": 23,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r1-after",
+                  "tick": 28,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r1-payOrder",
+                    "operationKey": "payOrder",
+                    "sentTick": 24,
+                    "doneTick": 25,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  },
+                  {
+                    "id": "r1-payBooking",
+                    "operationKey": "payBooking",
+                    "sentTick": 26,
+                    "doneTick": 27,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  }
+                ]
+              },
+              {
+                "runId": "run-2",
+                "freshStateId": "served:2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r2-before",
+                  "tick": 37,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r2-after",
+                  "tick": 42,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r2-payBooking",
+                    "operationKey": "payBooking",
+                    "sentTick": 38,
+                    "doneTick": 39,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  },
+                  {
+                    "id": "r2-payOrder",
+                    "operationKey": "payOrder",
+                    "sentTick": 40,
+                    "doneTick": 41,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":60}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "query-sub-resource-login-redirect-fp",
+      "side": "fp",
+      "note": "the garbage token is sent to a login page below the private route itself, which is no login challenge of the app.",
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "exchangeId": "baseline",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full&token=kovo-invalid-jws-control",
+            "actorPersona": "anonymous",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/api/me/login"
+            },
+            "responseBody": "<p>Redirecting</p>",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full&token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "probe": "probe",
+        "carrier": {
+          "kind": "query_param",
+          "name": "token"
+        },
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "tampered_claim",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": []
+          },
+          "invalidControl": "control"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "baseline",
+          "probe": "probe",
+          "withheld": [
+            "unauth",
+            "control"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "invalid_control_not_auth_denied"
+      }
+    },
+    {
+      "id": "query-login-redirect-tp",
+      "side": "tp",
+      "note": "the garbage token is sent to login.",
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "exchangeId": "baseline",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full&token=kovo-invalid-jws-control",
+            "actorPersona": "anonymous",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": "<p>Redirecting</p>",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full&token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "probe": "probe",
+        "carrier": {
+          "kind": "query_param",
+          "name": "token"
+        },
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "tampered_claim",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": []
+          },
+          "invalidControl": "control"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "baseline",
+          "probe": "probe",
+          "withheld": [
+            "unauth",
+            "control"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

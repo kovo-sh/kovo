@@ -16,7 +16,6 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { tableColumns } from './evidence-pins.ts'
 import * as tables from '../schema.ts'
 import {
-  evidenceTitle,
   type Assignment,
   type BrokerExchange,
   type DbSession,
@@ -164,39 +163,40 @@ const PROTECTED_EXCHANGE_SOURCES: ReadonlyArray<{
 export function listProtectedExchangeIdsForRun(client: DatabaseSync, runId: string): Set<string> {
   const protectedIds = new Set<string>()
   const candidates = new Set<string>()
-  try {
-    for (const source of PROTECTED_EXCHANGE_SOURCES) {
-      const present = tableColumns(client, source.table)
-      const columns = source.columns.filter(col => present.has(col.name))
-      if (!present.has('run_id') || columns.length === 0) continue
-      const rows = client
-        .prepare(
-          `SELECT ${columns.map(col => col.name).join(', ')} FROM ${source.table} WHERE run_id = ?`,
-        )
-        .all(runId) as Array<Record<string, unknown>>
-      for (const row of rows) {
-        for (const col of columns) {
-          const where = `${source.table}.${col.name}`
-          parseJsonAndCollectStringLeaves(row[col.name], candidates, where, col.plainId === true)
-        }
+  const read = <T>(query: () => T): T => {
+    try {
+      return query()
+    } catch (err) {
+      const code = isSqliteBusyError(err) ? 'sqlite_busy' : 'exception'
+      const name = err instanceof Error ? err.name : typeof err
+      throw new StageError(code, `Protected-exchange scan failed for run ${runId} (${name}).`)
+    }
+  }
+  for (const source of PROTECTED_EXCHANGE_SOURCES) {
+    const present = read(() => tableColumns(client, source.table))
+    const columns = source.columns.filter(col => present.has(col.name))
+    if (!present.has('run_id') || columns.length === 0) continue
+    const names = columns.map(col => col.name).join(', ')
+    const rows = read(() =>
+      client.prepare(`SELECT ${names} FROM ${source.table} WHERE run_id = ?`).all(runId),
+    )
+    for (const row of rows) {
+      for (const col of columns) {
+        const where = `${source.table}.${col.name}`
+        parseJsonAndCollectStringLeaves(row[col.name], candidates, where, col.plainId === true)
       }
     }
-    if (candidates.size > 0) {
-      const exchangeColumns = tableColumns(client, 'broker_exchanges')
-      if (exchangeColumns.has('id') && exchangeColumns.has('run_id')) {
-        const idRows = client
-          .prepare('SELECT id FROM broker_exchanges WHERE run_id = ?')
-          .all(runId) as Array<{ id: unknown }>
-        for (const { id } of idRows) {
-          if (typeof id === 'string' && candidates.has(id)) protectedIds.add(id)
-        }
+  }
+  if (candidates.size > 0) {
+    const exchangeColumns = read(() => tableColumns(client, 'broker_exchanges'))
+    if (exchangeColumns.has('id') && exchangeColumns.has('run_id')) {
+      const idRows = read(() =>
+        client.prepare('SELECT id FROM broker_exchanges WHERE run_id = ?').all(runId),
+      )
+      for (const { id } of idRows) {
+        if (typeof id === 'string' && candidates.has(id)) protectedIds.add(id)
       }
     }
-  } catch (err) {
-    if (err instanceof StageError) throw err
-    const code = isSqliteBusyError(err) ? 'sqlite_busy' : 'exception'
-    const name = err instanceof Error ? err.name : typeof err
-    throw new StageError(code, `Protected-exchange scan failed for run ${runId} (${name}).`)
   }
   return protectedIds
 }
@@ -285,7 +285,7 @@ export abstract class FindingsQueriesRepository {
   }
 
   artifact(runId: string, artifactId: string) {
-    const run = this.session.requireRun(runId)
+    this.session.requireRun(runId)
     const item = this.session.db
       .select()
       .from(tables.evidence)
@@ -296,7 +296,6 @@ export abstract class FindingsQueriesRepository {
     if (content === null) throw new Error('Artifact not found.')
     return {
       ...item,
-      title: evidenceTitle(run, item.kind, item.title),
       content,
     }
   }

@@ -34,8 +34,8 @@ export type PoolNode = {
 }
 /**
  * In-flight fold of one node (pool-headroom leaseInflight). `gates` counts its live GATE_JOB_KINDS leases; folds
- * built without the lease ledger (pool-scheduler `inflightLoad`) carry none. `mergeGates` / `trainChecks`: its live
- * `merge-gate` / `merge-train-check` leases.
+ * built without the lease ledger (pool-scheduler `inflightLoad`) carry none. `mergeGates`: its live
+ * `merge-gate` leases.
  */
 export type Inflight = {
   cores: number
@@ -43,7 +43,6 @@ export type Inflight = {
   jobs: number
   readonly gates?: number
   readonly mergeGates?: number
-  readonly trainChecks?: number
   readonly cpuFloorJobs?: number
 }
 type Headroom = { effectiveFreeRatio: number }

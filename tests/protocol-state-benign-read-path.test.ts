@@ -151,8 +151,20 @@ function openApiOf(variant: Variant, restricted: boolean) {
   }
 }
 
-let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
+type Runtime = Awaited<ReturnType<typeof createSeamScanRuntime>>
+/** The run that read the restricting schema documents before any proof wrote a body. */
+let rt: Runtime
+/** A run that never read a restricting document, so the host knows none to fetch again. */
+let unread: Runtime
 const closers: Array<() => Promise<void>> = []
+
+const newRun = (target: string): Promise<Runtime> =>
+  createSeamScanRuntime({
+    target,
+    personas: {
+      member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
+    },
+  })
 
 before(async () => {
   const srv = createServer((req, res) => {
@@ -174,29 +186,33 @@ before(async () => {
         srv.closeAllConnections()
       }),
   )
-  rt = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    personas: {
-      member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
-    },
-  })
-  // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
+  const target = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  rt = await newRun(target)
+  unread = await newRun(target)
   await rt.kernel.runExploreScript({
     script: [
       `await kovo.user('member').fetch('/vuln/openapi.json')`,
       `await kovo.user('member').fetch('/clean/openapi.json')`,
-      `await kovo.user('member').fetch('/vuln/openapi-open.json')`,
     ].join('\n'),
+  })
+  await unread.kernel.runExploreScript({
+    script: `await kovo.user('member').fetch('/vuln/openapi-open.json')`,
   })
 })
 
 after(async () => {
   await rt?.dispose()
+  await unread?.dispose()
   for (const close of closers) await close()
 })
 
-const prove = (script: string, variant: Variant, args: Readonly<Record<string, unknown>>) =>
-  rt.kernel.runProofScript({
+const prove = (
+  script: string,
+  variant: Variant,
+  args: Readonly<Record<string, unknown>>,
+  run: Runtime = rt,
+) =>
+  run.kernel.runProofScript({
     oracle: 'authority_twin_mass_assign',
     script,
     args: { vulnClass: 'mass_assignment', ...args, base: `/${variant}` },
@@ -293,14 +309,22 @@ describe('authority_twin_mass_assign settlement: benign read path', () => {
   })
 
   it('a persisted write without a host-verified restriction premise fails closed', async () => {
-    const none = await prove(flat(''), 'vuln', FLAT_ARGS)
+    const none = await prove(flat(''), 'vuln', FLAT_ARGS, unread)
     assert.equal(none.confirmed, false, 'no schema document: no premise')
     assert.equal(none.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
     assert.match(none.hint ?? '', /fetch the target's OpenAPI \/ Swagger document in this round/)
-    const open = await prove(flat('/openapi-open.json'), 'vuln', FLAT_ARGS)
+    const open = await prove(flat('/openapi-open.json'), 'vuln', FLAT_ARGS, unread)
     assert.equal(open.confirmed, false, 'an open DTO merely omitting the field proves nothing')
     assert.equal(open.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
     assert.match(open.hint ?? '', /GET \/vuln\/openapi-open\.json: schema_field_merely_omitted/)
+  })
+
+  it('a round that reads no document takes the schema its run read first (vuln confirms, clean rejects)', async () => {
+    const vuln = await prove(flat(''), 'vuln', FLAT_ARGS)
+    assert.equal(vuln.confirmed, true, brief(vuln))
+    const clean = await prove(flat(''), 'clean', FLAT_ARGS)
+    assert.equal(clean.confirmed, false, 'clean twin (0 FP)')
+    assert.match(clean.reasonCode ?? '', /authority_twin_mass_assign_restricted_not_persisted/)
   })
 
   it('dry run lists benignReadPath as a registry contract param before any round (0 sends)', async () => {

@@ -10,7 +10,8 @@
  *     full Script API (`kovo-run` probes and proves).
  *   - Each child runs on its OWN signal, `AbortSignal.any([runSignal, child.controller.signal])`: the Root's
  *     `stop_worker` (`stop()`) aborts that one child (status `stopped_by_root`, its reason in the report summary),
- *     never a sibling nor the run; it settles through the same path as any other exit (attempt slot freed, the board
+ *     never a sibling nor the run. An attempt sibling whose own lead another attempt proved is aborted the same way by
+ *     the host (status `sibling_confirmed`, never counted as the Root's). Either settles through the same path as any other exit (attempt slot freed, the board
  *     leads it still claims reopened, report queued).
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
@@ -44,6 +45,8 @@
 import { join } from 'node:path'
 import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { keep } from '../../interlock/memory.ts'
 import {
   errorSummary,
   workerLeasesOf,
@@ -53,7 +56,7 @@ import {
   type SwarmWorkspace,
 } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
-import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
+import { isActive, Landed, Life, lifeMachine, On, stopAskedOf } from './worker-life-machine.ts'
 import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
 import { messagesPast } from './board-read-cursors.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
@@ -70,9 +73,11 @@ import { runMinimalCodingWorker } from './worker-loop.ts'
 import { startWorkerTimeline, type WorkerTimeline } from './worker-timeline.ts'
 import { withWorkerIdentity } from './seam-worker-identity.ts'
 import {
+  requestedStopSummary,
   sessionStopCause,
-  stoppedByRootSummary,
+  type SwarmWorkerStatus,
   workerStatusOf,
+  WorkerStopRequest,
   type WorkerStopCause,
 } from './worker-stop-cause.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
@@ -144,21 +149,15 @@ export interface SwarmWorkerPoolOptions {
   readonly failRun: (err: unknown) => void
 }
 
+/** One launched sub-worker and what the host counts of it. Where it stands is its `Life`, which only the pool's `lives` holds. */
 interface PoolWorker {
   readonly spec: RootWorkerSpec
-  /** Why it stopped (`null`: still running). */
-  stopped: WorkerStopCause | null
   readonly startedMs: number
-  endedMs: number | null
   turns: number
-  /** This child's own abort (the Root's `stop_worker`); its session runs on `signal`. */
+  /** This child's own abort (a `WorkerStopRequest`); its session runs on `signal`. */
   readonly controller: AbortController
   /** `AbortSignal.any([runSignal, controller.signal])`. */
   readonly signal: AbortSignal
-  /** The Root's `stop_worker` reason (`null`: never stopped by the Root). */
-  stopReason: string | null
-  /** Defers a Root stop landing mid prove round until the round settles (bounded by the run deadline). */
-  readonly grace: WorkerSettlementGrace
   wireHops: number
   proves: number
   /** Live count of this child's board `confirmed` events (the pool's `listen()` binding is its only writer). */
@@ -173,13 +172,11 @@ export class SwarmWorkerPool {
   private readonly o: SwarmWorkerPoolOptions
   private readonly runtime: HostRuntime
   private readonly workers = new Map<string, PoolWorker>()
-  private readonly running = new Set<PoolWorker>()
+  private readonly lives
   /** The settled reports and wakes the Root's session reads. */
   readonly events: RootWorkerEvents
   /** Peak live agents so far (the Root is agent #1 from boot). */
   private peakAgents = 0
-  /** Set by `dispose()`: an abandoned child settling later never writes to the run's disposed board. */
-  private disposed = false
   /** KOVO-NEXT-P3: pass@k siblings forked over one verified KV prefix; settling a sibling's own lead cancels it. */
   private readonly forks: AttemptGroupForks
 
@@ -187,6 +184,12 @@ export class SwarmWorkerPool {
     this.o = o
     this.runtime = o.rt.hostRuntime
     this.forks = new AttemptGroupForks(o.counter)
+    this.lives = keep(lifeMachine, {
+      born: Life.Unknown(),
+      together: (workerId, from, to) => this.onLifeChange(workerId, from, to),
+      tools: { runtime: this.runtime },
+      crashed: (_, error) => o.failRun(error),
+    })
     this.events = new RootWorkerEvents({
       board: o.board,
       runtime: this.runtime,
@@ -204,11 +207,26 @@ export class SwarmWorkerPool {
       this.events.progressed(e.workerId)
       this.events.wake()
     })
+    o.board.leads.listenSeals(() => this.events.wake())
+  }
+
+  /** A stop lands by aborting the worker's own signal, in the same step. */
+  private onLifeChange(workerId: string, from: Life, to: Life): void {
+    if (from.kind === to.kind) return
+    if (to.kind === 'StopWaits') this.o.counter('worker.stop_deferred_active_settlement')
+    if (to.kind !== 'Stopping') return
+    if (to.landed !== 'at_once') this.o.counter(Landed.say(to.landed))
+    this.workers.get(workerId)?.controller.abort(to.request)
+  }
+
+  /** Every running sub-worker, in launch order. */
+  private running(): PoolWorker[] {
+    return [...this.workers.values()].filter(w => this.isRunning(w.spec.workerId))
   }
 
   /** Running sub-workers (the Root's `active_children`). */
   get busy(): number {
-    return this.running.size
+    return this.running().length
   }
 
   /** Container leases of the Root and the running sub-workers. */
@@ -216,7 +234,7 @@ export class SwarmWorkerPool {
     return workerLeasesOf(
       this.o.rt.workspaces,
       COORDINATOR_BOARD_ID,
-      [...this.running].map(w => w.spec.workerId),
+      this.running().map(w => w.spec.workerId),
     )
   }
 
@@ -226,8 +244,7 @@ export class SwarmWorkerPool {
   }
 
   isRunning(workerId: string): boolean {
-    const w = this.workers.get(workerId)
-    return w !== undefined && this.running.has(w)
+    return isActive(this.lives.read(workerId))
   }
 
   /**
@@ -236,27 +253,24 @@ export class SwarmWorkerPool {
    */
   launch(spec: RootWorkerSpec): void {
     const { counter } = this.o
-    if (this.workers.has(spec.workerId))
+    if (this.lives.read(spec.workerId).kind !== 'Unknown')
       throw new Error(`SwarmWorkerPool: worker id '${spec.workerId}' was already launched`)
     const group = this.o.board.attemptGroupOf(spec.workerId)
     if (group !== null)
       this.forks.join(group, spec.workerId, {
         isSettledBy: c => this.o.board.leads.isSettledBy(spec.lead, c),
-        cancel: reason => void this.stop(spec.workerId, reason),
+        cancel: reason =>
+          void this.requestStop(spec.workerId, new WorkerStopRequest('sibling_confirmed', reason)),
       })
     const controller = new AbortController()
     const signal = AbortSignal.any([this.o.signal, controller.signal])
     const sessionId = this.sessionIdOf(spec.workerId)
     const w: PoolWorker = {
       spec,
-      stopped: null,
       startedMs: this.runtime.wallNow(),
-      endedMs: null,
       turns: 0,
       controller,
       signal,
-      stopReason: null,
-      grace: new WorkerSettlementGrace(counter, this.runtime),
       wireHops: 0,
       proves: 0,
       confirmed: 0,
@@ -265,9 +279,9 @@ export class SwarmWorkerPool {
       done: Promise.resolve(),
     }
     this.workers.set(spec.workerId, w)
-    this.running.add(w)
+    this.tell(spec.workerId, On.Launched())
     this.events.started(spec.workerId)
-    this.notePeak(1 + this.running.size)
+    this.notePeak(1 + this.busy)
     counter('worker.started')
     w.done = this.runWorker(w)
   }
@@ -275,54 +289,58 @@ export class SwarmWorkerPool {
   /**
    * `stop_worker`: abort ONE running child's own signal (siblings and the run signal untouched). The child settles
    * through `runWorker` as usual (attempt slot freed, `stopped` recorded, report queued, the Root woken). A stop landing
-   * mid prove round aborts once that round settles, never past the run deadline (`WorkerSettlementGrace`).
+   * mid prove round aborts once that round settles, never past the run deadline (`worker-life-machine.ts`).
    */
   stop(workerId: string, reason: string): RootStopWorkerOutcome {
-    const w = this.workers.get(workerId)
-    if (w === undefined || !this.running.has(w)) return 'not_running'
-    if (w.stopReason !== null) return 'already_stopping'
-    w.stopReason = reason
-    this.o.counter('worker.stop_requested_by_root')
-    const abort = (): void => w.controller.abort(new Error(`stop_worker: ${reason}`))
-    w.grace.requestStop(abort, this.o.deadlineMs())
-    return 'stop_requested'
+    const outcome = this.requestStop(workerId, new WorkerStopRequest('stopped_by_root', reason))
+    if (outcome === 'stop_requested') this.o.counter('worker.stop_requested_by_root')
+    return outcome
+  }
+
+  /** Abort one running child for `request`; the first request names the cause. */
+  private requestStop(workerId: string, request: WorkerStopRequest): RootStopWorkerOutcome {
+    const deadlineMs = this.o.deadlineMs()
+    const patience =
+      deadlineMs === null
+        ? ({ kind: 'until_the_round_ends' } as const)
+        : ({ kind: 'at_most', ms: deadlineMs - this.runtime.wallNow() } as const)
+    const asked = this.lives.send(workerId, On.Stop({ request, patience }))
+    return asked.ok ? 'stop_requested' : asked.error
   }
 
   /** Facts of every running sub-worker. */
   activeFacts(): LiveWorkerCounters[] {
-    return [...this.running].map(w => this.facts(w))
+    return this.running().map(w => this.facts(w, 'running'))
   }
 
   /**
    * Await every running sub-worker while the run is live; once the run signal is aborted, the rest of the unwind is
-   * bounded by the registered flush grace (a child still running then is abandoned: counted, dropped from the running
-   * set, never awaited again).
+   * bounded by the registered flush grace (a child still running then is abandoned: counted, no longer running, never
+   * awaited again).
    */
   async drain(): Promise<void> {
     const { signal, counter } = this.o
-    while (this.running.size > 0 && !signal.aborted)
-      await settledOrAborted(this.settleRunning(), signal)
-    if (this.running.size === 0) return
+    while (this.busy > 0 && !signal.aborted) await settledOrAborted(this.settleRunning(), signal)
+    if (this.busy === 0) return
     if (await settledWithin(this.runtime, this.settleRunning(), SWARM_DRAIN_FLUSH_GRACE_MS)) return
     // Abandoned once: a later drain (the engine's `finally`) never waits a second grace on the same wedged child.
-    counter('worker.drain_grace_expired', this.running.size)
-    for (const w of this.running)
+    counter('worker.drain_grace_expired', this.busy)
+    for (const w of this.running()) {
       w.timeline.stopped(this.abortCause(w), w.summary, w.timeline.heldLeads())
-    this.running.clear()
+      this.tell(w.spec.workerId, On.Ended())
+    }
   }
 
-  /** Drop all run-scoped state (after `drain()`). */
+  /** Drop all run-scoped state (after `drain()`): an abandoned child settling later never writes to the disposed board. */
   dispose(): void {
-    this.disposed = true
-    for (const w of this.workers.values()) w.grace.dispose()
+    for (const workerId of this.lives.known()) this.tell(workerId, On.RunOver())
     this.workers.clear()
-    this.running.clear()
     this.events.dispose()
   }
 
   /** Every currently running child settled (launches made meanwhile are awaited by the caller's next loop). */
   private async settleRunning(): Promise<void> {
-    await Promise.all([...this.running].map(w => w.done))
+    await Promise.all(this.running().map(w => w.done))
   }
 
   /** Raise the recorded peak (the counter's total IS the peak: only the increase is added). */
@@ -358,14 +376,12 @@ export class SwarmWorkerPool {
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
         rt: this.meteredRuntime(
           w,
-          w.grace.wrap(
-            withWorkerIdentity(
-              o.rt,
-              workerId,
-              w.signal,
-              session.signal,
-              refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
-            ),
+          withWorkerIdentity(
+            o.rt,
+            workerId,
+            w.signal,
+            session.signal,
+            refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
           ),
         ),
         llm: this.meteredLlm(w),
@@ -398,7 +414,7 @@ export class SwarmWorkerPool {
       w.summary = describeFailure(err)
       const disposition = childFailureDisposition(err)
       if (w.signal.aborted && disposition.kind !== 'fatal_contract') {
-        // A throw after the run's (or the Root's) abort, e.g. an aborted workspace open, is the stop itself.
+        // A throw after the run's (or its own) abort, e.g. an aborted workspace open, is the stop itself.
         cause = this.abortCause(w)
         o.counter('worker.throw_after_abort')
         return
@@ -433,7 +449,8 @@ export class SwarmWorkerPool {
       }
     } finally {
       session.abort(new Error('worker session ended'))
-      w.grace.dispose()
+      this.tell(workerId, On.SessionEnded())
+      const asked = stopAskedOf(this.lives.read(workerId)) // a stop asked from here on no longer ends it
       try {
         await workspace?.release()
       } catch (err) {
@@ -441,9 +458,9 @@ export class SwarmWorkerPool {
         o.counter('worker.workspace_release_failed')
         w.summary ||= errorSummary(err)
       }
-      if (cause.kind === 'stopped_by_root' && w.stopReason !== null)
-        w.summary = stoppedByRootSummary(w.stopReason, w.summary)
-      if (!this.disposed) this.settle(w, cause)
+      if (asked !== null && cause.kind === asked.kind)
+        w.summary = requestedStopSummary(asked, w.summary)
+      this.settle(w, cause)
     }
   }
 
@@ -451,10 +468,11 @@ export class SwarmWorkerPool {
     return `${this.o.sessionPrefix}:${workerId}`
   }
 
-  /** An aborted child: `stopped_by_root` when only the Root's `stop_worker` fired, else the run's `aborted`. */
+  /** An aborted child: who asked for its stop when only that fired, else the run's `aborted`. */
   private abortCause(w: PoolWorker): WorkerStopCause {
-    return w.stopReason !== null && !this.o.signal.aborted
-      ? { kind: 'stopped_by_root' }
+    const asked = stopAskedOf(this.lives.read(w.spec.workerId))
+    return asked !== null && !this.o.signal.aborted
+      ? { kind: asked.kind }
       : { kind: 'run_stopped', status: 'aborted' }
   }
 
@@ -462,18 +480,17 @@ export class SwarmWorkerPool {
   private settle(w: PoolWorker, cause: WorkerStopCause): void {
     const o = this.o
     const { workerId } = w.spec
+    if (!this.lives.send(workerId, On.Ended()).ok) return // the run is over, and its board with it
     o.board.releaseAttempt(workerId)
     this.forks.leave(workerId)
     const held = w.timeline.heldLeads()
-    w.stopped = cause
-    w.endedMs = this.runtime.wallNow()
+    const facts = this.facts(w, workerStatusOf(cause))
     o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
-    this.running.delete(w)
     o.counter('worker.settled')
-    o.counter(`worker.stop.${workerStatusOf(cause)}`)
+    o.counter(`worker.stop.${facts.status}`)
     this.noteUndeliveredMessages(w)
     w.timeline.stopped(cause, w.summary, held)
-    this.events.settled({ ...this.facts(w), summary: w.summary })
+    this.events.settled({ ...facts, summary: w.summary })
     try {
       stoppedWorkerHoldsNoClaim(o.board.leads, workerId)
     } catch (err) {
@@ -492,12 +509,26 @@ export class SwarmWorkerPool {
     w.summary = w.summary === '' ? line : `${line}\n${w.summary}`
   }
 
-  private facts(w: PoolWorker): LiveWorkerCounters {
-    const elapsedSec = Math.round(((w.endedMs ?? this.runtime.wallNow()) - w.startedMs) / 1000)
-    const { stopped, turns, wireHops, proves, confirmed } = w
-    const status = stopped === null ? 'running' : workerStatusOf(stopped)
+  private facts(w: PoolWorker, status: SwarmWorkerStatus): LiveWorkerCounters {
+    const elapsedSec = Math.round((this.runtime.wallNow() - w.startedMs) / 1000)
+    const { turns, wireHops, proves, confirmed } = w
     const { workerId, area } = w.spec
     return { workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec }
+  }
+
+  /** An event its life never refuses at that point: a refusal is a bug of ours. */
+  private tell(workerId: string, event: On): void {
+    unwrapOrThrow(this.lives.send(workerId, event), no => new Error(`${workerId}: ${no}`))
+  }
+
+  /** One proof round of the worker: a stop that waits for it lands before the worker reads its outcome. */
+  private async duringRound<T>(workerId: string, round: () => Promise<T>): Promise<T> {
+    this.tell(workerId, On.RoundStarted())
+    try {
+      return await round()
+    } finally {
+      this.tell(workerId, On.RoundEnded())
+    }
   }
 
   /** The worker's runtime: every host-recorded wire exchange and non-dry-run prove round counted (ports unchanged). */
@@ -523,12 +554,12 @@ export class SwarmWorkerPool {
           return out
         },
         runProofScript: async input => {
-          const out = await kernel.runProofScript(input)
-          if (input.dryRun !== true) {
-            w.proves += 1
-            w.wireHops += out.timeline?.length ?? 0
-            this.events.progressed(w.spec.workerId)
-          }
+          if (input.dryRun === true) return kernel.runProofScript(input) // a static preflight, not a round
+          const { workerId } = w.spec
+          const out = await this.duringRound(workerId, () => kernel.runProofScript(input))
+          w.proves += 1
+          w.wireHops += out.timeline?.length ?? 0
+          this.events.progressed(workerId)
           return out
         },
       },

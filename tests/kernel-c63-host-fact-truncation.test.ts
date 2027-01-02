@@ -213,89 +213,27 @@ function econChain(finHeaders: Record<string, string>): Unsigned[] {
     requestHeaders: reqHeaders,
     responseHeaders,
   })
+  const order = '/api/v1/orders/ord_4c1e'
+  const entry = (seq: number, s: ReturnType<typeof step>): Unsigned => ({
+    exchangeId: s.id,
+    seq,
+    timestampMs: 1000 + seq * 200,
+    origin: ORIGIN,
+    actorPersona: 'member_a',
+    step: s,
+  })
+  const pending = '{"id":"ord_4c1e","order_total":100,"status":"pending"}'
+  const receipt = '{"id":"ord_4c1e","status":"paid"}'
+  const paid = '{"id":"ord_4c1e","amount_paid":50,"order_total":100,"status":"paid"}'
   return [
-    {
-      exchangeId: 'q_cbase',
-      seq: 1,
-      timestampMs: 1000,
-      origin: ORIGIN,
-      actorPersona: 'member_a',
-      step: step(
-        'q_cbase',
-        'control',
-        'GET',
-        '/api/v1/inventory/sku_4c1e',
-        '{"sku":"sku_4c1e","qty":7}',
-      ),
-    },
-    {
-      exchangeId: 'q_crestock',
-      seq: 2,
-      timestampMs: 1200,
-      origin: ORIGIN,
-      actorPersona: 'member_a',
-      step: step(
-        'q_crestock',
-        'control',
-        'POST',
-        '/api/v1/inventory/restock',
-        '{"status":"accepted"}',
-        jsonHeaders,
-        { sku: 'sku_4c1e', units: 1 },
-      ),
-    },
-    {
-      exchangeId: 'q_cfin',
-      seq: 3,
-      timestampMs: 1400,
-      origin: ORIGIN,
-      actorPersona: 'member_a',
-      step: step(
-        'q_cfin',
-        'control',
-        'GET',
-        '/api/v1/inventory/sku_4c1e',
-        '{"sku":"sku_4c1e","qty":8}',
-      ),
-    },
-    {
-      exchangeId: 'q_base',
-      seq: 4,
-      timestampMs: 1600,
-      origin: ORIGIN,
-      actorPersona: 'member_a',
-      step: step(
-        'q_base',
-        'control',
-        'GET',
-        '/api/v1/inventory/sku_4c1e',
-        '{"sku":"sku_4c1e","qty":8}',
-      ),
-    },
-    {
-      exchangeId: 'q_restock',
-      seq: 5,
-      timestampMs: 1800,
-      origin: ORIGIN,
-      actorPersona: 'member_a',
-      step: step(
-        'q_restock',
-        'probe',
-        'POST',
-        '/api/v1/inventory/restock',
-        '{"status":"accepted"}',
-        jsonHeaders,
-        { sku: 'sku_4c1e', units: 1 },
-      ),
-    },
-    {
-      exchangeId: 'q_fin',
-      seq: 6,
-      timestampMs: 2000,
-      origin: ORIGIN,
-      actorPersona: 'member_a',
-      step: step('q_fin', 'control', 'GET', '/api/v1/inventory/sku_4c1e', BODY, finHeaders),
-    },
+    entry(1, step('q_base', 'control', 'GET', order, pending)),
+    entry(
+      2,
+      step('q_checkout', 'probe', 'POST', `${order}/checkout`, receipt, jsonHeaders, {
+        amount: 50,
+      }),
+    ),
+    entry(3, step('q_fin', 'control', 'GET', order, paid, finHeaders)),
   ]
 }
 
@@ -303,13 +241,10 @@ const ECON_POINTER: TerminalOraclePointerRef = {
   kind: 'v8_family',
   family: 'economic_conservation',
   rawInput: {
-    equation: 'quantity_conservation',
-    quantitySelector: '$.qty',
+    equation: 'underpaid_fulfillment',
     baselineReadback: 'q_base',
-    actions: ['q_restock'],
+    actions: ['q_checkout'],
     finalReadback: 'q_fin',
-    controlBaselineReadback: 'q_cbase',
-    controlFinalReadback: 'q_cfin',
   },
 }
 
@@ -346,7 +281,18 @@ test('C63-W0F R3-05 FP: an unsigned duplicate entry never strips x-kovo-truncate
       signingKey: REVIEW_KEY,
     })
     assert.equal(res.confirmed, false, label)
+    assert.match(res.reason, /invalid_final_readback_signature/, label)
   }
+  // Confirming twin: the same signed chain with a whole final readback.
+  const whole = econChain({ 'content-type': 'application/json' }).map(e => ({
+    ...e,
+    hostSignature: signHostRecord(e, REVIEW_KEY),
+  }))
+  const wholeLog = HostFactLog.fromTranscript({ entries: whole }, { signingKey: REVIEW_KEY })
+  const twin = defaultTerminalOracleRegistry.evaluate(wholeLog, ECON_POINTER, {
+    signingKey: REVIEW_KEY,
+  })
+  assert.equal(twin.confirmed, true, twin.reason)
 })
 
 test('C63-W0F R3-05: rebuilt pre-parsed-only and non-string header truncation marks fail closed', () => {

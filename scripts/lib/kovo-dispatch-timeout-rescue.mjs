@@ -183,7 +183,7 @@ export function remoteJobExitCode(code, signal, unreachableCode) {
   return code === 0 ? 0 : unreachableCode
 }
 
-/** run-batch SIGTERM->SIGKILL grace for a timed-out job: room for the remote rescue or a local checkpoint. */
+/** run-batch SIGTERM->SIGKILL grace for a timed-out or cancelled job: room for the remote rescue or a local checkpoint. */
 export function timeoutKillGraceMs(job, killGraceMs) {
   if (job?.remoteBundleDispatch)
     return Math.max(killGraceMs, REMOTE_RESCUE_GRACE_MS + REMOTE_RESCUE_PULL_MARGIN_MS)
@@ -230,6 +230,26 @@ export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
 }
 
 /**
+ * Bring a folder forward when its branch moved on elsewhere (a merge in another worktree, a fetch). The folder still has
+ * the files of the commit it was last on, the newest line of its own HEAD log, so a checkpoint would undo what came
+ * since. Local edits stay; git refuses when one of them is in a file that changed on the branch. A merge with open
+ * conflicts belongs to whoever started it: a commit would end it with the conflict markers in the files.
+ */
+function readyForCheckpoint(wt, git) {
+  const unmerged = git(wt, ['ls-files', '--unmerged']).stdout.trim()
+  if (unmerged) {
+    const detail = `conflicts are open in ${unmerged.split('\t')[1]?.split('\n')[0]}`
+    return { committed: false, error: 'merge-unfinished', detail }
+  }
+  const last = git(wt, ['log', '-g', '-1', '--format=%H', 'HEAD']).stdout.trim()
+  const head = git(wt, ['rev-parse', 'HEAD']).stdout.trim()
+  if (!last || last === head) return null
+  const moved = git(wt, ['read-tree', '-m', '-u', last, 'HEAD'])
+  if (moved.code === 0) return null
+  return { committed: false, error: 'branch-moved-elsewhere', detail: gitFailureDetail(moved) }
+}
+
+/**
  * Auto-checkpoint every dirty, checked-out `<branchPrefix><stream>` resume worktree BEFORE placement, so a
  * retry on a dirty worktree is not pinned local by `localPinReason`. Never for `--pool local` / dry runs.
  * `claim(stream)` -> `{ claim }` | `{ owner }` (probeRepairClaim): a stream whose repair claim another live
@@ -260,7 +280,7 @@ export function checkpointDirtyResumes(
         resumeCheckpointSubject(job.stream),
         isDocsAuthor(job.model ?? ''),
       )
-      r = checkpointWorktree(wt, { subject, git, excludes })
+      r = readyForCheckpoint(wt, git) ?? checkpointWorktree(wt, { subject, git, excludes })
     } finally {
       probe.claim.release()
     }

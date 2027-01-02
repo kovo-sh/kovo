@@ -4,7 +4,7 @@
  * host's free memory are scripted.
  *   1. fifteen auditors leave one slot of the shared pool of sixteen for a prover, and a sixteenth is refused;
  *   2. an auditor sends nothing, called directly or from inside its shell, and is shown no wire answer;
- *   3. each lead wakes the Root while a prover slot is free, and an auditor that exits frees its slot for a second prover;
+ *   3. each lead wakes the Root, however many slots are taken, and an auditor that exits frees its slot for a second prover;
  *   4. a prover confirms, seals, rules out and releases in one session, which only `end_task` ends;
  *   5. free memory is read at every spawn, and each lab checkout is credited to the agent it holds up.
  * The clean twin of the app runs the same scan and confirms nothing.
@@ -373,7 +373,7 @@ describe('one scan through the production engine', () => {
     // 4. The first prover's leads, after it and every other worker ended.
     assert.match(stateOf(final, seq.report), /^confirmed /)
     assert.match(stateOf(final, seq.bulletin), /^sealed for policy review by proof w16:p2 /)
-    assert.equal(stateOf(final, seq.comments), 'acquitted by w16 (wire)')
+    assert.equal(stateOf(final, seq.comments), 'acquitted by w16 (wire): the target refused it')
     assert.equal(stateOf(final, seq.settings), 'open')
     assert.equal(stateOf(final, seq.role), 'open')
     assert.match(
@@ -407,14 +407,12 @@ describe('one scan through the production engine', () => {
     const final = seen.root.at(-1)!
     assert.match(seen.firstProver, /^why: stage \S+ reason probe_not_ok_or_empty_data /m)
     assert.equal(c('coding_swarm_minimal.confirmed'), 0)
-    assert.equal(stateOf(final, seq.report), 'acquitted by w16 (wire)')
+    assert.equal(stateOf(final, seq.report), 'acquitted by w16 (wire): the target refused it')
     assert.match(stateOf(final, seq.bulletin), /^sealed for policy review /)
   })
 })
 
 describe('shouldWakeRoot', () => {
-  const free = { activeProvers: 1, liveMaxProvers: 2 }
-  const full = { activeProvers: 2, liveMaxProvers: 2 }
   const { board } = factBoundBoard()
   const anchor = { origin: null, route: operationKey(REPORT), oracle: null }
   const leadBy = (workerId: string): RootWakeEvent => ({
@@ -423,16 +421,14 @@ describe('shouldWakeRoot', () => {
       .event,
   })
 
-  it('a lead wakes the Root while a prover slot is free, whoever already runs', () => {
-    const lead = leadBy('w1')
-    assert.equal(shouldWakeRoot(lead, free), true)
-    assert.equal(shouldWakeRoot(lead, full), false)
-    assert.equal(shouldWakeRoot(leadBy(ROOT), free), false, 'its own lead is no news')
+  it('a lead wakes the Root whoever already runs; its own does not', () => {
+    assert.equal(shouldWakeRoot(leadBy('w1')), true)
+    assert.equal(shouldWakeRoot(leadBy(ROOT)), false, 'its own lead is no news')
   })
 
-  it('a settled or silent worker wakes it even with every slot taken', () => {
-    for (const kind of ['worker_settled', 'worker_quiet'] as const)
-      assert.equal(shouldWakeRoot({ kind }, full), true, kind)
+  it('a settled or silent worker and a sealed foothold wake it', () => {
+    for (const kind of ['worker_settled', 'worker_quiet', 'policy_sealed_foothold'] as const)
+      assert.equal(shouldWakeRoot({ kind }), true, kind)
   })
 })
 

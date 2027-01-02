@@ -9,8 +9,8 @@
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
+import { err as failure, isErr, isOk, tryResultAsync, type Result } from '../../core/fx/result.ts'
 import { belowTop } from '../lab-copy-gate/tar-files.ts'
-import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   helperUserOf,
@@ -20,7 +20,13 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
-import { folderOnDisk, headsFound, namedFile, type SqliteFileQuery } from './lab-sqlite-archive.ts'
+import {
+  folderOnDisk,
+  headsFound,
+  namedFile,
+  type SqliteFileQuery,
+  type SqliteListing,
+} from './lab-sqlite-archive.ts'
 import {
   type ContainerMount,
   type ContainerPlaces,
@@ -85,15 +91,34 @@ export interface FoundSqlite {
   readonly notes: readonly string[]
 }
 
-/** The engine's own answer that a container has nothing at a path. */
-const isNoSuchFile = (err: unknown): boolean =>
-  // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown path in a container — Docker / Podman
-  /could not find the file|no such file or directory|not a directory/i.test(errText(err)) &&
-  !isNotStarted(err)
+/**
+ * What a search that listed nothing says: the image has no such program or it does not run (`not_started`), nothing is at the path
+ * (`no_file`), the search was refused (`refused`), or nothing at all, since it came to no end of its own (`no_answer`).
+ */
+interface NotListed {
+  readonly says: 'not_started' | 'no_file' | 'refused' | 'no_answer'
+  readonly detail: string
+}
 
-/** Whether the engine could not start the program of an `exec`: there is none of that name (127), or it does not run (126). */
-const isNotStarted = (err: unknown): boolean =>
-  err instanceof EngineArgvExitError && (err.exitCode === 127 || err.exitCode === 126)
+function notListed(failed: Extract<SqliteListing, { readonly ok: false }>['error']): NotListed {
+  const detail = failed.message
+  switch (failed.kind) {
+    case 'killed':
+    case 'cut_output':
+      return { says: 'no_answer', detail }
+    case 'exited':
+      if (failed.code === 127 || failed.code === 126) return { says: 'not_started', detail }
+      // The file that is missing is the socket of the engine.
+      // @syntactic-regex: wire-grammar Go `net.OpError` of an engine CLI that reaches no engine — Docker / Podman
+      if (/: connect: /.test(detail)) return { says: 'no_answer', detail }
+      // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown path in a container — Docker / Podman
+      if (/could not find the file|no such file or directory|not a directory/i.test(detail))
+        return { says: 'no_file', detail }
+      return { says: 'refused', detail }
+    default:
+      return assertNever(failed)
+  }
+}
 
 /** Whether the app expands or decodes `path` before it opens it: that nothing is at `path` as written then says nothing. */
 const isUnexpanded = (path: string): boolean =>
@@ -113,9 +138,17 @@ const listAdmitted = async (
   exec: DbPlantExecutor,
   query: SqliteFileQuery,
   signal: AbortSignal,
-): Promise<readonly string[]> => {
-  assertSandboxRuleArgv([...query.argv], 'lab')
-  return exec.listSqliteFiles(query, signal)
+): Promise<Result<readonly string[], NotListed>> => {
+  try {
+    assertSandboxRuleArgv([...query.argv], 'lab')
+    const listing = await exec.listSqliteFiles(query, signal)
+    if (isOk(listing)) return listing
+    signal.throwIfAborted()
+    return failure(notListed(listing.error))
+  } catch (err) {
+    signal.throwIfAborted()
+    return failure({ says: 'no_answer', detail: errText(err) })
+  }
 }
 
 /** The absolute paths that a program prints, one a line. */
@@ -139,7 +172,7 @@ type SqliteSearch =
  * Lists the SQLite files below `roots` by one `find` with `-xdev`: each folder's own filesystem only. When that fails, one
  * question tells an image without the programs from a container whose user may not open everything. For the latter it runs
  * again past what that user has no permission for (POSIX `id` and `find -perm`), each such folder attested by its own failing
- * `ls -d <dir>/.`, and at last with one `head` per file, so that one file it may not read hides no other.
+ * look at `<dir>/.`, and at last with one `head` per file, so that one file it may not read hides no other.
  */
 async function searchInside(
   container: string,
@@ -155,26 +188,21 @@ async function searchInside(
   const pruned = anyOf(PRUNED_TREES.map(({ test, pattern }) => [test, pattern]))
   const below = [...roots, '-xdev', ...pruned, '-prune', '-o']
   const find = (...rest: string[]): Promise<string> => inside('find', ...below, ...rest)
-  const sqliteFiles = (past: readonly string[], each: '+' | ';'): Promise<readonly string[]> =>
-    listAdmitted(exec, headsFound(container, [...below, ...past], each), signal)
-  const isSearchable = (dir: string): Promise<boolean> =>
-    inside('ls', '-d', '--', `${dir}/.`).then(
-      () => true,
-      () => (signal.throwIfAborted(), false),
-    )
+  const heads = (where: readonly string[], each: '+' | ';') =>
+    listAdmitted(exec, headsFound(container, where, each), signal)
+  /** Whether the OS lets the container's user into `dir`; `unknown` when the look gave no answer. */
+  const isSearchable = async (dir: string): Promise<boolean | 'unknown'> => {
+    const look = await heads([`${dir}/.`, '-prune'], '+')
+    if (isOk(look)) return true
+    const { says } = look.error
+    return says === 'refused' || says === 'no_file' ? false : 'unknown'
+  }
 
   const errors: string[] = []
-  const failed = (err: unknown): void => {
-    signal.throwIfAborted()
-    errors.push(errText(err))
-  }
-  try {
-    const files = await sqliteFiles([], '+')
-    return { kind: 'listed', files, unreadable: [], unsearchable: [] }
-  } catch (err) {
-    failed(err)
-    if (isNotStarted(err)) return { kind: 'lacks', program: 'find' }
-  }
+  const all = await heads(below, '+')
+  if (isOk(all)) return { kind: 'listed', files: all.value, unreadable: [], unsearchable: [] }
+  errors.push(all.error.detail)
+  if (all.error.says === 'not_started') return { kind: 'lacks', program: 'find' }
   try {
     // `find` ends well here whether or not there is a `head` that prints first bytes.
     const answer = await inside('find', '/dev/null', '-exec', 'head', '-c', '16', '-v', '{}', ';')
@@ -183,26 +211,25 @@ async function searchInside(
     const folders = denied === null ? [] : ['-type', 'd', ...denied(1), '-prune']
     const past = denied === null ? [] : [...folders, '-o', '-type', 'f', ...denied(4), '-o']
     for (const each of denied === null ? ([';'] as const) : (['+', ';'] as const)) {
-      let files: readonly string[]
-      try {
-        files = await sqliteFiles(past, each)
-      } catch (err) {
-        failed(err)
+      const files = await heads([...below, ...past], each)
+      if (isErr(files)) {
+        errors.push(files.error.detail)
         continue
       }
       const unsearchable = denied === null ? [] : linesOf(await find(...folders, '-print'))
-      // `ls` itself has to run (every user may search the root folder) for its failure to be the OS that refuses.
-      let isAttested = unsearchable.length === 0 || (await isSearchable(''))
-      for (const dir of unsearchable) isAttested &&= !(await isSearchable(dir))
+      // The look itself has to work (every user may search the root folder) for its failure to be the OS that refuses.
+      let isAttested = unsearchable.length === 0 || (await isSearchable('')) === true
+      for (const dir of unsearchable) isAttested &&= (await isSearchable(dir)) === false
       if (!isAttested) break
       const named = anyOf(SQLITE_FILE_EXTENSIONS.map(extension => ['-name', `*.${extension}`]))
       const isDenied = ['!', '-exec', 'test', '-r', '{}', ';', '-print']
       const beside = denied === null ? [] : [...folders, '-o']
       const unreadable = linesOf(await find(...beside, '-type', 'f', ...named, ...isDenied))
-      return { kind: 'listed', files, unreadable, unsearchable }
+      return { kind: 'listed', files: files.value, unreadable, unsearchable }
     }
   } catch (err) {
-    failed(err)
+    signal.throwIfAborted()
+    errors.push(errText(err))
   }
   return { kind: 'failed', detail: errors.join('; ') }
 }
@@ -226,26 +253,22 @@ async function deniedTo(
   ]
 }
 
-/** The databases of the app in the container `meta`, by its own programs or, when it has none, from archives of its folders. */
+/**
+ * The databases of the app in the container `meta`, by its own programs or, when it has none, from archives of its folders.
+ * `kovoTmpfs`: the folders in memory that Kovo mounted when it booted the container. Nobody declared them for the app, so one that
+ * could not be looked at is a note, unless the app works in it or a setting names a file there. By default every one is the app's.
+ */
 export async function findSqlite(
   meta: ContainerPlaces & { readonly id: string; readonly env: ReadonlyMap<string, string> },
   exec: DbPlantExecutor,
   signal: AbortSignal,
+  kovoTmpfs: readonly string[] = [],
 ): Promise<FoundSqlite> {
   const found = new Set<string>()
   const unread: string[] = []
   const awaited: string[] = []
   const notes: string[] = []
-  /** The names that a read gives, or why it failed. */
-  const read = async (names: Promise<readonly string[]>): Promise<readonly string[] | Error> => {
-    try {
-      return await names
-    } catch (err) {
-      signal.throwIfAborted()
-      return err instanceof Error ? err : new Error(String(err))
-    }
-  }
-  const listed = (query: SqliteFileQuery) => read(listAdmitted(exec, query, signal))
+  const listed = (query: SqliteFileQuery) => listAdmitted(exec, query, signal)
   const take = (paths: readonly string[]): void => {
     for (const path of paths) if (isSearched(path, meta)) found.add(path)
   }
@@ -270,8 +293,9 @@ export async function findSqlite(
     case 'lacks': {
       notes.push(`the image has no usable ${search.program}: read from outside`)
       const inMemory = roots.filter(root => isInMemory(root, meta))
-      // Every container has a `/dev/shm`, so that one alone is no sign of state; the others are folders of the app.
-      const ownRoots = sqliteRootsOf({ ...meta, ram: { ...meta.ram, shm: 'absent' } })
+      // Every container has a `/dev/shm`, so that one alone is no sign of state, nor is what Kovo mounted; the others are the app's.
+      const declared = meta.ram.tmpfs.filter(target => !kovoTmpfs.includes(target))
+      const ownRoots = sqliteRootsOf({ ...meta, ram: { tmpfs: declared, shm: 'absent' } })
       for (const root of inMemory)
         (ownRoots.includes(root) ? unread : notes).push(`${root}: in memory, not looked at`)
       const onDisk = roots.filter(root => !inMemory.includes(root))
@@ -279,8 +303,8 @@ export async function findSqlite(
       const outermost = onDisk.filter(root => !onDisk.some(over => root.startsWith(`${over}/`)))
       const readRoot = async (root: string): Promise<void> => {
         const files = await listed(folderOnDisk(meta.id, root))
-        if (files instanceof Error) unread.push(`${root}: ${files.message}`)
-        else take(files.map(file => `${root}${belowTop(file)}`))
+        if (isErr(files)) unread.push(`${root}: ${files.error.detail}`)
+        else take(files.value.map(file => `${root}${belowTop(file)}`))
       }
       await Promise.all(outermost.map(readRoot))
       break
@@ -294,20 +318,22 @@ export async function findSqlite(
   for (const [path, who] of asked) {
     const isMeant = searched.some(file => isMeantBy(path, file))
     if (path === '/' || found.has(path)) continue
-    let files: readonly string[] | Error
+    let files: Result<readonly string[], NotListed>
     if (!isInMemory(path, meta)) files = await listed(namedFile(meta.id, path))
-    else if (search.kind === 'lacks') files = new Error('a file in memory, not looked at')
+    else if (search.kind === 'lacks')
+      files = failure({ says: 'no_answer', detail: 'a file in memory, not looked at' })
     else files = await listed(headsFound(meta.id, ['-L', path, '-prune'], '+'))
-    if (!(files instanceof Error)) {
-      if (files.length === 0) {
+    if (isOk(files)) {
+      if (files.value.length === 0) {
         if (!isMeant) notes.push(`${who} is no SQLite file`)
         continue
       }
       // One file that is also reached by a link is one database.
       const readlink = ['exec', meta.id, 'readlink', '-f', path]
-      const real = await read(runAdmitted(exec, readlink, signal).then(linesOf))
-      if (real instanceof Error || !real.some(file => found.has(file))) found.add(path)
-    } else if (!isNoSuchFile(files)) unread.push(`${who}: ${files.message}`)
+      const real = await tryResultAsync(() => runAdmitted(exec, readlink, signal), errText)
+      if (isErr(real)) signal.throwIfAborted()
+      if (isErr(real) || !linesOf(real.value).some(file => found.has(file))) found.add(path)
+    } else if (files.error.says !== 'no_file') unread.push(`${who}: ${files.error.detail}`)
     else if (isMeant) continue
     else if (isUnexpanded(path))
       unread.push(`${who} names no SQLite file that is there: its placeholder is not resolved`)

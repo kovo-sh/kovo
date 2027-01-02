@@ -41,6 +41,7 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -76,7 +77,6 @@ function vaultPersonas(
     requestId: randomUUID(),
     name: 'Declared static principal',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const ids = Object.entries(files).map(([handle, body]) => {
     const parsed = loadPersonaFile(personaFile(dir, handle, body), [origin], true)
@@ -196,7 +196,7 @@ async function proveRound(
     const res = await broker.executeHttp(sent, grant, signal)
     const exchangeId = `d1b:x${recordedIds.size + 1}`
     const persona = resolved.get(actor)
-    const fact = factLog.recordBrokerExchange(exchangeId, sent, res, {
+    const fact = factLog.recordBrokerExchange(exchangeId, sent, kernelExchangeOf(res), {
       actorTenant: persona?.tenantRef ?? null,
     })
     recordedIds.add(exchangeId)

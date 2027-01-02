@@ -26,6 +26,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const APP = 'a'.repeat(64)
 const RELAY = 'b'.repeat(64)
@@ -63,7 +64,7 @@ if (a[0] === 'ps') {
     .map(d => d.Id + '\\n').join(''))
 }
 const render = (format, doc) => format.replace(/\\{\\{json ([^}]*)\\}\\}/g, (_, path) =>
-  JSON.stringify(path.split('.').filter(Boolean).reduce((at, key) => at?.[key], doc) ?? null))
+  JSON.stringify(path.split('.').filter(Boolean).reduce((at, key) => at?.[key === 'ID' ? 'Id' : key], doc) ?? null))
 if (a[0] === 'inspect') {
   const at = a.indexOf('--format')
   ok(a.slice(at + 2).map(id => render(a[at + 1], DOCS.find(d => d.Id === id)) + '\\n').join(''))
@@ -98,7 +99,7 @@ async function scopeRefusal(t: TestContext, peers: ReadonlySet<string> | null): 
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   if (peers !== null) labRunner.attestAttachBridgePeers(runId, peers)
   const graph = composeRun(
     {

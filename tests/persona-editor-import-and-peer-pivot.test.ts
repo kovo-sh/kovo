@@ -38,6 +38,7 @@ import {
   NO_WIRE_AUTH_CUSTODY,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -78,7 +79,6 @@ describe('persona-file import keeps the declared editor tier', () => {
       requestId: randomUUID(),
       name: 'editor import',
       seeds: [FILE_ORIGIN],
-      environment: 'public',
     })
     const input = cliPersonaCreateInput(parsed!, projectId)
     assert.equal(input.privilege, 'editor')
@@ -114,7 +114,7 @@ test('real cli.ts: an undeclared persona-file privilege exits 1 before any scan'
       'scripts/cli.ts',
       'scan',
       '--origin',
-      FILE_ORIGIN,
+      ORIGIN,
       '--persona',
       `t:${file}`,
     ],
@@ -146,7 +146,7 @@ function ledgerOf(owner: string, other: string, otherStatus: number): LiveRoleDe
       status: 200,
       credKey: who,
       tenant: TENANT,
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'nt-73', title: 'groceries' }),
       attestedAuthHeaders: ['cookie'],

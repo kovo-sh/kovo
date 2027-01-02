@@ -300,7 +300,8 @@ export function prepareSessionScratchDir(
 const DEFAULT_WORKER_PULL_TIMEOUT_MS = 300_000
 const inflightImagePulls = new WeakMap<DockerRunner, Map<string, Promise<void>>>()
 
-function workerPullTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEnv): number {
+/** How long one image pull may take: `explicit`, else `KOVO_WORKER_PULL_TIMEOUT_MS`, else the default. */
+export function workerPullTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEnv): number {
   const fromEnv = Number(env.KOVO_WORKER_PULL_TIMEOUT_MS)
   const raw =
     explicit !== undefined && Number.isFinite(explicit)

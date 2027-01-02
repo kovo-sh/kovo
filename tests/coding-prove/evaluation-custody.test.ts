@@ -45,6 +45,7 @@ function run(idOf: (nth: number) => string | null = nth => `kis-${nth}`) {
       return { ...insert, id, attemptIndex: inserts, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const persistSwarmLead = () => assert.fail('the KIS tap never persists a swarm lead')
@@ -101,7 +102,7 @@ describe('evaluations of one probe keep their own snapshots', () => {
         [true, 'confirmed'],
         [false, 'rejected'],
       ] as const) {
-        const link = kis.linkage.linkOf('p', confirmed)
+        const link = kis.linkage.linkOf('p', confirmed, [])
         assert.ok(link.kind === 'linked')
         assert.equal(outcomes.get(link.kisId), outcome)
       }
@@ -117,11 +118,11 @@ describe('evaluations of one probe keep their own snapshots', () => {
     buffer.commit()
     await kis.saved()
     assert.equal(outcomes.size, 3)
-    const held = kis.linkage.linkOf('held', true)
+    const held = kis.linkage.linkOf('held', true, [])
     assert.ok(held.kind === 'linked' && outcomes.get(held.kisId) === 'confirmed')
-    assert.equal(kis.linkage.linkOf('dropped', true).kind, 'uncaptured')
+    assert.equal(kis.linkage.linkOf('dropped', true, []).kind, 'uncaptured')
     // `other` was only ever rejected: a confirmation claimed on it links to nothing.
-    assert.equal(kis.linkage.linkOf('other', true).kind, 'uncaptured')
+    assert.equal(kis.linkage.linkOf('other', true, []).kind, 'uncaptured')
   })
 })
 
@@ -130,7 +131,7 @@ describe('fail closed', () => {
     const { kis, judge } = openRun(t)
     judge('p', false)()
     await kis.saved()
-    assert.deepEqual(kis.linkage.linkOf('p', true), {
+    assert.deepEqual(kis.linkage.linkOf('p', true, []), {
       kind: 'uncaptured',
       reason: 'snapshot_verdict_mismatch',
     })
@@ -141,15 +142,15 @@ describe('fail closed', () => {
     judge('p', true)()
     judge('p', false)()
     await kis.saved()
-    assert.equal(kis.linkage.linkOf('p', true).kind, 'uncaptured')
-    assert.equal(kis.linkage.linkOf('p', false).kind, 'linked')
+    assert.equal(kis.linkage.linkOf('p', true, []).kind, 'uncaptured')
+    assert.equal(kis.linkage.linkOf('p', false, []).kind, 'linked')
   })
 
   test('a rejection the host made over a confirmed evaluation still links that evaluation', async t => {
     const { kis, judge } = openRun(t)
     judge('p', true)()
     await kis.saved()
-    assert.equal(kis.linkage.linkOf('p', false).kind, 'linked')
+    assert.equal(kis.linkage.linkOf('p', false, []).kind, 'linked')
   })
 
   test('one snapshot answering for two evaluations fails the run', async () => {
@@ -180,6 +181,6 @@ describe('fail closed', () => {
     assert.throws(() => ledger.bindEvaluation(first, ['q'], { kind: 'kernel_direct' }), breaches)
     assert.deepEqual(ledger.evaluationsOn('p'), [capsule])
     assert.deepEqual(ledger.evaluationsOn('q'), [])
-    assert.deepEqual(ledger.snapshotOf('q', false), { kind: 'missing' })
+    assert.deepEqual(ledger.snapshotOf('q', false, []), { kind: 'missing' })
   })
 })

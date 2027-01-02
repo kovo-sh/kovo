@@ -53,7 +53,7 @@ import { MirrorSpecError, resolveTargetMirror } from './oss-mirror-cache.mjs'
 import { QUOTA_LANES } from './pool-disk-quota.mjs'
 import { normalizeExtraRefs, validateBranchName } from './pool-remote-script.mts'
 import { normalizeProofGtJobFields, PROOF_GT_JOB_KEYS } from './proof-gt-enqueue-gates.mts'
-import { REPEAT_PATCH_FLAG_KEYS, repeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
+import { RETIRED_JOB_KEYS } from './kovo-dispatch-retired-job-keys.mts'
 import type { RunMode } from './merge-train-pressure-ledger.mts'
 import type { ModelEntry } from './kovo-dispatch-usage.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
@@ -96,7 +96,7 @@ JOB_KEYS.add('alreadyFixedAfterSha') // CI heal: an ALREADY_ON_MAIN claim counts
 JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sniper-verify.mts)
 JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
 JOB_KEYS.add('originRoom').add('milestoneId') // design-jam sign-off ledger key (kovo-dispatch-signoff.mts)
-for (const key of Object.values(REPEAT_PATCH_FLAG_KEYS)) JOB_KEYS.add(key) // repeat-patch-tripwire.mts exemptions
+for (const key of RETIRED_JOB_KEYS) JOB_KEYS.add(key) // accepted and dropped
 /** Fleet lane: `critical|high|normal|low` or a case-insensitive `p0..p3` alias, normalized to the canonical lane. */
 export const parseLane = (raw: unknown, where: string) =>
   parseMergePriority(normalizeTicketPriority(raw), where, KovoDispatchUsageError)
@@ -129,7 +129,7 @@ export function choice<T extends string>(flag: string, value: unknown, choices: 
   const known = (v: unknown): v is T => (choices as readonly unknown[]).includes(v)
   if ((choices as readonly string[]) === REVIEW_MODEL_CHOICES && !known(value))
     throw new KovoDispatchUsageError(
-      `${flag} must be opus (got ${JSON.stringify(value)}): a job may only pin opus; the reviewer setting picks Neon`,
+      `${flag} must be opus (got ${JSON.stringify(value)}): a job may only pin opus`,
     )
   if (!known(value))
     throw new KovoDispatchUsageError(
@@ -300,12 +300,6 @@ export function normalizeJob(
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
     ...normalizeProofGtJobFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
     ...signoffOriginFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
-    ...repeatPatchExemptionFields(raw, {
-      mode,
-      baseDir,
-      where: `${where} (${stream})`,
-      UsageError: KovoDispatchUsageError,
-    }),
   }
 }
 

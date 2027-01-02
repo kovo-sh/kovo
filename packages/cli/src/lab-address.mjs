@@ -40,7 +40,8 @@ import { assertNever, CliError, isLoopbackHostname } from './util.mjs'
  * @typedef {{ kind: 'container', address: LabAddress } | { kind: 'app' } | { kind: 'same_app' } | { kind: 'fake', service: string }
  *   | { kind: 'outside' }} Owner whose address it is; `same_app`: the app's own under another name
  * @typedef {{ kind: 'answers' } | { kind: 'silent', reason: string }} Reach
- * @typedef {{ code: 'lab_address_added' | 'lab_address_not_added', message: string }} AddressWarning
+ * @typedef {import('./lab-news.mjs').Happened<'lab_address_added'>
+ *   | import('./lab-news.mjs').FoundAgain<'lab_address_not_added'>} AddressWarning
  */
 
 const portOf = (/** @type {URL} */ url) => url.port || (url.protocol === 'https:' ? '443' : '80')
@@ -163,6 +164,10 @@ async function reach(ctx, home, engine, kovoId, { model, project, entry }, { ori
 /** The project's own origins. @param {any} detail `projectData()` @returns {string[]} */
 const ownOrigins = detail => (detail?.assets ?? []).filter(a => !a?.thirdParty).map(a => String(a?.origin))
 
+/** @param {LabRpc} rpc @param {string} projectId @param {(origin: string) => boolean} isIt whether an origin is the address asked about */
+const isInProject = async (rpc, projectId, isIt) =>
+  ((await rpc('projectData', { projectId }))?.assets ?? []).some(a => isIt(String(a?.origin)))
+
 /**
  * Add an address the project does not have. One it has stays as it is, third-party too: `addProjectAsset` would overwrite
  * what the user chose for it and approve it for scans.
@@ -170,8 +175,7 @@ const ownOrigins = detail => (detail?.assets ?? []).filter(a => !a?.thirdParty).
  * @param {(origin: string) => boolean} isIt whether an origin of the project is this address @returns {Promise<'added' | 'already'>}
  */
 async function addToProject(rpc, projectId, origin, source, isIt) {
-  const detail = await rpc('projectData', { projectId })
-  if ((detail?.assets ?? []).some(a => isIt(String(a?.origin)))) return 'already'
+  if (await isInProject(rpc, projectId, isIt)) return 'already'
   await rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin, source, thirdParty: false })
   return 'added'
 }
@@ -180,7 +184,8 @@ async function addToProject(rpc, projectId, origin, source, isIt) {
 const addressCommand = (ctx, repo, origins) => kovoCommand(['lab', 'address', ...origins, '--repo', repo, '--json'], ctx)
 
 /**
- * Add the second addresses a booted lab's file names. One that does not work out never fails the boot: the app itself is up.
+ * Add the second addresses that the file of a lab names, once it has started. One that does not work out never fails the start: the app
+ * itself is up. One that the project has already is not asked: it may just be slower to start than the app.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {LabEngine} engine
  * @param {LabRpc} rpc @param {{ home: string, kovoId: string, projectId: string, repo: string }} to `repo`: host path @param {Lab} lab
  * @returns {Promise<AddressWarning[]>}
@@ -195,19 +200,23 @@ export async function addNamedAddresses(ctx, engine, rpc, { home, kovoId, projec
       message: `The lab file names ${named} (service ${service}), but Kovo did not add it to the project, so no scan tests it: ` +
         `${redactText(reason)}. Once it answers, run \`${addressCommand(ctx, repo, [origin])}\`.`,
     })
-    const at = await reach(ctx, home, engine, kovoId, lab, address)
-    if (at.kind === 'silent') {
-      notAdded(at.reason)
-      continue
-    }
     try {
+      if (await isInProject(rpc, projectId, isSameAddress(lab, address))) continue
+      const at = await reach(ctx, home, engine, kovoId, lab, address)
+      if (at.kind === 'silent') {
+        notAdded(at.reason)
+        continue
+      }
       if ((await addToProject(rpc, projectId, origin, 'kovo lab boot', isSameAddress(lab, address))) === 'already') continue
       const renamed = named === origin ? '' :
         ` The lab file names it ${named}${isPlainName(lab.project, named) ? ', but another lab can have that name too' : ''}. ` +
         `If a page of the app calls it from the browser, write ${origin} in the lab file instead, or that call fails in a scan.`
       const message = `Kovo also added ${origin} (service ${service}) to the project, because the lab file names it and the ` +
         `app's own code runs there: scans test it too.${renamed}`
-      warnings.push({ code: 'lab_address_added', message })
+      const byName = named === origin ? '' :
+        ` The lab file named it ${named} then. A page of the app that calls it by that name from the browser fails in a scan.`
+      const past = `Kovo added ${origin} (service ${service}) to the project, because the lab file named it.${byName}`
+      warnings.push({ code: 'lab_address_added', message, past })
     } catch (error) {
       notAdded(String(error?.message ?? error))
     }

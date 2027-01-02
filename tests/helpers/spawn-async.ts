@@ -32,19 +32,22 @@ function spawnGroupForTest(
   opts: Omit<SpawnOptions, 'detached'>,
 ): ChildProcess {
   const child = spawn(file, args, { ...opts, detached: true })
-  t.after(async () => {
-    const pid = child.pid
-    if (pid === undefined) return
-    const endedBy = async (signal: NodeJS.Signals): Promise<boolean> =>
-      !signalGroupOrThrow(pid, signal) || (await groupExited(pid, GROUP_KILL_GRACE_MS))
-    if (!(await endedBy('SIGTERM')) && !(await endedBy('SIGKILL')))
-      throw new Error(
-        `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
-      )
-    // On macOS a group is gone before its finished leader is collected: the test still ends after the child's exit.
-    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
-  })
+  t.after(() => endGroup(child))
   return child
+}
+
+/** End the process group of `child`, and return once nothing of it is left. */
+async function endGroup(child: ChildProcess): Promise<void> {
+  const pid = child.pid
+  if (pid === undefined) return
+  const endedBy = async (signal: NodeJS.Signals): Promise<boolean> =>
+    !signalGroupOrThrow(pid, signal) || (await groupExited(pid, GROUP_KILL_GRACE_MS))
+  if (!(await endedBy('SIGTERM')) && !(await endedBy('SIGKILL')))
+    throw new Error(
+      `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
+    )
+  // On macOS a group is gone before its finished leader is collected: the test still ends after the child's exit.
+  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
 }
 
 /**
@@ -147,6 +150,11 @@ function capture(
 export interface RunningChild {
   readonly child: ChildProcess
   output(): string
+  /**
+   * End it and all it started, before the test does. Needed when it writes into a folder that the test made first: hooks
+   * run in the order they were added, so that folder is removed before `t.after` ends the child.
+   */
+  stop(): Promise<void>
 }
 
 export function startForTest(
@@ -158,15 +166,18 @@ export function startForTest(
     readonly env: NodeJS.ProcessEnv
     /** `pipe`: the test ends the child's stdin itself, as a signal it can wait for (default: an empty one). */
     readonly stdin?: 'ignore' | 'pipe'
+    /** A pipe the child writes to on its fd 3 (`child.stdio[3]`). */
+    readonly fd3?: 'pipe'
   },
 ): RunningChild {
-  const { cwd, env, stdin = 'ignore' } = options
-  const child = spawnGroupForTest(t, file, args, { cwd, env, stdio: [stdin, 'pipe', 'pipe'] })
+  const { cwd, env, stdin = 'ignore', fd3 } = options
+  const stdio = [stdin, 'pipe', 'pipe', ...(fd3 ? [fd3] : [])] as const
+  const child = spawnGroupForTest(t, file, args, { cwd, env, stdio: [...stdio] })
   let text = ''
   child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
   child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
   child.once('error', error => (text += String(error)))
-  return { child, output: () => text }
+  return { child, output: () => text, stop: () => endGroup(child) }
 }
 
 /**

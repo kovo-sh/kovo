@@ -1,6 +1,7 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { ROLE_RANK, normalizeRole, type RoleName } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
+import { typedOutcomeIsForbidden } from '../fact-graph/predicates.ts'
 import { sameRecordOperation } from '../support/observed-operation.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
@@ -12,6 +13,7 @@ import {
   sameBaselineCred,
 } from '../support/v8-family-evidence.ts'
 import { observedShortfall, type BaselineSettlement } from '../support/observed-baseline.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
 import { observedFiniteNonNeg } from '../support/typed-baseline.ts'
 import {
   clockArmOf,
@@ -545,6 +547,24 @@ function isStaleGenSplit(
       (revKey === normStr(prim.entityId) && revKey === normStr(sec.entityId)))
   )
 }
+/**
+ * c60-e01171f34c: a 401 primary shows the credential stopped authenticating; a 403 shows only that it lost that one
+ * permission. After a partial update (PATCH / PUT, or an unrecorded / unknown method, which proves no extent) it may still
+ * hold the secondary's permission, so the secondary must be the denied access on another surface: the same operation, or a
+ * read at or below the denied read's own path. DELETE ends the grant; POST names no extent and stays as before.
+ */
+function revocationReachesSecondary(i: TemporalRevocationInput, pRt: string, sRt: string): boolean {
+  const { primaryDeniedCheck: prim, secondarySuccess: sec } = i
+  const revMethod = normStr(i.revocationEvent.method).toUpperCase()
+  if (!typedOutcomeIsForbidden(foldStatus(prim.status))) return true // `isDenied` upstream: a 401
+  if (revMethod === 'DELETE' || revMethod === 'POST') return true
+  if (i.primarySurface === i.secondarySurface || !pRt) return false
+  // `recRt` folds letter case, which a case-insensitive router ignores and the operation key keeps (R3-05 review).
+  if (sRt !== pRt && !(isReadVerb(prim.method) && sRt.startsWith(`${pRt}/`))) return false
+  // The served request, readdressed to the denied path, is the denied operation: only the path spelling or depth differs.
+  const readdressed = { ...sec, route: prim.route, pathAndQuery: prim.pathAndQuery }
+  return sameRecordOperation(prim, readdressed)
+}
 export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamDec {
   if (!input) return deny(F_TEMP, 'missing_input')
   const { credentialKind: sub, revocationEvent: rev, primaryDeniedCheck: prim } = input
@@ -594,8 +614,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     revKey = normStr(rev.entityId)
   const [pH, sH] = [prim, sec].map(r => normStr(r.capabilityHandle))
   const [pRt, sRt] = [recRt(prim), recRt(sec)]
-  const pP = temporalRouteParts(pRt),
-    sP = temporalRouteParts(sRt)
+  const [pP, sP] = [temporalRouteParts(pRt), temporalRouteParts(sRt)]
   const sameSurf =
     input.primarySurface === input.secondarySurface && (!pP.tpl || !sP.tpl || pP.tpl === sP.tpl)
   const revProven = isRevocationProven(base, prim)
@@ -634,7 +653,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
   if (!revProven) return deny(F_TEMP, 'revocation_event_not_a_revocation', sub)
   if (!sameBaselineCred(base, sec))
     return deny(F_TEMP, 'credential_regenerated_after_revocation', sub)
-  if (!stale && !sameBaselineCred(base, prim))
+  if (!stale && !(sameBaselineCred(base, prim) && revocationReachesSecondary(input, pRt, sRt)))
     return deny(F_TEMP, 'revocation_event_not_a_revocation', sub)
   return ok(
     F_TEMP,
@@ -691,21 +710,11 @@ export interface IneligibleDiscountInput extends EconomicBase {
   /** c60-3f2f61a5d5: the baseline readback's own discount (the observed `before`); `undefined` = unobserved. */
   baselineDiscount: number | undefined
 }
-export interface QuantityConservationInput extends EconomicBase {
-  equation: 'quantity_conservation'
-  quantitySelector?: string
-  quantityBefore?: number
-  quantityAfter?: number
-  controlDelta?: number
-  controlSuccessCount?: number
-  authorizedDelta?: number
-}
 export type LegacyEquationConservationInput =
   | OverRefundInput
   | BalanceMintingInput
   | UnderpaidFulfillmentInput
   | IneligibleDiscountInput
-  | QuantityConservationInput
 const econOp = (
   before: number,
   after: number,

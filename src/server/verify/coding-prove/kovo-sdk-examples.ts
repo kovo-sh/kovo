@@ -105,14 +105,47 @@ console.log('allow-origin', variant_arm.headers.get('access-control-allow-origin
 `,
   },
   {
+    file: 'a01-cross-site-form-csrf.ts',
+    owasp: 'A01',
+    title: 'cross-site form submit that changes state on the cookie alone (CSRF)',
+    oracle: 'browser_csrf',
+    mode: 'write',
+    body: `// Same form from a foreign origin twice: control without cookies, probe with the owner's. Send no form token.
+const { owner, anon } = kovo.users
+if (!owner) throw new Error('needs an authenticated user')
+const name = kovo.mint('mutationCanary')
+const submit = (user: KovoUser) => kovo.crossSite.submitForm(user, { action: '/fixture-a/settings', fields: { name } })
+const observe = () => owner.fetch('/fixture-a/api/me') // the state the form changes
+await kovo.control(() => submit(anon), { observe })
+await kovo.probe(() => submit(owner), { observe })
+`,
+  },
+  {
+    file: 'a01-cross-site-websocket.ts',
+    owasp: 'A01',
+    title: 'cross-origin WebSocket that delivers private data on the cookie alone (CSWSH)',
+    oracle: 'browser_cswsh',
+    mode: 'read',
+    body: `// Same frames from a foreign origin twice: control without cookies, probe with the owner's; only the probe may get the note.
+const { owner, anon } = kovo.users
+if (!owner) throw new Error('needs an authenticated user')
+await owner.fetch('/fixture-a/notes', { method: 'POST', json: { text: kovo.mint('victimCanary') } })
+const listen = (user: KovoUser) =>
+  kovo.crossSite.ws(user, { url: '/fixture-a/live', messages: ['subscribe'], waitMessages: 1 })
+await kovo.control(() => listen(anon))
+await kovo.probe(() => listen(owner))
+`,
+  },
+  {
     file: 'a01-open-redirect.ts',
     owasp: 'A01',
     title: 'open redirect to a host-minted canary carried in a query parameter',
     oracle: 'header_contract',
     mode: 'open_redirect',
-    body: `${ONE_PRINCIPAL}// The canary rides only in a query / body parameter, never in Referer / Origin.
+    body: `// The canary rides only in a query / body parameter, never in Referer / Origin.
+// Sent as anon: a followed link carries cookies, never a bearer token or API key.
 const route = '/fixture-b/go'
-const go = (next: string) => user_a.fetch(route, { query: { next } })
+const go = (next: string) => kovo.users.anon.fetch(route, { query: { next } })
 const variant_arm = await kovo.control('variant', () => go(kovo.mint('redirectCanary')))
 await kovo.control(() => go('/home'))
 console.log('location', variant_arm.headers.get('location'))
@@ -153,14 +186,6 @@ await kovo.control('baseline', () => read('readme.txt'))
 await kovo.control('benignControl', () => read('notes.txt'))
 await kovo.control('variant', () => read('../../..' + sentinel.path))
 `,
-  },
-  {
-    file: 'a03-browser-exec-stored-xss.ts',
-    owasp: 'A03',
-    title: 'stored markup executing in the page another user opens with newPage()',
-    oracle: 'xss_stored',
-    mode: 'attested_visit',
-    body: renderV2MinimalSnippet('xss_stored/newPage'),
   },
   {
     file: 'a03-query-differential.ts',
@@ -218,6 +243,30 @@ const { anon } = kovo.users
 const control_arm = await kovo.control(() => anon.fetch(route))
 const { probe: variant_arm } = await kovo.probe(() => anon.fetch(route, { headers: { 'X-User-Id': '1' } }))
 console.log('statuses', [control_arm?.status, variant_arm.status])
+`,
+  },
+  {
+    file: 'a07-revoked-session-replay.ts',
+    owasp: 'A07',
+    title: 'a session still served after its own logout (revoked credential reuse)',
+    oracle: 'temporal_revocation',
+    mode: 'same_surface_reuse',
+    body: `// Add --dry-run to check the contract first: it sends nothing.
+// Use a configured user: the host signs it in for this round, logs that session out and replays the same credential.
+// A kovo.jar() session never confirms here: the target issued it to the script, not the host to a configured user.
+const configured = kovo.personas.find(p => p.authenticated)
+const user = kovo.users.disposableUser ?? (configured && kovo.user(configured.id))
+if (!user) throw new Error('needs one configured user')
+await kovo.probe(() => user.fetch('/fixture-a/logout', { method: 'POST', json: {} }), {
+  // Runs before and after the logout. /me is the replayed read; /settings must answer 401 after it (the logout took effect).
+  observe: async () => {
+    const replayed = await user.fetch('/fixture-a/me')
+    await user.fetch('/fixture-a/settings')
+    return replayed
+  },
+  params: { revocationKind: 'logout' },
+})
+// The host sends the anonymous read of /me and the last replay itself. A target that refuses the replay is not vulnerable.
 `,
   },
   {

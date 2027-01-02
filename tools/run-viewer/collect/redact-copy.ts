@@ -362,7 +362,11 @@ function cleanJson(root: unknown, cleaner: Cleaner): unknown {
       })
     for (const [key, item] of Object.entries(source)) {
       const ownId = typeof item === 'string' && cleaner.isOwnId(item)
-      if (isHeaderPair && key === 'value') put(key, scrubSensitiveSubtree(item))
+      if (isHeaderPair && key === 'value')
+        put(
+          key,
+          scrubSensitiveSubtree(item, name => cleanPlainText(name, cleaner)),
+        )
       else if (isSensitiveCredentialKey(key) && !ownId)
         for (const entry of Object.entries(redactJsonValue({ [key]: item }, cleaner.secrets)))
           put(...entry)

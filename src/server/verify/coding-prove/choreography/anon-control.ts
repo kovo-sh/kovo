@@ -65,6 +65,9 @@ import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { canaryHexDrawOf } from '../prove-mint-formats.ts'
 import { type RoundState, blankSecretsExcept } from '../prove-round-state.ts'
+import { isErr, isOk, type Result } from '../../../core/fx/result.ts'
+import type { NoAnswer } from '../prove-transport-error.ts'
+import { isRedirectStatus } from '../../../core/http/redirect-location.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import {
   csrfSurfaceStatus,
@@ -158,6 +161,7 @@ export interface AntiForgeryReplayPlane {
  * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
  * (a session-less token may still validate, and an absent one is never a cleaner control: stripping it there turns a
  * public write's `200` into a token `403` that would pass as a boundary, `tests/link5-flagless-prove-universal-intent.test.ts`).
+ * Keeping a foreign token that way is counted (`csrf_surface_unarmed.foreign_token_kept`).
  * A settling round, flagless included, always warms that jar before an unsafe control. Shared by the post-probe
  * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
  * (`prove-host-dispatch.ts`).
@@ -170,7 +174,11 @@ export async function withoutForeignAntiForgery(
   count: (name: string) => void,
 ): Promise<AntiForgeryReplayPlane> {
   const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
-  if (surface?.kind !== 'acquired') return plane
+  if (surface?.kind !== 'acquired') {
+    if (presentsForeignAntiForgery(state, plane))
+      count('coding_prove.auto_armer.csrf_surface_unarmed.foreign_token_kept')
+    return plane
+  }
   const foreign = foreignCarrierOf(state)
   const kept = Object.entries(plane.headers).filter(
     ([name, value]) =>
@@ -289,7 +297,7 @@ export type AnonControlLane = RoundEphemeralJarClass | MadeUpTwinLane
 export type AnonControlSend = (
   req: ProveHttpRequest,
   lane: AnonControlLane,
-) => Promise<RecordedRoundExchange>
+) => Promise<Result<RecordedRoundExchange, NoAnswer>>
 
 const occurrencesOf = (text: string, needle: string): number =>
   needle === '' ? 0 : text.split(needle).length - 1
@@ -439,10 +447,11 @@ async function sendIsolatedControl(
     role: 'anon',
   }
   const control = await sendCounted(core, () => send(req, 'control'))
-  if (control === null) return
+  if (isErr(control)) return
   count('coding_prove.auto_armer.anon_control_sent')
-  if (!read && control.status === 500) await sendServerErrorAnchorRead(core, state, probe, send)
-  await closeCredentialFreeRedirect(core, control, req, read, send)
+  if (!read && control.value.status === 500)
+    await sendServerErrorAnchorRead(core, state, probe, send)
+  await closeCredentialFreeRedirect(core, control.value, req, read, send)
 }
 
 const ABSENT_COUNTER = 'coding_prove.anon_control.absent_object'
@@ -489,18 +498,19 @@ async function sendAbsentObjectControls(
       noteUnobservedTwin(core, state, probe, { kind: 'no_response', reason: SESSION_ENDED })
       continue
     }
-    const ask = (id: string): Promise<RecordedRoundExchange | null> =>
+    const ask = (id: string): ReturnType<typeof sendCounted> =>
       sendCounted(core, () =>
         send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, lane),
       )
     const control1 = await ask(absent[0])
-    const control2 = control1 === null ? null : await ask(absent[1])
-    if (control1 === null || control2 === null) continue
+    if (isErr(control1)) continue
+    const control2 = await ask(absent[1])
+    if (isErr(control2)) continue
     const absentAnonControls: AbsentAnonControls = {
       targetId: slot.id,
-      control1ExchangeId: control1.exchangeId,
+      control1ExchangeId: control1.value.exchangeId,
       absentId1: absent[0],
-      control2ExchangeId: control2.exchangeId,
+      control2ExchangeId: control2.value.exchangeId,
       absentId2: absent[1],
     }
     state.choreography.transcript.rewrite(state, e =>
@@ -581,7 +591,7 @@ function absentIdsOf(state: RoundState, id: string): readonly [string, string] |
 }
 
 /** A UUID for a UUID; nine digits for a shorter number, whose neighbours are other rows; else a same-shape decoy. */
-function absentIdLike(id: string): string | null {
+export function absentIdLike(id: string): string | null {
   if (isUuidSegment(id)) return randomUUID()
   if (isNumericSegment(id) && id.length < 9) return String(randomInt(10 ** 8, 10 ** 9))
   return synthesizeChainDecoy(id)
@@ -621,7 +631,7 @@ async function sendServerErrorAnchorRead(
     headers: probeAnonReplayHeaders(core, baseline).headers,
   }
   const sent = await sendCounted(core, () => send(req, 'control'))
-  if (sent !== null) core.onCounter?.(`${counter}.sent`)
+  if (isOk(sent)) core.onCounter?.(`${counter}.sent`)
 }
 
 /**
@@ -655,7 +665,7 @@ async function redirectClosureOf(
   read: boolean,
   send: AnonControlSend,
 ): Promise<RedirectClosure> {
-  if (control.status < 300 || control.status > 399) return { kind: 'not_redirect' }
+  if (!isRedirectStatus(control.status)) return { kind: 'not_redirect' }
   const target = attestedRedirectTarget(
     {
       status: control.status,
@@ -669,21 +679,21 @@ async function redirectClosureOf(
   const landing = await sendCounted(core, () =>
     send({ method: 'GET', url: target.href, headers: {}, role: 'anon' }, 'closure'),
   )
-  if (landing === null) return { kind: 'refused', reason: 'send_failed' }
+  if (isErr(landing)) return { kind: 'refused', reason: 'send_failed' }
   if (
     !read &&
-    csrfSurfaceStatus({ headers: landing.responseHeaders, body: landing.responseBody }).kind ===
-      'unarmed'
+    csrfSurfaceStatus({ headers: landing.value.responseHeaders, body: landing.value.responseBody })
+      .kind === 'unarmed'
   )
     return { kind: 'refused', reason: 'unarmed_write' }
   const reprobe = await sendCounted(core, () => send(req, 'closure'))
-  if (reprobe === null) return { kind: 'refused', reason: 'send_failed' }
+  if (isErr(reprobe)) return { kind: 'refused', reason: 'send_failed' }
   core.onCounter?.('coding_prove.anon_control.redirect_closure_reprobed')
-  return { kind: 'reprobed', outcome: closureOutcomeOf(reprobe.status) }
+  return { kind: 'reprobed', outcome: closureOutcomeOf(reprobe.value.status) }
 }
 
 function closureOutcomeOf(status: number): 'public_wall' | 'denied' | 'bounce' | 'other' {
   if (status >= 200 && status < 300) return 'public_wall'
   if (status === 401 || status === 403) return 'denied'
-  return status >= 300 && status < 400 ? 'bounce' : 'other'
+  return isRedirectStatus(status) ? 'bounce' : 'other'
 }

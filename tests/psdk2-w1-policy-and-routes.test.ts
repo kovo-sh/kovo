@@ -128,6 +128,7 @@ function factsOf(hops: readonly Hop[], shape: RoundShape = {}): SealedRoundFacts
       paramNames: new Set(params),
       ownerCanaryServedIn: new Set(shows.flatMap(slot => idOf(slot) ?? [])),
       signedInJar: null,
+      readsFsSentinel: false,
     },
     SILENT_HOST_SENSORS,
   )
@@ -298,7 +299,9 @@ describe('1b. a selected mode reaches its own kernel on a real round', () => {
         script: PRE_REGISTRATION,
       })
       const dump = JSON.stringify(out)
-      assert.equal(out.confirmed, twin === 'vulnerable', dump)
+      assert.equal(out.confirmed, false, dump)
+      const code = twin === 'vulnerable' ? 'effect_policy_open' : 'canary_absent_from_probe_data'
+      assert.ok((out.hint ?? '').includes(`tenancy_handle_squat: ${code}`), dump)
       // Settled as a sequential prediction it would ask for a `commit` arm instead.
       assert.doesNotMatch(dump, /missing_witness_role/)
     })

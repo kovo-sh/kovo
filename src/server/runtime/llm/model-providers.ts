@@ -17,6 +17,12 @@ import {
   type PublicModelProvider,
 } from '../../../domain.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+import {
+  assertNotSymlinkIfExists,
+  assertSafeCredentialId,
+  credentialPathInDir,
+  readCredentialKey,
+} from '../../core/fs/credential-file.ts'
 import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
 import { redact } from '../../redact.ts'
@@ -24,14 +30,10 @@ import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../storage/repos/model-providers.ts'
 import type { Store } from '../../store.ts'
 import {
-  assertNotSymlinkIfExists,
-  assertSafeCredentialId,
   computeCredentialEndpointPin,
-  credentialPathInDir,
   ensureCredentialsDir,
   LOST_PIN,
   pinsEqual,
-  readCredentialKey,
   readCredentialPinFromDir,
   readPinLedgerFromDir,
   removeCredentialArtifacts,

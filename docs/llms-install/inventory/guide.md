@@ -85,9 +85,9 @@
 ## Step 4: app and lab boot
 
 - Offer the current git repo first. «Should Kovo test this repo,»
-- Else a folder, a GitHub URL or (last resort) a running URL. «Kovo clones it into `~/.kovo/apps/`»
+- Else a folder or a GitHub URL; no staging or production address. «Kovo clones it into `~/.kovo/apps/`» «it does not scan a staging or production address»
 - Confirm the choice before booting. «Never pick an app and boot it without that yes.»
-- Pass the choice with the app flags. «`--app-current`, `--app-folder <path>`, `--app-github <url>` or `--app-url <url>`»
+- Pass the choice with the app flags. «`--app-current`, `--app-folder <path>` or `--app-github <url>`»
 - Change the app with the same flags, at any time but during a scan. «run the same command with the new choice» «While a scan runs, Kovo refuses the change.»
 - Where the lab file goes; secrets only in `.kovo/.env`. «write `<repo>/.kovo/lab.compose.yml`» «Secrets go only in `.kovo/.env`.»
 - Read the lab-file page before writing the lab file. «**Before writing the lab file, read** `kovo guide lab-file`»
@@ -129,10 +129,6 @@
 - Several published ports: pick the app's one. «`kovo lab boot --json --service <name> --port <n>`» «Ask the user only if you cannot tell.»
 - After the boot is ok, run setup again. «When it returns `ok` without `data.job`, run `kovo setup --json` again.»
 
-## Live app (reference)
-
-- Read the live-app page before `--app-url`. «Before you pass `--app-url`, read `kovo guide live-app`»
-
 ## Step 5: first scan
 
 - Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
@@ -154,8 +150,7 @@
 - Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
 - End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard, also after a stop: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
 - No dashboard link before a scan unless the user asks; after one, `kovo login --run` gives the link again, for 24 hours. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «which works once, for 24 hours» «Never say the dashboard is open» «never give the bare dashboard URL»
-- When a scan stops: relay word for word, never decide for the user. «relay `data.message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
-- Approve only the steps that the user saw, by their ids. «Show the user each step before you approve it: the commands name the steps of this answer, and one that comes later is a new question»
+- When a scan stops: relay word for word, never decide for the user. «relay `data.message` to the user word for word and wait for their own answer» «never raise a budget on your own»
 
 ## Uninstall
 

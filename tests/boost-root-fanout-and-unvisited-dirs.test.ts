@@ -51,6 +51,7 @@ const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
+  confirmedFootholds: null,
   policySealedFootholds: null,
   transportErrorUnresolved: 0,
   rejectSplit: {
@@ -85,7 +86,7 @@ describe('anchored_dirs=<A>/<T>', () => {
       assert.ok(renderRootFooter(facts(share)).includes(` ${text} route_ledger=`), text)
   })
 
-  test('counts the unvisited directories of a real checkout; a black-box run reads 0', t => {
+  test('counts the unvisited directories of a real checkout', t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-unvisited-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     for (const path of ['main.js', 'src/a/x.js', 'src/b/y.js']) {
@@ -98,8 +99,6 @@ describe('anchored_dirs=<A>/<T>', () => {
     const footer = renderRootFooter(facts(share))
     assert.ok(footer.includes(' anchored_dirs=1/3 route_ledger='), footer)
     assert.equal(footer.includes('src/'), false, 'no directory is named in the footer')
-    const blackBox = readLiveSourceDirs(null, name => assert.fail(name))
-    assert.deepEqual(anchoredDirShareOf([], blackBox), { anchored: 0, total: 0, unvisited: [] })
   })
 
   test('is one segment; a delta restates it on change only and always keeps the coverage pointer', () => {
@@ -155,7 +154,6 @@ describe('Root fan-out opening', () => {
         {
           allowedOrigins: [origin],
           personas: [{ id: app, authenticated: true, tenant: app, role: 'owner' }],
-          repo: repo ? { rootDir: '/repos', readSlice: async () => '' } : null,
           kernel: { listOracles: () => [...oracles] },
           telemetry: { recordCounter: () => {} },
         },

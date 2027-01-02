@@ -27,6 +27,7 @@ import {
   unboxRealmValue,
 } from './vm-rejection-scope.ts'
 import { registerRealmShimPrototype } from './prove-realm-snapshot.ts'
+import { KOVO_FETCH_USAGE } from './prove-sdk-misuse-hints.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { installProveResponseRealm } from './prove-sandbox-response.ts'
 import { noteRealmCopy } from './prove-realm-copy-identity.ts'
@@ -37,9 +38,6 @@ import {
   ProveSandboxApiMisuseError,
   seeThroughHasInstance,
 } from './prove-sandbox-misuse.ts'
-
-const KOVO_FETCH_USAGE =
-  'await owner.fetch(url, { method?, json?, form?, query?, headers? }) (const { owner } = kovo.users, or kovo.user(id))'
 
 /** Sandbox-realm toolkit, compiled inside each context. Everything the script can reach is built from the
  *  realm's OWN intrinsics, so `x.constructor.constructor` always lands on the realm `Function`, which
@@ -294,6 +292,9 @@ function createRealmMembrane(
     } else if (typeof v === 'function') {
       const fn = wrapFn(v as (...a: unknown[]) => unknown)
       hostMethods.add(fn)
+      // A callable host namespace (`kovo.crossSite.submitForm`): its enumerable members cross like a record's.
+      for (const [key, member] of Object.entries(v))
+        Object.defineProperty(fn, key, { value: toRealm(member), enumerable: true })
       out = fn
     } else if (isUint8Array(v)) {
       out = tk.newBytes(v)

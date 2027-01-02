@@ -59,7 +59,7 @@ export const SDK_MINT_SPECS = Object.freeze({
   mathChallenge: sdkMint(
     'record',
     true,
-    ['openDelim', 'closeDelim', 'template', 'mode'],
+    ['openDelim', 'closeDelim', 'template', 'operator', 'mode'],
     '{ expr, benign }',
   ),
   booleanPair: sdkMint(
@@ -76,7 +76,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     'record',
     true,
     ['template'],
-    '{ control, exprA, exprB }: host inert literal + two 96-bit {a}*{b} pairs (no fsSentinel: 3x31-bit {a1}..{b3}).',
+    '{ control, exprA, exprB }: inert literal + two expressions ({a1}..{b3}: 64-bit safe; {a}*{b}: bignum drop only).',
   ),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
   redirectCanary: sdkMint('handle', true, [], 'Canary URL an open redirect must reach.'),

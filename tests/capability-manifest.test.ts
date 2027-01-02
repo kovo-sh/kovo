@@ -34,6 +34,7 @@ import {
   resolveDoodScratchConfig,
   type WorkerBackend,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
 const fixturePath = join(repoRoot, 'tests/fixtures/capability-manifest.json')
@@ -52,9 +53,7 @@ export interface BackendCapabilitySnapshot {
   approvalBinders: {
     grantBinders: string[]
     brokerReauthWired: boolean
-    tier3CoordinatorWired: boolean
     stateChangeLedgerWired: boolean
-    burstApprovalInstancesWired: boolean
   }
 }
 
@@ -162,9 +161,7 @@ async function emitBackendSnapshot(
 
     const internals = execution as unknown as {
       verifier: { backendSupportsVerifyScript(): boolean }
-      tier3Approvals: unknown
       stateChangeApprovals: unknown
-      burstApprovalInstances: unknown
       buildGrant: (
         job: { assignment: Assignment; origins: Set<string>; controller: AbortController },
         run: Run,
@@ -184,16 +181,12 @@ async function emitBackendSnapshot(
       requestId: randomUUID(),
       name: `Manifest ${profile}`,
       seeds: [origin],
-      environment: 'public',
-      sandboxWriteAllowlist: [{ origin, method: 'POST', pathPattern: '/api/safe/*' }],
     })
     const { id: runId } = storage.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Snapshot composition-root capability manifest',
-      sourceMode: 'public',
       capabilityTier: 3,
-      approvalPolicy: 'strict',
       maxRpsPerOrigin: 5,
     } as Parameters<Store['createRun']>[0])
     storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
@@ -206,7 +199,7 @@ async function emitBackendSnapshot(
       expectedScopeRevision: discovered.scopeRevision,
       consent: true,
     }))
-    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    placeRun(storage, runId, { phase: 'investigation', status: 'running' })
     const liveRun = storage.run(runId)
     const worker = storage.makeWorker(liveRun, 'investigation', liveRun.candidates[0], 'Manifest', 'Snapshot grant binders')
     const { grant } = internals.buildGrant(
@@ -217,14 +210,11 @@ async function emitBackendSnapshot(
 
     const grantRecord = grant as unknown as Record<string, unknown>
     const binderKeys = [
-      'approvalLeases',
-      'approvalPolicy',
       'audit',
       'canRead',
       'getMaxRpsPerOrigin',
       'isStateChangeApproved',
       'mintCanary',
-      'sandboxWriteAllowlist',
       'scopePolicy',
     ].filter(key => grantRecord[key] !== undefined && grantRecord[key] !== null).sort()
 
@@ -242,9 +232,7 @@ async function emitBackendSnapshot(
       approvalBinders: {
         grantBinders: binderKeys,
         brokerReauthWired: typeof reauthHandler === 'function',
-        tier3CoordinatorWired: Boolean(internals.tier3Approvals),
         stateChangeLedgerWired: Boolean(internals.stateChangeApprovals),
-        burstApprovalInstancesWired: internals.burstApprovalInstances instanceof Map,
       },
     }
   } finally {
@@ -300,7 +288,7 @@ export function diffCapabilityManifests(expected: CapabilityManifest, actual: Ca
     diffStringList(`${profile}.oracleFamilies.singleHopRules`, exp.oracleFamilies.singleHopRules, act.oracleFamilies.singleHopRules, diff)
     diffStringList(`${profile}.oracleFamilies.v8Families`, exp.oracleFamilies.v8Families, act.oracleFamilies.v8Families, diff)
     diffStringList(`${profile}.approvalBinders.grantBinders`, exp.approvalBinders.grantBinders, act.approvalBinders.grantBinders, diff)
-    for (const flag of ['brokerReauthWired', 'tier3CoordinatorWired', 'stateChangeLedgerWired', 'burstApprovalInstancesWired'] as const) {
+    for (const flag of ['brokerReauthWired', 'stateChangeLedgerWired'] as const) {
       if (exp.approvalBinders[flag] !== act.approvalBinders[flag]) {
         if (exp.approvalBinders[flag] && !act.approvalBinders[flag]) {
           diff.removed.push(`${profile}.approvalBinders.${flag}`)
@@ -373,10 +361,8 @@ test('Terminal oracle families and approval binders are complete and aligned', a
     assert.deepEqual(snap.oracleFamilies.v8Families, [...REGISTERED_V8_ORACLE_FAMILIES].sort())
     assert.deepEqual(snap.oracleFamilies.singleHopRules, [...SINGLE_HOP_ORACLE_RULES].sort())
     assert.equal(snap.approvalBinders.brokerReauthWired, true)
-    assert.equal(snap.approvalBinders.tier3CoordinatorWired, true)
     assert.equal(snap.approvalBinders.stateChangeLedgerWired, true)
-    assert.equal(snap.approvalBinders.burstApprovalInstancesWired, true)
-    for (const requiredBinder of ['approvalLeases', 'approvalPolicy', 'canRead', 'isStateChangeApproved', 'scopePolicy']) {
+    for (const requiredBinder of ['canRead', 'isStateChangeApproved', 'scopePolicy']) {
       assert.ok(snap.approvalBinders.grantBinders.includes(requiredBinder), `${profile}: grant missing ${requiredBinder}`)
     }
   }

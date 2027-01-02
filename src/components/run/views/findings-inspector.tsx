@@ -37,7 +37,7 @@ import type {
 import { useServerDraft } from '../../settings/useServerDraft.ts'
 import { getTriageStatusMeta, savedTriageDraft, TRIAGE_STATUS_OPTIONS, triageDraftEquals } from './triage-draft.ts'
 import type { FindingWithTriage, TriageDraft } from './triage-draft.ts'
-import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, ReplayFailureCallout } from './queue-read.tsx'
+import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, ReplayFailureCallout } from './finding-evidence.tsx'
 import {
   canGeneratePatch, CompositeProofDagCard, EVIDENCE_PAGE_SIZE, EXCHANGES_PAGE_SIZE, TIER_L,
 } from './finding-verify-dag.tsx'

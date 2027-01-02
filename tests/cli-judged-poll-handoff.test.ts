@@ -27,7 +27,6 @@ import {
 import type { Store } from '../src/server/store.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close } from './helpers/post-loop-close.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 const { closeGraceMs } = TIER2_JUDGED_WALL_DEFAULTS
@@ -45,13 +44,11 @@ function scanRun(
     requestId: randomUUID(),
     name: 'CLI Scan (tier2)',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Tier 2 Judged poll handoff',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 10,
@@ -196,7 +193,6 @@ async function endsOf(
         throw new RangeError('fault between the bind and the pass')
       },
       port: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: () => {
           spent += 0.25
           if (fault === 'lead') return Promise.reject(new Error('provider fault'))

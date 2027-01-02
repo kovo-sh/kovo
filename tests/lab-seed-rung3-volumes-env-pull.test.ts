@@ -24,6 +24,7 @@ import type {
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   createSeedLabPort,
@@ -147,6 +148,7 @@ describe('stack-private compose named volumes', () => {
       user: '10001:10001',
       readOnly: true,
       writableTmpfs: [],
+      extraLabels: { 'dev.kovo.owner-pid': '4242' },
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
       networkIdentity: { kind: 'service_aliases' },
     })
@@ -176,10 +178,9 @@ describe('lab env keys', () => {
 
 /** Exposes the protected launch so the real wiring (provision → run → inspect → diagnose → remove) runs end to end. */
 class LaunchProbe extends LabRunner {
-  launch(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
+  launch(params: Omit<LaunchLabServiceParams, 'profile'>): Promise<LaunchedLabService> {
     const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins: new Map() })
-    this.launchProfiles.set(params.runId, profile)
-    return this.launchServiceContainer(params)
+    return this.launchServiceContainer({ ...params, profile })
   }
 }
 
@@ -199,7 +200,7 @@ describe('early lab container exit', () => {
       // An image-declared non-root user keeps the fresh named volume (it inherits the image's ownership of /data).
       if (args[0] === 'image' && args[1] === 'inspect') return '1000:1000'
       if (args[0] === 'inspect' && args.includes('{{json .State}}')) return JSON.stringify(state)
-      if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+      if (args[0] === 'inspect' && args.includes('{{.ID}}')) return 'a'.repeat(64)
       if (args[0] === 'logs') return 'starting gitapp\nfatal: cannot create /data/git\n'
       return ''
     })
@@ -212,7 +213,7 @@ describe('early lab container exit', () => {
     const repo = mkdtempSync(join(scratch, 'repo-'))
     await assert.rejects(
       runner.launch({
-        runId: 'run-early-exit',
+        runId: 'run-early-exit' as LabRunId,
         networkName: 'kovo-lab-net',
         sanitizedRepoDir: repo,
         service: {
@@ -347,9 +348,9 @@ describe('kovo seed pin image pull', () => {
 })
 
 describe('kovo seed --help', () => {
-  it('documents the KOVO_ALLOW_LOCAL_LAB=1 opt-in the lab runner enforces', () => {
+  it('asks for no local-lab opt-in: the lab runner needs none', () => {
     const help = formatSeedCliHelp()
-    assert.ok(help.includes('KOVO_ALLOW_LOCAL_LAB=1'))
-    assert.ok(help.includes('Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1.'))
+    assert.ok(help.includes('KOVO_INSECURE_NO_SANDBOX=1'), 'the environment section is there')
+    assert.ok(!help.includes('KOVO_ALLOW_LOCAL_LAB'))
   })
 })

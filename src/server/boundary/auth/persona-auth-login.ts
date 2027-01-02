@@ -8,7 +8,8 @@
 
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
-import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
+import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
   CredentialAuthRequest,
@@ -25,14 +26,14 @@ import {
 } from './browser-login-session.ts'
 import { hasLabFirebase, isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
 import { asksFirestore } from '../egress/lab-firestore-service.ts'
-import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
+import { openSignInBrowser, type Browsing, type SignInBrowser } from './sign-in-browser.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { hiddenValues, hideValues, isAnswered, logDerivedSignIn } from './login-observation.ts'
 import { isOriginInScope } from './persona-auth-cookies.ts'
 import { unreadPlanesNote } from './context-storage-state.ts'
-import { broughtSession, SignInHoldings, type Held } from './sign-in-holdings.ts'
+import { broughtSession, SignInHoldings, type Given } from './sign-in-holdings.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { isLabCredentialOrigin } from './auth-origin-policy.ts'
 import { assertNoDroppedSecureCookie } from './dropped-secure-cookie.ts'
@@ -63,7 +64,7 @@ import { accountAnswers } from './account-answers.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
 import { createSignInBlockRecorder, unopenedPage } from './sign-in-blocked-requests.ts'
-import { describeSignInFailure } from './sign-in-failure.ts'
+import { describeSignInFailure, type FailedOnPage, type StoppedBy } from './sign-in-failure.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { failedOpening, pageOpening } from './sign-in-observation.ts'
 import type { SignInResponder, SignInStep } from './sign-in-seen.ts'
@@ -74,7 +75,6 @@ import {
   NO_LAB_MAIL,
   oneTimeSecrets,
   refusedMailMessage,
-  type MailedSecret,
 } from './sign-in-mail.ts'
 import { defaultTotpStepAt, parseTotpSeed } from './totp.ts'
 import {
@@ -96,7 +96,7 @@ import { openMailedLink } from './sign-in-mailed-link.ts'
 import type { PageJudge } from './sign-in-on-page.ts'
 import {
   accountTyping,
-  asksAddressAgain,
+  asksToSignInAgain,
   assertDeclaredField,
   noFormOn,
   pressHandOff,
@@ -119,21 +119,6 @@ import { heldAfter, readSignedIn, sessionHeld, SignedInSession } from './signed-
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
- * The one browser of the sign-in now: the search for a provider's control opens a fresh one for each control it follows. A closed
- * one stays here until the next one is open: a failure is described by it. `wroteBefore`: a write left in one before it.
- */
-type Browsing =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'opened'; readonly browser: SignInBrowser; readonly wroteBefore: boolean }
-
-/** What the page got of the account's secret. `before`: what the browser held right before Kovo first typed the password. */
-type Given =
-  | { readonly kind: 'nothing' }
-  | { readonly kind: 'password_typed'; readonly before: Held }
-  | { readonly kind: 'password_pressed'; readonly before: Held }
-  | { readonly kind: 'mailed'; readonly secret: MailedSecret }
-
-/**
  * Universal browser credential login through the persona's origin allowlist plus the lab sign-in identity providers
  * the host registered for it (`labSignIn`: navigate and submit only, never a credential origin), answering a one-time
  * code step from the persona's TOTP seed or the provider's development test code. Every navigation/subresource is
@@ -149,20 +134,20 @@ export function browserLoginStrategy(
   request: CredentialAuthRequest,
   pass: Extract<SignInPass, { kind: 'second' }>,
   factorRun: SignInFactorRun,
-): Promise<SignedIn>
+): Promise<Result<SignedIn, FailedOnPage>>
 export function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   request: CredentialAuthRequest,
   pass: SignInPass,
   factorRun: SignInFactorRun,
-): Promise<SignedIn | SecondSignInNeeded>
+): Promise<Result<SignedIn | SecondSignInNeeded, FailedOnPage>>
 export async function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   request: CredentialAuthRequest,
   pass: SignInPass,
   /** The run whose spent-step record this sign-in's TOTP code joins (`factor-custody.ts`). */
   factorRun: SignInFactorRun,
-): Promise<SignedIn | SecondSignInNeeded> {
+): Promise<Result<SignedIn | SecondSignInNeeded, FailedOnPage>> {
   const { persona, config, email, password, targetOrigin, plaintext, signal, tenantId } = request
   const { signIn: labSignIn, afterSignIn, persist } = request
   deps.killSwitch.assertAllowed(tenantId)
@@ -211,6 +196,8 @@ export async function browserLoginStrategy(
   let openedPage = blocks.openPage()
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
+  // The origins of the pages it was typed into.
+  const typedAt = new Set<string>()
   const wroteAnything = (): boolean =>
     browsing.kind !== 'none' && (browsing.wroteBefore || browsing.browser.writes.wroteAnything())
   const typedSecrets = () => typed.filter(value => value !== email)
@@ -241,8 +228,12 @@ export async function browserLoginStrategy(
       await act(submitting)
       const pressing = { submitting, activity }
       const reached = await answerToPress(p, covering, next, pressing, deps.timeoutMs)
-      if (next.length === 0 || reached?.state === 'hidden' || submitting.stopped.aborted)
+      if (next.length === 0 || reached?.state === 'hidden' || submitting.stopped.aborted) {
+        const untilMs = Date.now() + deps.timeoutMs
         await activity.quiet(submitting.over, deps.timeoutMs)
+        // The app's answer may end the step while the page it leads to has yet to come.
+        await activity.arrived(containment.signal, Math.max(1, untilMs - Date.now()))
+      }
     })
   }
   const isLabFirebase = whenCanonicalOrigin(origin =>
@@ -361,6 +352,26 @@ export async function browserLoginStrategy(
       if (network.opensAgain()) throw new Error('The sign-in page has to be opened again.')
     },
   }
+  /**
+   * Every sign-in failure on an open page (a throttled answer, Kovo's own refusal or a browser error such as a Playwright
+   * timeout) carries what the browser saw: step, page, status, rendered inputs and the app's or IdP's error answers.
+   */
+  const failedOn = async (browser: SignInBrowser, stopped: StoppedBy) => {
+    assertNotContained()
+    return err(
+      await describeSignInFailure({
+        ...{ stopped, step, blocks, typed, responderOf, isLabFirebase, secretsIn, codeTyped },
+        ...{ typedSecrets: typedSecrets(), account: email, cover: covering.cover },
+        ...{ typedInto: typing.into, asksWithoutAddress, mailed: mailed() !== null },
+        networkChanged: network.dropped(),
+        droppedBeforeSecret: network.droppedBeforeSecret(),
+        ...{ subtleAskedAt: browser.subtleAskedAt(), pageError: browser.pageError() },
+        ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
+        atProvider: browser.writes.standsAtProvider(),
+        ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
+      }),
+    )
+  }
   try {
     const [emailSelector, passwordSelector] = [emailField.selector, passwordField.selector]
     // Each step waits for what the page renders next (a client-rendered sign-in form appears after load), bounded by
@@ -437,6 +448,7 @@ export async function browserLoginStrategy(
         writes.beforeTyping()
         observer.observeTyping()
         typed.push(value)
+        typedAt.add(new URL(opened().page.url()).origin)
         codeTyped ||= how === 'key_by_key'
       },
     })
@@ -681,7 +693,7 @@ export async function browserLoginStrategy(
       ...{ exchanges: seen.exchanges, typed, responderOf, secrets: secretsIn(seen.exchanges) },
     })
     if (limited?.stoppedSignIn)
-      throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
+      return await failedOn(opened(), { kind: 'rate_limited', ...limited, observation: null })
     // The password or code may have been typed at a provider too, without a word of it in the account (`signInVia`).
     if (proof.kind !== 'mailed') {
       const hidden = hiddenValues(secretsIn(seen.exchanges), typed)
@@ -689,21 +701,18 @@ export async function browserLoginStrategy(
       const failed = await failedReturn(at)
       if (failed !== null) throw failed
     }
-    // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
-    // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
-    if (
-      (proof.kind === 'mailed' && (await asksAddressAgain(page, loginTarget.url, emailField))) ||
-      (new URL(page.url()).origin === loginTarget.url.origin && (await forms.rendered()))
-    ) {
+    const asks = { loginUrl: loginTarget.url, typedAt, emailField, forms }
+    if (await asksToSignInAgain(page, proof, asks)) {
       await assertKeptCookies()
+      const atProvider = responderOf(new URL(page.url()).origin) === 'identity_provider'
       const otherwise =
         'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead'
-      throw askedAgain(proof, { ...signedInAt, otherwise })
+      throw askedAgain(proof, { ...signedInAt, otherwise, atProvider })
     }
 
     const cookieRecords = await appCookies()
     const candidates = candidatesIn(seen.exchanges)
-    const settled = await settleSessionHeaders({
+    const proved = await settleSessionHeaders({
       ...{ deps, persona: persona.handle, identifier: email, candidates, pass, signal, tenantId },
       held: persona.session ?? null,
       verifyUrl: config.verifyPath
@@ -714,6 +723,8 @@ export async function browserLoginStrategy(
       cookies: cookieRecords,
       declared: ext.headers ?? {},
     })
+    if (isErr(proved)) return await failedOn(opened(), proved.error)
+    const settled = proved.value
     const { provenOrigins } = settled
     const signedIn = {
       ...{ holdings, observer, writes, targetOrigin, allowlist: persona.originAllowlist },
@@ -733,7 +744,7 @@ export async function browserLoginStrategy(
     const first = { byOrigin: candidateHeaders(candidates), usedTotpStep, cookies }
     if (!stands) {
       if (settled.needsSecondSignIn || cookies === 'undecided')
-        return { kind: 'needs_second_sign_in', first, standing: null }
+        return ok({ kind: 'needs_second_sign_in', first, standing: null })
       await assertKeptCookies()
       if (candidates.size > 0)
         throw new UnprovenSessionHeadersError(
@@ -777,7 +788,7 @@ export async function browserLoginStrategy(
       session,
     }
     if (settled.needsSecondSignIn)
-      return { kind: 'needs_second_sign_in', first, standing: { session, result } }
+      return ok({ kind: 'needs_second_sign_in', first, standing: { session, result } })
     assertPersonalCredentials(validatedLoginUrl, session, request.peerCredentials())
     assertNotContained()
     deps.finishSession(persona.sessionPath, session, persist)
@@ -801,31 +812,17 @@ export async function browserLoginStrategy(
       if (refresh !== null) {
         // The page that stays open releases and closes both itself.
         cleanUp.move()
-        return { kind: 'signed_in', result: { ...result, refresh } }
+        return ok({ kind: 'signed_in', result: { ...result, refresh } })
       }
     }
-    return { kind: 'signed_in', result }
+    return ok({ kind: 'signed_in', result })
   } catch (error) {
     // What a closed browser or a severed proxy reports after a trip is no sign-in failure.
     assertNotContained()
-    // Every sign-in failure on an open page (Kovo's own refusal or a browser error such as a Playwright timeout)
-    // carries what the browser saw: step, page, status, rendered inputs and the app's or IdP's error answers.
     // A kill-switch trip is no sign-in failure and propagates as is.
     const browser = last()
     if (browser === null || error instanceof KillSwitchTrippedError) throw error
-    if (error instanceof PersonaAuthError && error.observation !== null) throw error
-    throw await describeSignInFailure({
-      ...{ error, step, blocks, typed, responderOf, isLabFirebase, secretsIn, codeTyped },
-      cover: covering.cover,
-      ...{ typedSecrets: typedSecrets(), account: email },
-      ...{ typedInto: typing.into, asksWithoutAddress },
-      ...{ mailed: mailed() !== null, networkChanged: network.dropped() },
-      droppedBeforeSecret: network.droppedBeforeSecret(),
-      ...{ subtleAskedAt: browser.subtleAskedAt(), pageError: browser.pageError() },
-      ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
-      atProvider: browser.writes.standsAtProvider(),
-      ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
-    })
+    return await failedOn(browser, { kind: 'threw', error })
   } finally {
     await cleanUp.disposeAsync()
   }

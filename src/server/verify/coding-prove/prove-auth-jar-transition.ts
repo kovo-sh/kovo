@@ -38,11 +38,16 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieAttributes } from '../../core/http/html-wire-codec.ts'
 import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
-import { JarAccountCustody, jarAccountPersonaOf } from './prove-auth-jar-account.ts'
+import {
+  hopCarriesPersonaSecret,
+  JarAccountCustody,
+  jarAccountPersonaOf,
+} from './prove-auth-jar-account.ts'
 import {
   sealJarAtomAlgebra,
   wireAtomsFingerprint,
   type JarAtomAlgebraGap,
+  type JarBearerTransition,
   type JarCeremony,
   type JarCookieTransition,
   type JarWireHop,
@@ -50,6 +55,7 @@ import {
 import {
   JarBearerCustody,
   NO_JAR_BEARER,
+  jarBearerHeaderSpecOf,
   type HopJarBearer,
   type JarBearerGap,
   type MintedBearerProvenance,
@@ -79,7 +85,6 @@ import { inAfterEachCleanup } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import type { normalizeUserFetchCall, ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
-import { carriesPersonaSecret, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 
 type NormalizedUserFetchCall = ReturnType<typeof normalizeUserFetchCall>
 import {
@@ -279,6 +284,9 @@ interface KovoAuthJarOptions {
   readonly bearer?: unknown
   /** The response of this round that minted it; absent: a login the jar itself sends. */
   readonly from?: unknown
+  /** The header the token rides in, and the auth-scheme before it (`JarBearerHeaderSpec`). */
+  readonly header?: unknown
+  readonly scheme?: unknown
 }
 
 /** The host-owned copy of the options one `kovo.jar(...)` call passed. */
@@ -288,21 +296,32 @@ function jarOptionsOf(args: readonly unknown[]): KovoAuthJarOptions {
   const opts = snapshotRealmInput(args[0], 'options', JAR_OPTION_HANDLES, jarMisuse)
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
     throw jarMisuse("kovo.jar() options must be an object such as { bearer: '/access_token' }")
-  const unknown = Object.keys(opts).find(key => key !== 'bearer' && key !== 'from')
+  const { bearer, from, header, scheme, ...others }: KovoAuthJarOptions = opts
+  const [unknown] = Object.keys(others)
   if (unknown !== undefined) throw jarMisuse(`unknown kovo.jar() option "${unknown}"`)
-  return opts
+  return { bearer, from, header, scheme }
 }
 
 /** The jar's bearer custody. */
-function jarBearerOf(jarId: string, { bearer, from }: KovoAuthJarOptions): JarBearer {
+function jarBearerOf(
+  jarId: string,
+  { bearer, from, header, scheme }: KovoAuthJarOptions,
+): JarBearer {
   if (bearer === undefined) {
-    if (from === undefined) return { kind: 'cookies_only' }
-    throw jarMisuse("from needs bearer: the JSON Pointer to the token in that response ('/token')")
+    if (from !== undefined)
+      throw jarMisuse(
+        "from needs bearer: the JSON Pointer to the token in that response ('/token')",
+      )
+    if (header !== undefined || scheme !== undefined)
+      throw jarMisuse("header and scheme need bearer: the JSON Pointer to the token ('/token')")
+    return { kind: 'cookies_only' }
   }
   if (typeof bearer !== 'string')
     throw jarMisuse('bearer must be a JSON Pointer string to the response leaf holding the token')
+  const spec = jarBearerHeaderSpecOf(header, scheme, jarMisuse)
   try {
-    return { kind: 'declared', custody: new JarBearerCustody(jarId, parseProveJsonPath(bearer)) }
+    const path = parseProveJsonPath(bearer)
+    return { kind: 'declared', custody: new JarBearerCustody(jarId, path, spec) }
   } catch (err) {
     if (!(err instanceof TypeError)) throw err
     throw jarMisuse(`bearer is no JSON Pointer (${err.message})`)
@@ -370,8 +389,10 @@ function addJar(
     vaultSecretExchangeIds: new Set(),
     personaSecretExchangeIds: new Set(),
     bearer,
-    account: new JarAccountCustody(core, state, sessionKey, () =>
-      bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map(),
+    account: new JarAccountCustody(
+      ...([core, state, sessionKey] as const),
+      () => (bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map()),
+      bearer.kind === 'declared' ? { header: bearer.custody.headerName } : {},
     ),
     tail: Promise.resolve(),
   }
@@ -403,11 +424,7 @@ async function sendJarHop(
   ledger.byExchangeId.set(recorded.exchangeId, record)
   if (bearer.kind === 'declared')
     bearer.custody.settle(core, owner.session, recorded.exchangeId, prepared)
-  const { resolvedHeaders, resolvedBody } = prepared
-  const personaSecret = carriesPersonaSecret(roundSecretCustodyOf(owner), [
-    ...Object.values(resolvedHeaders).map(String),
-    resolvedBody ?? '',
-  ])
+  const personaSecret = hopCarriesPersonaSecret(owner, prepared)
   if (personaSecret) record.personaSecretExchangeIds.add(recorded.exchangeId)
   record.account.settle({
     exchange: recorded,
@@ -434,7 +451,7 @@ export function openHostReplayJar(
     source.bearer.kind === 'declared'
       ? {
           kind: 'declared',
-          custody: new JarBearerCustody(jarId, source.bearer.custody.credentialPath),
+          custody: source.bearer.custody.freshFor(jarId),
         }
       : source.bearer
   const record = addJar(core, state, ledger, jarId, bearer)
@@ -567,6 +584,15 @@ function cookieTransitionsOf(
 const bearerOutcomeOf = ({ bearer }: JarRecord, exchangeId: string) =>
   bearer.kind === 'declared' ? bearer.custody.outcomeOf(exchangeId) : undefined
 
+/** The token hop `exchangeId` minted on `jar`, as the atom algebra reads it (empty: none). */
+function bearerTransitionsOf({ bearer }: JarRecord, exchangeId: string): JarBearerTransition[] {
+  if (bearer.kind !== 'declared') return []
+  const minted = bearer.custody.outcomeOf(exchangeId)
+  return minted?.kind === 'minted'
+    ? [{ kind: 'bearer_minted', header: bearer.custody.headerName, valueHmac: minted.valueHmac }]
+    : []
+}
+
 /** One jar exchange as the atom algebra reads it, or the gap that leaves its wire custody unread. */
 function jarHopOf(
   fact: HostExchangeFact | undefined,
@@ -593,16 +619,11 @@ function jarHopOf(
   }
   const personaBound = wire.hostPersonaBinding.kind !== 'unbound'
   const vaultReplay = jar.vaultSecretExchangeIds.has(exchangeId) || personaBound
-  const minted = bearerOutcomeOf(jar, exchangeId)
-  const bearer =
-    minted?.kind === 'minted'
-      ? [{ kind: 'bearer_minted' as const, valueHmac: minted.valueHmac }]
-      : []
   return {
     kind: 'read',
     hop: {
       ...{ requestPath, presented: wire.wireCredentialAtoms, vaultReplay },
-      transitions: [...transitions, ...bearer],
+      transitions: [...transitions, ...bearerTransitionsOf(jar, exchangeId)],
     },
     personaBound,
   }

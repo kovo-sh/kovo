@@ -16,7 +16,8 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { posix } from 'node:path'
-import { EngineArgvExitError } from './engine-argv-exit-error.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { appImageOf } from './lab-attach-fork-launch.ts'
 import { stopForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
@@ -33,8 +34,9 @@ import {
   LAB_MOUNT_CLONE_ROOT,
   LAB_VOLUME_CLONE_TIMEOUT_MS,
   createLabVolumeClone,
-  settleForkSteps,
+  settleCloneSteps,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { unsettled } from './lab-s0-forkability.ts'
@@ -127,7 +129,7 @@ function frozenFileOf(
   }
 }
 
-/** What the engine answers a command in a container; the runner rejects one that failed. */
+/** What the engine answers a command in a container. The runner rejects one that failed, with what the command or the engine said. */
 const execIn = (docker: DockerRunner) => ({
   exec: async (
     container: string,
@@ -136,12 +138,7 @@ const execIn = (docker: DockerRunner) => ({
   ) => {
     const argv = ['exec', ...env.flatMap(entry => ['--env', entry]), container, ...cmd]
     assertSandboxRuleArgv(argv, 'lab')
-    try {
-      return { exitCode: 0, stdout: await docker(argv, signal), stderr: '' }
-    } catch (err) {
-      if (!(err instanceof EngineArgvExitError) || err.exitCode === null) throw err
-      return { exitCode: err.exitCode, stdout: '', stderr: err.stderr }
-    }
+    return { exitCode: 0, stdout: await docker(argv, signal), stderr: '' }
   },
 })
 
@@ -152,7 +149,7 @@ async function readerCopies(
   user: string,
   files: readonly FrozenFile[],
   ledger: ForkLedger,
-): Promise<SqliteReaderCopy[]> {
+): Promise<Result<SqliteReaderCopy[], VolumeCloneFault>> {
   const { runId, helperImage, signal } = input
   const { docker } = io.pod
   const [volume, reader] = [`kovo-lab-sqlcheck-${hex()}`, `kovo-lab-sqlread-${hex()}`]
@@ -167,7 +164,8 @@ async function readerCopies(
   }
   io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
   ledger.created.push({ kind: 'volume', name: volume })
-  await createLabVolumeClone(docker, { volumeName: volume, labels }, signal)
+  const made = await createLabVolumeClone(docker, { volumeName: volume, labels }, signal)
+  if (isErr(made)) return made
   io.supervisor.claimArtifact(runId, { kind: 'container', name: reader, scope: 'fork' })
   ledger.created.push({ kind: 'container', name: reader })
   // The `/tmp` of its image makes the fresh volume writable to anybody.
@@ -192,7 +190,7 @@ async function readerCopies(
     )
     copies.push({ observer, reader, file: posix.join(LAB_MOUNT_CLONE_ROOT, name) })
   }
-  return copies
+  return ok(copies)
 }
 
 /** Why no fork may start from the SQLite files of `s0`, or `null`: SQLite found nothing wrong in any (or there is none). */
@@ -213,13 +211,19 @@ export async function refusedSqliteOf(
   const files = s0.observers.filter(isSqlite).map(o => frozenFileOf(s0, o, input))
   if (files.length === 0) return null
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS)])
+  const unread = 'SQLite could not look at the frozen files'
   try {
     const on = { runId, helperImage, signal }
     const readers = [...Map.groupBy(files, ({ user }) => user)].map(([user, own]) =>
       readerCopies(io, on, user, own, ledger),
     )
-    const copies = (await settleForkSteps(readers, 'lab fork SQLite check', signal)).flat()
-    const checked = await checkFrozenSqlite(execIn(io.pod.docker), copies, signal)
+    const copied = await settleCloneSteps(readers, 'lab fork SQLite check', signal)
+    if (isErr(copied)) {
+      input.signal.throwIfAborted()
+      // It says nothing of the files: the next freeze may find room for them.
+      return unsettled(copied.error.fault, `${unread}: ${copied.error.detail}`)
+    }
+    const checked = await checkFrozenSqlite(execIn(io.pod.docker), copied.value.flat(), signal)
     if (checked.kind === 'unsettled') return checked
     const notChecked = checked.notChecked.map(({ live }) => live.file)
     sqliteChecked.publish({ by: 1, runId, files: files.length, notChecked })
@@ -227,7 +231,7 @@ export async function refusedSqliteOf(
   } catch (err) {
     input.signal.throwIfAborted()
     const detail = err instanceof Error ? err.message : String(err)
-    return unsettled('s0_freeze_refused', `SQLite could not look at the frozen files: ${detail}`)
+    return unsettled('s0_freeze_refused', `${unread}: ${detail}`)
   } finally {
     await stopForkIsolation(io, ledger)
   }

@@ -10,7 +10,8 @@ import { redactText } from './fix-prompt.mjs'
 import { clearCopies, findLostGate, forgetGate, leaveGate, settleCopies } from './lab-copy-gate.mjs'
 import { clearLeftovers } from './lab-copy-leftovers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
-import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
+import { lastDocker, onSystemDocker, runtimeCommandContext, runtimeFor, runtimeNow, systemDocker } from './runtime/index.mjs'
+import { notStarted } from './runtime/docker-answer.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { engineStop } from './runtime/linux-engine.mjs'
 import { isLeftContainer } from './runtime/linux-left-containers.mjs'
@@ -82,7 +83,8 @@ const dockerSockByConfig = new WeakMap()
 
 /**
  * @typedef {import('./runtime/linux-vm-runtime.mjs').VmMissing | { kind: 'missing', plan: string }
- *   | { kind: 'restart_required', reason?: string } | { kind: 'blocked' | 'needs_human', reason: string }} EngineNotReady
+ *   | { kind: 'restart_required', reason?: string } | { kind: 'blocked' | 'needs_human', reason: string }
+ *   | import('./runtime/docker-answer.mjs').NotStarted} EngineNotReady `not_started`: only for a {@link LookingCtx}
  */
 
 /** Kovo's managed engine does not run. Callers that need to know why branch on `result`, never on the message. */
@@ -119,6 +121,23 @@ export function managedEngineError(result) {
   })
 }
 
+/** @typedef {import('./runtime/index.mjs').LookingCtx} LookingCtx */
+
+/**
+ * The context of a command that only looks. Where it cannot ask Docker, a Docker command throws, by {@link whyNotStarted}.
+ * @param {import('./runtime/index.mjs').Ctx} ctx @returns {LookingCtx}
+ */
+export const onlyLooking = ctx => ({ ...ctx, onlyLooks: true })
+
+/**
+ * Why a Docker command of a {@link LookingCtx} was not run, as a clause; any other error is thrown on. @param {unknown} error
+ * @returns {string}
+ */
+export function whyNotStarted(error) {
+  if (error instanceof ManagedEngineError && error.result.kind === 'not_started') return error.result.reason
+  throw error
+}
+
 /** Kovo VM dashboard forwards established per stack config (QEMU drops them when the VM restarts). */
 const vmPublished = new WeakMap()
 
@@ -126,11 +145,11 @@ const vmPublished = new WeakMap()
  * The engine a stack command drives. On the Kovo VM the dashboard port is also forwarded from host 127.0.0.1 into
  * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine. Not while setup leaves the
  * VM (`ctx.leavesEngine`): Kovo can have that port in the other Docker already, and nobody opens the dashboard in this one. Nor for a
- * `config` that has only the home, before the port is known (`state-repair.mjs`).
+ * `config` that has only the home, before the port is known (`state-repair.mjs`), nor for a command that only looks.
  */
 export async function stackRuntime(ctx, config) {
   const runtime = await engineRuntime(ctx, config)
-  if (runtime.engine !== VM_ENGINE || ctx.leavesEngine !== undefined || config.port === undefined) return runtime
+  if (runtime.engine !== VM_ENGINE || ctx.onlyLooks || ctx.leavesEngine !== undefined || config.port === undefined) return runtime
   let published = vmPublished.get(config)
   if (!published) {
     published = runtime.publish({ hostPort: config.port, guestPort: config.port }).then(result => {
@@ -144,8 +163,21 @@ export async function stackRuntime(ctx, config) {
   return published
 }
 
+/**
+ * The Docker of this home for a {@link LookingCtx}. Whatever keeps it from an answer, {@link whyNotStarted} reads the error.
+ * @param {LookingCtx} ctx @param {string} home
+ */
+async function engineNow(ctx, home) {
+  const now = await runtimeNow(ctx, home)
+  if (now.kind === 'ready') return now
+  const down = lastDocker(ctx, home).kind === 'users' ? await reusedDockerDown(ctx, home) : null
+  throw managedEngineError(down === null ? now : notStarted(down.cause))
+}
+
 async function engineRuntime(ctx, config) {
-  if (ctx.stackRuntime) return ctx.stackRuntime
+  // One on record (`live-proof.mjs`) can be Kovo's WSL distro, off by now, and any command in that starts it.
+  const isLookedAt = ctx.onlyLooks && ctx.stackRuntime?.engine === 'wsl-kovo'
+  if (ctx.stackRuntime && !isLookedAt) return ctx.stackRuntime
   if (onSystemDocker(ctx, config.home)) return systemDocker()
   let pending = runtimes.get(ctx)
   if (!pending) {
@@ -156,7 +188,7 @@ async function engineRuntime(ctx, config) {
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
     // `--dir` may name another home than the environment: the Docker of that one counts.
     const ofHome = { ...ctx, env: { ...ctx.env, KOVO_HOME: config.home } }
-    pending = runtimeFor(ofHome, false, onStart).ensureRunning().then(async result => {
+    pending = ctx.onlyLooks ? engineNow(ofHome, config.home) : runtimeFor(ofHome, false, onStart).ensureRunning().then(async result => {
       if (result.kind === 'ready') {
         const notice = restartNotice(result)
         // Kovo's own containers start with the VM; a lab does not.
@@ -361,8 +393,8 @@ export async function nameStack(ctx, config) {
   const docker = command => runStackDocker(ctx, config, command)
   const project = await freeProject({ home: await engineHome(ctx, config), docker })
   if (project === config.project) return { config, note: null }
-  const note = `Docker already has something under the project name \`${config.project}\` that is not Kovo's, ` +
-    `so Kovo uses the name \`${project}\`.`
+  const note = `Docker already had something under the project name \`${config.project}\` that was not Kovo's, ` +
+    `so Kovo took the name \`${project}\`.`
   return { config: { ...config, project, scratchVolume: renamedScratch(config, project) }, note }
 }
 

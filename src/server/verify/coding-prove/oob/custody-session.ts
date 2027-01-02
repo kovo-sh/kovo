@@ -22,7 +22,10 @@ import {
   oobCausalConfirmationOf,
   settleRoundOobCausal,
 } from '../prove-causal-oob-producer.ts'
+import type { FactBinaryCustody } from '../../../kernel/fact-graph/types.ts'
+import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import type { HostOrderFields } from '../prove-host-order.ts'
+import { factHostPersonaOf } from '../prove-host-persona-attribution.ts'
 import {
   evidenceFactLog,
   FACT_LOG_UNBOUND,
@@ -99,6 +102,27 @@ export {
 
 /** The kernel's reason for an internal-service receipt inside the control's watch. */
 const OOB_INTERNAL_CONTROL_OVERLAP = 'oob_internal_control_overlap'
+/** The kernel's reason for a carrier whose writer no host fact names. */
+const OOB_INTERNAL_WRITER_UNATTESTED = 'oob_internal_writer_unattested'
+
+/**
+ * What names the writer of a carrier sent on a `kovo.jar({ bearer, from })` (`mintedJarOobWriterPrivilegeOf`): `''` when
+ * no carrier of the round rode one, since the anonymous replay attests no other kind of writer.
+ */
+const mintedJarWriterHint = (
+  mints: readonly ProveOobMint[],
+  facts: readonly Readonly<HostExchangeFact>[],
+): string =>
+  facts.some(
+    f =>
+      factHostPersonaOf(f)?.incarnation.mintedBearer.kind === 'minted_bearer' &&
+      carriedMints(mints, f).length > 0,
+  )
+    ? 'The URL was sent on a kovo.jar({ bearer, from }) whose token names no writer until the target is seen to refuse ' +
+      'its mint without credentials: in the same script, outside the control and probe blocks, send the identical mint ' +
+      "request once as kovo.user('anonymous'). Only a 401 counts."
+    : ''
+
 const HOST_GATE = Object.freeze({ kind: 'host_gate' } as const)
 
 /** True iff the kernel's own receipt rule for `vulnClass` is the out-of-band rule (needs cited OOB events). */
@@ -133,6 +157,8 @@ export async function attestRoundOobCustody(args: {
   readonly causalCore: CausalKisCore
   /** The round's monotonic host order stamps (`roundHostOrder`): the causal ledger's order, never wall-clock ms. */
   readonly hostOrder: (exchangeId: string) => HostOrderFields
+  /** The broker's raw bytes of a recorded response that is no UTF-8 text (`null`: none held). */
+  readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }): Promise<ProveOobRoundAttestation> {
   const { port } = args
@@ -212,12 +238,14 @@ export async function attestRoundOobCustody(args: {
     return { input, lineage, inertControl }
   }
   const roundTokens = args.mints.map(m => m.token)
+  // A rung is heard on its own carrier alone: an earlier carrier's callback is not the rung's.
+  const awaited = args.rung.kind === 'minted' ? [args.rung.mint] : armMints
   const drained = await drainOobRound({
-    ...{ port, drain, armMints: args.rung.kind === 'minted' ? [args.rung.mint] : armMints },
+    ...{ port, drain, armMints: awaited },
     probeOrigin: origins.size === 1 ? [...origins][0]! : '',
     capture: () => {
       const custody = port.snapshot(roundTokens, facts)
-      const callbacks = custody.callbacksOn(armMints.map(m => m.token))
+      const callbacks = custody.callbacksOn(awaited.map(m => m.token))
       return { kind: 'captured', watch: { custody, callbacks } }
     },
     settle: { run: settle, pendingMs: pendingControlWatchMs },
@@ -233,8 +261,9 @@ export async function attestRoundOobCustody(args: {
   // P2-2B-5: the causal `oob_custody` settlement is the round's ONE verdict (KIS-tapped on every evaluation).
   const causal = settleRoundOobCausal(
     {
-      ...{ custody, runId: args.runId, mints: args.mints, facts, settled },
+      ...{ custody, runId: args.runId, mints: args.mints, facts, settled, factLog },
       ...{ readbackRefs: args.readbackRefs, hostOrder: args.hostOrder },
+      binaryCustody: args.binaryCustody,
       wireAuthCustody: id => wireAuthCustodyPlane(factLog, factLog.getExchange(id), args.onCounter),
     },
     { onCounter: args.onCounter, causalCore: args.causalCore },
@@ -270,13 +299,15 @@ export async function attestRoundOobCustody(args: {
                 ? INTERNAL_CONTROL_OVERLAP_HINT
                 : kernelCode === 'oob_internal_address_class_unattested'
                   ? addressClassFact(settled.input.boundary?.addressClass)
-                  : kernelCode === OOB_NO_CONNECTION_HIT
-                    ? noHitCallbackBaseDiagnostic(
-                        live,
-                        port.internalSentinel(),
-                        facts.find(f => f.exchangeId === probe.exchangeId),
-                      )
-                    : '')
+                  : kernelCode === OOB_INTERNAL_WRITER_UNATTESTED
+                    ? mintedJarWriterHint(args.mints, facts)
+                    : kernelCode === OOB_NO_CONNECTION_HIT
+                      ? noHitCallbackBaseDiagnostic(
+                          live,
+                          port.internalSentinel(),
+                          facts.find(f => f.exchangeId === probe.exchangeId),
+                        )
+                      : '')
     const settledHint =
       causal.kind === 'unarmed'
         ? `the round never armed a causal request (${causal.reason})`

@@ -3,6 +3,7 @@
  * test accounts is the paying one, so account coverage can tell a paid account from a free one. Local-lab projects
  * only: Kovo never subscribes an account of a live app.
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type { z } from 'zod'
 import type { recordPersonaEntitlementSchema } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -14,7 +15,7 @@ export function recordPersonaEntitlement(
 ): { id: string; handle: string } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
-    if (project.environment !== 'local-lab') {
+    if (!isLabProject(project)) {
       throw new Error(
         'Only an account of a local-lab project (the project kovo lab boot registers) has a recorded subscription.',
       )

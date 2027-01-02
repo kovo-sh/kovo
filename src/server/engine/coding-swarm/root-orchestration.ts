@@ -8,6 +8,7 @@
  *     (`root-spawn-focus.ts`); running workers' areas may overlap. The host starts no worker on a lead. A prover on an
  *     auditor's lead opens on a copy of that auditor's context (`worker-context-fork.ts`).
  *     The two are admitted apart (`liveSlots`): auditors by `resolveMaxConcurrentAuditors`, provers by money and memory.
+ *     A prover holds the claim of its lead from the spawn on; a lead another session holds is refused by its holder's name.
  *     When provers hold every slot (`max_children === 0` included: the tool stays in the run-constant schema)
  *     or a pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
  *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and the `open_lead`
@@ -34,7 +35,7 @@
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite). `open_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither claimed
  *     nor settled); a Root with no sub-worker claims and settles them itself.
- *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
+ *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it is answered with `ROOT_IDLE_NOTICE`.
  */
 import {
   resolveBurnBoundMaxSubWorkers,
@@ -46,14 +47,14 @@ import {
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { KovoEngineConfig, TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import { keepOne } from '../../interlock/memory.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
-import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
+import { ROOT_IDLE_NOTICE } from './host-facts.ts'
 import { unvisitedSourceDirsOf } from './live-source-dirs.ts'
-import type { LeadWireRead } from './board-lead-lifecycle.ts'
 import {
   boardLeadRows,
   isDisposition,
@@ -96,16 +97,19 @@ import {
   UNANCHORED_LEAD,
   type AttemptLease,
   type SwarmBoard,
-  type SwarmBoardEvent,
 } from './swarm-board.ts'
 import {
+  attemptForkRoom,
+  attemptRefusal,
+  claimSpawnLead,
   focusedWorkerBrief,
   forkedProverBrief,
+  isSameAreaLeadFork,
   parseSpawnFocus,
   spawnFocusFacts,
+  withParentFootholds,
   type SpawnFocus,
 } from './root-spawn-focus.ts'
-import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import type { PendingWorkerEventBatch, RootWorkerEventsPort } from './root-worker-events.ts'
@@ -115,11 +119,12 @@ import {
   maxChildrenOf,
   type LiveWorkerSlots,
 } from './root-worker-slots.ts'
+import { On, Root, rootMachine, unreadIn } from './root-session-machine.ts'
+import type { RouteLedgerTally } from './surface-rows.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import type { RootWorkerSpec } from './root-worker-spec.ts'
 import { ContextSnapshots, forksProver, type ActiveForks } from './worker-context-fork.ts'
-import { workerSourceOf, type SubWorkerDuty } from './worker-mode.ts'
-import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
+import type { SubWorkerDuty } from './worker-mode.ts'
 
 // ---- Root orchestration port ----
 
@@ -142,15 +147,15 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 export interface RootEventPush extends PendingWorkerEventBatch {
   readonly workers: readonly (PendingWorkerEventBatch['workers'][number] & ActiveForks)[]
   readonly frontier: RootFrontier
+  /** The tally `frontier` was read off: the same turn's progress facts read it too. */
+  readonly surface: RouteLedgerTally
   /** Path the Root can read the full coverage at, once the first spill is written. */
   readonly routeCoverageFile: string | null
 }
 
 /** The pool's events as the Root's session reads them. */
-export interface RootEventsPort extends Omit<RootWorkerEventsPort, 'parkUntilEvent'> {
+export interface RootEventsPort extends RootWorkerEventsPort {
   peekEvents(): RootEventPush | null
-  /** {@link RootWorkerEventsPort.parkUntilEvent} over the run's live prover slots. */
-  parkUntilEvent(signal: AbortSignal): Promise<void>
 }
 
 /** Sub-worker results a `finish_scan` waits for. */
@@ -194,12 +199,6 @@ export type RootToolOutcome =
       readonly summary: string
     }
 
-/** A narration-only Root turn: always `continue`, with the one fact line to append. */
-export interface RootNarrationOutcome {
-  readonly kind: 'continue'
-  readonly notice: string
-}
-
 const answer = (text: string, decision: LoopStepResult): RootAnswer => ({ text, decision })
 const refusal = (text: string): RootAnswer => answer(text, { kind: 'refused', reason: text })
 
@@ -212,11 +211,7 @@ export class RootOrchestrator {
   private readonly auditorIds = new Set<string>()
   /** The latest context each sub-worker published, for the provers that fork it. */
   readonly contextSnapshots = new ContextSnapshots()
-  private finished: TerminalDisposition | null = null
-  /** Tool results appended since the last served turn that read them (`acknowledgeDeliveries`). */
-  private unreadToolResults = 0
-  /** The Root's last turn left it nothing to do but wait for its workers. */
-  private yielded = false
+  private readonly session = keepOne(rootMachine, Root.UpToDate())
   /** The worker pool's events (`null` until `bindWorkerEvents`). */
   private events: RootEventsPort | null = null
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
@@ -248,14 +243,15 @@ export class RootOrchestrator {
     return this.bootTopology
   }
 
-  /** One agent (the Root or a sub-worker) starts a `$0` provider-outage or fork-checkout wait; the returned call ends it. */
+  /** One agent (the Root or a sub-worker) starts a `$0` wait (provider outage, fork checkout, parked Root); the returned call ends it. */
   beginStall(): () => void {
     return this.burnMeter.beginStall()
   }
 
   /** Accepted terminal disposition (`null` while the scan is still running). */
   get disposition(): TerminalDisposition | null {
-    return this.finished
+    const now = this.session.read()
+    return now.kind === 'Finished' ? now.disposition : null
   }
 
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
@@ -277,11 +273,21 @@ export class RootOrchestrator {
         const batch = events.peekEvents()
         if (batch === null) return null
         const workers = this.contextSnapshots.withActiveForks(batch.workers, this.isRunning)
-        const frontier = rootFrontierOf(host.surfaceTally())
-        return { ...batch, workers, frontier, routeCoverageFile: this.coverage?.file ?? null }
+        const surface = host.surfaceTally()
+        const routeCoverageFile = this.coverage?.file ?? null
+        return { ...batch, workers, frontier: rootFrontierOf(surface), surface, routeCoverageFile }
       },
-      ackEvents: batchId => events.ackEvents(batchId),
-      parkUntilEvent: signal => events.parkUntilEvent(signal, () => this.liveSlots()),
+      eventsShown: () => events.eventsShown(),
+      eventsRead: () => events.eventsRead(),
+      conversationOpened: () => events.conversationOpened(),
+      parkUntilEvent: async signal => {
+        const endStall = this.beginStall()
+        try {
+          await events.parkUntilEvent(signal)
+        } finally {
+          endStall()
+        }
+      },
       hasActiveChildren: () => events.hasActiveChildren(),
       hasUncollectedEvents: () => events.hasUncollectedEvents(),
     }
@@ -294,20 +300,19 @@ export class RootOrchestrator {
 
   /** The Root has nothing to do until a worker does: its session parks at the next turn boundary. */
   yieldToWorkers(): void {
-    this.yielded = true
+    this.session.send(On.Yielded())
   }
 
   /** Whether the last turn yielded (read once, at the turn boundary). */
   takeYield(): boolean {
-    const { yielded } = this
-    this.yielded = false
-    return yielded
+    const { kind } = this.session.read()
+    this.session.send(On.Parked())
+    return kind === 'Yielded'
   }
 
   /** One `bash` result was appended to the Root's current turn: its next turn reads it at once. */
   noteToolResult(): void {
-    this.unreadToolResults += 1
-    this.yielded = false
+    this.session.send(On.ResultAdded())
   }
 
   /** Ask for a rewrite of `/kovo-shared/route-coverage.json` in the background (`kovo-board route`). */
@@ -336,7 +341,7 @@ export class RootOrchestrator {
    * longer paired with an unread one.
    */
   acknowledgeDeliveries(): void {
-    this.unreadToolResults = 0
+    this.session.send(On.ResultsRead())
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -351,9 +356,10 @@ export class RootOrchestrator {
     const name = call.function.name
     this.o.host.counter(`root.tool.${name}`)
     this.burnMeter.sample()
-    if (this.finished !== null)
+    const { disposition } = this
+    if (disposition !== null)
       return output(
-        refusal(`[host facts] finish_scan already accepted (disposition=${this.finished})`),
+        refusal(`[host facts] finish_scan already accepted (disposition=${disposition})`),
       )
     const args = rootToolArgs(call)
     if (typeof args === 'string') return output(refusal(args))
@@ -380,48 +386,37 @@ export class RootOrchestrator {
     return renderRootFooter(this.liveFooterFacts())
   }
 
-  /** {@link hostFacts} by segment: what the per-turn footer delta compares. */
-  footerSegments(): readonly RootFooterSegment[] {
-    return rootFooterSegments(this.liveFooterFacts())
+  /** One full read of the run's surface: a turn takes it once and hands it to each of its projections. */
+  surfaceTally(): RouteLedgerTally {
+    return this.o.host.surfaceTally()
+  }
+
+  /**
+   * {@link hostFacts} by segment: what the per-turn footer delta compares. The Root's next turn reads it, so the sealed
+   * footholds it names wake no later park.
+   */
+  footerSegments(surface = this.surfaceTally()): readonly RootFooterSegment[] {
+    const { board, rootId } = this.o
+    board.reads.showFootholds(rootId, board.leads.sealedFootholds.length)
+    return rootFooterSegments(this.liveFooterFacts(surface))
   }
 
   /** The open work named under the `[host progress]` line, as of now. */
-  openWork(): RootOpenWork {
-    const { host } = this.o
+  openWork(surface = this.surfaceTally()): RootOpenWork {
+    const { board, host } = this.o
     const unvisited = unvisitedSourceDirsOf(host.anchoredDirs(), host.liveSourceDirs())
-    return rootOpenWorkOf(host.surfaceTally(), unvisited)
+    return rootOpenWorkOf(surface, unvisited, board.leads.activeClaims(), host.provesRun())
   }
 
-  private liveFooterFacts(): RootFooterFacts {
+  private liveFooterFacts(surface = this.surfaceTally()): RootFooterFacts {
     this.burnMeter.sample()
-    return this.footerFacts(this.o.board.readDeltaSince(0).events)
+    return rootFooterFactsOf(this.surface(), surface)
   }
 
-  /** The run's wire record (before a run plane is bound no round has written a row). */
-  private readWire(cursor: number): LeadWireRead {
-    const { host } = this.o
-    return this.plane === null
-      ? { rows: [], cursor }
-      : readLedgerRows(this.plane.hostDir, cursor, () =>
-          host.counter('board.route_ledger_row_unparsable'),
-        )
-  }
-
-  /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
-  narrationOnly(): RootNarrationOutcome {
-    const { o } = this
-    o.host.counter('root.narration_only')
-    const { activeProvers, liveMaxProvers } = this.liveSlots()
-    const elapsedSec = o.host.elapsedSec()
-    const notice = renderNarrationOnlyNotice({
-      activeWorkers: o.host.activeChildren(),
-      idleSlots: Math.max(0, liveMaxProvers - activeProvers),
-      spendUsd: o.host.spendUsd(),
-      money: o.host.mainPartMoney(),
-      elapsedSec,
-      windowSec: coordinatorWindowSec(elapsedSec, o.cfg.deadlineMs ?? null, o.now()),
-    })
-    return { kind: 'continue', notice }
+  /** A tool-less (narration-only) Root turn is never a finish: append this notice and keep looping. */
+  narrationOnly(): string {
+    this.o.host.counter('root.narration_only')
+    return ROOT_IDLE_NOTICE
   }
 
   /** The Root's live surface as its fact projections read it (`root-surface-facts.ts`). */
@@ -438,10 +433,6 @@ export class RootOrchestrator {
     }
   }
 
-  private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
-    return rootFooterFactsOf(this.surface(), events)
-  }
-
   private spawn(args: RootToolArgs, toolCallId: string): RootAnswer {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
@@ -453,8 +444,7 @@ export class RootOrchestrator {
       return refusal(
         `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`,
       )
-    const source = workerSourceOf(host.liveSourceDirs())
-    const focus = parseSpawnFocus(args, board, this.o.leadPacket, source)
+    const focus = parseSpawnFocus(args, board, this.o.leadPacket)
     if (typeof focus === 'string') return refusal(focus)
     const unforkable = this.contextSnapshots.refusalOf(focus.forkFrom)
     if (unforkable !== null) return refusal(unforkable)
@@ -468,16 +458,34 @@ export class RootOrchestrator {
       this.spawned -= 1
       return refusal(lease)
     }
+    const held = claimSpawnLead(board, workerId, focus, this.plane, host.counter)
+    if (held !== null) {
+      this.spawned -= 1
+      return refusal(held)
+    }
     const poster = focus.lead?.workerId ?? ''
     const parent = focus.forkFrom ?? (this.auditorIds.has(poster) ? poster : null)
-    const request = { workerId, area, brief: forkedProverBrief(focus, lease, brief) }
+    const fresh = focusedWorkerBrief(focus, lease, brief)
+    const parentArea = parent === null ? undefined : this.contextSnapshots.areaOf(parent)
+    const sourceRead = isSameAreaLeadFork(
+      parent ?? undefined,
+      focus.lead?.workerId,
+      parentArea,
+      area,
+    )
+    const request = {
+      ...{ workerId, area },
+      brief: sourceRead ? forkedProverBrief(focus, lease, brief) : fresh,
+    }
     const opened = this.contextSnapshots.open(focus.duty, parent, request)
     this.launch({
       workerId,
       duty: focus.duty,
       area,
       // An auditor's fork reads this one only after a rollover, which leaves that auditor's reading behind.
-      brief: forksProver(opened.context) ? request.brief : focusedWorkerBrief(focus, lease, brief),
+      brief: forksProver(opened.context)
+        ? request.brief
+        : withParentFootholds(fresh, opened.outgrownParent, board),
       lead: focus.lead ?? UNANCHORED_LEAD,
       start: {
         toolCallId,
@@ -489,10 +497,7 @@ export class RootOrchestrator {
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
     if (focus.duty === 'prover' && slots.activeProvers >= openingWave)
       host.counter('root.spawn.burn_widened')
-    const forkRoom =
-      focus.attempt === null
-        ? ''
-        : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, slots.provers, slots.activeProvers)}`
+    const forkRoom = attemptForkRoom(focus, slots)
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (opened.counter !== null) host.counter(opened.counter)
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
@@ -530,19 +535,10 @@ export class RootOrchestrator {
   ): AttemptLease | null | string {
     if (attempt === null) return null
     const { board, host } = this.o
-    const { group, k } = attempt
     const claim = board.claimAttempt(workerId, area, attempt)
     if (claim.kind === 'claimed') return claim.lease
     host.counter('root.spawn.refused_attempt')
-    const refused = `[host facts] spawn_worker refused: attempt group '${group}'`
-    switch (claim.kind) {
-      case 'attempt_k_mismatch':
-        return `${refused} was declared with k=${claim.k}`
-      case 'slots_held':
-        return `${refused} has all k=${k} slots running on area '${area}'`
-      default:
-        return assertNever(claim, 'AttemptClaim')
-    }
+    return attemptRefusal(claim, attempt, area)
   }
 
   private message(args: RootToolArgs): RootAnswer {
@@ -616,7 +612,7 @@ export class RootOrchestrator {
     if (held !== null) return output(held)
     const [active, uncollected] = [host.activeChildren(), host.uncollectedReports()]
     finishScanDrained({ runwaySpent: spent, active, uncollected })
-    this.finished = disposition
+    this.session.send(On.FinishAccepted({ disposition }))
     host.counter(`root.finish.${disposition}`)
     decided({ kind: 'accepted', disposition })
     return { kind: 'finished', disposition, summary }
@@ -633,8 +629,7 @@ export class RootOrchestrator {
       return
     }
     await this.flushRouteCoverage()
-    const events = board.readDeltaSince(0).events
-    const footer = this.footerFacts(events)
+    const footer = rootFooterFactsOf(this.surface(), host.surfaceTally())
     writeFinishFacts(this.plane, {
       disposition,
       status,
@@ -751,20 +746,16 @@ export class RootOrchestrator {
 
   /** The budget is spent or the deadline passed: `finish_scan` accepts at once. */
   private runwaySpent(): boolean {
-    return !this.budgetLeft(this.o.host.spendUsd()) || this.secondsLeft() === 0
-  }
-
-  /** Any spend budget is left (always `true` on an unbounded budget). */
-  private budgetLeft(spend: number): boolean {
-    const budget = this.o.cfg.budgetUsd
-    return !(budget > 0) || spend < budget
+    const { budgetUsd } = this.o.cfg // `0`: unbounded
+    return (budgetUsd > 0 && this.o.host.spendUsd() >= budgetUsd) || this.secondsLeft() === 0
   }
 
   /** Tool results no served turn has read yet: one raw fact line, applied by a call in a later turn. */
   private unreadResults(): RootAnswer | null {
-    if (this.unreadToolResults === 0) return null
+    const unread = unreadIn(this.session.read())
+    if (unread === 0) return null
     this.o.host.counter('root.finish.held_same_turn_tool_results')
-    const reason = `tool calls returned tool_results=${this.unreadToolResults} that no earlier turn has read yet`
+    const reason = `tool calls returned tool_results=${unread} that no earlier turn has read yet`
     return answer(
       `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies`,
       { kind: 'held_back', reason },
@@ -784,7 +775,7 @@ export class RootOrchestrator {
    */
   private holdOnChildren({ active, uncollected }: ChildrenInFlight): RootAnswer {
     this.o.host.counter('root.finish.refused_children_in_flight')
-    if (uncollected === 0 && this.unreadToolResults === 0) this.yieldToWorkers()
+    if (uncollected === 0 && unreadIn(this.session.read()) === 0) this.yieldToWorkers()
     const why = 'sub-worker results not delivered yet'
     const counts = `active_children=${active} uncollected_reports=${uncollected}`
     return answer(

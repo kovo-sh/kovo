@@ -5,10 +5,7 @@
  * Kept beside `scripts/lib/test-impact-routes.mts` (whose `dataFileRoute` consults these rows) so the selector
  * hub does not grow. A TP scenario record (`tests/parity/tp-scenarios/<file>.json`, flat only) routes strictly to the
  * scenario floor suite (the R4 active floor through both the scenario gate and the zero-contention registry gate);
- * nested paths and every other `tests/parity/**` file keep
- * their existing routing (corpus/pin-signatures kernel metadata, otherwise FULL). Gate tooling such as
- * `scripts/check-tp-scenarios.ts` is code, not data, so it never matches here and stays FULL via the selector's
- * gate-tooling trigger.
+ * every other `tests/parity/**` file is kernel data (corpus, pin signatures) or a file like any other.
  *
  * The row is structurally a `ScriptsJsonRoute` scoped row; it is declared without importing `test-impact-routes.mts` so the
  * helper adds no import cycle.
@@ -17,7 +14,11 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { ChangeBase } from './test-impact-barrel-symbols.mts'
+
+/** What the changed files were diffed against; `unknown`: nothing can be told apart as new or edited. */
+export type ChangeBase =
+  | { readonly kind: 'git'; readonly ref: string }
+  | { readonly kind: 'unknown' }
 
 interface ParityScopedRoute {
   readonly mode: 'scoped'
@@ -47,7 +48,7 @@ export const PARITY_DATA_PATTERN_ROUTES: ReadonlyArray<readonly [RegExp, ParityS
  * Whether `file` is a regular file in the working tree and listed in `baseRef`'s tree, or null when it is not a
  * regular working-tree file (deleted, a symlink, a directory). An unresolvable base ref throws (callers fail closed).
  */
-export function inBaseTree(root: string, file: string, baseRef: string): boolean | null {
+function inBaseTree(root: string, file: string, baseRef: string): boolean | null {
   if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) return null
   const listed = execFileSync('git', ['ls-tree', '-z', '--end-of-options', baseRef, '--', file], {
     cwd: root,

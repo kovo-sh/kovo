@@ -10,26 +10,24 @@
  */
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { shownAddress, type HiddenValues } from './login-observation.ts'
-import {
-  PersonaAuthError,
-  PersonaRateLimitedError,
-  PersonaUnreachableError,
-} from './persona-auth-types.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
+import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AfterSignIn,
   CredentialAuthRequest,
   PersonaAuthStrategyDeps,
   PersonaSessionRenewer,
   RefreshTrigger,
+  Renewal,
 } from './persona-auth-types.ts'
 import { normalizeRefreshAbortError, throwIfRefreshAborted } from './refresh-abort.ts'
 import { assertPersonalCredentials } from './session-header-settlement.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
-import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
+import type { FailedRenewal, Throttled } from './sign-in-failure.ts'
+import { notReached, unansweredNavigation } from './sign-in-lab-reachability.ts'
 import { failedOpening } from './sign-in-observation.ts'
 import {
   navigatedPage,
@@ -111,10 +109,12 @@ function isOfAnother({ tokens }: InUse, next: readonly PlacedToken[]): boolean {
 }
 
 /** The provider, or the page Kovo opened again, asked Kovo to slow down. `untilMs`: null when it named no wait. */
-interface Throttled {
+interface AskedToWait {
   readonly message: string
   readonly untilMs: number | null
 }
+
+type Unreachable = Extract<FailedRenewal, { kind: 'unreachable' }>
 
 /** One time that Kovo opens the page again. */
 interface Opening {
@@ -128,7 +128,7 @@ interface Renewable {
   readonly inUse: InUse
   /** What the timer waits for: the end, once the page had nothing newer when the timer asked. */
   readonly due: 'refresh_point' | 'end'
-  readonly throttled: Throttled | null
+  readonly throttled: AskedToWait | null
   /** Where the page stood before an opening that reached nobody: it then stands at an error page of the browser. */
   readonly stoodAt: string | null
 }
@@ -143,22 +143,6 @@ const waitsWith = (inUse: InUse): Phase => ({
   kind: 'waits',
   token: { inUse, due: 'refresh_point', throttled: null, stoodAt: null },
 })
-
-/** Whether an address that gave no answer was not reached at all; one that is slow, or answers no HTTP, was. */
-function notReached(observed: UnansweredNavigation['observed']): boolean {
-  switch (observed) {
-    case 'host_unresolved':
-    case 'connection_refused':
-    case 'connection_reset':
-    case 'failed':
-      return true
-    case 'time_limit':
-    case 'unreadable_answer':
-      return false
-    default:
-      return assertNever(observed)
-  }
-}
 
 class SignedInPage {
   readonly #of: FinishedSignIn
@@ -222,7 +206,7 @@ class SignedInPage {
     if (due === 'end' && Date.now() < inUse.endsAtMs) this.#lookNow()
   }
 
-  async renew(trigger: RefreshTrigger | undefined): Promise<void | 'unchanged'> {
+  async renew(trigger: RefreshTrigger | undefined): Promise<Result<Renewal, FailedRenewal>> {
     const { afterSignIn, containment, deps, request } = this.#of
     const assertOpen = (): void => {
       containment.signal.throwIfAborted()
@@ -231,7 +215,10 @@ class SignedInPage {
     }
     try {
       assertOpen()
-      return await this.#renew(trigger, assertOpen)
+      const renewed = await this.#renew(trigger, assertOpen)
+      // What a page that was closed meanwhile reports is no failure of the session.
+      if (isErr(renewed)) assertOpen()
+      return renewed
     } catch (error) {
       if (error instanceof KillSwitchTrippedError) throw error
       containment.signal.throwIfAborted()
@@ -244,27 +231,31 @@ class SignedInPage {
   async #renew(
     trigger: RefreshTrigger | undefined,
     assertOpen: () => void,
-  ): Promise<void | 'unchanged'> {
+  ): Promise<Result<Renewal, FailedRenewal>> {
     const onlyByTime = trigger?.kind === 'forced_remint' && trigger.reason === 'periodic_cadence'
     const onlyLooks = (): boolean => onlyByTime && Date.now() < this.#inUse.endsAtMs
     do {
       this.#phase = { kind: 'looks', token: this.#phase.token, news: false }
       const already = await this.#newer()
       assertOpen()
-      if (already !== null) return this.#take(already)
+      if (already !== null) return ok(this.#take(already))
     } while (this.#phase.news && onlyLooks())
     if (onlyLooks()) {
       this.#note({ due: 'end' })
-      return 'unchanged'
+      return ok('unchanged')
     }
-    if ((this.#phase.token.throttled?.untilMs ?? 0) > Date.now()) this.#assertNotThrottled()
+    const waits =
+      (this.#phase.token.throttled?.untilMs ?? 0) > Date.now() ? this.#throttled() : null
+    if (waits !== null) return err(waits)
     this.#note({ throttled: null })
     const unreached = await this.#openAgain()
+    if (unreached?.left === 'no_page') return err(unreached.failure)
     const renewed = await this.#newer()
     assertOpen()
-    if (renewed !== null) return this.#take(renewed)
-    this.#assertNotThrottled()
-    if (unreached !== null) throw unreached
+    if (renewed !== null) return ok(this.#take(renewed))
+    const throttled = this.#throttled()
+    if (throttled !== null) return err(throttled)
+    if (unreached !== null) return err(unreached.failure)
     throw this.#failed('its page brought no newer one, also when Kovo opened it again')
   }
 
@@ -285,18 +276,19 @@ class SignedInPage {
   }
 
   /** Stored before anybody uses it: from then on no log shows its tokens. */
-  #take({ reading: { session }, inUse }: { reading: SessionReading; inUse: InUse }): void {
+  #take({ reading: { session }, inUse }: { reading: SessionReading; inUse: InUse }): 'renewed' {
     const { deps, request, loginUrl } = this.#of
     assertPersonalCredentials(loginUrl, session, request.peerCredentials())
     deps.finishSession(request.persona.sessionPath, session, request.persist)
     this.#phase = waitsWith(inUse)
+    return 'renewed'
   }
 
   /**
-   * Opens the page's own address once more, and waits until it falls silent. Returns the error to end
-   * with when somebody the session needs could not be reached.
+   * Opens the page's own address once more, and waits until it falls silent. Returns the failure to end with when somebody the
+   * session needs could not be reached, and whether that left a page to read.
    */
-  async #openAgain(): Promise<PersonaUnreachableError | null> {
+  async #openAgain(): Promise<{ left: 'page' | 'no_page'; failure: Unreachable } | null> {
     const { browser, deps, afterSignIn, isForOnce } = this.#of
     const { page, activity } = browser
     const url = URL.parse(this.#phase.token.stoodAt ?? page.url())
@@ -310,24 +302,31 @@ class SignedInPage {
     url.hash = ''
     const opening: Opening = { answered: new Set(), unanswered: new Map() }
     this.#phase = { kind: 'opens', token: this.#phase.token, opening }
-    const unreached = (): PersonaUnreachableError | null => {
-      const error = this.#unreachedBy(opening)
-      this.#note({ stoodAt: error && url.href })
-      return error
+    const unreached = (): Unreachable | null => {
+      const failure = this.#unreachedBy(opening)
+      this.#note({ stoodAt: failure && url.href })
+      return failure
     }
     try {
       activity.begin(null)
-      await page
+      const lost = await page
         .goto(url.href, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs })
-        .catch((error: unknown) => {
-          // Playwright's own words name the whole address.
-          const { kind } = failedOpening(error)
-          const how = kind === 'timed_out' ? 'did not open in time' : 'could not be opened again'
-          throw unreached() ?? this.#failed(`its page ${how}`)
-        })
+        .then(
+          () => null,
+          (error: unknown) => {
+            const failure = unreached()
+            if (failure !== null) return failure
+            // Playwright's own words name the whole address.
+            const { kind } = failedOpening(error)
+            const how = kind === 'timed_out' ? 'did not open in time' : 'could not be opened again'
+            throw this.#failed(`its page ${how}`)
+          },
+        )
+      if (lost !== null) return { left: 'no_page', failure: lost }
       const { quietSettleMs } = BROWSER_REFRESH_BUDGET
       await activity.quiet(afterSignIn.until, deps.timeoutMs, quietSettleMs)
-      return unreached()
+      const failure = unreached()
+      return failure && { left: 'page', failure }
     } finally {
       this.#phase = { kind: 'looks', token: this.#phase.token, news: false }
     }
@@ -355,8 +354,8 @@ class SignedInPage {
       this.#opening?.unanswered.set(origin, 'app')
   }
 
-  /** The error of an opening in which somebody who answered the page before gave it no answer at all. */
-  #unreachedBy({ answered, unanswered }: Opening): PersonaUnreachableError | null {
+  /** The failure of an opening in which somebody who answered the page before gave it no answer at all. */
+  #unreachedBy({ answered, unanswered }: Opening): Unreachable | null {
     const [missed] = [...unanswered].filter(
       ([origin]) => this.#answered.has(origin) && !answered.has(origin),
     )
@@ -364,10 +363,13 @@ class SignedInPage {
     const [origin, asked] = missed
     const { handle } = this.#of.request.persona
     const who = asked === 'provider' ? 'the sign-in provider' : 'the app'
-    return new PersonaUnreachableError(
-      `The session of ${handle} was not renewed: ${who} (${new URL(origin).host}) could not be reached. ` +
+    return {
+      kind: 'unreachable',
+      message:
+        `The session of ${handle} was not renewed: ${who} (${new URL(origin).host}) could not be reached. ` +
         `${handle} goes on as soon as it can be reached again.`,
-    )
+      observation: null,
+    }
   }
 
   #noteThrottled(response: SignInResponse): void {
@@ -393,12 +395,12 @@ class SignedInPage {
     })
   }
 
-  #assertNotThrottled(): void {
+  #throttled(): Throttled | null {
     const { throttled } = this.#phase.token
-    if (throttled === null) return
+    if (throttled === null) return null
     const { message, untilMs } = throttled
     const left = untilMs === null ? null : Math.max(0, Math.ceil((untilMs - Date.now()) / 1_000))
-    throw new PersonaRateLimitedError(message, left)
+    return { kind: 'rate_limited', message, retryAfterSec: left, observation: null }
   }
 }
 

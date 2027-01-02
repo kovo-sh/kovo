@@ -1,5 +1,5 @@
 import type { runData } from '../actions.ts'
-import type { ApprovalPolicy, CapabilityTier, Phase, RunStatus } from '../domain.ts'
+import type { CapabilityTier, Phase, RunStatus } from '../domain.ts'
 import { toCanonicalRunStatus } from '../shared/run-status.ts'
 import type { IconName } from './run/icons.tsx'
 
@@ -16,12 +16,13 @@ export const phaseNames: Record<Phase, string> = {
   complete: 'Complete',
 }
 
-export const capabilityTierMeta: Record<CapabilityTier, { name: string; short: string; summary: string }> = {
-  0: {
-    name: 'Offline Review',
-    short: 'Offline',
-    summary: 'No live network traffic. Reviews prepared exports, DNS records, lockfiles, and access policies only.',
-  },
+interface TierMeta {
+  name: string
+  short: string
+  summary: string
+}
+
+const capabilityTierMeta: Record<CapabilityTier, TierMeta> = {
   1: {
     name: 'Read-Only Scan',
     short: 'Read-Only',
@@ -33,11 +34,19 @@ export const capabilityTierMeta: Record<CapabilityTier, { name: string; short: s
     summary: 'Includes read-only checks plus signed-in testing with your test accounts on approved hosts for cross-account access, role, and session checks.',
   },
   3: {
-    name: 'Active Testing (Approval-Gated)',
-    short: 'Active (Gated)',
-    summary: 'Includes authenticated testing plus approval-gated state checks and strictly non-destructive proof-of-execution verification.',
+    name: 'Active Testing',
+    short: 'Active',
+    summary: 'Includes authenticated testing plus checks that change data in the local lab, and strictly non-destructive proof-of-execution verification.',
   },
 }
+
+/** What a stored run was allowed to do; one that an older Kovo created in its offline mode names no tier that is left. */
+export const tierMetaOf = (tier: number): TierMeta =>
+  (capabilityTierMeta as Readonly<Record<number, TierMeta>>)[tier] ?? {
+    name: 'Retired mode',
+    short: 'Retired',
+    summary: 'This run was created in a mode Kovo no longer has. Start a new scan to go on.',
+  }
 
 // ---------------------------------------------------------------- one run vocabulary ([U4])
 //
@@ -45,23 +54,17 @@ export const capabilityTierMeta: Record<CapabilityTier, { name: string; short: s
 // header, run hero, consent stepper, rail, palette) reads these tables, so the same run never
 // reads "Authenticated Testing" in one place and "Passive Scan" in another.
 
-/** Testing mode: what the run may send. Derived from capability tier × approval policy. */
-export type RunMode = 'offline' | 'passive' | 'supervised' | 'autonomous'
+/** Testing mode: what the run may send. Derived from the capability tier. */
+export type RunMode = 'passive' | 'supervised'
 
 export const runModeMeta: Record<RunMode, {
   /** Canonical short label used in badges, the run header and the hero ("Passive"). */
   label: string
   /** Long form used in the New-run / scope selectors and search ("Passive Scan"). */
   scanLabel: string
-  tone: 'neutral' | 'accent' | 'warn'
+  tone: 'neutral' | 'accent'
   summary: string
 }> = {
-  offline: {
-    label: 'Offline',
-    scanLabel: 'Offline Review',
-    tone: 'neutral',
-    summary: 'No live network traffic; reviews prepared exports and records only.',
-  },
   passive: {
     label: 'Passive',
     scanLabel: 'Passive Scan',
@@ -72,21 +75,13 @@ export const runModeMeta: Record<RunMode, {
     label: 'Supervised',
     scanLabel: 'Supervised Scan',
     tone: 'accent',
-    summary: 'Safe active checks automatically; pauses for approval before risky writes.',
-  },
-  autonomous: {
-    label: 'Autonomous',
-    scanLabel: 'Autonomous Scan',
-    tone: 'warn',
-    summary: 'All in-scope active probes automatically with hard safety guardrails enforced.',
+    summary: 'Active checks; writes go only to the local lab.',
   },
 }
 
-/** Mode of a run or draft: tier 3 + `yolo` is autonomous, tier 3 otherwise supervised, tier 0 offline. */
-export function runModeOf(run: { capabilityTier: CapabilityTier | number; approvalPolicy?: ApprovalPolicy | null }): RunMode {
-  if (run.capabilityTier === 0) return 'offline'
-  if (run.capabilityTier === 3) return run.approvalPolicy === 'yolo' ? 'autonomous' : 'supervised'
-  return 'passive'
+/** Mode of a run or draft: only tier 3 may change the lab's state. */
+export function runModeOf(run: { capabilityTier: number }): RunMode {
+  return run.capabilityTier === 3 ? 'supervised' : 'passive'
 }
 
 /** Operator-facing lifecycle: the six states a run can be in, whatever the raw status string. */
@@ -156,7 +151,7 @@ export function lifecycleBreakdown(
 
 /** One canonical phase track: consent stepper, header KPI strip and workflow summary all use it. */
 export const RUN_PHASES = [
-  { key: 'scope', label: 'Scope', summary: 'Approve hosts, mode, and budget.' },
+  { key: 'scope', label: 'Scope', summary: 'Confirm hosts, mode, and budget.' },
   { key: 'threat_model', label: 'Mapping', summary: 'List hosts and declared routes.' },
   { key: 'investigation', label: 'Testing', summary: 'Agents test and prove findings live.' },
   { key: 'verification', label: 'Review', summary: 'A model reviews unproven leads.' },
@@ -166,7 +161,7 @@ export type RunPhaseKey = typeof RUN_PHASES[number]['key']
 
 const PHASE_STEP: Record<string, RunPhaseKey> = {
   consent: 'scope', discovery: 'scope', review: 'scope', threat_model: 'threat_model',
-  investigation: 'investigation', verification: 'verification', retest: 'verification', complete: 'report', report: 'report',
+  investigation: 'investigation', verification: 'verification', retest: 'verification', patch_trial: 'verification', complete: 'report', report: 'report',
 }
 
 export interface RunPhaseInfo {
@@ -187,32 +182,6 @@ export function runPhaseOf(phase: Phase | string | null | undefined): RunPhaseIn
   const step = RUN_PHASES[i]!
   const total = RUN_PHASES.length
   return { key, index: i + 1, total, label: step.label, ariaLabel: `Phase ${i + 1} of ${total}: ${step.label}`, done: phase === 'complete' }
-}
-
-export const approvalPolicyMeta: Record<ApprovalPolicy, {
-  label: string
-  short: string
-  optionLabel: string
-  summary: string
-}> = {
-  auto_review: {
-    label: 'Auto-Review',
-    short: 'Auto-Review',
-    optionLabel: 'Auto-Review (Recommended)',
-    summary: 'Fast-paths safe read-only checks, reviews write requests with an independent safety checker, and always asks you before deletes, uploads, billing/admin actions, or execution checks.',
-  },
-  yolo: {
-    label: 'Autonomous',
-    short: 'Autonomous',
-    optionLabel: 'Autonomous (Auto-approve in scope)',
-    summary: 'Automatically approves all in-scope active checks with full audit logging. Hard safety guardrails (approved hosts only, private network block, destructive denylist, rate limits, and safety pauses) remain enforced.',
-  },
-  strict: {
-    label: 'Manual Approval',
-    short: 'Manual',
-    optionLabel: 'Manual (Approve every write)',
-    summary: 'Pauses and requires your explicit approval before every state-changing test request.',
-  },
 }
 
 const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })

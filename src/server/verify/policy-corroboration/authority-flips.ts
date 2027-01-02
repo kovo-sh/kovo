@@ -60,6 +60,12 @@ export interface AuthorityFlip {
   readonly event: string
 }
 
+/**
+ * The path of a recorded request line without its query. A sealed fact keeps the whole line as its `path` whenever a query
+ * name repeats (`kernelPathOf`), so a flip and a fact are compared by this alone.
+ */
+const queryFreePathOf = (line: string): string => line.split('?', 1)[0] ?? ''
+
 /** The folded path segments of a recorded path (concrete ids as `:id`). */
 const foldedSegmentsOf = (path: string): string[] =>
   leadPathTemplateOf(path)
@@ -122,7 +128,19 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
  */
 type AuthorityAnswer = 'served' | 'refused' | 'anonymous_401' | 'missing'
 function authorityAnswerOf({ status, reading, isAnonymous }: AuthorityRow): AuthorityAnswer | null {
-  if (reading === 'refused_document') return 'refused'
+  switch (reading) {
+    case 'refused_document':
+      return 'refused'
+    case 'served':
+    case 'served_unread':
+    case 'unanswered':
+    case 'refused':
+    case 'login':
+    case 'other':
+      break
+    default:
+      return assertNever(reading, 'WireReading')
+  }
   const outcome = foldStatus(status)
   if (outcomeIsOk(outcome)) return 'served'
   if (outcome.kind === 'forbidden') return 'refused'
@@ -245,7 +263,7 @@ class AuthorityTimeline {
     const moved =
       lineMoved ?? priors.find(prior => prior.answer === 'missing' && answer === 'served')
     if (moved === undefined) return
-    const path = pathAndQuery.split('?', 1)[0] ?? ''
+    const path = queryFreePathOf(pathAndQuery)
     const event =
       `${method.toUpperCase()} ${path} answered ${persona === null ? 'an anonymous caller' : 'one persona'} ${moved.shown}, then ${shown}, ` +
       'across a served write'
@@ -284,7 +302,10 @@ export const flipReaching = (
 ): AuthorityFlip | undefined => {
   const onTarget = (flip: AuthorityFlip, f: KisFact): boolean => {
     const target = targetOf(f)
-    return f.path === flip.path && (target === undefined || mayNameSameObject(flip.target, target))
+    return (
+      queryFreePathOf(f.path) === flip.path &&
+      (target === undefined || mayNameSameObject(flip.target, target))
+    )
   }
   return flips.find(flip =>
     facts.some(

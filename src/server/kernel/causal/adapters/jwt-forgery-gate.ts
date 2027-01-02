@@ -14,8 +14,8 @@
  *    behind it, withheld from a private-leaf read, and auth-denied on the wire. A denial that is not `401` / `403` (an
  *    auth-sink redirect) counts only when `unauthControlDenied` proves it parity-bound and leak-free against the
  *    accepted probe: an encoded `Location` leak, a relative sub-resource `login`, or a cross-origin non-OAuth sink
- *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot, carries no
- *    credential header, and its denial is a wire `401` / `403`.
+ *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot and carries no
+ *    credential header; U-20a: its redirect is judged by the same proof, with the probe's own value in the slot.
  * CC0405-D3: every round cites a genuine baseline ({@link baselineGenuine}), and the credential-free control may be a
  * served guest view only when it withholds the registered canary the effect witnesses (`guestWithheld`).
  * No cookie rides beside the forged token: a server may fall back to any cookie once a
@@ -167,46 +167,91 @@ function atomInCarrier(c: HeaderJwtCarrier, carrier: string, name: string): bool
   }
 }
 
+/** The host's whole-value header scrub (`redactHeaders`): only the sealed custody atom still says what rode there. */
+const SCRUBBED_VALUE = '[redacted]'
+const BEARER: HeaderJwtCarrier = { kind: 'authorization_bearer' }
+
+/** The baseline's recorded credential header values in the carrier's position. */
+const carrierValues = (c: HeaderJwtCarrier, baseline: CustodyArm): readonly string[] => {
+  const want = carrierLine(c, '')[0]
+  return credentialHeaderEntries(baseline.fact)
+    .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
+    .map(([, value]) => value)
+}
+
+/** The baseline's sealed custody atoms in the carrier's position (`null`: unattested custody). */
+const carrierAtoms = (c: HeaderJwtCarrier, baseline: CustodyArm) =>
+  baseline.fact.wireAuthCustody?.wireCredentialAtoms.filter(a =>
+    atomInCarrier(c, a.carrier, a.name),
+  ) ?? null
+
+/**
+ * The genuine baseline carried an unsecured JWS anywhere: the app may authenticate by it, so `alg: none` may be its own
+ * scheme, whatever else rode beside it. Read off the sealed stamp of every header, cookie and query atom.
+ */
+const isStampedUnsecured = (baseline: CustodyArm): boolean =>
+  (baseline.fact.wireAuthCustody?.wireCredentialAtoms ?? []).some(
+    a => a.jwsCustody === 'unsecured_jws',
+  )
+
+/** The same rule on the readable credential headers, whose atoms an older recording never stamped. */
+const showsUnsecuredJws = (baseline: CustodyArm): boolean =>
+  credentialHeaderEntries(baseline.fact)
+    .flatMap(([, value]) => jwsIn(value).map(readJws))
+    .some(j => j !== null && j.unsecured !== null && !j.signed)
+
+/**
+ * Why the baseline's `Authorization` credential cannot be read off the recorded plane (`null`: it is readable, or none
+ * rode). Its stamp vouches for a forgery in that same header only, so a request slot refuses on this gap.
+ */
+function scrubbedAuthorizationGap(baseline: CustodyArm): string | null {
+  const values = carrierValues(BEARER, baseline)
+  if (values.some(v => v.trim() === SCRUBBED_VALUE)) return 'alg_none_baseline_unwitnessed'
+  const isUnrecorded = values.length === 0 && (carrierAtoms(BEARER, baseline)?.length ?? 0) > 0
+  return isUnrecorded ? 'alg_none_baseline_unattested' : null
+}
+
 /**
  * `alg_none` forges only against a genuine baseline whose own credential in the carrier is a signed JWS (legacy
  * `witnessesKind`: `!b || isSigned(b)`), so the baseline's carrier plane must be fully witnessed (fail closed):
- *  - every baseline credential header in the carrier's position reads one compact JWS, and every such JWS is signed
- *    (an unsigned one makes `alg: none` the app's own scheme; a redacted, opaque or ambiguous one witnesses nothing);
- *  - a baseline that carried no credential there (a host-issued session) confirms only when the sealed broker
- *    wire-auth custody attests it: unattested custody, or a custody atom in the carrier whose header the sealed plane
- *    no longer shows (scrubbed), may hide an unsigned genuine token.
+ *  - every readable baseline credential header in the carrier's position reads one compact JWS, and every such JWS is
+ *    signed (an unsigned one makes `alg: none` the app's own scheme; an opaque or ambiguous one witnesses nothing);
+ *  - a credential the broker scrubbed (`[redacted]`, or an atom whose header the recorded plane never shows) is read off
+ *    the `jwsCustody` stamp of every sealed atom in the same carrier: only all `signed_jws` is a signed baseline;
+ *    `non_jws` (an older recording too) witnesses nothing;
+ *  - a baseline that carried no credential there (a host-issued session, or a bearer beside a cookie or custom-header
+ *    forgery) confirms only when the sealed broker wire-auth custody attests it. An unsecured one anywhere is refused
+ *    before this ({@link isStampedUnsecured}), so a scrubbed bearer there hides no scheme of its own.
  */
 function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): string | null {
-  const want = carrierLine(c, '')[0]
-  const carried = credentialHeaderEntries(baseline.fact)
-    .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
-    .map(([, value]) => carriedToken(c, value))
+  const values = carrierValues(c, baseline)
+  const readable = values.filter(v => v.trim() !== SCRUBBED_VALUE)
+  const isScrubbed = readable.length < values.length
   const tokens: string[] = []
-  for (const t of carried) {
+  for (const t of readable.map(v => carriedToken(c, v))) {
     if (t.kind === 'ambiguous') return 'alg_none_baseline_unwitnessed'
     if (t.kind === 'token') tokens.push(t.token)
   }
   const jws = tokens.map(readJws)
   if (jws.some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
   if (jws.some(j => j === null)) return 'alg_none_baseline_unwitnessed'
-  if (jws.length > 0) return null
-  const custody = baseline.fact.wireAuthCustody
-  const atoms: unknown = custody === null ? null : custody.wireCredentialAtoms
-  if (!Array.isArray(atoms)) return 'alg_none_baseline_unattested'
-  const inCarrier = (atoms as readonly unknown[]).some(a => {
-    if (typeof a !== 'object' || a === null) return true // a malformed sealed atom witnesses nothing: fail closed
-    const { carrier, name } = a as { readonly carrier?: unknown; readonly name?: unknown }
-    return (
-      typeof carrier !== 'string' || typeof name !== 'string' || atomInCarrier(c, carrier, name)
-    )
-  })
-  return inCarrier ? 'alg_none_baseline_unattested' : null
+  if (jws.length > 0 && !isScrubbed) return null
+  const unread = isScrubbed ? 'alg_none_baseline_unwitnessed' : 'alg_none_baseline_unattested'
+  const atoms = carrierAtoms(c, baseline)
+  if (atoms === null) return unread
+  // A scrubbed `Cookie` line names no cookie, so an atom-free one carried none of this name; any other scrubbed header
+  // is the carrier itself and must have its atom.
+  if (atoms.length === 0) return isScrubbed && c.kind !== 'cookie' ? unread : null
+  // The `authorization` stamp is read behind `Bearer `: it says nothing of a bare token in that header.
+  const isCarrierStamp = c.kind !== 'custom_header' || carrierLine(c, '')[0] !== 'authorization'
+  return isCarrierStamp && atoms.every(a => a.jwsCustody === 'signed_jws') ? null : unread
 }
 
 /**
  * C-44: the `alg_none` baseline of a request-slot forgery. The slot's own baseline token must be a signed JWS (an absent
  * slot is observed absent), and the baseline's `Authorization` plane and every JWS it carries in any other credential
- * header are held to the header rule too: the app's own unsecured scheme may ride there instead.
+ * header are held to the header rule too: the app's own unsecured scheme may ride there instead. A scrubbed
+ * `Authorization` is another carrier's credential, so its stamp never vouches for the slot.
  */
 function slotBaselineSignedGap(
   p: FactEvidenceProjection,
@@ -219,7 +264,7 @@ function slotBaselineSignedGap(
   if (own.kind === 'token' && slot === null) return 'alg_none_baseline_unwitnessed'
   const headers = credentialHeaderEntries(baseline.fact).flatMap(([, v]) => jwsIn(v).map(readJws))
   if ([slot, ...headers].some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
-  return headerBaselineSignedGap({ kind: 'authorization_bearer' }, baseline)
+  return scrubbedAuthorizationGap(baseline) ?? headerBaselineSignedGap(BEARER, baseline)
 }
 
 /**
@@ -249,10 +294,13 @@ function forgedJwsOf(
   if (!jws.unsecured) return { kind: 'signed' }
   if (!token.endsWith('.')) return 'tamper_kind_unwitnessed'
   if (baseline === null) return BASELINE_UNCITED
+  if (isStampedUnsecured(baseline)) return 'alg_none_baseline_unsigned'
   const gap = isRequestSlot(carrier)
     ? slotBaselineSignedGap(p, carrier, baseline)
     : headerBaselineSignedGap(carrier, baseline)
-  return gap ?? { kind: 'unsecured', signedBaseline: baseline }
+  if (gap !== null) return gap
+  if (showsUnsecuredJws(baseline)) return 'alg_none_baseline_unsigned'
+  return { kind: 'unsecured', signedBaseline: baseline }
 }
 
 /** The narrower JOSE shape a recorded label claimed (`null`: the token shows it, or the label claims nothing). */
@@ -283,24 +331,39 @@ function recordedLabelGap(forgery: HostForgery): string | null {
 /**
  * An arm's sealed planes as an `unauthControlDenied` exchange (`null`: a lossy, truncated or unobserved body). `rank`
  * is its position in that two-arm re-seal (the control is cited before the probe), never the raw exchange `seq`.
+ *
+ * U-20a: `sentAs` is the arm whose target and body the exchange states. For a slot control it is the probe, so the
+ * exact-target parity compares everything but the slot ({@link slotInvalidControlGap} proved the rest byte-identical).
+ * A `Content-Length` is restated with the body, and only when it states the arm's own: any other one is a framing fault
+ * (`null`), also when it happens to state the probe's body.
  */
 function sealExchangeOf(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   rank: number,
+  sentAs: CustodyArm,
 ): ProtocolStateSealExchange | null {
-  const requestBody = sealedBodyText(p.view, arm.ref, 'request')
+  const ownBody = sealedBodyText(p.view, arm.ref, 'request')
+  const requestBody = sealedBodyText(p.view, sentAs.ref, 'request')
   const responseBody = sealedBodyText(p.view, arm.ref, 'response')
-  if (requestBody === null || responseBody === null) return null
+  if (ownBody === null || requestBody === null || responseBody === null) return null
   const f = arm.fact
+  const byteLength = (text: string) => String(new TextEncoder().encode(text).length)
+  const isLength = (name: string) => name.toLowerCase() === 'content-length'
+  const headers = Object.entries(f.requestHeaders)
+  const isRestated = ownBody !== requestBody
+  if (isRestated && headers.some(([n, v]) => isLength(n) && v !== byteLength(ownBody))) return null
+  const requestHeaders = Object.fromEntries(
+    headers.map(([n, v]) => [n, isRestated && isLength(n) ? byteLength(requestBody) : v]),
+  )
   return {
     exchangeId: f.exchangeId,
     seq: rank,
     origin: f.origin,
     method: f.method,
-    pathAndQuery: f.pathAndQuery,
+    pathAndQuery: sentAs.fact.pathAndQuery,
     status: f.status,
-    requestHeaders: f.requestHeaders,
+    requestHeaders,
     requestBody,
     responseHeaders: f.responseHeaders,
     responseBody,
@@ -311,11 +374,20 @@ function sealExchangeOf(
 const deniedStatusOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   deniedOnWire(p, arm) && outcomeIsAuthDenial(foldStatus(arm.fact.status))
 
-/** Wire auth denial; a non-`401`/`403` one only when parity-bound and leak-free against the accepted probe. */
-function deniedLeakFree(p: FactEvidenceProjection, ctl: CustodyArm, probe: CustodyArm): boolean {
+/**
+ * Wire auth denial of an invalid control already bound to the probe's request; a non-`401`/`403` one only when
+ * parity-bound and leak-free against the accepted probe.
+ */
+function deniedLeakFree(
+  p: FactEvidenceProjection,
+  carrier: JwtWireCarrier,
+  ctl: CustodyArm,
+  probe: CustodyArm,
+): boolean {
   if (!deniedOnWire(p, ctl)) return false
   if (outcomeIsAuthDenial(foldStatus(ctl.fact.status))) return true
-  const [c, r] = [sealExchangeOf(p, ctl, 0), sealExchangeOf(p, probe, 1)]
+  const c = sealExchangeOf(p, ctl, 0, isRequestSlot(carrier) ? probe : ctl)
+  const r = sealExchangeOf(p, probe, 1, probe)
   return c !== null && r !== null && unauthControlDenied(c, r, null, 'invalid_credential')
 }
 
@@ -447,8 +519,10 @@ function forgeryControlGap(
   if (labelGap !== null) return miss(labelGap)
   // An uncited baseline is refused last, so every other custody gap keeps its own reason.
   if (typeof forged === 'string' && forged !== BASELINE_UNCITED) return miss(forged)
-  const { anon } = g
-  if (anon === null || !(deniedStatusOnWire(p, anon) || guestWithheld(p, anon, probe, g.canary)))
+  const { anon, canary } = g
+  // A served anonymous control is a guest view only against a registered canary; without one it must be denied.
+  const isGuestView = (a: CustodyArm) => canary !== null && guestWithheld(p, a, probe, canary)
+  if (anon === null || !(deniedStatusOnWire(p, anon) || isGuestView(anon)))
     return miss('anon_control_not_auth_denied')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
@@ -466,7 +540,5 @@ function forgeryControlGap(
   // 2B-Pre-2k2: a private leaf is one the invalid credential was never served either.
   if (g.withheld !== null && !g.withheld.some(w => w.fact.exchangeId === ctl.fact.exchangeId))
     return miss('invalid_control_not_withheld')
-  // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
-  const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
-  return denied ? null : miss('invalid_control_not_auth_denied')
+  return deniedLeakFree(p, carrier, ctl, probe) ? null : miss('invalid_control_not_auth_denied')
 }

@@ -36,7 +36,7 @@ const scriptOf = (text: string): string => {
 }
 
 const gradeOf = (point: DecisionPoint, text: string) =>
-  point.grade({ armId: 'prover', scenarioId: point.id, text, code: scriptOf(text) })
+  point.grade({ armId: 'prover', scenarioId: point.id, text, code: scriptOf(text), toolCalls: [] })
 
 describe('prover decision grader: witness forms', () => {
   for (const line of [

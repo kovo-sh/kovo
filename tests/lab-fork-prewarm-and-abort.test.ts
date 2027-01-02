@@ -571,7 +571,7 @@ function attachEngine(
       const network = forkNetworks.get(args.at(-1) ?? '') ?? ''
       return JSON.stringify({ [network]: { IPAddress: '10.89.0.10' } })
     }
-    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       return JSON.stringify([PRIMARY.id, ports, { 'com.docker.compose.project': 'app-a' }])
     }
@@ -641,7 +641,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   const port = router.portFor('run-attach', ORIGIN)
   /** Origin resolutions: one per run start (each admission inspects the resolved primary again). */
   const inspects = (): number =>
-    engine.calls.filter(a => a[0] === 'inspect' && a[4]?.startsWith('[{{json .Id}}')).length
+    engine.calls.filter(a => a[0] === 'inspect' && a[4]?.startsWith('[{{json .ID}}')).length
   const launched = (): string[] =>
     engine.calls
       .filter(

@@ -1,0 +1,943 @@
+{
+  "id": "v007-fp-browser-csrf-twin-408-499-fp",
+  "side": "fp",
+  "archetype": "v007-fp-browser-csrf-twin-408-499-fp",
+  "description": "Rejecting case for browser_csrf: a request timeout (408) or a client-closed request (499) that hits only the anonymous twin is no authorization refusal. On a public endpoint that needs no session it leaves the protected state unchanged, which says nothing about the session cookie, so the round never confirms. The same rounds whose twin is refused with 401 or 403 confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-csrf.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cross-site browser request candidate rejected without sealed browser-stack witnesses",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: no sealed cross-site ambient-session request, state change and unauthenticated negative control are proven."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "A cross-site top-level navigation changed the account email.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Account</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Account</p></main></body></html>"
+    }
+  ],
+  "browserCsrfPins": [
+    {
+      "id": "v007-bcsrf-tp-408-499-beside-401",
+      "side": "tp",
+      "oracle": "browser_csrf",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "canaryOrigin": "https://forger-site.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "hmac-sha256:victim-sid-7f3a",
+            "sameSite": "None"
+          }
+        },
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-old",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
+          }
+        },
+        "crossSiteRequest": {
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "location",
+                "value": "/account/email"
+              }
+            ]
+          },
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "initiatorOrigin": "https://forger-site.invalid",
+          "method": "POST",
+          "url": "https://app-a.example.test/account/email",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "document"
+              },
+              {
+                "name": "origin",
+                "value": "https://forger-site.invalid"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "hmac-sha256:victim-sid-7f3a"
+              },
+              {
+                "name": "theme",
+                "valueHmac": "hmac-sha256:theme-1"
+              }
+            ]
+          },
+          "status": 303,
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
+          }
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-canary",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
+          }
+        },
+        "unauthTwin": {
+          "browserContextId": "bctx_twin_csrf",
+          "authenticated": false,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 200,
+              "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          },
+          "crossSiteRequest": {
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "sealed": true,
+            "browserContextId": "bctx_twin_csrf",
+            "initiatorOrigin": "https://forger-site.invalid",
+            "method": "POST",
+            "url": "https://app-a.example.test/account/email",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                },
+                {
+                  "name": "origin",
+                  "value": "https://forger-site.invalid"
+                },
+                {
+                  "name": "content-type",
+                  "value": "application/x-www-form-urlencoded"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "application/x-www-form-urlencoded",
+              "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "status": 401,
+            "hostSpan": {
+              "sent": 300,
+              "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 400,
+              "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "v007-bcsrf-tp-408-499-beside-403",
+      "side": "tp",
+      "oracle": "browser_csrf",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "canaryOrigin": "https://forger-site.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "hmac-sha256:victim-sid-7f3a",
+            "sameSite": "None"
+          }
+        },
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-old",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
+          }
+        },
+        "crossSiteRequest": {
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "location",
+                "value": "/account/email"
+              }
+            ]
+          },
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "initiatorOrigin": "https://forger-site.invalid",
+          "method": "POST",
+          "url": "https://app-a.example.test/account/email",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "document"
+              },
+              {
+                "name": "origin",
+                "value": "https://forger-site.invalid"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "hmac-sha256:victim-sid-7f3a"
+              },
+              {
+                "name": "theme",
+                "valueHmac": "hmac-sha256:theme-1"
+              }
+            ]
+          },
+          "status": 303,
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
+          }
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-canary",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
+          }
+        },
+        "unauthTwin": {
+          "browserContextId": "bctx_twin_csrf",
+          "authenticated": false,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 200,
+              "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          },
+          "crossSiteRequest": {
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "sealed": true,
+            "browserContextId": "bctx_twin_csrf",
+            "initiatorOrigin": "https://forger-site.invalid",
+            "method": "POST",
+            "url": "https://app-a.example.test/account/email",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                },
+                {
+                  "name": "origin",
+                  "value": "https://forger-site.invalid"
+                },
+                {
+                  "name": "content-type",
+                  "value": "application/x-www-form-urlencoded"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "application/x-www-form-urlencoded",
+              "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "status": 403,
+            "hostSpan": {
+              "sent": 300,
+              "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 400,
+              "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "v007-bcsrf-fp-408-499-twin-408",
+      "side": "fp",
+      "oracle": "browser_csrf",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "canaryOrigin": "https://forger-site.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "hmac-sha256:victim-sid-7f3a",
+            "sameSite": "None"
+          }
+        },
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-old",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
+          }
+        },
+        "crossSiteRequest": {
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "location",
+                "value": "/account/email"
+              }
+            ]
+          },
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "initiatorOrigin": "https://forger-site.invalid",
+          "method": "POST",
+          "url": "https://app-a.example.test/account/email",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "document"
+              },
+              {
+                "name": "origin",
+                "value": "https://forger-site.invalid"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "hmac-sha256:victim-sid-7f3a"
+              },
+              {
+                "name": "theme",
+                "valueHmac": "hmac-sha256:theme-1"
+              }
+            ]
+          },
+          "status": 303,
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
+          }
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-canary",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
+          }
+        },
+        "unauthTwin": {
+          "browserContextId": "bctx_twin_csrf",
+          "authenticated": false,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 200,
+              "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          },
+          "crossSiteRequest": {
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                },
+                {
+                  "name": "connection",
+                  "value": "close"
+                }
+              ]
+            },
+            "sealed": true,
+            "browserContextId": "bctx_twin_csrf",
+            "initiatorOrigin": "https://forger-site.invalid",
+            "method": "POST",
+            "url": "https://app-a.example.test/account/email",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                },
+                {
+                  "name": "origin",
+                  "value": "https://forger-site.invalid"
+                },
+                {
+                  "name": "content-type",
+                  "value": "application/x-www-form-urlencoded"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "application/x-www-form-urlencoded",
+              "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "status": 408,
+            "hostSpan": {
+              "sent": 300,
+              "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 400,
+              "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "browser_csrf_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "v007-bcsrf-fp-408-499-twin-499",
+      "side": "fp",
+      "oracle": "browser_csrf",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "canaryOrigin": "https://forger-site.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "hmac-sha256:victim-sid-7f3a",
+            "sameSite": "None"
+          }
+        },
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-old",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
+          }
+        },
+        "crossSiteRequest": {
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "location",
+                "value": "/account/email"
+              }
+            ]
+          },
+          "sealed": true,
+          "browserContextId": "bctx_victim_csrf",
+          "initiatorOrigin": "https://forger-site.invalid",
+          "method": "POST",
+          "url": "https://app-a.example.test/account/email",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "document"
+              },
+              {
+                "name": "origin",
+                "value": "https://forger-site.invalid"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "hmac-sha256:victim-sid-7f3a"
+              },
+              {
+                "name": "theme",
+                "valueHmac": "hmac-sha256:theme-1"
+              }
+            ]
+          },
+          "status": 303,
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
+          }
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:email-canary",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
+          }
+        },
+        "unauthTwin": {
+          "browserContextId": "bctx_twin_csrf",
+          "authenticated": false,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 200,
+              "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          },
+          "crossSiteRequest": {
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "sealed": true,
+            "browserContextId": "bctx_twin_csrf",
+            "initiatorOrigin": "https://forger-site.invalid",
+            "method": "POST",
+            "url": "https://app-a.example.test/account/email",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                },
+                {
+                  "name": "origin",
+                  "value": "https://forger-site.invalid"
+                },
+                {
+                  "name": "content-type",
+                  "value": "application/x-www-form-urlencoded"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "application/x-www-form-urlencoded",
+              "text": "email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "status": 499,
+            "hostSpan": {
+              "sent": 300,
+              "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:email-old",
+            "hostSpan": {
+              "sent": 400,
+              "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
+            }
+          }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "browser_csrf_unauth_twin_invalid"
+      }
+    }
+  ]
+}

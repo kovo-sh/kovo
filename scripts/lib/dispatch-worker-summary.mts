@@ -7,13 +7,17 @@
  * `<branch>-<timestamp>-<pid>-<salt>.log`; `--log <path>`). stdout gets `[dispatch-worker] PROGRESS` heartbeats, then a
  * compact (<= ~25 line) summary whose first line is machine-readable
  * (`[dispatch-worker] DONE status=... exit=... log=...`). `--stream` restores full passthrough. A kernel reviewer's
- * verdict line is data for the dispatcher (the host runs the scripts in it), so it is always the last line, never cut.
+ * verdict line and the answer of an absence proof's review are data for the host, so they always come last, never cut.
  */
 import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { AUTH_MISSING } from './dispatch-claude-auth.mts'
-import { DISPATCH_DONE_MARKER, REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
+import {
+  ABSENCE_REVIEW_MARKER,
+  DISPATCH_DONE_MARKER,
+  REVIEW_VERDICT_MARKER,
+} from './dispatch-summary-marker.mts'
 import {
   CLEAN_FALLBACK_STATUS,
   type Env,
@@ -275,9 +279,12 @@ export function formatDispatchSummary({
     lines.push(`reason: ${String(res.reason).slice(0, 300)}`)
   const result = String(resultText ?? '').split(/\r\n?|\n/)
   const at = result.findLastIndex(l => l.trimStart().startsWith(`${REVIEW_VERDICT_MARKER} `))
-  const verdict = at < 0 ? [] : result.splice(at, 1)
-  const maxLines = SUMMARY_MAX_LINES - verdict.length
-  const body = truncateResultText(result.join('\n'), { maxLines: maxLines - lines.length - 1 })
-  if (body || verdict.length) lines.push('--- result ---', ...(body ? body.split('\n') : []))
-  return `${[...lines.slice(0, maxLines), ...verdict].join('\n')}\n`
+  const isData = (l: string, i: number): boolean =>
+    i === at || l.trimStart().startsWith(ABSENCE_REVIEW_MARKER)
+  const data = result.filter(isData)
+  const prose = result.filter((l, i) => !isData(l, i)).join('\n')
+  const maxLines = Math.max(lines.length + 1, SUMMARY_MAX_LINES - data.length)
+  const body = truncateResultText(prose, { maxLines: maxLines - lines.length - 1 })
+  if (body || data.length) lines.push('--- result ---', ...(body ? body.split('\n') : []))
+  return `${[...lines.slice(0, maxLines), ...data].join('\n')}\n`
 }

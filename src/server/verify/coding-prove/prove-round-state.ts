@@ -6,6 +6,7 @@ import {
   roundProbeAnchorOf,
   type RoundProbeAdjudication,
   type RoundProbeSource,
+  type RoundScriptPhase,
 } from './prove-round-probe.ts'
 import type {
   ProofScriptErrorClass,
@@ -34,7 +35,7 @@ import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-
 import type { HostMintedBooleanPairChallenge } from '../../kernel/support/boolean-parity-core.ts'
 import type { HostMintedOracle } from '../../kernel/support/host-mint-oracle.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
-import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
+import type { PlaneDeliverySource } from './prove-chain-types.ts'
 import {
   newSharedRoundForkLedger,
   type HopDial,
@@ -51,6 +52,7 @@ import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { BracketedPostRead } from './prove-post-read-bracket.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
+import type { ReadbackReplyBody } from '../../boundary/transport/canary-broker-types.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -72,6 +74,7 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import type { RoundSettlementIntent } from './choreography/control-arm-builders.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
+import { newRoundForgedSessions, type RoundForgedSessions } from './prove-forge-session-ledger.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
@@ -116,39 +119,19 @@ export type RoundLedgerMintKind =
   | 'booleanOperandEqual'
   | 'booleanOperandUnequal'
 
-/**
- * The `kovo.bindFromHop` mint kind: a target-produced chain value held under an opaque handle (substituted on egress,
- * scrubbed from views). Neither a `kovo.mint(kind)` argument nor a composite-mint component.
- */
-type ChainValueMintKind = 'chainValue'
-
-/**
- * One `kovo.bindFromHop` chain value: its opaque handle, the hop exchange that produced it (whose response answered it,
- * or after which a sealed SMTP / webhook delivery carried it) and where the host read it.
- */
-export interface ChainValueRecord {
-  readonly handle: ChainValueHandle
-  readonly producer: ExchangeId
-  readonly source: ChainValueSource
+/** One mail or webhook `kovo.delivery` read: where it was sealed, the exchange that caused it and every text it carried. */
+export interface ReadPlaneDelivery {
+  readonly source: PlaneDeliverySource
+  readonly producerId: string
+  readonly texts: readonly string[]
 }
-
-/**
- * The round's proof chain (`prove-chain-ledger.ts`): undeclared, or declared with its hops (exchange ids in host order),
- * its bound chain values (plaintexts live in `mints` as kind `chainValue`) and the edges later hops carried forward.
- */
-export type RoundChainState =
-  | { readonly kind: 'undeclared' }
-  | {
-      readonly kind: 'declared'
-      readonly hops: ExchangeId[]
-      readonly values: ChainValueRecord[]
-      readonly edges: ChainEdgeIntent[]
-    }
 
 interface MintEntry {
   readonly handle: string
-  readonly kind: ProveMintKind | RoundLedgerMintKind | ChainValueMintKind
+  readonly kind: ProveMintKind | RoundLedgerMintKind
   readonly plaintext: string
+  /** What an `oobCanary` callback URL serves whoever fetches it; absent: another kind of mint. */
+  readonly reply?: ReadbackReplyBody
 }
 
 /** One host-minted `browser_exec` sink nonce (its plaintext also sits in `mints` under `handle`). */
@@ -257,8 +240,9 @@ export interface MathMintRecord {
   readonly benignLiteral: string
   readonly openDelim: string
   readonly closeDelim: string
-  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited `a*b`); a host-minted sibling reuses it. */
+  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited infix); a host-minted sibling reuses it. */
   readonly template: string | null
+  /** The host-stamped operands and `operator`; a host-minted sibling reuses the operator. */
   readonly challenge: HostMintedExpressionChallenge
 }
 
@@ -297,6 +281,8 @@ export interface RoundState {
   readonly choreography: RoundChoreographyState
   /** The tag-free probe this round's settlement adjudicated last (`adjudicateRoundProbe`; `null`: none). */
   probeAdjudication: RoundProbeAdjudication | null
+  /** Whether the script may still send; the round runner ends it before the host settles (a sub-round copies it). */
+  scriptPhase: RoundScriptPhase
   readonly deferred: Array<() => unknown>
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
@@ -346,8 +332,10 @@ export interface RoundState {
   readonly deltaMints: Map<string, HostDeltaMint>
   /** Websockets the round still holds open; `closeRoundSockets` disposes them. */
   readonly openWsSockets: Set<RoundSocketHandle>
-  /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
-  chain: RoundChainState
+  /** The deliveries `kovo.delivery` read this round, by delivery id. */
+  readonly planeDeliveries: Map<string, ReadPlaneDelivery>
+  /** The sessions the host forged this round and the keys it signed them with (`kovo.forgeSession`). */
+  readonly forgedSessions: RoundForgedSessions
   /** Completed `kovo.probe` calls of the round (`prove-fork-blocks.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
   /** The phases of the round's proof and what its probe is anchored on (`prove-phase-ledger.ts`; never a sub-round's). */
@@ -373,6 +361,8 @@ export interface RoundState {
   bracketPeer: BracketPeerCustody
   /** Ms every `kovo.control` exit lists the drop dir (`0`: none); a settlement whose control watch fell short raises it. */
   asyncFsControlHoldMs: number
+  /** Whether a phase resolved by the two-write tie-break of a sentinel read: the round may settle as that read alone. */
+  usedStagedSentinelRead: boolean
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
   /** Which vault credentials the round's session reads present (`prove-vault-atom-isolation.ts`). */
@@ -513,12 +503,13 @@ export type PreProbeObserve = 'unsent' | 'sent' | 'ablated'
  */
 export type BracketPeerCustody = 'deferrable' | 'deferred' | 'deferred_creditable' | 'required'
 
-/** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
+/** Fresh, empty round-scoped clock and browser-exec / websocket / delivery ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
   | 'choreography'
   | 'hostClock'
   | 'probeAdjudication'
+  | 'scriptPhase'
   | 'jarRotationListeners'
   | 'secretCustody'
   | 'wsLedger'
@@ -529,7 +520,8 @@ export const newRoundExecLedgers = (): Pick<
   | 'webauthnMints'
   | 'deltaMints'
   | 'openWsSockets'
-  | 'chain'
+  | 'planeDeliveries'
+  | 'forgedSessions'
   | 'proveCalls'
   | 'phases'
   | 'settleSeries'
@@ -539,6 +531,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'preProbeObserve'
   | 'bracketPeer'
   | 'asyncFsControlHoldMs'
+  | 'usedStagedSentinelRead'
   | 'vaultAtomReads'
   | 'standingSettlement'
   | 'earlierRounds'
@@ -546,6 +539,7 @@ export const newRoundExecLedgers = (): Pick<
   choreography: newRoundChoreographyState(),
   hostClock: newRoundOrderClock(),
   probeAdjudication: null,
+  scriptPhase: { kind: 'open' },
   jarRotationListeners: new Set(),
   secretCustody: [],
   wsLedger: { ordinal: 0, inputs: new Map() },
@@ -556,7 +550,8 @@ export const newRoundExecLedgers = (): Pick<
   webauthnMints: [],
   deltaMints: new Map(),
   openWsSockets: new Set(),
-  chain: { kind: 'undeclared' },
+  planeDeliveries: new Map(),
+  forgedSessions: newRoundForgedSessions(),
   proveCalls: [],
   phases: newRoundPhaseLedger(),
   settleSeries: [],
@@ -566,6 +561,7 @@ export const newRoundExecLedgers = (): Pick<
   preProbeObserve: 'unsent',
   bracketPeer: 'deferrable',
   asyncFsControlHoldMs: 0,
+  usedStagedSentinelRead: false,
   vaultAtomReads: { kind: 'whole_login' },
   standingSettlement: null,
   earlierRounds: [],
@@ -601,6 +597,7 @@ export function subRoundOf(
     },
     dbRowSnapshots: newDbBracketLedger(),
     postReads: [],
+    usedStagedSentinelRead: false,
   }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,
@@ -652,6 +649,8 @@ export interface RoundExecutionResult {
   readonly failedStage?: string | undefined
   readonly reasonCode: string
   readonly errorClass?: ProofScriptErrorClass | undefined
+  /** Set only by `settlementTransportRejection`: the transport's own code of the failed settlement send. */
+  readonly sendCode?: string | undefined
   readonly hint?: string | undefined
   /** The settlement's closed typed witness family (`prove-reject-facts-types.ts`); absent: none attached yet. */
   readonly facts?: RoundRejectFacts | undefined
@@ -731,8 +730,7 @@ export function custodyMintsOf(
 }
 
 /**
- * `body` with every host-minted plaintext (canaries, arms, challenges) replaced by an empty string. Chain values are
- * target-produced, not host secrets: a host-built control replays them verbatim (blanking one would retarget it).
+ * `body` with every host-minted plaintext (canaries, arms, challenges) replaced by an empty string.
  */
 export function blankMintedSecrets(
   body: string | undefined,
@@ -741,7 +739,6 @@ export function blankMintedSecrets(
 ): string | undefined {
   if (body === undefined) return undefined
   const secrets = [...state.mints.values()]
-    .filter(m => m.kind !== 'chainValue')
     .map(m => m.plaintext)
     .filter(p => p.length >= 4 && p !== keep)
   return secrets.reduce((out, secret) => wireSwapMint(out, secret, ''), body)

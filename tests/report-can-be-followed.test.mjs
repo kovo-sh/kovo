@@ -370,6 +370,7 @@ function routesOf(t, tell) {
   )
   assert.equal(checkpoint.kind, 'loaded')
   const { surface } = buildRunCoverageSummary({
+    sensorHealth: { kind: 'not_recorded' },
     ...{ routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' },
     checkpoint,
   })

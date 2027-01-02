@@ -14,7 +14,6 @@ import type {
 } from '../../../domain.ts'
 import { isActiveFinding, type FindingProvenanceFields } from '../../../report-summary.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { summarizeReportChainSteps } from '../../run-status.ts'
 import * as tables from '../schema.ts'
 import {
   assessmentAssignments,
@@ -34,6 +33,7 @@ import {
   MAIN_PART_STOPPED_AT_BUDGET_EVENT,
   PRICE_LOOKUP_FAILED_EVENT,
 } from '../../core/ports/llm-spend.ts'
+import { STORED_ANSWERS_LOST_EVENT } from './lost-answers.ts'
 import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
@@ -409,8 +409,11 @@ export function selectReportFindings(
     })
 }
 
-/** What the budget, or an early end, kept the run from doing, as recorded: the last word of each kind, in the order of the run. */
-export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
+/**
+ * What the run itself recorded that it could not do, or that a budget or an early end kept it from: the last word of each kind,
+ * in the order of the run.
+ */
+export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
   const last = new Map<string, string>()
   const rows = session.db
     .select({ kind: tables.events.kind, message: tables.events.message })
@@ -423,6 +426,7 @@ export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string):
           MAIN_PART_STOPPED_AT_BUDGET_EVENT,
           MAIN_PART_ENDED_EARLY_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
+          STORED_ANSWERS_LOST_EVENT,
         ]),
       ),
     )
@@ -432,23 +436,36 @@ export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string):
   return [...last.values()]
 }
 
-/** Chain-step report metrics of the current goal revision; pushes untested / revoked-step gaps. */
+/** How many follow-ups of the current goal revision the model answered; names the others in the gaps. */
 export function reportChainStepMetrics(snapshot: RunDetailSnapshot, run: Run, gaps: string[]) {
-  const currentSteps = snapshot.chainSteps.filter(s => s.goalRevision === run.goalRevision)
-  const stepMetrics = summarizeReportChainSteps(currentSteps)
-  const chainStepsCompleted = stepMetrics.completed
-  const chainStepsUntested = stepMetrics.untested
-  if (chainStepsUntested > 0) {
-    gaps.push(
-      `${chainStepsUntested} planned investigation ${chainStepsUntested === 1 ? 'step remained' : 'steps remained'} untested when this report was saved.`,
-    )
+  const count = { answered: 0, unanswered: 0, revoked: 0 }
+  for (const { status, goalRevision } of snapshot.chainSteps) {
+    if (goalRevision !== run.goalRevision) continue
+    switch (status) {
+      case 'complete':
+        count.answered += 1
+        break
+      case 'tainted':
+        count.revoked += 1
+        break
+      case 'ready':
+      case 'canceled':
+      case 'model_failure':
+        count.unanswered += 1
+        break
+      default:
+        assertNever(status, 'Unhandled ChainStepStatus')
+    }
   }
-  if (stepMetrics.tainted > 0) {
+  if (count.unanswered > 0)
     gaps.push(
-      `${stepMetrics.tainted} chain ${stepMetrics.tainted === 1 ? 'step was' : 'steps were'} omitted due to mid-run scope revocation.`,
+      `${count.unanswered} ${count.unanswered === 1 ? 'follow-up has' : 'follow-ups have'} no answer from the model.`,
     )
-  }
-  return { chainStepsCompleted, chainStepsUntested }
+  if (count.revoked > 0)
+    gaps.push(
+      `${count.revoked} ${count.revoked === 1 ? 'follow-up was' : 'follow-ups were'} omitted because the host left the approved scope.`,
+    )
+  return { chainStepsCompleted: count.answered, chainStepsUntested: count.unanswered }
 }
 
 /** OWASP coverage rows of the current goal revision on approved origins. */

@@ -60,13 +60,11 @@ function seamOver(
     requestId: randomUUID(),
     name: 'app-a',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'KIS parity',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 0,
@@ -84,6 +82,7 @@ function seamOver(
       return dropBodies ? null : store.readKisExchange(id, sha256)
     },
     event: (_runId: string | null, kind: string) => void events.push(kind),
+    recordProofAttempt: () => {},
     run: (id: string) => store.run(id),
   }
   const seam = createTestExecutionSeam({
@@ -143,7 +142,7 @@ describe('live KIS replay parity', () => {
       [[PARITY, 'diagnostic']],
     )
     assert.equal(s.count('parity.diverged'), 1)
-    assert.equal(s.kis.linkage.linkOf('leak', true).kind, 'linked')
+    assert.equal(s.kis.linkage.linkOf('leak', true, []).kind, 'linked')
     assert.ok(!s.events.includes('v11.kis.persist_failed'), 'the row did persist')
   })
 

@@ -14,13 +14,13 @@ import { describe, it, type TestContext } from 'node:test'
 
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { markupTraceOf } from '../src/server/verify/coding-prove/prove-markup-trace.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { realRoundLedger } from './helpers/real-scan-seam.ts'
 
 const CSRF = 'c5rfPlainValue0011'
 const STATE_TOKEN = 'st4teTokenValue2233'
@@ -81,11 +81,7 @@ async function appA(t: TestContext, render: (text: string) => string) {
     personas: rt.personas,
     onAnomaly: () => {},
   })
-  type Deps = ConstructorParameters<typeof RunRoundLedger>[0]
-  const { kernel } = new RunRoundLedger({
-    ...{ srt: rt, routeLedger, wireIndexFile: () => null },
-    ...{ spillRouteCoverage: async () => {}, counter: () => {} },
-  } as unknown as Deps).runtimeFor('w1')
+  const { kernel } = realRoundLedger(rt, origin, () => {}, routeLedger).rounds.runtimeFor('w1')
   let round = 0
   const explore = async (
     script: string,

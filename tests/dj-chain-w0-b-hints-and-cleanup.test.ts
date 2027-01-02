@@ -3,25 +3,18 @@
  *
  *   TP     the actor's own earlier write is the only suspected grant: the hint keeps the setup and still names the review;
  *   CLEAN  a grant to the actor, alone or beside that write, still reports pollution;
- *   plus   an accepted seed the host could not anchor is worded apart from a seed that was never minted, and a declared chain
+ *   plus   an accepted seed the host could not anchor is worded apart from a seed that was never minted, and a chain
  *          with no carried value is still refused before the kernel.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  formatSameActorChainHint,
   liveIntakeHintOf,
   liveIntakeOf,
-  namesReviewStanding,
 } from '../src/server/verify/coding-prove/projector/authz-core-lane.ts'
 import { settleChainReceipt } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
-import {
-  chainScalarOf,
-  hopIdOf,
-  MAX_CHAIN_HOPS,
-  swapHandles,
-} from '../src/server/verify/coding-prove/prove-chain-types.ts'
-import { declareRoundChain } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { hopIdOf, MAX_CHAIN_HOPS } from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -32,10 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  NO_RUN_AUTHORITY,
-  statePollutionOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -93,38 +83,27 @@ const grant = fact('g2', 11, ADMIN, 'POST /roles/grant', { member: ACTOR })
 const intakeOf = (s: KernelInputSnapshotV1) => liveIntakeOf(() => s, 'run')
 const DISCARD = /isolate setup and probe in a fresh round|NOT sealed|state change came from/
 
-describe("the actor's own earlier chain write", () => {
-  test('TP: it is told as shown to the reviewer, and the hint keeps the review standing', () => {
-    const s = round([strip])
-    const intake = intakeOf(s)
-    assert.ok(intake.kind === 'chain_write_shown', JSON.stringify(intake))
-    assert.deepEqual(intake.grantExchangeIds, ['g'])
-    const hint = liveIntakeHintOf(intake)
-    assert.ok(hint.startsWith(formatSameActorChainHint('g')), hint)
-    assert.doesNotMatch(hint, DISCARD)
-    // What the review reads off the round without that write is what the rest of the hint says.
+describe('an earlier write that may be a grant', () => {
+  test('TP: it costs the round nothing: the prover reads what it would without that write', () => {
     const without = intakeOf(round([]))
-    assert.equal(intake.wire.kind, without.kind)
-    assert.ok(hint.endsWith(liveIntakeHintOf(without)), hint)
-    // The evaluator itself is not relaxed: read on its own, the capsule is as polluted as ever.
-    assert.ok(statePollutionOf(s, NO_RUN_AUTHORITY))
+    for (const before of [[strip], [grant], [strip, grant]]) {
+      const intake = intakeOf(round(before))
+      assert.deepEqual(intake, without)
+      assert.doesNotMatch(liveIntakeHintOf(intake), DISCARD)
+    }
   })
 
-  test('the bare sentence keeps the words `prove-host-gap.ts` reads the standing by', () => {
-    assert.equal(namesReviewStanding(formatSameActorChainHint('g')), true)
-  })
-
+  const refused = fact('r', 5, ACTOR, RESET, { notify: 'no' }, { status: 403 })
   for (const [name, before] of [
-    ['a grant to the actor beside it', [strip, grant]],
-    ['a grant to the actor alone', [grant]],
+    ['beside the chain write', [refused, strip, grant]],
+    ['alone', [refused, grant]],
   ] as const)
-    test(`CLEAN: ${name} still reports pollution`, () => {
+    test(`CLEAN: a grant that lifted a refusal, ${name}, still reports pollution`, () => {
       const intake = intakeOf(round(before))
       assert.ok(intake.kind === 'refused', JSON.stringify(intake))
       assert.equal(intake.reason, 'intervening_state_pollution')
       const hint = liveIntakeHintOf(intake)
       assert.match(hint, DISCARD)
-      assert.doesNotMatch(hint, /prober's own chain/)
     })
 })
 
@@ -163,15 +142,12 @@ describe('missing_host_victim_canary tells an unanchored seed from a missing one
 })
 
 describe('shared chain helpers', () => {
-  test('hop ids, scalars and the handle swap read the same everywhere', () => {
+  test('hop ids read the same everywhere', () => {
     assert.equal(MAX_CHAIN_HOPS, 8)
     assert.equal(hopIdOf(0), 'hop0')
-    assert.deepEqual(['a', 7, Number.NaN, null, {}].map(chainScalarOf), ['a', '7', '', '', ''])
-    const swaps = new Map([['x1', 'y1']])
-    assert.equal(swapHandles('/a/x1?b=x1', swaps), '/a/y1?b=y1')
   })
 
-  test('settlement: an undeclared chain is the single-hop result; a declared empty one is refused', () => {
+  test('settlement: a round that shows no chain is the single-hop result; an empty chain is refused', async () => {
     const counted: string[] = []
     const log = new HostFactLog({ runId: 'r', signingKey: 'k' })
     const recording = bindRecordedEvidence(log, () => assert.fail('no request is sent'))
@@ -185,10 +161,11 @@ describe('shared chain helpers', () => {
     const sets = [new Set<never>(), new Map<never, never>()] as const
     const { state } = openRoundSandbox(core, 1, 1, input, ...sets, [], PROOF_ROUND_IO, null)
     const single = { confirmed: false, reasonCode: 'x' } as const
-    assert.equal(settleChainReceipt(core, state, single, 'bfla'), single)
+    assert.equal(await settleRoundChain(core, state, single, 'bfla'), single)
     assert.deepEqual(counted, [])
-    declareRoundChain(state, [], () => {})
-    const empty = settleChainReceipt(core, state, single, 'bfla')
+    const alone = { exchangeId: 'x', actorPersona: 'anonymous', usedHandles: [] } as never
+    const chain = { hops: [alone], edges: [] } as const
+    const empty = settleChainReceipt(core, state, single, 'bfla', chain)
     assert.equal(empty.confirmed, false)
     assert.match(empty.hint ?? '', /chain_edges_empty/)
     assert.deepEqual(counted, ['coding_prove.chain_receipt_refused.chain_edges_empty'])

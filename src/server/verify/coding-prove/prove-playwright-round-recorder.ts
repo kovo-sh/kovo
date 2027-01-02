@@ -2,10 +2,12 @@
  * Live page -> round exchange ledger bridge (`layer: verify`): the {@link LiveRoundTap} a proof / explore round hands
  * every `user.newPage()` lease it opens. The lease's hops ride the round's OWN broker jar (`scopeRef`: the round
  * session's broker handle, the very jar its `kovo.http` hops ride), so a page's `Set-Cookie` rotation is the round's
- * and a `kovo.http` rotation is re-mirrored into the page; every operation-bearing page hop (never a passive static
+ * and a `kovo.http` rotation is re-mirrored into the page; every operation-bearing page hop (never a static
  * resource or asset hydration) is committed through the SAME `commitRoundExchange` a `kovo.http` hop uses: one `seq`,
  * one exchange id (the run recorder's), canary attribution, and host order ticks on the round's one causal axis (sent
  * when the hop was admitted to the broker, done when its response landed, before Chromium was fulfilled).
+ *
+ * An image or media a route produced is committed in an explore round only: a proof round's evidence never holds one.
  *
  * Every answered hop is committed losslessly, in the forms a `kovo.http` hop is: a repeated query key keeps each ordered
  * pair in `pathAndQuery` (the kernel view reads it whenever the single-value `query` record cannot carry every pair), and
@@ -37,6 +39,8 @@
  * `user.fetch` write does, so the viewers' clean twins render (`captureTwinsBeforePausedPageWrite`) while it is held
  * back, on the round's own origin admission. {@link pausedWriteSweepOf} bounds that wait.
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { noAnswerError } from './prove-transport-error.ts'
 import type {
   LiveRoundHop,
   LiveRoundJarAssignment,
@@ -47,6 +51,7 @@ import type {
   LiveUncommittedHop,
   LiveUnsentHop,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import { requestSurfaceOf } from '../../boundary/browser/wire-tap-resource-types.ts'
 import { isTopLevelDocumentExchange } from '../../boundary/browser/browser-session-hydration.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
@@ -378,6 +383,9 @@ export function openPlaywrightRoundRecorder(
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
+      const surface = requestSurfaceOf(request.resourceType)
+      // A proof settles on the operations it names: an image its page loads stays out of its evidence.
+      if (surface.kind === 'unanswered_media' && !state.explore) return null
       // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
       const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
       const shown = lease.kind === 'page' ? lease.documentRef : null
@@ -392,10 +400,10 @@ export function openPlaywrightRoundRecorder(
       const resBody = hop.wireView?.body ?? capturedBodyText(readCompleteBrokerBody(exchange))
       const pInfo = personaInfoOf(core, persona)
       const attested = exchange.credentialFingerprint
-      const credentialFingerprint = exchangeCredentialFingerprintOf(core, persona, {
-        kind: 'http',
-        attested,
-      })
+      const credentialFingerprint = unwrapOrThrow(
+        exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested }),
+        noAnswerError,
+      )
       const recorded = commitRoundExchange(core, state, {
         channel: 'page',
         recorderExchangeId: hop.exchangeRef,
@@ -439,7 +447,7 @@ export function openPlaywrightRoundRecorder(
         voidSessionGaps(state.exchanges, exchange.personaSession, core.onCounter)
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
-      recordDiffArmPageHop(recorded, hop.redirectedFrom)
+      recordDiffArmPageHop({ recorded, redirectedFrom: hop.redirectedFrom, surface })
       if (body.wire) core.onCounter?.(LIVE_ROUND_BYTES_BODY_SEALED)
       if (repeatsQueryKey(url)) core.onCounter?.(LIVE_ROUND_REPEATED_QUERY_RECORDED)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)

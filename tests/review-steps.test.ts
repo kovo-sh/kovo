@@ -200,11 +200,11 @@ test('each review shows the verdict it gave itself, whatever the case settled on
   review.opened(first)
   turn(first, 0, 1_000)
   assert.deepEqual(results(true), [['First review', null]], 'no verdict yet')
-  verdict(first, 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
+  verdict(first, 'open')
   all.at(2_000)
   review.reopened(first, { ...second, caseFile: 'The second case.' })
   turn(second, 2_000, 3_000)
-  verdict(second, 'INSUFFICIENT_EVIDENCE')
+  verdict(second, 'low')
   turn(second, 3_000, 4_000)
   assert.deepEqual(results(true).at(-1), ['Second review', null], 'at work on another verdict')
   verdict(second)
@@ -222,12 +222,12 @@ test('each review shows the verdict it gave itself, whatever the case settled on
 test('a review that gave no verdict, or one with an unknown label, does not make one up', () => {
   const resultWith = (...labels: string[]) => {
     const all = run()
-    const { review, packet, plan, turn, verdict } = all.openClose()
+    const { review, packet, plan, turn, olderVerdict } = all.openClose()
     plan(reviewed('a'))
     const a = packet('a')
     review.opened(a)
     turn(a, 0, 1_000)
-    for (const label of labels) verdict(a, label)
+    for (const label of labels) olderVerdict(a, label)
     review.settled(a, CLEARED)
     const rows = all.rows()
     return under(rows, leadOf(rows))[0]!.result

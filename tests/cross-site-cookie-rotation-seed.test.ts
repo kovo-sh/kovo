@@ -18,7 +18,6 @@ import {
 } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import { attestedCrossSiteCookies } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import { crossSiteCookieHmac } from '../src/server/boundary/browser/browser-witness-wire-ledger.ts'
-import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -28,14 +27,14 @@ import {
   overlaidPersonaCookies,
   parseSetCookieHeaderEntries,
 } from '../src/server/boundary/transport/broker-jar-cookies.ts'
-import type { Grant, JarKeyScope } from '../src/server/boundary/transport/broker.ts'
+import type { JarKeyScope } from '../src/server/boundary/transport/broker.ts'
 import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { roundCookieSourceOf } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
-const RUN = 'run-cross-site-rotation'
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
 const PERSONA = 'owner'
-const ASSIGNMENT = 'a1'
 const ROUND = roundSessionBrokerHandle('r1:1')
 const KEY = Buffer.alloc(32, 7)
 const VAULT = 'vault_session_0123456789abcdef'
@@ -64,27 +63,18 @@ async function harness(
     ...{ sameSite: 'None' as const, issuedSameSite: 'None' as const },
     ...c,
   }))
-  const value = cookies.map(c => `${c.name}=${c.value}`).join('; ')
-  const session = { headerType: 'cookie', value, adapterUsed: 'test', bundle: { cookies } }
-  const persona = {
-    ...{ id: PERSONA, handle: PERSONA, authKind: 'login', secret: '', secretRef: '' },
-    ...{ originAllowlist: [origin], session },
-  }
-  const grant = {
-    ...{ origin, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 1000 },
-    canRead: (o: string) => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => undefined,
-    personas: new Map([[PERSONA, persona]]),
-    scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin], runId: RUN },
-  } as unknown as Grant
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   cleanups.push(async () => {
-    broker.closeTransport()
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
-  const scope = { persona: PERSONA, runId: RUN, assignmentId: ASSIGNMENT, session: ROUND }
+  const t: Parameters<typeof realGrant>[0] = {
+    after: fn => void cleanups.push(async () => void (await (fn as () => unknown)())),
+  }
+  const { grant, broker, run, assignmentId, signInAgain } = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 1000 },
+    personas: [{ handle: PERSONA, authKind: 'login', signedIn: { cookies } }],
+  })
+  const scope = { persona: PERSONA, runId: run.id, assignmentId, session: ROUND }
   /** One brokered hop whose response carries `lines`. */
   const hop = async (lines: readonly string[], on: JarKeyScope = scope) => {
     const query = new URLSearchParams(lines.map(line => ['c', line]))
@@ -101,21 +91,29 @@ async function harness(
   const target = new URL(origin)
   const effective = (on: JarKeyScope = scope) => broker.effectiveCrossSiteCookies(on, target, grant)
   const pairs = (on?: JarKeyScope) => effective(on).map(c => `${c.name}=${c.value}`)
-  return { broker, grant, origin, target, wire, scope, hop, effective, pairs }
+  const roundSource = { kind: 'round_jar', session: ROUND, assignmentId } as const
+  /** The persona signs in anew, and its `sid` is `value` then. */
+  const signsInAgain = (value: string) =>
+    signInAgain(PERSONA, { cookies: cookies.map(c => (c.name === 'sid' ? { ...c, value } : c)) })
+  return {
+    ...{ broker, grant, origin, target, wire, scope, hop, effective, pairs, roundSource },
+    signsInAgain,
+  }
 }
 
-const roundSource = { kind: 'round_jar', session: ROUND, assignmentId: ASSIGNMENT } as const
+type Launcher = NonNullable<Parameters<typeof openCrossSiteLiveOrigin>[3]>
 
-const liveOrigin = (h: Awaited<ReturnType<typeof harness>>, browser?: PlaywrightBrowser) =>
+const liveOrigin = (h: Awaited<ReturnType<typeof harness>>, launcher?: Launcher) =>
   openCrossSiteLiveOrigin(
     {
       ...{ targetOrigin: h.origin, universe: CANONICAL_LOGIN, upstreams: new Map() },
-      ...{ cookieSource: roundSource, custody: { kind: 'guarded', admit: async () => undefined } },
+      cookieSource: h.roundSource,
+      custody: { kind: 'guarded', admit: async () => undefined },
       signal: AbortSignal.timeout(30_000),
     },
     h.grant,
     h.broker,
-    browser && (async () => browser),
+    launcher,
   )
 
 describe('effective cross-site cookies', () => {
@@ -151,7 +149,7 @@ describe('effective cross-site cookies', () => {
 
   test('a round that sent nothing yet reads the baseline jar it would clone; a sibling round stays out', async () => {
     const h = await harness()
-    const baseline = { persona: PERSONA, runId: RUN }
+    const baseline = { persona: PERSONA, runId: h.scope.runId }
     await h.hop([`sid=${ROTATED}; ${ATTRS}`], baseline)
     assert.deepEqual(h.pairs(), [`sid=${ROTATED}`])
     await h.hop([`sid=sibling_round_value_0123456789; ${ATTRS}`], {
@@ -160,7 +158,7 @@ describe('effective cross-site cookies', () => {
     })
     assert.deepEqual(h.pairs(), [`sid=${ROTATED}`])
     assert.deepEqual(h.pairs(baseline), [`sid=${ROTATED}`])
-    assert.equal(h.broker.releaseRoundSessionJar(RUN, ROUND), 0, 'reading mints no jar')
+    assert.equal(h.broker.releaseRoundSessionJar(h.scope.runId, ROUND), 0, 'reading mints no jar')
   })
 
   test('a fork no hop entered yet reads the live jar it would clone, on the fork dial of its page', async () => {
@@ -173,11 +171,19 @@ describe('effective cross-site cookies', () => {
   test('a vault refreshed after the rotation wins, as on a brokered hop', async () => {
     const h = await harness()
     await h.hop([`sid=${ROTATED}; ${ATTRS}`])
-    const session = h.grant.personas?.get(PERSONA)?.session
-    const [sid] = session?.bundle?.cookies ?? []
-    assert.ok(session && sid)
-    sid.value = 'fresh_login_value_0123456789'
+    h.signsInAgain('fresh_login_value_0123456789')
     assert.deepEqual(h.pairs(), ['sid=fresh_login_value_0123456789'])
+  })
+
+  test('a cookie cleared on the login before hides nothing of a new one; cleared again, it is gone', async () => {
+    const h = await harness()
+    const clear = [`sid=; Max-Age=0; ${ATTRS}`]
+    await h.hop(clear)
+    assert.deepEqual(h.pairs(), [])
+    h.signsInAgain('fresh_login_value_0123456789')
+    assert.deepEqual(h.pairs(), ['sid=fresh_login_value_0123456789'])
+    await h.hop(clear)
+    assert.deepEqual(h.pairs(), [])
   })
 
   test('a rotation at a narrower path keeps the vault cookie of the wider one', async () => {
@@ -247,7 +253,7 @@ test('a rotation of a host-only cookie keeps its `Domain` twin', () => {
   const entry = { ...write.entry, vaultWrite }
   const held = overlaidPersonaCookies(
     persona as unknown as Parameters<typeof overlaidPersonaCookies>[0],
-    { cookies: new Map([[entry.key, entry]]), cleared: new Map() },
+    { cookies: new Map([[entry.key, entry]]), cleared: new Map(), vaultRefreshedAt: 0 },
     target,
   )
   assert.deepEqual(
@@ -264,7 +270,7 @@ describe('cross-site pages fail closed without a cookie', () => {
     runCrossSiteRead(
       {
         ...{ persona, canaryOrigin: 'https://kovo-cors-0.invalid', from: 'canary', method: 'GET' },
-        ...{ targetUrl: `${h.origin}/`, universe: CANONICAL_LOGIN, cookieSource: roundSource },
+        ...{ targetUrl: `${h.origin}/`, universe: CANONICAL_LOGIN, cookieSource: h.roundSource },
         signal: AbortSignal.timeout(5_000),
       },
       h.grant,
@@ -279,7 +285,10 @@ describe('cross-site pages fail closed without a cookie', () => {
     assert.deepEqual(h.pairs(), [])
     assert.deepEqual(await read(h, PERSONA), none)
     assert.deepEqual(await read(h, 'ghost'), none)
-    const opened = await liveOrigin(h, { close: async () => undefined } as PlaywrightBrowser)
+    const opened = await liveOrigin(h, async () => ({
+      newContext: async () => assert.fail('no context is opened'),
+      close: async () => undefined,
+    }))
     assert.ok(opened.kind === 'open')
     const page = (persona: string) =>
       opened.newPage(persona, AbortSignal.timeout(5_000), { kind: 'unarmed' })
@@ -291,10 +300,10 @@ describe('cross-site pages fail closed without a cookie', () => {
 
 test('a round names its own jar; without broker custody it reads the baseline', () => {
   const state = { session: 'r1:1', caller: RUN_SESSION_CALLER }
-  const bound = { kind: 'bound', assignmentOf: () => ASSIGNMENT }
+  const bound = { kind: 'bound', assignmentOf: () => 'a1' }
   const sourceOf = (originQuiesce: unknown) =>
     roundCookieSourceOf({ originQuiesce } as Parameters<typeof roundCookieSourceOf>[0], state)
-  assert.deepEqual(sourceOf(bound), roundSource)
+  assert.deepEqual(sourceOf(bound), { kind: 'round_jar', session: ROUND, assignmentId: 'a1' })
   assert.deepEqual(sourceOf({ kind: 'unavailable', reason: 'none' }), { kind: 'persona_baseline' })
 })
 

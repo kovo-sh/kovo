@@ -31,8 +31,10 @@ import type {
 } from '../../primitives/obligation-types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldSealedOutcome,
   outcomeAdmits,
+  returnToRedirectResidue,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -44,7 +46,7 @@ import {
   type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
 import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
-import { inertControlFetchFailed, oobTwinShape } from './oob-boundary-tier.ts'
+import { inertControlFetchFailed, oobTwinShape, servedReadShows } from './oob-boundary-tier.ts'
 import {
   evaluateCausalProof,
   type ActorEntitlement,
@@ -242,6 +244,48 @@ const bindSealedArmSpans = (
     )
   })
 
+/** A write answered by a same-origin `302` / `303`: never a login sink, nor a gate that names the way back. */
+const redirectsAfterWrite = (arm: CustodyArm): boolean =>
+  !arm.fact.isReadOperation &&
+  exchangeIsPostRedirectGet(arm.fact) &&
+  returnToRedirectResidue(arm.fact) === null
+
+/**
+ * The inert twin's answer is the redirect a form app gives every submission. A redirect proves no acceptance (a refused
+ * write bounces the same way), so it counts for no more than the `400` / `422` an inert twin may already draw, and only
+ * when the probe was answered by such a redirect too, the last `afterRead` sent after the probe is a served same-origin
+ * read that shows the broker's secret no earlier answer showed, and no listener receipt names the control token. Necessary, never sufficient:
+ * `adaptOobCustody` also requires the derived tier to be that readback (`readbackTier`).
+ */
+function twinRestsOnReadback(
+  p: FactEvidenceProjection,
+  e: OobCustodyEvidence,
+  twin: CustodyArm,
+  probe: CustodyArm,
+  controlToken: string,
+): boolean {
+  const { boundary, listener } = e.callback
+  if (!redirectsAfterWrite(twin) || !redirectsAfterWrite(probe)) return false
+  if (foldSealedOutcome(p.view, twin.ref).kind !== 'other') return false
+  if (listener.hits.some(h => h.token.toLowerCase() === controlToken.toLowerCase())) return false
+  if (boundary.kind !== 'broker_custody' || boundary.readback.kind === 'none') return false
+  const lastId = boundary.readback.afterRead.at(-1)
+  const read = lastId === undefined ? null : sealedArmById(p, lastId)
+  if (read === null || read.fact.origin !== twin.fact.origin) return false
+  return servedReadShows(p, probe, read, boundary.readback)
+}
+
+const twinUnserved = (): CausalAdapterFail =>
+  adapterMiss(
+    'causal_boundary_uncontrolled',
+    'oob_custody',
+    'control_twin_unserved',
+    'bind_host_token',
+  )
+
+/** What settles a control twin: its own answers, or (a redirected one) nothing but a confirmed Tier A readback. */
+type TwinBasis = 'answers' | 'readback'
+
 /**
  * QA-F25EF5CEB: the benign control twin is sealed, never caller-declared. Every leaf control span names its sealed
  * twin arm (not a probe arm) and is exactly that arm's sealed host stamps (n5), each twin arm is served and repeats its
@@ -252,7 +296,7 @@ function controlTwinGate(
   p: FactEvidenceProjection,
   e: OobCustodyEvidence,
   probeArms: readonly CustodyArm[],
-): CausalAdapterFail | null {
+): CausalAdapterFail | TwinBasis {
   const fam = 'oob_custody'
   const ctl = e.callback.control
   const twin = twinArms(e.controlTwin)
@@ -262,7 +306,7 @@ function controlTwinGate(
     'control_span_unbound',
     'cite_projected_arms',
   )
-  if (ctl.kind === 'missing') return twin.length === 0 ? null : unbound
+  if (ctl.kind === 'missing') return twin.length === 0 ? 'answers' : unbound
   const spans: readonly HostExchangeSpan[] =
     ctl.arms.kind === 'direct_trigger' ? [ctl.arms.trigger] : [ctl.arms.write, ctl.arms.trigger]
   if (e.controlTwin.kind !== ctl.arms.kind || twin.length !== probeArms.length) return unbound
@@ -276,18 +320,16 @@ function controlTwinGate(
   if (!bindSealedArmSpans(twin, spans))
     return adapterMiss('causal_spec_malformed', fam, 'control_span_unsealed', 'cite_projected_arms')
   // P2-2B-Pre-5k / 5k5: the carrier names the inert twin's non-resolvable host-minted host (RFC 6761 `.invalid`).
-  const inert =
-    ctl.canary.kind === 'host_minted' &&
-    requestCarries(p, twin[0]!, `://${ctl.canary.value}.invalid/`)
+  const controlToken = ctl.canary.kind === 'host_minted' ? ctl.canary.value : null
+  const inert = controlToken !== null && requestCarries(p, twin[0]!, `://${controlToken}.invalid/`)
+  let basis: TwinBasis = 'answers'
   for (const [i, arm] of twin.entries()) {
-    const fetchFailed = i === twin.length - 1 && inertControlFetchFailed(p, arm, inert)
-    if (!servedOk(p, arm) && !fetchFailed)
-      return adapterMiss(
-        'causal_boundary_uncontrolled',
-        fam,
-        'control_twin_unserved',
-        'bind_host_token',
-      )
+    const last = i === twin.length - 1
+    if (!servedOk(p, arm) && !(last && inertControlFetchFailed(p, arm, inert))) {
+      if (!last || !inert || !twinRestsOnReadback(p, e, arm, probeArms[i]!, controlToken))
+        return twinUnserved()
+      basis = 'readback'
+    }
     const arms = { probe: probeArms[i]!.fact.exchangeId, ctrl: arm.fact.exchangeId }
     const shaped = obligationGate(
       p,
@@ -309,7 +351,7 @@ function controlTwinGate(
   )
   if (ordered !== null) return ordered
   // A host-minted control token (anything else the leaf fails closed) rides the twin's carrier alone.
-  if (ctl.canary.kind !== 'host_minted' || e.callback.canary.kind !== 'host_minted') return null
+  if (ctl.canary.kind !== 'host_minted' || e.callback.canary.kind !== 'host_minted') return basis
   const [ctrlToken, probeToken] = [ctl.canary.value, e.callback.canary.value]
   if (!requestCarries(p, twin[0]!, ctrlToken))
     return adapterMiss(
@@ -323,7 +365,7 @@ function controlTwinGate(
     probeArms.some(a => requestCarries(p, a, ctrlToken))
   )
     return adapterMiss('causal_boundary_uncontrolled', fam, 'control_self_echo', 'bind_host_token')
-  return null
+  return basis
 }
 
 const STORED_TRIGGER = all(
@@ -354,6 +396,12 @@ function storedTriggerGate(
   }
   return obligationGate(p, STORED_TRIGGER, ctx, 'causal_effect_unwitnessed')
 }
+
+/** The proof discharged on the Tier A readback itself (no other derived tier carries this name). */
+const readbackConfirmed = (r: CausalProofEvaluation): boolean =>
+  r.ok &&
+  r.evidence.effect === 'oob_callback' &&
+  r.evidence.oobBoundaryTier === 'response_secret_readback'
 
 export function adaptOobCustody(
   e: OobCustodyEvidence,
@@ -399,8 +447,8 @@ export function adaptOobCustody(
   if (!bindSealedArmSpans(probeArms, probeSpans))
     return adapterMiss('causal_spec_malformed', fam, 'probe_span_unsealed', 'cite_projected_arms')
   const controlled = controlTwinGate(p, e, probeArms)
-  if (controlled !== null) return controlled
-  return evaluateCausalProof(
+  if (typeof controlled !== 'string') return controlled
+  const r = evaluateCausalProof(
     {
       boundary: 'effect_controlled',
       probe: e.probe,
@@ -409,6 +457,8 @@ export function adaptOobCustody(
     },
     p,
   )
+  // The one derived tier decides: a redirected twin never borrows a blind tier its readback did not confirm.
+  return controlled === 'readback' && !readbackConfirmed(r) ? twinUnserved() : r
 }
 
 // ---- blind_exec ----
@@ -419,7 +469,7 @@ export interface BlindExecEvidence {
   readonly probe: CustodyArm
   /** The same sink fed the host literal control (sent before the probe). */
   readonly literalControl: CustodyArm
-  /** The `blind_exec` leaf input: attested channel, host challenge, literal control, channel observations. */
+  /** The `blind_exec` leaf input: attested channel, host challenge, literal control, observations, actor boundary. */
   readonly exec: BlindExecEffectInput
   readonly premises: readonly PremiseHandoff[]
 }
@@ -432,13 +482,13 @@ const LITERAL_CONTROL = all(
   ),
 )
 
-/** P2-2A6 blind-exec slot custody (each only vetoes; runs on the arms' sealed planes). */
+/** P2-2A6 blind-exec slot custody (each only vetoes; runs on the arms' sealed planes): the slot's expression, or why not. */
 function slotGate(
   p: FactEvidenceProjection,
   e: BlindExecEvidence,
   fragments: readonly string[],
   literal: string,
-): CausalAdapterFail | null {
+): CausalAdapterFail | { readonly ok: true; readonly expr: string } {
   const fam = 'blind_exec'
   const expr = blindExecSlotExpression(p, e.probe, e.literalControl, fragments, literal)
   if (expr === null)
@@ -450,7 +500,61 @@ function slotGate(
     )
   return bareArithmetic(expr, fragments)
     ? adapterMiss('causal_boundary_uncontrolled', fam, 'bare_arithmetic', 'bind_host_token')
-    : null
+    : { ok: true, expr }
+}
+
+/** FP-13: the lower tier's replay follows the literal control on the probe's own origin and operation. */
+const LOWER_REPLAY = all(
+  need({ kind: 'before', a: 'ctrl', b: 'lower' }, 'lower_replay_unordered'),
+  need(
+    { kind: 'same', a: 'probe', b: 'lower', axis: ['origin', 'operation'] },
+    'lower_replay_unbound',
+  ),
+)
+const SAME_ACTOR = need({ kind: 'same', a: 'probe', b: 'lower', axis: ['principal'] }, 'same_actor')
+
+/**
+ * Whether a privileged actor's `lowerReplay` is the sealed exchange it names: its span and planes are that arm's, another
+ * persona sent it, it carries the probe's slot expression `expr` with its own operands in place, and no other exchange
+ * of the ledger carried those operands. The rest of the request may differ (each persona binds its own credentials and
+ * anti-forgery token). The leaf already judged what the channel shows of it.
+ */
+function lowerReplaySealed(
+  p: FactEvidenceProjection,
+  e: BlindExecEvidence,
+  fragments: readonly string[],
+  expr: string,
+): boolean {
+  const b = e.exec.actorBoundary
+  if (b.actor !== 'privileged') return true
+  const lower = b.lowerReplay
+  if (lower.kind !== 'observed' || lower.challenge.kind !== 'host_minted') return false
+  const arm = sealedArmById(p, lower.probe.exchange.exchangeId)
+  const own = lower.challenge.fragments
+  if (arm === null || own.length !== fragments.length) return false
+  const [probe, ctrl, low] = [e.probe, e.literalControl, arm].map(a => a.fact.exchangeId)
+  const ctx = { arms: { probe: probe!, ctrl: ctrl!, lower: low! }, groups: {} }
+  return (
+    low !== probe &&
+    low !== ctrl &&
+    arm.fact.actorPersona !== null &&
+    arm.fact.actorPersona !== e.probe.fact.actorPersona &&
+    bindSealedArmSpans([arm], [lower.probe.exchange]) &&
+    requestPlanesSealed(p, arm, lower.probe.request) &&
+    obligationGate(p, LOWER_REPLAY, ctx, 'causal_boundary_uncontrolled') === null &&
+    // The same credentials under another persona's name are still the privileged actor.
+    obligationGate(p, SAME_ACTOR, ctx, 'causal_boundary_uncontrolled') !== null &&
+    requestCarries(
+      p,
+      arm,
+      fragments.reduce((t, f, k) => t.split(f).join(own[k]!), expr),
+    ) &&
+    p.facts.every(f => {
+      if (f.exchangeId === low) return true
+      const other = p.arm(f)
+      return other !== null && !own.some(t => requestCarries(p, other, t))
+    })
+  )
 }
 
 export function adaptBlindExec(
@@ -510,7 +614,16 @@ export function adaptBlindExec(
   // P2-2A6: the slot premise is judged on a discharged leaf (host-minted challenge and literal), so every leaf miss
   // keeps its own typed reason.
   if (!r.ok || ch.kind !== 'host_minted' || lit === '') return r
-  return slotGate(p, e, ch.fragments, lit) ?? r
+  const slot = slotGate(p, e, ch.fragments, lit)
+  if (!slot.ok) return slot
+  return lowerReplaySealed(p, e, ch.fragments, slot.expr)
+    ? r
+    : adapterMiss(
+        'causal_boundary_uncontrolled',
+        fam,
+        'privileged_actor_exec_only',
+        'bind_host_token',
+      )
 }
 
 // ---- sensitive_disclosure ----

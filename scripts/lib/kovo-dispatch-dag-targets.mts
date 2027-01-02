@@ -11,6 +11,7 @@
  * The runner (`runDagDispatch`) syncs a node's own target before it plans (`ensure`) and promotes it after a
  * green finish (`promote`), both through the host's single authoritative target primitives.
  */
+import type { ChildProcess } from 'node:child_process'
 
 export const DAG_TARGET_KEYS = Object.freeze(['targetBranch', 'promoteMain'] as const)
 
@@ -120,13 +121,20 @@ export function dagNodeTargetProblem(
   return null
 }
 
+/** One run's abort scope: a signal sets `aborted` and kills the process group of every child in `children`. */
+export interface RunAbort {
+  readonly aborted: boolean
+  readonly children: Set<ChildProcess>
+}
+
 /** The host's single-target primitives, applied per node (kovo-dispatch.mjs ensureTarget / promoteTargetToMain). */
 export interface NodeTargetPort<O> {
   /** `detail`: the job's result-line detail when its target cannot be used. */
   ensure(
     nodeOpts: O,
   ): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }>
-  promote(nodeOpts: O, exitCode: number): Promise<number>
+  /** `abort`: the run's abort scope; the promotion's merge child joins it. */
+  promote(nodeOpts: O, exitCode: number, abort: RunAbort): Promise<number>
   /** After a landing on the target: sync it now when main changed the same files (kovo-dispatch-target-early-sync.mts). */
   syncEarly(nodeOpts: O): Promise<void>
 }
@@ -154,7 +162,8 @@ export function serializedNodeTargets<O extends { readonly targetBranch: string 
   }
   return {
     ensure: o => serial(o.targetBranch ?? '', () => port.ensure(o)),
-    promote: (o, exitCode) => serial(o.targetBranch ?? '', () => port.promote(o, exitCode)),
+    promote: (o, exitCode, abort) =>
+      serial(o.targetBranch ?? '', () => port.promote(o, exitCode, abort)),
     syncEarly: o => serial(o.targetBranch ?? '', () => port.syncEarly(o)),
   }
 }

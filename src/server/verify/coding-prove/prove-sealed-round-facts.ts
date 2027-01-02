@@ -190,12 +190,15 @@ export interface RoundClaimFacts {
   readonly ownerCanaryServedIn: ReadonlySet<string>
   /** What the `kovo.jar()` the probe signed in held before it (`null`: the probe signed in no such jar). */
   readonly signedInJar: PreProbeJarStanding | null
+  /** Whether the probe named the planted `fsSentinel` file and sent no write nonce (`probeReadsFsSentinel`). */
+  readonly readsFsSentinel: boolean
 }
 
 export const NO_CLAIM_FACTS: RoundClaimFacts = Object.freeze({
   paramNames: new Set<string>(),
   ownerCanaryServedIn: new Set<string>(),
   signedInJar: null,
+  readsFsSentinel: false,
 })
 
 /** The digest of a round no physical sensor watched. */
@@ -203,7 +206,7 @@ export const SILENT_HOST_SENSORS: HostSensorDigest = Object.freeze<HostSensorDig
   oob: { kind: 'none' },
   browserExec: { kind: 'none' },
   fsSentinel: { kind: 'none' },
-  dbDiff: { kind: 'unavailable' },
+  dbDiff: { kind: 'none' },
 })
 
 export interface SealedRoundFacts extends RoundClaimFacts {
@@ -229,7 +232,7 @@ export interface SealedRoundFacts extends RoundClaimFacts {
   readonly tenancy: SealedRoundTenancy
   /** Every `kovo.settle` series of the round, in host order (`RoundState.settleSeries`). */
   readonly settleSeries: readonly SealedSettleSeries[]
-  /** Whether the host ledger pins every owner arm of one polled queued export (`ledgerArmsOf`). */
+  /** Whether the host ledger pins every owner arm of one polled or synchronous export (`ledgerArmsOf`). */
   readonly queuedExport: boolean
   /** The twin custody of the round's ONE `kovo.probe` call (`none`: no race, or several calls). */
   readonly twinKind: ProveTwinKind | 'none'

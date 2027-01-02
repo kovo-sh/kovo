@@ -32,6 +32,7 @@ import type {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const RP = 'http://127.0.0.1:4100'
 const RECEIVER = 'https://receiver.example.invalid'
@@ -73,7 +74,15 @@ const postMessage = (
   receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },
 })
 
-const navigation = (url: string, at: number, redirectFollowUp: boolean, status = 200) => {
+/** One hop of redirect chain `requestId`; a `302` answers with `location`. */
+const navigation = (
+  url: string,
+  at: number,
+  redirectFollowUp: boolean,
+  status = 200,
+  requestId = 'chain-1',
+  location = `${RECEIVER}/cb#access_token=${TOKEN}`,
+) => {
   const exchange: CrossSiteWireExchange = {
     sealed: true,
     loadFailed: false,
@@ -89,13 +98,12 @@ const navigation = (url: string, at: number, redirectFollowUp: boolean, status =
     status,
     responseHeaders: {
       kind: 'lossless',
-      lines:
-        status === 302 ? [{ name: 'location', value: `${RECEIVER}/cb#access_token=${TOKEN}` }] : [],
+      lines: status === 302 ? [{ name: 'location', value: location }] : [],
     },
     responseEntity: { kind: 'lossless', mediaType: 'text/html', text: '' },
     hostSpan: { sent: at, done: at },
   }
-  return { exchange, redirectFollowUp } satisfies CrossSiteRecordedWireExchange
+  return { requestId, exchange, redirectFollowUp } satisfies CrossSiteRecordedWireExchange
 }
 
 /** The two members of `CrossSiteOriginPageSession` the 3A receipt collector reads. */
@@ -142,6 +150,7 @@ function judge(
   p: SsoPageRef,
   redeemWire: RuntimeWireRequestAttestation | null = CLEAN_WIRE,
   baselineWire: RuntimeWireRequestAttestation | null = CLEAN_WIRE,
+  onJudge: () => void = () => {},
 ) {
   const baseline = anonExchange('x_base', null, 401, '{"error":"invalid_token"}', baselineWire)
   const redeem = anonExchange(
@@ -161,7 +170,10 @@ function judge(
   } as unknown as ProveHostCore
   const state = { exchanges: [baseline, redeem], canaries: [] } as unknown as RoundState
   const spanOf = (ex: RecordedProveExchange) => spans.get(ex) ?? null
-  return judgeCrossSiteSso3A(core, state, [p], spanOf, evaluate => evaluate())
+  return judgeCrossSiteSso3A(core, state, [p], spanOf, evaluate => {
+    onJudge()
+    return evaluate()
+  })
 }
 
 const ORIGIN_LINE: RuntimeHostAddedOriginLine = { name: 'origin', value: RP }
@@ -177,7 +189,7 @@ const attest = (
     { accept: 'application/json' },
     { csrfBind: true },
     {
-      reqHeaders: { accept: 'application/json', ...sent },
+      reqHeaders: sentHeadersOf({ accept: 'application/json', ...sent }),
       csrfWireCarriers: [],
       ...extra,
     },
@@ -247,6 +259,59 @@ describe('browser_sso 3A callback sender provenance', () => {
     )
     assert.ok(trustedCrossSiteCallbackArtifacts([viaRedirect]).has(TOKEN))
     assert.equal(judge(viaRedirect)?.judgement.confirmed, true)
+  })
+
+  it('a receiver route that redirects to its own callback path plants no artifact after a real relying-party hop', () => {
+    const planted = `${RECEIVER}/cb?code=${TOKEN}`
+    const realHop = navigation(`${RP}/authorize`, 1300, false, 302, 'real', `${RECEIVER}/cb`)
+    const ownChain = [
+      realHop,
+      navigation(`${RECEIVER}/cb`, 1310, true, 200, 'real'),
+      navigation(`${RECEIVER}/bounce`, 1400, false, 302, 'bounce', planted),
+      navigation(planted, 1500, true, 200, 'bounce'),
+    ]
+    const sameChain = [
+      realHop,
+      navigation(`${RECEIVER}/cb`, 1310, true, 302, 'real', planted),
+      navigation(planted, 1500, true, 200, 'real'),
+    ]
+    const causeUnseen = [realHop, navigation(planted, 1500, true, 200, 'orphan')]
+    for (const entries of [ownChain, sameChain, causeUnseen]) {
+      const p = page([], entries)
+      assert.equal(trustedCrossSiteCallbackArtifacts([p]).size, 0)
+      assert.equal(judge(p), null)
+    }
+  })
+
+  it('a relying-party redirect still confirms when other requests interleave with its chain', () => {
+    const p = page(
+      [],
+      [
+        navigation(`${RP}/authorize`, 1400, false, 302, 'real'),
+        navigation(`${RECEIVER}/bounce`, 1410, false, 302, 'bounce', `${RECEIVER}/cb`),
+        navigation(`${RECEIVER}/cb`, 1420, true, 200, 'bounce'),
+        navigation(`${RECEIVER}/cb`, 1500, true, 200, 'real'),
+      ],
+    )
+    assert.deepEqual([...trustedCrossSiteCallbackArtifacts([p])], [TOKEN])
+    assert.equal(judge(p)?.judgement.confirmed, true)
+  })
+
+  it('a callback repeated thousands of times is judged once per window; a later repeat still confirms', () => {
+    const judgementsOf = (messages: readonly CrossSitePostMessage[]) => {
+      let calls = 0
+      const out = judge(page(messages), CLEAN_WIRE, CLEAN_WIRE, () => calls++)
+      return { calls, confirmed: out?.judgement.confirmed }
+    }
+    const other = JSON.stringify({ state: 'state_not_redeemed_0123456789' })
+    const repeat = (data: string, n: number) =>
+      Array.from({ length: n }, (_, i) => postMessage(RP, data, 1100 + i / 100))
+    const once = judgementsOf(repeat(other, 1))
+    assert.ok(once.calls > 0 && once.confirmed === false)
+    assert.deepEqual(judgementsOf(repeat(other, 10_000)), once)
+    // The same artifact ahead of the baseline cannot confirm, and must not hide its later delivery.
+    const early = postMessage(RP, bearerJson, 500)
+    assert.equal(judgementsOf([early, ...repeat(bearerJson, 50)]).confirmed, true)
   })
 
   it('a relying-party postMessage into a cross-site OOPIF confirms; forged, self-sent or RP-framed ones never do', () => {
@@ -420,7 +485,7 @@ describe('browser_sso 3A callback sender provenance', () => {
     const { wireRequest } = responseWireRequestAttestationOf(
       { Origin: RP },
       {},
-      { reqHeaders: { origin: RP } },
+      { reqHeaders: sentHeadersOf({ origin: RP }) },
     )
     assert.deepEqual(
       [wireRequest.hostAddedHeaders, wireRequest.hostAddedOriginLines],

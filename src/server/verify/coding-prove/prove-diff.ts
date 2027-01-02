@@ -21,6 +21,7 @@
  *   - The tag-free causal slot resolver (`prove-causal-slot-resolver.ts`) then picks the phase's single state-changing
  *     request, else its single request, all sent by one jar; no request, two jars, two writes or two reads are refused.
  *     Of a probe's several writes, the only one that carried a host-minted sink handle is its request.
+ *     A round that reads a minted `fsSentinel` may upload, then trigger: the trigger is its request.
  *     Reads after the write stay in the round ledger, in host order, and fill no slot.
  *   - Explicit return: the phase returns a page response (`return await page.waitForResponse(...)`, `page.goto()`)
  *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
@@ -92,6 +93,7 @@ import {
   type CausalSlotRefusal,
   type CausalSlotResolution,
 } from './prove-causal-slot-resolver.ts'
+import type { requestSurfaceOf } from '../../boundary/browser/wire-tap-resource-types.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
 import {
@@ -117,6 +119,7 @@ import {
   type PhaseSpine,
 } from './prove-phase-runner.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
+import { stagedReadArmOf, type StagedReadPort } from './prove-file-boundary-staged.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
@@ -151,6 +154,7 @@ interface DiffPageHop {
   readonly recorded: RecordedProveExchange
   /** Round exchange id of the hop Chromium redirected this one from (`null`: none). */
   readonly redirectedFrom: string | null
+  readonly surface: ReturnType<typeof requestSurfaceOf>
 }
 
 /** The active phase of the calling async context: its pages, claimable hop count and page ledger hops. */
@@ -239,11 +243,8 @@ export function enrolDiffArmCrossSitePage(page: KovoPage, record: CrossSitePageR
 }
 
 /** A page hop the round committed, in the async context of the phase that opened its page (no-op outside one). */
-export function recordDiffArmPageHop(
-  recorded: RecordedProveExchange,
-  redirectedFrom: string | null,
-): void {
-  diffArmStore.getStore()?.pageHops.push({ recorded, redirectedFrom })
+export function recordDiffArmPageHop(hop: DiffPageHop): void {
+  diffArmStore.getStore()?.pageHops.push(hop)
 }
 
 /** A page hop of the calling phase has no ledger row: attribution judges it by its cause (no-op outside a phase). */
@@ -304,15 +305,18 @@ export type DiffCrossSitePort =
       readonly enrol: (pages: readonly CrossSitePageRecord[]) => Promise<void>
     }
 
-export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
+export interface KovoDiffDeps
+  extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'>, StagedReadPort {
   /** Bind recorded exchanges to settlement slots (`bindSlotArms`). */
   readonly bind: (slots: ProveSlotMap) => void
   /** The script-visible response view of a recorded exchange of this round. */
   readonly view: (recorded: RecordedProveExchange) => unknown
   /** True iff `handle` is one of this round's owner (`victimCanary`) canary mints. */
   readonly isOwnerCanary: (handle: string) => boolean
-  /** True iff `handle` is one of this round's sink mints (`browserExecNonce` / `oobCanary`). */
+  /** True iff `handle` is one of this round's sink mints (`browserExecNonce` / `oobCanary` / `blindExecChallenge`). */
   readonly isSinkHandle: (handle: string) => boolean
+  /** True iff `handle` is a `blindExecChallenge` mint: the only one whose inert literal a control also plants. */
+  readonly isBlindExecHandle: (handle: string) => boolean
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: DiffCallRecord) => void
   /**
@@ -342,6 +346,8 @@ const misuse = (problem: string): ProveSandboxApiMisuseError =>
 interface DiffPhaseRun extends PhaseRun {
   /** Page hop exchange id -> the exchange id Chromium redirected it from. */
   readonly redirects: ReadonlyMap<string, string>
+  /** Images and media its pages loaded: background, unless the phase returned one or sent nothing else. */
+  readonly mediaHopIds: ReadonlySet<string>
   readonly unrecordedPageHops: readonly UnrecordedPageHop[]
 }
 
@@ -390,16 +396,34 @@ function recordedSlotOf(
     : { kind: 'resolved', exchange: units[attested.indexOf(slot.exchange)]! }
 }
 
+/** The handles that name a phase's one planting write among several; any other second write stays ambiguous. */
+function plantedHandleOf(
+  deps: Pick<KovoDiffDeps, 'isSinkHandle' | 'isBlindExecHandle'>,
+  label: AttributedPhase,
+): (handle: string) => boolean {
+  switch (label) {
+    case 'probe':
+      return deps.isSinkHandle
+    case 'control':
+      return deps.isBlindExecHandle
+    case 'beforeRead':
+    case 'afterRead':
+      return () => false
+    default:
+      return assertNever(label, 'AttributedPhase')
+  }
+}
+
 /** The one exchange a phase is attributed to; every unrecorded hop it leaves as background is counted by cause. */
 function attributedExchange(
-  deps: Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle'>,
+  deps: StagedReadPort & Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle' | 'isBlindExecHandle'>,
   label: AttributedPhase,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
-  // Only a probe plants: a control's second write stays ambiguous, whatever it carried.
-  const isSinkHandle = label === 'probe' ? deps.isSinkHandle : () => false
-  const exchange = attributionOf(label, run, browserReceipt, isSinkHandle)
+  const staged = label === 'control' || label === 'probe' ? deps : null
+  const planted = plantedHandleOf(deps, label)
+  const exchange = attributionOf(label, run, browserReceipt, planted, staged)
   for (const hop of run.unrecordedPageHops)
     deps.onCounter?.(`${BACKGROUND_HOP_UNRECORDED}.${hop.cause}`)
   return exchange
@@ -411,6 +435,7 @@ function attributionOf(
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
   isSinkHandle: (handle: string) => boolean,
+  stagedRead: StagedReadPort | null,
 ): RecordedProveExchange {
   const unanswered = run.unrecordedPageHops.filter(isUnanswered)
   if (unanswered.length < run.unrecordedPageHops.length)
@@ -434,20 +459,29 @@ function attributionOf(
       cur = prev
     }
   }
-  const units = run.recorded.filter(e => headOf(e) === e)
+  const id = roundExchangeIdOfResponse(run.value)
+  const hit = typeof id === 'string' ? byId.get(id) : undefined
+  const returned = hit && headOf(hit)
+  const heads = run.recorded.filter(e => headOf(e) === e)
+  const named = heads.filter(e => e === returned || !run.mediaHopIds.has(e.exchangeId))
+  const units = named.length > 0 ? named : heads
   if (units.length === 0 && unanswered.length > 0)
     throw noLedgerRow(label, 'sent only page requests that got no broker answer')
-  const resolved = recordedSlotOf(units, unanswered, isSinkHandle)
-  const id = roundExchangeIdOfResponse(run.value)
+  const slot = recordedSlotOf(units, unanswered, isSinkHandle)
+  const writes = units.filter(e => !isReadOperationRequest(e))
+  // Only a write ambiguity: two jars stay refused whatever the round minted.
+  const staged =
+    stagedRead !== null && slot.kind === 'refused' && slot.refusal.kind === 'ambiguous_writes'
+      ? stagedReadArmOf(stagedRead, writes, returned ?? null)
+      : null
+  const resolved: typeof slot = staged === null ? slot : { kind: 'resolved', exchange: staged }
   if (id !== undefined) {
-    const hit = id === null ? undefined : byId.get(id)
     if (hit === undefined)
       throw misuse(
         `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
           `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
     const head = headOf(hit)
-    const writes = units.filter(e => !isReadOperationRequest(e))
     // Every write of a `visit` is its page's own background one: the returned document stays the phase's request.
     const isMixed = resolved.kind === 'refused' && resolved.refusal.kind === 'mixed_jar_lineage'
     if (receipt.kind === 'visit' && !isMixed && isReadOperationRequest(head)) return head
@@ -540,6 +574,11 @@ async function runDiffPhase(
       (a, b) => a.seq - b.seq,
     ),
     redirects,
+    mediaHopIds: new Set(
+      arm.pageHops
+        .filter(h => h.surface.kind === 'unanswered_media')
+        .map(h => h.recorded.exchangeId),
+    ),
     pageHopIds: new Set(arm.pageHops.map(h => h.recorded.exchangeId)),
     unrecordedPageHops: arm.unrecordedPageHops,
     crossSitePages: arm.crossSitePages,
@@ -663,6 +702,10 @@ export function runDiffArms(
           hooks.beforeCrossSiteClick,
         ),
       attribute: (label, run) => attributedExchange(deps, label, run, arms.browserReceipt),
+      isStagedProbe: (exchange, earlier) => {
+        const writes = [...earlier.filter(e => !isReadOperationRequest(e)), exchange]
+        return stagedReadArmOf(deps, writes, null) === exchange
+      },
       misuse,
       ledger,
     }

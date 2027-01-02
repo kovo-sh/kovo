@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
@@ -61,11 +60,10 @@ function writeRepo(): string {
 }
 
 describe('stage-1 declared routes', () => {
-  it('the live seam seeds route rows from the one walk; black-box seeds nothing', async () => {
+  it('the live seam seeds route rows from the one walk', async () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
       repoRoot: writeRepo(),
       origins: ['http://127.0.0.1:9'],
       externalReport: null,
@@ -89,35 +87,18 @@ describe('stage-1 declared routes', () => {
     assert.equal(counters['surface.openapi_routes.records'], 2)
     assert.equal(counters['surface.mounted'], 1)
     assert.equal(existsSync(join(shared, 'structural-index.jsonl')), false, 'retired doc')
-
-    const blackShared = tmp('kovo-stage1-bb-')
-    createSeamSurface({
-      timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
-      repoRoot: null,
-      origins: ['http://127.0.0.1:9'],
-      externalReport: null,
-      runtimeSpecRows: [],
-      listTemplates: () => [],
-      rolePairs: () => [],
-      bump: () => {},
-    }).seedSharedPlane(blackShared, new AbortController().signal)
-    assert.equal(existsSync(join(blackShared, OPENAPI_ROUTES_DOC)), false)
   })
 })
 
 describe('white-box audit lane', () => {
-  const facts = (whitebox: boolean): RootBriefFacts => ({
+  const facts: RootBriefFacts = {
     target: ORIGIN,
-    targetMode: whitebox
-      ? { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: ORIGIN }
-      : { kind: 'blackbox', liveBaseUrl: ORIGIN },
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  })
+  }
 
-  it('the Root brief points at the source docs only when source is mounted, never mandating audit workers', () => {
-    const white = renderRootBrief(facts(true))
+  it('the Root brief points at the source docs, never mandating audit workers', () => {
+    const white = renderRootBrief(facts)
     assert.ok(white.includes('/kovo-shared/code-graph.md'))
     assert.equal(white.includes('structural-index'), false, 'the retired index never renders')
     assert.equal(
@@ -141,9 +122,6 @@ describe('white-box audit lane', () => {
       /\b(must|required|mandatory)\b/i,
       'facts only, no audit quota or gate',
     )
-    const black = renderRootBrief(facts(false))
-    assert.equal(black.includes('code-graph.md'), false)
-    assert.equal(black.includes('repo-map.json'), false)
   })
 
   it('a sub-worker brief stays the Root-written assignment verbatim (no host-appended lane text)', () => {

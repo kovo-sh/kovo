@@ -1,5 +1,5 @@
 import type { VerificationTier } from '../../../domain.ts'
-import { agentScriptProofEnvelopeSchema, declarativeReplaySpecSchema, floorRecipeEnvelopeSchema, replaySpecOrigins } from '../../../replay-spec.ts'
+import { agentScriptProofEnvelopeSchema, floorRecipeEnvelopeSchema } from '../../../replay-spec.ts'
 import type { AgentScriptProofEnvelope, DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { Store } from '../../store.ts'
@@ -24,7 +24,7 @@ export type RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
 export interface VerifyReplaySpecParams {
   spec: DeclarativeReplaySpec | unknown
   broker: RequestBroker
-  /** Host path of the read-only repo mount; required for static_ast_proof. */
+  /** Host path of the project's repos mount; a prove-artifact retest without a repo there is refused (`source_missing`). */
   reposDir?: string
   grant: Grant
   signal: AbortSignal
@@ -92,25 +92,6 @@ function inconclusiveResult(
   }
 }
 
-/** Every declarative spec kind is retired: proofs are submitted through `kovo_verify` / coding-prove scripts. */
-function retiredLegacyResult(kind: string): ReplayVerificationResult {
-  const evidencePayload = { kind, retired: true, reason: RETIRED_LEGACY_SPEC_REASON }
-  return {
-    verdict: 'dismissed',
-    outcome: {
-      confirmed: false,
-      controlPassed: false,
-      observed: RETIRED_LEGACY_SPEC_REASON,
-      expected: 'Proof submitted via kovo_verify or a coding-prove proof script.',
-      reason: RETIRED_LEGACY_SPEC_REASON,
-    },
-    exchangeIds: [],
-    exchanges: [],
-    evidencePayload,
-    evidenceSha256: payloadSha256(evidencePayload),
-  }
-}
-
 /** A pre-C42 record (no persisted prove artifact) can never establish `fixed`: its retest is `inconclusive`. */
 function legacyRecordRetest(spec: unknown, reason: string): RetestReplayResult {
   const rec = spec && typeof spec === 'object' && !Array.isArray(spec) ? (spec as Record<string, unknown>) : {}
@@ -129,28 +110,6 @@ function legacyRecordRetest(spec: unknown, reason: string): RetestReplayResult {
 }
 
 const LEGACY_RECORD_REASON = 'legacy_record_without_prove_artifact: retest requires a persisted coding-prove proof script'
-
-/**
- * Structural + scope validation of a submitted replay spec. No declarative kind executes any more (the typed floor
- * runners are deleted), so every in-scope spec settles as retired; nothing here can confirm.
- */
-export async function verifyReplaySpec(params: VerifyReplaySpecParams): Promise<ReplayVerificationResult> {
-  const parsed = declarativeReplaySpecSchema.safeParse(params.spec)
-  if (!parsed.success) {
-    return inconclusiveResult(`Invalid DeclarativeReplaySpec: ${parsed.error.issues[0]?.message ?? 'schema mismatch'}`, [], [], {})
-  }
-  const spec = parsed.data
-  const origins = [...new Set([...replaySpecOrigins(spec), spec.origin])]
-  for (const origin of origins) {
-    if (!params.grant.canRead(origin)) {
-      params.grant.audit('denied', origin)
-      return inconclusiveResult(`Replay spec origin ${origin} is not in approved scope.`, [], [], { kind: spec.kind, origins })
-    }
-  }
-  const recipe = floorRecipeEnvelopeSchema.safeParse((params.spec as { recipe?: unknown }).recipe)
-  if (recipe.success) return legacyRecordRetest(params.spec, RETIRED_LEGACY_SPEC_REASON).replay
-  return retiredLegacyResult(spec.kind)
-}
 
 /**
  * Dynamic fix retest: a finding with a persisted prove artifact re-executes it through `retestProveScript`. Every

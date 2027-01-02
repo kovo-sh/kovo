@@ -60,7 +60,7 @@ function makeXffExchange(overrides: Partial<XffRateLimitExchange> = {}): XffRate
   return {
     hostWitness: witness('ex-xff-base'), origin: 'https://api.example.test', method: 'POST', path: '/api/auth/login',
     status: 401, ts: NOW_MS, actor: 'anon', credentialFingerprint: DEFAULT_CRED_FP,
-    requestBodyHash: '11111111111111111111111111111111', egressIp: '203.0.113.5',
+    requestBodyHash: '11111111111111111111111111111111', egressIp: '93.184.216.5',
     requestHeaders: { 'content-type': 'application/json' },
     responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9', 'RateLimit-Reset': '60' },
     ...overrides,
@@ -570,8 +570,12 @@ describe('Oracle 3: evaluateXffRateLimitBypass (@kernel)', () => {
     assert.equal(evaluateXffRateLimitBypass(makeXffInput({ spoofed: makeXffExchange({ hostWitness: witness('small-ts'), ts: 5000, requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.77' } }) })).rejectedBy, 'xff_invalid_timestamp')
     assert.equal(evaluateXffRateLimitBypass(makeXffInput({ spoofed: makeXffExchange({ hostWitness: forgedWitness('unbranded'), ts: NOW_MS + 3000, requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.77' } }) })).rejectedBy, 'xff_unverified_exchange')
     assert.equal(evaluateXffRateLimitBypass(makeXffInput({
-      spoofed: makeXffExchange({ hostWitness: witness('same-egress-1'), ts: NOW_MS + 3000, requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '203.0.113.5' }, responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9' } }),
-      spoofedFollowUp: makeXffExchange({ hostWitness: witness('same-egress-2'), ts: NOW_MS + 4000, requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '203.0.113.5' }, responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '8' } }),
+      spoofed: makeXffExchange({ hostWitness: witness('same-egress-1'), ts: NOW_MS + 3000,
+        requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '93.184.216.5' },
+        responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9' } }),
+      spoofedFollowUp: makeXffExchange({ hostWitness: witness('same-egress-2'), ts: NOW_MS + 4000,
+        requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '93.184.216.5' },
+        responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '8' } }),
     })).rejectedBy, 'xff_spoofed_ip_matches_egress_ip')
   })
 

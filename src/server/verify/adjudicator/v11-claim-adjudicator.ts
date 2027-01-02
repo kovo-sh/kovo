@@ -35,18 +35,22 @@ export type V11KisPersistResult =
     readonly bytes?: number; readonly errorName?: string
   }
 
-/** Seam settlements that never reached a kernel evaluation (the round was refused before any oracle ran). */
+/** Seam settlements that never reached a kernel evaluation (the round was refused, or failed, before any oracle ran). */
 export type PreKernelStage =
   | 'oracle_unroutable' | 'seam_fact_log_absent'
+  /** The round failed first: its script threw, a brokered send failed, or its time ran out. */
+  | 'script_error' | 'transport_error' | 'timeout_aborted_inflight'
 /** Why a kernel-evaluated settlement has no persisted KIS capsule (replay counts it as `unreplayableNewRun`). */
 export type KisUncapturedReason =
   | 'no_decisive_probe' | 'no_snapshot_for_probe' | 'storage_ceiling_clipped'
   /** Snapshots of the probe exist, but none holds the confirmation the verdict claims. */
   | 'snapshot_verdict_mismatch'
+  /** Only kernel oracles with no capsule codec judged it: there was no capsule to keep. */
+  | 'kernel_without_codec'
 /**
  * Emit-time linkage of one final verdict (`v9.option7.verify_result_linkage`) to the KIS capsule its decisive kernel
  * evaluation persisted. FP firewall: a `pre_kernel_reject` NEVER carries a confirmed verdict (enforced at emit time
- * and by `scripts/lib/replay-gate2-transcripts.mts`).
+ * and by `scripts/check-kis-flips.mts`).
  */
 export type VerifyResultLinkage =
   | { readonly kind: 'linked'; readonly kisId: SnapshotId }

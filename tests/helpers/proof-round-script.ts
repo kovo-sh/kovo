@@ -15,6 +15,7 @@ import {
 import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { exploreSensorsOf } from '../../src/server/verify/coding-prove/prove-host-sensor-digest.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { logsOfRound } from '../../src/server/verify/coding-prove/prove-logs.ts'
 import { releaseRoundQuiesce } from '../../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import {
   hostReasonCodeOf,
@@ -47,8 +48,10 @@ export function proofRoundScriptRunner(options: CodingProveHostOptions) {
           exchanges,
           consoleSnapshot: () => state.console.snapshot(),
           redirectCanaryOrigins: () => new Set<string>(),
+          universeOf: () => ({ kind: 'canonical' as const }),
           personaCanaries: () => [],
           sensors: () => exploreSensorsOf(core, state),
+          logsOf: () => logsOfRound(state.fork, core.targetLogs),
           scrub: t => scrubMintedSecretsFromBody(t, state),
         }
       },

@@ -3,19 +3,17 @@
  * `Execution` scheduler wake loop. Hosted in `orchestration` (re-exported by `src/server/lifecycle.ts`)
  * so the scheduler never imports the `app` composition layer.
  */
+import { isFixTrial } from '../../domain.ts'
+import { type ChainStepStatus, isOpenStep } from '../../step-status.ts'
 import type { Run } from '../storage/store-session.ts'
 import { recordQaAnomaly } from '../qa-anomalies.ts'
 import { isTerminalRunStatus } from '../run-status.ts'
 
 export type RunLivenessViolationCode =
   | 'terminal_run_active_assignment'
-  | 'terminal_run_running_step'
+  | 'terminal_run_open_step'
   | 'terminal_run_working_board_member'
-  | 'terminal_run_pending_approval'
-  | 'terminal_run_active_lease'
   | 'paused_run_running_assignment'
-  | 'paused_run_running_step'
-  | 'running_step_dead_worker'
   | 'running_assignment_expired_lease'
   | 'working_board_member_idle'
   | 'run_status_phase_mismatch'
@@ -47,8 +45,7 @@ export interface RunLivenessSnapshot {
   chainSteps: ReadonlyArray<{
     id: string
     goalRevision: number
-    status: string
-    assignedWorkerId?: string | null
+    status: ChainStepStatus
   }>
   boardMembers?: ReadonlyArray<{
     id: string
@@ -56,14 +53,6 @@ export interface RunLivenessSnapshot {
     state: string
     activeAssignmentId?: string | null
     updatedAt?: number | null
-  }>
-  approvalRequests?: ReadonlyArray<{
-    id: string
-    status: string
-  }>
-  approvalLeases?: ReadonlyArray<{
-    id: string
-    status: string
   }>
   activeAssignmentIds?: ReadonlySet<string>
   now?: number
@@ -76,12 +65,10 @@ function collectTerminalRunViolations(
   assignments: RunLivenessSnapshot['assignments'],
   chainSteps: RunLivenessSnapshot['chainSteps'],
   boardMembers: NonNullable<RunLivenessSnapshot['boardMembers']>,
-  approvalRequests: NonNullable<RunLivenessSnapshot['approvalRequests']>,
-  approvalLeases: NonNullable<RunLivenessSnapshot['approvalLeases']>,
   violations: RunLivenessViolation[],
 ): void {
   for (const a of assignments) {
-    if (run.status === 'complete' && a.phase === 'retest') continue
+    if (run.status === 'complete' && isFixTrial(a.phase)) continue
     if (
       a.status === 'running' ||
       a.status === 'paused' ||
@@ -103,16 +90,15 @@ function collectTerminalRunViolations(
     }
   }
   for (const step of chainSteps) {
-    if (step.status === 'running') {
+    if (isOpenStep(step)) {
       violations.push({
-        code: 'terminal_run_running_step',
+        code: 'terminal_run_open_step',
         runId: run.id,
         entityId: step.id,
-        message: `Terminal run ${run.id} (${run.status}) still has running chain step ${step.id}.`,
+        message: `Terminal run ${run.id} (${run.status}) still has open step ${step.id}.`,
         detail: {
           runStatus: run.status,
           stepId: step.id,
-          assignedWorkerId: step.assignedWorkerId ?? null,
         },
       })
     }
@@ -128,28 +114,6 @@ function collectTerminalRunViolations(
       })
     }
   }
-  for (const req of approvalRequests) {
-    if (req.status === 'pending') {
-      violations.push({
-        code: 'terminal_run_pending_approval',
-        runId: run.id,
-        entityId: req.id,
-        message: `Terminal run ${run.id} (${run.status}) still has pending approval request ${req.id}.`,
-        detail: { runStatus: run.status, approvalId: req.id },
-      })
-    }
-  }
-  for (const lease of approvalLeases) {
-    if (lease.status === 'active') {
-      violations.push({
-        code: 'terminal_run_active_lease',
-        runId: run.id,
-        entityId: lease.id,
-        message: `Terminal run ${run.id} (${run.status}) still has active approval lease ${lease.id}.`,
-        detail: { runStatus: run.status, leaseId: lease.id },
-      })
-    }
-  }
 }
 
 /**
@@ -160,8 +124,6 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
   const violations: RunLivenessViolation[] = []
   const { run, assignments, chainSteps } = snapshot
   const boardMembers = snapshot.boardMembers ?? []
-  const approvalRequests = snapshot.approvalRequests ?? []
-  const approvalLeases = snapshot.approvalLeases ?? []
   const activeAssignmentIds = snapshot.activeAssignmentIds
   const now = snapshot.now ?? Date.now()
   const workerById = new Map(assignments.map(a => [a.id, a]))
@@ -176,15 +138,7 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
   }
 
   if (isTerminalRunStatus(run.status)) {
-    collectTerminalRunViolations(
-      run,
-      assignments,
-      chainSteps,
-      boardMembers,
-      approvalRequests,
-      approvalLeases,
-      violations,
-    )
+    collectTerminalRunViolations(run, assignments, chainSteps, boardMembers, violations)
     return violations
   }
 
@@ -199,52 +153,6 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
           detail: { runStatus: run.status, assignmentId: a.id },
         })
       }
-    }
-    for (const step of chainSteps) {
-      if (step.goalRevision !== run.goalRevision || step.status !== 'running') continue
-      const assigned = step.assignedWorkerId ? workerById.get(step.assignedWorkerId) : undefined
-      const parkedApproval =
-        assigned?.status === 'waiting_approval' && assigned.approvalParkedAt != null
-      if (!parkedApproval) {
-        violations.push({
-          code: 'paused_run_running_step',
-          runId: run.id,
-          entityId: step.id,
-          message: `Paused run ${run.id} (${run.status}) still has unparked running chain step ${step.id}.`,
-          detail: {
-            runStatus: run.status,
-            stepId: step.id,
-            assignedWorkerId: step.assignedWorkerId ?? null,
-          },
-        })
-      }
-    }
-  }
-
-  for (const step of chainSteps) {
-    if (step.goalRevision !== run.goalRevision || step.status !== 'running') continue
-    const worker = step.assignedWorkerId ? workerById.get(step.assignedWorkerId) : undefined
-    const hasLiveHandle = Boolean(
-      step.assignedWorkerId && activeAssignmentIds?.has(step.assignedWorkerId),
-    )
-    if (
-      !hasLiveHandle &&
-      (!worker ||
-        worker.status === 'complete' ||
-        worker.status === 'failed' ||
-        worker.status === 'canceled')
-    ) {
-      violations.push({
-        code: 'running_step_dead_worker',
-        runId: run.id,
-        entityId: step.id,
-        message: `Running chain step ${step.id} on run ${run.id} points to missing/terminal worker ${step.assignedWorkerId ?? 'null'}.`,
-        detail: {
-          stepId: step.id,
-          assignedWorkerId: step.assignedWorkerId ?? null,
-          workerStatus: worker?.status ?? null,
-        },
-      })
     }
   }
 
@@ -299,20 +207,14 @@ export interface EmitRunLivenessStore {
   workerList: (runId: string) => RunLivenessSnapshot['assignments']
   listChainSteps: (runId: string, goalRevision?: number) => RunLivenessSnapshot['chainSteps']
   listBoardMembers: (runId: string) => NonNullable<RunLivenessSnapshot['boardMembers']>
-  listApprovalRequests: (runId: string) => NonNullable<RunLivenessSnapshot['approvalRequests']>
-  listApprovalLeases: (runId: string) => NonNullable<RunLivenessSnapshot['approvalLeases']>
 }
 
 /** Codes whose first observation is debounced by `BOARD_MEMBER_IDLE_GRACE_MS` (transient in-flight races). */
 const DEBOUNCED_LIVENESS_CODES: Readonly<Record<RunLivenessViolationCode, boolean>> = {
   terminal_run_active_assignment: false,
-  terminal_run_running_step: false,
+  terminal_run_open_step: false,
   terminal_run_working_board_member: false,
-  terminal_run_pending_approval: false,
-  terminal_run_active_lease: false,
   paused_run_running_assignment: false,
-  paused_run_running_step: false,
-  running_step_dead_worker: false,
   running_assignment_expired_lease: false,
   working_board_member_idle: true,
   run_status_phase_mismatch: false,
@@ -349,8 +251,6 @@ export function emitRunLivenessViolations(
     assignments: storage.workerList(run.id),
     chainSteps: storage.listChainSteps(run.id, run.goalRevision),
     boardMembers: storage.listBoardMembers(run.id),
-    approvalRequests: storage.listApprovalRequests(run.id),
-    approvalLeases: storage.listApprovalLeases(run.id),
     activeAssignmentIds,
     now,
   })

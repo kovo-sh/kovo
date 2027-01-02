@@ -27,7 +27,7 @@ const row = {
   ...{
     vulnClass: 'bola',
     operationKey: 'GET /notes/:id',
-    steelmanDefense: 'By design.',
+    reasoning: 'By design.',
     citedSpans: [],
   },
 }

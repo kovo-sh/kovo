@@ -5,7 +5,7 @@ import { release } from 'node:os'
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { PROXY_SOCK_TARGET } from './doctor-isolation.mjs'
 import { firstLine } from './doctor-scan-checks.mjs'
-import { localLabConsent, stackDockerSocket } from './stack.mjs'
+import { stackDockerSocket } from './stack.mjs'
 import { isQuestion } from './util.mjs'
 
 const ENGINE_PROFILE_TIMEOUT_MS = 3_000
@@ -151,13 +151,12 @@ export function selinuxHoldsProxy(runtimeProfile, proxyInspected) {
 }
 
 export async function doctorRuntimeProfile(ctx, config, probes) {
-  const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1' || localLabConsent(config.home).kind === 'enabled'
   const controller = new AbortController()
   let timer
   try {
     if (ctx.platform === 'win32' && (await stackDockerSocket(ctx, config)).source === WSL_SOCKET_SOURCE) {
       const profile = await engineProfile(ctx, cliEngineReader(probes))
-      return { status: 'profiled', allowLocalLab, socketPath: PROXY_SOCK_TARGET, profile }
+      return { status: 'profiled', socketPath: PROXY_SOCK_TARGET, profile }
     }
     const endpoint = await dockerEndpoint(probes.dockerCtx)
     const socketPath = /^unix:\/\/(\/[^/?#\0\r\n][^?#\0\r\n]*)$/.exec(endpoint)?.[1]
@@ -168,7 +167,6 @@ export async function doctorRuntimeProfile(ctx, config, probes) {
       const plaintext = /^(?:tcp|http):\/\//i.test(endpoint)
       return {
         status: 'refused',
-        allowLocalLab,
         code: proxy
           ? 'LAB_REQUIRES_HOST_DOCKER'
           : plaintext
@@ -184,13 +182,12 @@ export async function doctorRuntimeProfile(ctx, config, probes) {
     }
     timer = setTimeout(() => controller.abort(), ENGINE_PROFILE_TIMEOUT_MS)
     const profile = await engineProfile(probes.dockerCtx, socketEngineReader(socketPath, controller.signal))
-    return { status: 'profiled', allowLocalLab, socketPath, profile }
+    return { status: 'profiled', socketPath, profile }
   } catch (error) {
     if (isQuestion(error)) throw error
     const timeout = controller.signal.aborted
     return {
       status: timeout ? 'timeout' : 'unavailable',
-      allowLocalLab,
       detail: timeout
         ? `The engine socket did not answer within ${ENGINE_PROFILE_TIMEOUT_MS} ms.`
         : error.message,

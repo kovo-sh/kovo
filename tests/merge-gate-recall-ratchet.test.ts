@@ -3,10 +3,12 @@
  *  - `runPreEnqueueRecallRatchet` runs this repo's real base-pinned `$0` grader (Tier 2 replay) with
  *    no provider credentials reachable, and fails / stays inconclusive / skips exactly as the gate needs (loopback
  *    stub graders in a scratch git repo: a candidate rewriting its grader is still graded by the base's copy);
- *  - the static invariant and the Deliverable Check `exit_commands` lint reject live-LLM evals and pass the `$0` ones.
+ *  - the static invariant and the Deliverable Check `exit_commands` lint reject live-LLM evals and pass the `$0` ones,
+ *    by what a script's import closure loads and what its header declares, never by its name;
+ *  - no eval CLI is imported by another module, and every child of the pre-enqueue check runs under `KOVO_MERGE_GATE=1`.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -22,6 +24,14 @@ import {
   recallRatchetFailure,
   runPreEnqueueRecallRatchet,
 } from '../scripts/lib/pre-enqueue-recall-ratchet.mts'
+import { TSC_BIN } from '../scripts/lib/incremental-tsc.mts'
+import {
+  LiveProviderRefusedError,
+  refuseLiveInMergeGate,
+} from '../scripts/lib/open-live-eval-provider.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
+import { checkMergedTree } from '../scripts/lib/pre-enqueue-tree-check.mts'
+import { invariant as crossImports } from '../scripts/static-invariants/no-cli-eval-cross-imports.mts'
 import { invariant as fence } from '../scripts/static-invariants/no-live-llm-in-merge-gate.mts'
 import { liveLlmEvalWhy } from '../scripts/lib/live-llm-eval-fence.mts'
 
@@ -153,15 +163,21 @@ test('Deliverable Check exit_commands: live-LLM evals are rejected, $0 smoke / r
   assert.match(flagged[1]!.why, /--mode live/)
 })
 
+const tree = (files: Readonly<Record<string, string>>): string => {
+  const root = mkdtempSync(join(scratch, 'fence-'))
+  for (const [rel, body] of Object.entries(files)) write(root, rel, body)
+  return root
+}
+const violations = (rule: typeof fence, root: string): string[] =>
+  runInvariants([rule], createRepoContext(root)).rules.flatMap(r => [...r.violations])
+
 test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train script, and the real tree', () => {
-  const tree = (files: Readonly<Record<string, string>>): string => {
-    const root = mkdtempSync(join(scratch, 'fence-'))
-    for (const [rel, body] of Object.entries(files)) write(root, rel, body)
-    return root
-  }
   const bad = runInvariants([fence], createRepoContext(tree(fence.fixtures.violating)))
   const msgs = bad.rules.flatMap(r => r.violations)
-  assert.equal(msgs.length, 10, msgs.join('\n'))
+  assert.equal(msgs.length, 12, msgs.join('\n'))
+  const [opaque, loaded] = msgs // the two gates that load a module, before the ten that run a script
+  assert.match(opaque!, /^scripts\/lib\/merge-train-fixture-opaque\.mts:1: .*cannot be bounded/)
+  assert.match(loaded!, /^scripts\/lib\/fixture-helper\.mts:1: .*loads live provider/)
   // A chained line is judged per simple command, and a repeated --mode keeps the LAST value (as the CLI does).
   assert.ok(
     msgs.some(m =>
@@ -240,4 +256,138 @@ test('liveLlmEvalWhy: eval-tier2-stratified-live.mts is $0 only as --dry-run wit
       /live-LLM scripts\/eval-tier2-stratified-live\.mts/,
       argv.join(' '),
     )
+})
+
+test('liveLlmEvalWhy: eval-tier2-judged-replay.mts is $0 in every mode but --live', () => {
+  const replay = ['node', 'scripts/eval-tier2-judged-replay.mts']
+  for (const args of [['--json'], ['--perturbations'], ['--run-dir', 'x', '--diff']])
+    assert.equal(liveLlmEvalWhy([...replay, ...args]), null, args.join(' '))
+  assert.match(
+    liveLlmEvalWhy([...replay, '--json', ...replay, '--run-dir', 'x', '--diff', '--live']) ?? '',
+    /live-LLM scripts\/eval-tier2-judged-replay\.mts --live/,
+  )
+})
+
+const GATE = 'scripts/lib/pre-enqueue-x.mts'
+const PROVIDER = 'src/server/runtime/llm/provider.ts'
+const PROVIDER_TREE = { [PROVIDER]: 'export const provider = 1\n' }
+
+test('import-closure fence: every way a gate can load the provider is found, a type-only import is not', () => {
+  const up = '../../src/server/runtime/llm/provider.ts'
+  const loads: Readonly<Record<string, string>> = {
+    static: `import { provider } from '${up}'\nvoid provider\n`,
+    'side effect': `import '${up}'\n`,
+    're-export': `export * from '${up}'\n`,
+    'literal import()': `export const p = () => import('${up}')\n`,
+    'folded URL': `export const p = () => import(new URL('${up}', import.meta.url).href)\n`,
+    'loader helper':
+      'const lib = (rel: string) => import(new URL(rel, import.meta.url).href)\n' +
+      `export const p = () => lib('${up}')\n`,
+    createRequire:
+      "import { createRequire } from 'node:module'\n" +
+      `export const p = createRequire(import.meta.url)('${up}')\n`,
+  }
+  for (const [name, body] of Object.entries(loads)) {
+    const direct = violations(fence, tree({ ...PROVIDER_TREE, [GATE]: body }))
+    assert.equal(direct.length, 1, `${name}: ${direct.join('\n')}`)
+    assert.match(direct[0]!, /^scripts\/lib\/pre-enqueue-x\.mts:\d+: .*provider\.ts/, name)
+    // One hop away, in a module no gate name matches.
+    const far = {
+      ...PROVIDER_TREE,
+      [GATE]: "import './helper.mts'\n",
+      'scripts/lib/helper.mts': body,
+    }
+    assert.match(violations(fence, tree(far)).join(), /^scripts\/lib\/helper\.mts:\d+: /, name)
+  }
+  const typed = `import type { provider } from '${up}'\nexport type P = typeof provider\n`
+  assert.deepEqual(violations(fence, tree({ ...PROVIDER_TREE, [GATE]: typed })), [])
+})
+
+test('import-closure fence: an import(expr) that cannot be bounded fails closed, without any provider in the tree', () => {
+  for (const body of [
+    'export const load = (file: string) => import(file)\n',
+    'await import(process.env.EVAL_MODULE!)\n',
+    'await import(process.argv[2]!)\n',
+    "let at = './a.mts'\nexport const set = (to: string) => void (at = to)\nexport const p = () => import(at)\n",
+  ]) {
+    const found = violations(fence, tree({ [GATE]: body }))
+    assert.equal(found.length, 1, `${body}${found.join('\n')}`)
+    assert.match(found[0]!, /^scripts\/lib\/pre-enqueue-x\.mts:\d+: .*cannot be bounded/)
+  }
+  const pkg =
+    "export const p = () => import('node:fs')\nexport const q = (v: string) => import(`./a.mts?v=${v}`)\n"
+  const bounded = { [GATE]: pkg, 'scripts/lib/a.mts': 'export const a = 1\n' }
+  assert.deepEqual(violations(fence, tree(bounded)), [])
+})
+
+test('import-closure fence: a script under any name is live by what it loads, and $0 only as its header declares', () => {
+  const entry = (header: string): string =>
+    `/**\n${header} */\nimport { provider } from '../src/server/runtime/llm/provider.ts'\nvoid provider\n`
+  const sh = (args: string): string => `node scripts/brand-new.mts${args}\n`
+  const run = (header: string, args: string): string[] =>
+    violations(
+      fence,
+      tree({
+        ...PROVIDER_TREE,
+        'scripts/brand-new.mts': entry(header),
+        'scripts/worker-gate.sh': sh(args),
+      }),
+    )
+  assert.match(run('', ' --dry-run').join(), /declares no \$0 @merge-gate-offline-argv/)
+  const dry = ' * @merge-gate-offline-argv --dry-run\n'
+  assert.deepEqual(run(dry, ' --dry-run'), [])
+  assert.match(run(dry, '').join(), /without --dry-run/)
+  assert.match(run(dry, ' --dry-run --live').join(), /--live/)
+  assert.equal(
+    liveLlmEvalWhy(['node', 'scripts/check-repo-invariants.mts', '--live']),
+    null,
+    'a script that loads no provider is not this fence business',
+  )
+})
+
+test('no-cli-eval-cross-imports: each planted import is flagged, the real tree holds none', () => {
+  const found = violations(crossImports, tree(crossImports.fixtures.violating))
+  assert.deepEqual(found.map(v => v.split(': imports')[0]).sort(), [
+    'scripts/eval-alpha.mts:3',
+    'scripts/lib/shared.mts:1',
+    'scripts/replay-beta.mts:3',
+  ])
+  assert.deepEqual(violations(crossImports, tree(crossImports.fixtures.clean)), [])
+  assert.deepEqual(violations(crossImports, REPO), [])
+})
+
+test('pre-enqueue: the typecheck and the suites run under KOVO_MERGE_GATE=1, so no child opens a live provider', () => {
+  const wt = tree({ 'tsconfig.json': '{}\n', [TSC_BIN]: '' })
+  write(wt, join(dirname(TSC_BIN), '..', 'package.json'), '{"version":"5.9.0"}')
+  const envs = new Map<string, NodeJS.ProcessEnv>()
+  const spawn = (
+    _cmd: string,
+    args: string[],
+    opts: Record<string, unknown>,
+  ): SpawnSyncReturns<string> => {
+    envs.set(args.includes(TSC_BIN) ? 'tsc' : args[0]!, opts.env as NodeJS.ProcessEnv)
+    const stdout = 'Files: 10\nLines: 2828601\nMemory used: 1000000K\nTotal time: 3s\n'
+    return { pid: 1, output: [], stdout, stderr: '', status: 0, signal: null }
+  }
+  const { KOVO_MERGE_GATE: _gate, ...env } = offlineEnv()
+  const stats = (selected: number, deferredBuild: number, selection: string) => ({
+    ...{ elapsedMs: 1, selected, deferredBuild, selection },
+  })
+  const prep = { main: 'a'.repeat(40), changedFiles: [] }
+  const deps = {
+    git: () => ({ code: 0, stdout: '', stderr: '' }),
+    spawnSync: spawn,
+    env: { ...env, KOVO_NO_TSC_CACHE: '1' },
+    cpuLimitOf: noCpuLimit,
+  }
+  const checksPassed = (): void => undefined
+  checkMergedTree(wt, prep, stats, {
+    ...{ ...deps, tests: [], shard: { kind: 'tsc-and-tests', checksPassed } },
+  })
+  checkMergedTree(wt, prep, stats, { ...deps, tests: ['tests/a.test.ts'], shard: 'tests' })
+  assert.deepEqual([...envs.keys()].sort(), ['scripts/run-fast-tests.sh', 'tsc'])
+  for (const [child, childEnv] of envs) {
+    assert.equal(childEnv.KOVO_MERGE_GATE, '1', child)
+    assert.throws(() => refuseLiveInMergeGate(childEnv), LiveProviderRefusedError, child)
+  }
 })

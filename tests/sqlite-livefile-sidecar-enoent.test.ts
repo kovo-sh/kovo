@@ -34,10 +34,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { type LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import {
-  copyIntoLabVolumeClone,
-  LabVolumeCloneError,
-} from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { copyIntoLabVolumeClone } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
 import {
   CANNED_OK,
@@ -45,6 +42,7 @@ import {
   withForkIngress,
   loopbackApp,
 } from './helpers/fork-ingress-engine.ts'
+import { clonedOrThrow, cloneFaultOf } from './helpers/volume-clone-results.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -58,6 +56,7 @@ import {
   FRESH_STATE,
   noSiblings,
 } from './helpers/fork-db-ports.ts'
+import { putUp } from './helpers/lab-states.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -168,7 +167,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
     const [verb] = args
     if (verb === 'ps') return `${PRIMARY.id}\n`
     if (verb !== 'inspect') return ''
-    if (args[4]?.startsWith('[{{json .Id}}'))
+    if (args[4]?.startsWith('[{{json .ID}}'))
       return JSON.stringify([PRIMARY.id, ports('18080'), { 'com.docker.compose.project': 'app-a' }])
     if (args[4] === '{{json .}}')
       return JSON.stringify({
@@ -216,7 +215,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
   )
   const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
   const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
-  supervisor.registerActiveRun(RUN, {
+  putUp(supervisor, RUN, {
     handle: {
       ...{ targetId: 'target', runId: RUN, networkName: NETWORK, containerName: PRIMARY.name },
       ...{ containerNames: [PRIMARY.name], containerIp: '127.0.0.1', imageName: '', origin: '' },
@@ -327,17 +326,17 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
       ledger,
     )
   }
-  assert.equal((await start([])).clones.length, 1, 'an undisturbed clone starts')
-  for (const file of SIDECARS) await assert.rejects(start([file]), LabVolumeCloneError, file)
+  assert.equal(clonedOrThrow(await start([])).clones.length, 1, 'an undisturbed clone starts')
+  for (const file of SIDECARS) await cloneFaultOf(start([file]), file)
 })
 
 test('a whole volume clone (a patch-swap) tolerates no vanished journal', async t => {
   for (const file of SIDECARS) {
     const copy = { into: VOLUME, fromVolume: 'app-a_base', imageName: 'app-a:latest', labels: [] }
     const docker = bench(t, [file]).edge(() => '')
-    await assert.rejects(
+    const fault = await cloneFaultOf(
       copyIntoLabVolumeClone(docker, { ...copy, context: 'p34 clone' }, signal()),
-      (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(file),
     )
+    assert.ok(fault.detail.includes(file), file)
   }
 })

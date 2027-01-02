@@ -4,10 +4,12 @@
  * operation on the wire instead of the request silently hitting the bare page. A plain `#section` is dropped, as `fetch`
  * does. Real loopback app, broker, egress, fact log, seam send and prove host; no internal mock.
  */
+import { noAnswerError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, it, type TestContext } from 'node:test'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
 import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
@@ -125,17 +127,20 @@ describe('a proof script', () => {
       ['/graphql?v=1#gql:query:viewer?tab=2', '/graphql?v=1&tab=2'],
     ] as const) {
       hits.splice(0)
-      const wire = resolveProveWire(
-        h.origin,
-        new Map(),
-        { kind: 'anonymous' },
-        {
-          method: 'POST',
-          url,
-          headers: asRawCallerHeaders(JSON_TYPE),
-          wireBody: undefined,
-          body: VIEWER,
-        },
+      const wire = unwrapOrThrow(
+        resolveProveWire(
+          h.origin,
+          new Map(),
+          { kind: 'anonymous' },
+          {
+            method: 'POST',
+            url,
+            headers: asRawCallerHeaders(JSON_TYPE),
+            wireBody: undefined,
+            body: VIEWER,
+          },
+        ),
+        noAnswerError,
       )
       const { pathname: path, search, href } = wire.resolvedUrl
       assert.equal(wire.resolvedHref, href)
@@ -190,17 +195,20 @@ describe('a proof script', () => {
 
   it('records two actions of one page as two operations, so neither passes for the control of the other', () => {
     const recordedOp = (id: string, headers: Record<string, string> = {}): string => {
-      const wire = resolveProveWire(
-        'http://app.test',
-        new Map(),
-        { kind: 'anonymous' },
-        {
-          method: 'POST',
-          url: `/settings#next-action:${id}`,
-          headers: asRawCallerHeaders(headers),
-          wireBody: undefined,
-          body: '[]',
-        },
+      const wire = unwrapOrThrow(
+        resolveProveWire(
+          'http://app.test',
+          new Map(),
+          { kind: 'anonymous' },
+          {
+            method: 'POST',
+            url: `/settings#next-action:${id}`,
+            headers: asRawCallerHeaders(headers),
+            wireBody: undefined,
+            body: '[]',
+          },
+        ),
+        noAnswerError,
       )
       return decodedRequestOf({
         method: 'POST',

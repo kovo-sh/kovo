@@ -57,6 +57,7 @@ import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-orac
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
@@ -280,7 +281,7 @@ async function proveOob(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: brokerPort(runId, drainMs),
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
     declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
@@ -526,7 +527,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
       redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: brokerPort(runId, 150),
-      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: TEST_SOURCE_REPO,
       declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,

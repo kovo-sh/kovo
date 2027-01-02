@@ -33,8 +33,8 @@ import {
   type SourceReviewFactsOfRun,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
@@ -79,26 +79,18 @@ type Span = readonly [path: string, line: number]
 const convicting =
   (unguarded: Span, restriction: Span): ScriptedReviewer =>
   () => ({
-    violationCase: 'The handler never compares the row tenant with the caller tenant.',
-    steelmanDefense: 'The route table could mount a guard in front of it.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    reasoning: 'The handler never compares the row tenant with the caller tenant.',
+    confidence: 'high',
     citations: [
       {
         path: unguarded[0],
         startLine: unguarded[1],
         endLine: unguarded[1],
-        role: 'unguarded_path',
       },
       {
         path: restriction[0],
         startLine: restriction[1],
         endLine: restriction[1],
-        role: 'restriction',
       },
     ],
   })
@@ -359,7 +351,8 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     assert.ok(sealed !== undefined)
     assert.ok(hopsOn(fx.live, ARCHIVE).some(h => h.actor === 'member' && h.status === 200))
     assert.equal(rowsOf(fx.live, 'invoices')[0]?.['archived'], 0, 'the row never changed')
-    assert.equal(thinWireEffectOf(sealed.snapshot, WIRE_ONLY).kind, 'source_only')
+    const bare = thinWireEffectOf(sealed.snapshot, WIRE_ONLY)
+    assert.ok(bare.kind === 'live_effect' && bare.effect.kind === 'accepted_write')
 
     // SYNTHETIC seal of the no-op just read from the database: the in-process seam binds no DB sensor of its own.
     const sensor: SealedEffectSource = {
@@ -399,11 +392,11 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     const briefWith = (boardLeads: readonly BoardLeadPost[]): string => {
       const [entry] = intakeOf(sealed, { boardLeads })
       assert.ok(entry?.kind === 'review', entry && decisionOf(entry))
-      const labels: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
+      const labels: ConfidenceOrder = [...VERDICT_CONFIDENCES]
       return JSON.stringify(
         briefOfCase(entry.case, {
           leadId: 'lead',
-          labels,
+          confidenceOrder: labels,
         }),
       )
     }

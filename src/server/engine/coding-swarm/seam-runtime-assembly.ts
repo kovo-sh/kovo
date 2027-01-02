@@ -57,7 +57,11 @@ import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import { setContentType, wireBodyTextOf } from '../../protocol/request-body-encoder.ts'
 import { type RequestCustody, type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
-import { requestAuthCarrierOf, requestCustodyOf } from './prove-probed-input.ts'
+import {
+  anonymousCarriersOf,
+  requestAuthCarrierOf,
+  requestCustodyOf,
+} from './prove-probed-input.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
@@ -87,7 +91,8 @@ import { universeStampOf } from '../../verify/coding-prove/prove-prior-run-grant
 import { servedIdParamsReader, type ServedIdParamsOf } from './served-id-params.ts'
 import { type RouteHop, routeHopOf, scrubWireRoute } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
-import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
@@ -383,7 +388,7 @@ const runCredentialLinksOf = (
   )
 
 /**
- * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
+ * `broker.send` over a run broker transport (approval grant, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
  * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see) and, beside it, the parameter names
@@ -486,6 +491,7 @@ export function createSeamSend(
       const bump = (err: unknown) =>
         st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
       const scope = resendScopeOf(proveHop ? follow : true)
+      const dialed = { origin: wire.origin, forkDial: wire.forkDial ?? null }
       // A swarm worker's own stop (`roundCancelOf`) also ends the wait, not just the run / round signal.
       const waitSignal = roundCancelOf(signal ?? st.seam.signal ?? null, req.caller) ?? undefined
       const exchange = resendingExploreReset(
@@ -496,7 +502,7 @@ export function createSeamSend(
       )
       res = await (waitSignal === undefined
         ? exchange()
-        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(url.origin), bump))
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(dialed), bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {
@@ -515,7 +521,9 @@ export function createSeamSend(
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
     const fact = st.seam.swarmRuntime?.factLog?.getExchange(exchangeId)
-    const read = { operationKeyOf, servedIdParamsOf, requestAuth: requestAuthCarrierOf(fact) }
+    const anonymousCarriers = anonymous ? anonymousCarriersOf(fact) : null
+    const requestAuth = requestAuthCarrierOf(fact)
+    const read = { operationKeyOf, servedIdParamsOf, requestAuth, anonymousCarriers }
     const hop = routeHopOf({ ...answered, ...page, ...read }, st.bump)
     if (hop !== null) observe(hop, sentParamsOfHop(req, url, requestCustodyOf(fact), st.bump))
     return toRuntimeResponse(st, res)
@@ -708,7 +716,7 @@ export type SeamWorkspaceBinding =
 /** Bind the workspace port once per run (counted `seam.workspace.*`); an `unavailable` port allocates nothing. */
 export function bindSeamWorkspace(
   st: Pick<SeamBridgeState, 'bump'> & {
-    readonly seam: Pick<V9Option7ExecutionSeam, 'signal' | 'v9RepoDir'>
+    readonly seam: Pick<V9Option7ExecutionSeam, 'signal'>
   },
   port: RunWorkspacePort,
   seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
@@ -720,7 +728,7 @@ export function bindSeamWorkspace(
       const { signal } = st.seam
       const sandbox = createSeamSandbox({
         pool: port.pool,
-        leaseMode: st.seam.v9RepoDir ? 'lazy_shared_pool' : 'sticky_workspace',
+        leaseMode: 'lazy_shared_pool',
         runScratchDir: port.runScratchDir,
         ...(signal ? { runSignal: signal } : {}),
         bump: st.bump,

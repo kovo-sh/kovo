@@ -12,7 +12,7 @@ Key fields returned on `RUN_FULL`:
 
 - `headSha`, `range` (`<lastAuditedSha>..HEAD`, `null` on initial run), `nonTestCommits`, `nonTestChangedLoc`, `thresholds`.
 - `lenses`: every lens in `LENSES` (`scripts/bug-hunt-gate.mjs`), dispatched on `opus` ([SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full)).
-- `adtDebtHotspots`: top clusters from the `scripts/check-adt-primitive-debt.mts` scan, also attached to the `golden-arch` entry in `lenses`; paste them into that lens prompt and into matching Step 3d briefs.
+- `adtDebtHotspots` (from `scripts/check-adt-primitive-debt.mts`): paste into the `golden-arch` lens prompt and matching Step 3d briefs.
 - `deltaShards`, `hotspotLenses`, `siblingSweeps`: lens scopes per [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full).
 - `activeLeaseFiles` (+ `activeLeaseFilesTruncated`, `worktrees`): dirty files in non-main worktrees — never overlap.
 - `knownOpenFingerprints` (`open` | `in_flight`) and `knownFixedFingerprints` (`fixed` | `wont_fix`): paste into every lens prompt as "already tracked, do not re-report".
@@ -52,7 +52,7 @@ Every lens prompt MUST:
   `siblingSweeps`) so remote workers need neither shell nor local scratch files, and list `knownOpenFingerprints` + `knownFixedFingerprints`;
 - enforce slice-only reads (`Grep`/`Glob` first, `Read` in 50–150 line ranges; zero raw debug dumps, benchmark logs, or
   concrete probe strings);
-- return structured rows only:
+- return structured rows only (P0/P1 only for [serious bugs](SKILL.md#step-3b--prosecutor-pass)):
   `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, confidence }`
   (`class` = short kebab-case failure class: `lost-update`, `lease-leak`, `silent-catch`, `unbounded-cap`, `over-veto`, `recall-drop`, ...;
   `over-veto` and `recall-drop` rows also carry `tpTwin` and `cleanTwin`: one-line exchange summaries of the rejected true positive and its clean twin).

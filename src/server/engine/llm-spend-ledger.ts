@@ -16,7 +16,9 @@ import type {
   JudgingConversation,
   LlmCallAsk,
   LlmCallHold,
+  LlmCallOverBudget,
   LlmCharge,
+  LlmCostShare,
   LlmListedHosts,
   LlmPriceList,
   LlmReservation,
@@ -26,7 +28,7 @@ import type {
   ProviderCallPurpose,
 } from '../core/ports/llm-spend.ts'
 import { OUTPUT_CEILING_LOWERED_EVENT, PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
-import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
+import { err, ok, type Err } from '../core/fx/result.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Store, StorePart } from '../store.ts'
 import { JudgingMoney, type JudgingAnswer, type JudgingPrices } from './judging-money.ts'
@@ -70,7 +72,26 @@ interface RunHolds {
   firstCallUsd: number
 }
 
-const NOTHING: SpendWrite = { usd: 0, judgingUsd: 0, tokens: 0, turns: 0, releaseUsd: 0 }
+const NOTHING: SpendWrite = {
+  ...{ usd: 0, judgingUsd: 0, tokens: 0, turns: 0, releaseUsd: 0 },
+  shares: [],
+}
+
+/** One share per origin, so a backlog the store keeps refusing grows with the origins, not with the calls. */
+function mergeShares(shares: readonly LlmCostShare[]): readonly LlmCostShare[] {
+  const byOrigin = new Map<string, LlmCostShare>()
+  for (const share of shares) {
+    const key = JSON.stringify([share.upstreamProvider, share.costSource])
+    const sum = byOrigin.get(key)
+    byOrigin.set(key, {
+      ...share,
+      calls: share.calls + (sum?.calls ?? 0),
+      usd: share.usd + (sum?.usd ?? 0),
+      cachedInputTokens: share.cachedInputTokens + (sum?.cachedInputTokens ?? 0),
+    })
+  }
+  return [...byOrigin.values()]
+}
 
 /** The holds of every run with a model call in this process. */
 class RunHoldsRegistry {
@@ -158,12 +179,14 @@ const overBudget = (
   maxUsd: number,
   keepUsd: number,
   at: LlmReservation & { kind: 'over_budget' },
-): Error =>
-  new LlmCallOverBudgetError(
-    `The next model call may cost up to $${maxUsd.toFixed(4)}, and the run has ` +
+): Err<LlmCallOverBudget> =>
+  err({
+    kind: 'over_budget',
+    message:
+      `The next model call may cost up to $${maxUsd.toFixed(4)}, and the run has ` +
       `$${Math.max(0, unclaimedUsd(at)).toFixed(4)} left` +
       (keepUsd > 0 ? `, $${keepUsd.toFixed(4)} of it kept back to judge the findings.` : '.'),
-  )
+  })
 
 /** Every change of what is left wakes the waiting calls, and answers the cases that ask to be judged. */
 function moneyChanged(storage: StorePart<'run'>, runId: string, holds: RunHolds): void {
@@ -281,6 +304,7 @@ export function runSpendMeter(
       tokens: backlog.tokens + delta.tokens,
       turns: backlog.turns + delta.turns,
       releaseUsd: backlog.releaseUsd + delta.releaseUsd,
+      shares: mergeShares([...backlog.shares, ...delta.shares]),
     }
     try {
       storage.recordLlmSpend(runId, pending)
@@ -325,6 +349,8 @@ export function runSpendMeter(
   const holdOf = (ask: LlmCallAsk, outputTokens: number): LlmCallHold => {
     let heldUsd = costOf(ask, outputTokens)
     let state: 'held' | 'sent' | 'settled' = 'held'
+    /** What the settled call was charged, until the upstream that served it is known. */
+    let unnamed: LlmCostShare | null = null
     const underWay = (usd: number): void => {
       holds.underWayUsd = holds.underWay === 0 ? 0 : holds.underWayUsd + usd
       if (!isMain) judging.underWayUsd = Math.max(0, judging.underWayUsd + usd)
@@ -348,7 +374,9 @@ export function runSpendMeter(
           const tokens = Math.max(0, charge.tokens)
           if (conversation !== null) judging.charged(conversation, usd)
           if (charge.kind === 'known') noteReply(ask.purpose, charge.outputTokens)
-          write({ usd, judgingUsd, tokens, turns: turnsPerCall, releaseUsd })
+          const share: LlmCostShare = { ...charge.origin, calls: 1, usd }
+          if (share.upstreamProvider === null) unnamed = share
+          write({ usd, judgingUsd, tokens, turns: turnsPerCall, releaseUsd, shares: [share] })
           break
         }
         default:
@@ -360,20 +388,31 @@ export function runSpendMeter(
       outputTokens,
       resize(maxUsd) {
         const growUsd = maxUsd - heldUsd
-        if (state !== 'held' && state !== 'sent') return
+        if (state !== 'held' && state !== 'sent') return ok(undefined)
         if (growUsd > 0) {
           const keep = keepUsd()
           const answer = storage.reserveLlmSpend(runId, growUsd, keep)
-          if (answer.kind === 'over_budget') throw overBudget(maxUsd, keep, answer)
+          if (answer.kind === 'over_budget') return overBudget(maxUsd, keep, answer)
         } else if (growUsd < 0) write({ ...NOTHING, releaseUsd: -growUsd })
         heldUsd = maxUsd
         underWay(growUsd)
         if (growUsd < 0) wake()
+        return ok(undefined)
       },
       sent() {
         if (state === 'held') state = 'sent'
       },
       settle,
+      servedBy(upstreamProvider) {
+        if (unnamed === null) return
+        const { calls, usd, cachedInputTokens } = unnamed
+        const taken = {
+          ...{ ...unnamed, calls: -calls, usd: -usd },
+          cachedInputTokens: -cachedInputTokens,
+        }
+        write({ ...NOTHING, shares: [taken, { ...unnamed, upstreamProvider }] })
+        unnamed = null
+      },
       release() {
         if (state === 'held') settle({ kind: 'not_charged' })
       },
@@ -410,7 +449,7 @@ export function runSpendMeter(
         signal?.throwIfAborted()
         const keep = keepUsd()
         const answer = storage.reserveLlmSpend(runId, maxUsd, keep)
-        if (answer.kind === 'reserved') return holdOf(ask, ask.outputTokens)
+        if (answer.kind === 'reserved') return ok(holdOf(ask, ask.outputTokens))
         const { spentUsd, reservedUsd, budgetUsd } = answer
         const settledUsd = spentUsd + reservedUsd - holds.underWayUsd
         const leastKeepUsd = isMain ? judging.leastUsd() : 0
@@ -421,7 +460,7 @@ export function runSpendMeter(
         if (!mayFit(maxUsd)) {
           // With its full ceiling this call never fits: what is left decides how much it may answer.
           const least = leastOutputOf(ask.purpose)
-          if (least === null || least >= ask.outputTokens) throw overBudget(maxUsd, keep, answer)
+          if (least === null || least >= ask.outputTokens) return overBudget(maxUsd, keep, answer)
           const leftUsd = unclaimedUsd(answer) - keep
           // One token less than the money pays for, so that no rounding of the sum refuses it.
           const paid = Math.floor((leftUsd - ask.inputUsd) / ask.usdPerOutputToken) - 1
@@ -430,10 +469,10 @@ export function runSpendMeter(
             const { kind } = storage.reserveLlmSpend(runId, costOf(ask, outputTokens), keep)
             if (kind === 'over_budget') continue // another process took some of it meanwhile
             traceLowered(ask, outputTokens)
-            return holdOf(ask, outputTokens)
+            return ok(holdOf(ask, outputTokens))
           }
           const leastUsd = costOf(ask, least)
-          if (!mayFit(leastUsd)) throw overBudget(leastUsd, keep, answer)
+          if (!mayFit(leastUsd)) return overBudget(leastUsd, keep, answer)
         }
         await nextSettlement(holds, signal)
       }

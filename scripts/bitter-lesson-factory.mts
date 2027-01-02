@@ -10,8 +10,8 @@
  *   --render-live <path> [--ledger <path>]
  *       Atomically (tmp + rename) writes the live board (gate base vs current, net deleted, waves, top 10).
  *   --record-wave --id <id> --cluster <cluster> --sha <sha> --replay-json <path> [--ledger <path>]
- *       Requires a `replay-gate2-transcripts.mts --json` report with 0 regressions, 0 clean-twin FPs, a complete
- *       replay, >= 1 replayed snapshot and >= 1 evaluated clean-twin snapshot (non-vacuity); records the
+ *       Requires a `check-kis-flips.mts --json` report with 0 regressions, 0 clean-twin FPs, a `complete`
+ *       outcome, >= 1 replayed snapshot and >= 1 evaluated clean-twin snapshot (non-vacuity); records the
  *       cluster/total regex+wordlist delta vs the gate base (`scripts/lib/bl-base-scan.mts`: the merge base with
  *       `KOVO_GATE_BASE_REF`, else `origin/main`; HEAD~1 on main) plus the base identity (sha256 digest of its counts,
  *       commit, prior wave id) so overlapping waves against one base are never double-counted.
@@ -59,6 +59,7 @@ import type {
   BlRankedCluster,
 } from './lib/bl-audit-debt.mts'
 import { loadBlBase } from './lib/bl-base-scan.mts'
+import type { KisReplayOutcome } from './lib/kis-replay-core.mts'
 
 const USAGE =
   'Usage: node scripts/bitter-lesson-factory.mts (--rank [--runs-dir d] [--limit n] [--json] | ' +
@@ -351,7 +352,7 @@ function validateReplay(path: string): BlWave['replay'] {
   const raw = readJson(path, 'replay report')
   if (!isRecord(raw) || !isRecord(raw.totals))
     throw fail(
-      `replay report ${path}: expected replay-gate2-transcripts.mts --json output ({ totals, incomplete })`,
+      `replay report ${path}: expected check-kis-flips.mts --json output ({ outcome, gaps, totals })`,
       2,
     )
   const { regressions, cleanTwinFPs, replayed } = raw.totals
@@ -359,10 +360,11 @@ function validateReplay(path: string): BlWave['replay'] {
     !isCount(regressions) ||
     !isCount(cleanTwinFPs) ||
     !isCount(replayed) ||
-    typeof raw.incomplete !== 'boolean'
+    typeof raw.outcome !== 'string' ||
+    !Array.isArray(raw.gaps)
   )
     throw fail(
-      `replay report ${path}: totals.regressions / cleanTwinFPs / replayed or incomplete missing`,
+      `replay report ${path}: totals.regressions / cleanTwinFPs / replayed, outcome or gaps missing`,
       2,
     )
   const evaluated = raw.totals.cleanTwinSnapshotsEvaluated
@@ -373,7 +375,9 @@ function validateReplay(path: string): BlWave['replay'] {
     why.push('cleanTwinSnapshotsEvaluated=0 (no clean-twin snapshots evaluated)')
   if (regressions !== 0) why.push(`regressions=${regressions}`)
   if (cleanTwinFPs !== 0) why.push(`cleanTwinFPs=${cleanTwinFPs}`)
-  if (raw.incomplete) why.push('incomplete replay')
+  // Fail closed: any outcome but `complete`, a name this factory does not know included, certifies nothing.
+  if (raw.outcome !== ('complete' satisfies KisReplayOutcome['kind']))
+    why.push(`replay outcome=${[raw.outcome, ...raw.gaps].join(' ')}`)
   if (replayed === 0) why.push('replayed=0 (no kernel-input snapshots replayed)')
   if (why.length > 0) throw fail(`wave rejected: $0 replay is not clean (${why.join(', ')})`, 1)
   return { replayed, regressions, cleanTwinFPs, cleanTwinSnapshotsEvaluated: evaluated as number }

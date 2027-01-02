@@ -18,6 +18,9 @@ import {
   createLabProxyDir,
   resolveLabContainerUser,
 } from '../../lab-proxy.ts'
+import { isErr, tryResultAsync } from '../../core/fx/result.ts'
+import type { AnyOf } from '../../interlock/machine.ts'
+import { keep } from '../../interlock/memory.ts'
 import { closeForwarderBounded } from '../sandbox/container-supervisor-reaper.ts'
 import { cachedWorkerPortabilityPlan } from '../sandbox/worker-backend-portability.ts'
 import { endpointOn, relayImageOf, stopForkIsolation } from './lab-fork-cloned-server.ts'
@@ -40,7 +43,14 @@ import {
 } from './lab-proxy-relay.ts'
 import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { sharedWork } from './until-aborted.ts'
+import { No, On, Proxy, proxy, ProxyFailure } from './lab-attach-proxy-machine.ts'
+import type {
+  AttachProxyBinding,
+  ProxyCaller,
+  ProxyHoldings,
+  ProxyTools,
+} from './lab-attach-proxy-machine.ts'
+import { untilAborted } from './until-aborted.ts'
 
 /** The proxy container serving a run's `fork.sock`, and the host dir its sockets and target files live in. */
 export type ForkIngressBinding =
@@ -49,13 +59,7 @@ export type ForkIngressBinding =
       readonly proxyDir: string
       readonly proxyContainer: string
     }
-  | {
-      readonly kind: 'attach_run_proxy'
-      readonly proxyDir: string
-      readonly proxyContainer: string
-      /** The proxy's own `--internal` bridge: it holds the proxy and nothing else. */
-      readonly holderNetwork: string
-    }
+  | AttachProxyBinding
 
 /** One message per fork the run's proxy reaches: `{ runId, forkId, ingress, proxyContainer }`. */
 const ingressAttached = channel('lab.fork.ingress_proxy_attached')
@@ -118,27 +122,33 @@ export async function exposeFork(
   return { origin: forkOriginAt(originBase, hostPort) }
 }
 
-type AttachProxyBinding = Extract<ForkIngressBinding, { readonly kind: 'attach_run_proxy' }>
-
-/** What one attach run's proxy holds, and its latest start. */
-interface AttachProxyHoldings {
-  readonly ledger: ForkLedger
-  proxyDir: string | null
-  /** Settles once the latest start (and its cleanup, had it failed) is over; never rejects. */
-  settled: Promise<void>
-}
-
-/** One attach run's proxy, with the single-flight start every fork launch waits on. */
-interface AttachRunProxy extends AttachProxyHoldings {
-  open: (signal: AbortSignal) => Promise<AttachProxyBinding>
-}
-
-/** The attach runs' `fork.sock` proxies: one per run, started by its first fork and dropped with its universe. */
+/**
+ * The attach runs' `fork.sock` proxies: one per run, started by its first fork and dropped with its universe. While one is
+ * being removed none is opened (`lab-attach-proxy-machine.ts`).
+ */
 export class AttachRunIngress {
   readonly #io: ForkIo
   readonly #image: LabForkRelayImage
   readonly #env: NodeJS.ProcessEnv
-  readonly #runs = new Map<string, AttachRunProxy>()
+  readonly #runs = keep(proxy, {
+    born: Proxy.None(),
+    together: () => {},
+    tools: {
+      start: (runId, held, stop) =>
+        tryResultAsync(
+          () => this.#start(runId, held, stop),
+          error => ProxyFailure.NotOpened({ error }),
+        ),
+      remove: (runId, held) =>
+        tryResultAsync(
+          () => this.#reap(runId, held),
+          error => ProxyFailure.NotRemoved({ error }),
+        ),
+    } satisfies ProxyTools,
+    crashed: (runId, error) => {
+      console.error(`[lab] run ${runId}: a bug in the work of its attach proxy`, error)
+    },
+  })
 
   constructor(io: ForkIo, image: LabForkRelayImage, env: NodeJS.ProcessEnv) {
     this.#io = io
@@ -148,60 +158,56 @@ export class AttachRunIngress {
 
   /** The run's running proxy; one that died since (its forks died with it) is replaced. */
   async open(runId: string, signal: AbortSignal): Promise<ForkIngressBinding> {
-    const run = this.#runs.get(runId) ?? this.#enter(runId)
-    const opened = run.open
-    const binding = await opened(signal)
+    signal.throwIfAborted()
+    const caller: ProxyCaller = { runId }
+    const binding = await this.#opened(caller, On.Ask({ caller }), signal)
     const vitality = await readForkVitality(this.#io.pod.docker, [binding.proxyContainer], signal)
     if (vitality.kind === 'alive') return binding
     console.warn(`[lab] attach proxy ${vitality.container} died: ${vitality.detail}; replacing it`)
-    if (run.open === opened) run.open = this.#starter(runId, run)
-    return run.open(signal)
+    return this.#opened(caller, On.Died({ caller, binding }), signal)
+  }
+
+  #send(runId: string, event: AnyOf<typeof On>): void {
+    const sent = this.#runs.send(runId, event)
+    if (isErr(sent)) throw new Error(`lab attach proxy of run ${runId} ${sent.error}`)
+  }
+
+  /** What the start that `event` asks for ends in. A caller's abort ends only its own wait; the last one's ends the start. */
+  async #opened(
+    caller: ProxyCaller,
+    event: AnyOf<typeof On>,
+    signal: AbortSignal,
+  ): Promise<AttachProxyBinding> {
+    const { runId } = caller
+    const isWaiting = (s: Proxy) => s.kind === 'Opening' && s.callers.has(caller)
+    this.#send(runId, event)
+    const end = this.#runs.until(runId, s => !isWaiting(s))
+    const now = await untilAborted(end, signal).finally(() =>
+      this.#send(runId, On.Leave({ caller })),
+    )
+    if (now.kind === 'Open') return now.binding
+    if (now.kind === 'Failed') throw now.failure.error
+    throw new Error(`lab attach proxy of run ${runId} ${No.Dropping}`)
   }
 
   /** Remove the run's proxy, its holder bridge and its dir; what a failure leaves is retried by the next call. */
   async drop(runId: string): Promise<void> {
-    const run = this.#runs.get(runId)
-    if (run === undefined) return
-    await run.settled
-    await this.#reap(runId, run)
-    this.#runs.delete(runId)
-  }
-
-  #enter(runId: string): AttachRunProxy {
-    const held: AttachProxyHoldings = {
-      ledger: { runId, created: [] },
-      proxyDir: null,
-      settled: Promise.resolve(),
-    }
-    const run: AttachRunProxy = Object.assign(held, { open: this.#starter(runId, held) })
-    this.#runs.set(runId, run)
-    return run
-  }
-
-  /** A single-flight start; each one waits for the one before it, whose cleanup an abort never waited for. */
-  #starter(runId: string, run: AttachProxyHoldings): AttachRunProxy['open'] {
-    return sharedWork(signal => {
-      const prior = run.settled
-      const started = prior.then(() => this.#start(runId, run, signal))
-      run.settled = started.then(
-        () => undefined,
-        () => undefined, // every waiter reads the failure itself
-      )
-      return started
-    })
+    this.#send(runId, On.Drop())
+    const end = await this.#runs.until(runId, s => s.kind !== 'Dropping')
+    if (end.kind === 'Failed') throw end.failure.error
   }
 
   async #start(
     runId: string,
-    run: AttachProxyHoldings,
+    held: ProxyHoldings,
     signal: AbortSignal,
   ): Promise<AttachProxyBinding> {
-    await this.#reap(runId, run) // a dead proxy's, or what a failed start could not remove
+    await this.#reap(runId, held) // a dead proxy's, or what a failed start could not remove
     try {
       signal.throwIfAborted()
-      return await this.#launch(runId, run, signal)
+      return await this.#launch(runId, held, signal)
     } catch (error) {
-      await this.#reap(runId, run).catch((reapError: unknown) => {
+      await this.#reap(runId, held).catch((reapError: unknown) => {
         throw new AggregateError(
           [error, reapError],
           `lab attach proxy of run ${runId}: start and cleanup both failed`,
@@ -213,17 +219,19 @@ export class AttachRunIngress {
 
   async #launch(
     runId: string,
-    run: AttachProxyHoldings,
+    held: ProxyHoldings,
     signal: AbortSignal,
   ): Promise<AttachProxyBinding> {
     const { pod, supervisor } = this.#io
     const { docker } = pod
-    const { created } = run.ledger
+    const { created } = held.ledger
     const id = randomBytes(6).toString('hex')
     const user = resolveLabContainerUser(this.#env)
-    const proxyDir = createLabProxyDir(runId, user)
-    run.proxyDir = proxyDir
-    supervisor.claimArtifact(runId, { kind: 'proxy_dir', path: proxyDir, scope: 'fork' })
+    const claimDir = (path: string): void => {
+      held.dirs.push(path)
+      supervisor.claimArtifact(runId, { kind: 'proxy_dir', path, scope: 'fork' })
+    }
+    const proxyDir = createLabProxyDir(runId, claimDir, user)
     const ownerLabels = supervisor.ownerExtraLabels()
     const holderNetwork = `kovo-lab-attachhold-${id}`
     supervisor.claimArtifact(runId, { kind: 'fork_network', name: holderNetwork, scope: 'fork' })
@@ -257,16 +265,16 @@ export class AttachRunIngress {
   }
 
   /** Remove everything the run's proxy holds: the container, then its bridge, then the dir it had mounted. */
-  async #reap(runId: string, run: AttachProxyHoldings): Promise<void> {
-    await stopForkIsolation(this.#io, run.ledger)
-    const { proxyDir } = run
-    if (proxyDir === null) return
+  async #reap(runId: string, held: ProxyHoldings): Promise<void> {
+    await stopForkIsolation(this.#io, held.ledger)
     const { supervisor } = this.#io
-    // The run may open another proxy: a dir that could not be removed gives up the one `proxy_dir` slot, not its name.
-    for (const path of removeLabTempDirs([proxyDir]).left)
-      supervisor.claimArtifact(runId, { kind: 'left_dir', path, scope: 'fork' })
-    const artifact = { kind: 'proxy_dir', path: proxyDir, scope: 'fork' } as const
-    supervisor.releaseArtifact(runId, artifact, 'removed')
-    run.proxyDir = null
+    for (const proxyDir of [...held.dirs]) {
+      // The run may open another proxy: a dir that could not be removed gives up the one `proxy_dir` slot, not its name.
+      for (const path of removeLabTempDirs([proxyDir]).left)
+        supervisor.claimArtifact(runId, { kind: 'left_dir', path, scope: 'fork' })
+      const artifact = { kind: 'proxy_dir', path: proxyDir, scope: 'fork' } as const
+      supervisor.releaseArtifact(runId, artifact, 'removed')
+      held.dirs.splice(held.dirs.indexOf(proxyDir), 1)
+    }
   }
 }

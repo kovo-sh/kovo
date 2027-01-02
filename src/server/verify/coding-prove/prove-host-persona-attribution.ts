@@ -12,6 +12,7 @@
  * Fail closed: a fact is attributed only when the transport returned its host fact-log id, the fact matches the sent
  * request's origin + method, it landed after the incarnation registered, and no attribution was stamped before.
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
@@ -26,9 +27,6 @@ export interface HostPersonaAttribution {
 }
 
 const FACT_HOST_PERSONA = new WeakMap<Readonly<HostExchangeFact>, HostPersonaAttribution>()
-
-/** The host-fact-log id header the recording transport stamps on every response it recorded. */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 /** Live counters: a host-persona hop attributed on its fact, or left unattributed (no matching fact). */
 export const HOST_PERSONA_FACT_ATTRIBUTED_COUNTER = 'coding_prove.host_persona.fact_attributed'
@@ -49,9 +47,19 @@ export function attributeHostPersonaHop(
   res: RuntimeHttpResponse,
   attribution: HostPersonaAttribution,
 ): boolean {
-  const factLog = evidenceFactLog(evidence)
   // Host-stamped by the recording transport over the target's own headers (never a target-authored id).
   const id = headerOf(res.headers, EXCHANGE_ID_HEADER)
+  return attributeHostPersonaFact(evidence, sent, id, attribution)
+}
+
+/** {@link attributeHostPersonaHop} by the fact's own host id (a `kovo.ws` conversation's is minted before its send). */
+export function attributeHostPersonaFact(
+  evidence: ProveEvidenceBinding,
+  sent: Pick<RuntimeHttpRequest, 'method' | 'url'>,
+  id: string | undefined,
+  attribution: HostPersonaAttribution,
+): boolean {
+  const factLog = evidenceFactLog(evidence)
   const fact = factLog === undefined || id === undefined ? undefined : factLog.getExchange(id)
   if (fact === undefined || FACT_HOST_PERSONA.has(fact)) return false
   const sentOrigin = URL.canParse(sent.url) ? new URL(sent.url).origin : null

@@ -3,6 +3,7 @@
  *   - a non-authz claim is never refused for carrying the actor's own host mint;
  *   - a claim on a sink (`effectPlane: 'sink_boundary'`) is reviewed from source alone: neither its answer nor a changed
  *     row proves it, and a sensor that saw no row change does not refute it;
+ *   - a cross-site claim is reviewed from source alone too, unless its capsule seals the one redirect its recording left open;
  *   - clean twins: every authz claim and every state-plane claim keeps both vetoes on the same wire facts.
  */
 import assert from 'node:assert/strict'
@@ -19,6 +20,7 @@ import {
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { KisCanary, KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type { CrossSiteRedirect } from '../src/server/verify/replay/kis-cross-site-redirect-codec.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { reviewedContractOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
@@ -217,6 +219,65 @@ describe('sink-boundary non-authz claims', () => {
   })
 })
 
+describe('cross-site claims', () => {
+  /** SYNTHETIC: the signed-out arm was sent elsewhere, and the probe was served. */
+  const roundOf = (oracle: string, crossSiteRedirect?: CrossSiteRedirect) => {
+    const probe = readOf('probe', 3, 'draft one')
+    const turned: KisFact = {
+      ...{ ...readOf('turned', 1, ''), status: 302, responseBody: '' },
+      responseHeaders: { location: '/connexion' },
+      ...{ actorPersona: 'anonymous', actorTenant: null },
+    }
+    return captureHostGapSnapshot(
+      {
+        ...{ oracle, reasonCode: 'effect_policy_open', reason: 'open', missingFact: null },
+        facts: [turned, probe],
+        claims: {
+          ...{ probe: 'probe', anonControls: ['turned'], controls: [] },
+          transcript: ['turned', 'probe'],
+        },
+        canaries: [],
+      },
+      crossSiteRedirect === undefined ? {} : { crossSiteRedirect },
+    )
+  }
+  const redirected = { exchangeId: 'turned', status: 302 } as const
+  const PLANES: readonly CrossSiteRedirect[] = [
+    { oracle: 'browser_clickjacking', framed: 'probe', redirected, landing: null },
+    {
+      ...{ oracle: 'browser_sso', redeem: 'probe', derived: null, redirected, landing: null },
+      callback: { senderOrigin: 'http://127.0.0.1:4000', delivery: 'navigation' },
+    },
+  ]
+
+  for (const oracle of ['browser_clickjacking', 'browser_sso', 'browser_csrf', 'browser_cswsh'])
+    test(`${oracle}: a served page alone is never a live effect, whatever a sensor saw`, () => {
+      for (const effects of [WIRE_ONLY, SENSOR_SAW_MUTATION])
+        assert.notEqual(thinWireEffectOf(roundOf(oracle), effects).kind, 'live_effect')
+      assert.deepEqual(crudWrite(oracle, WIRE_ONLY, {}, 'owner-a'), {
+        kind: 'source_only',
+        witness: { kind: 'served_only', probeExchangeId: 'probe', status: 200 },
+        bearing: 'fact_not_decisive',
+      })
+    })
+
+  for (const plane of PLANES)
+    test(`${plane.oracle}: the sealed open redirect is its live effect, and no other claim's`, () => {
+      const settled = thinWireEffectOf(roundOf(plane.oracle, plane), WIRE_ONLY)
+      assert.ok(settled.kind === 'live_effect')
+      assert.deepEqual(settled.effect, {
+        kind: 'cross_site_redirect_open',
+        probeExchangeId: 'probe',
+      })
+      for (const other of ['browser_csrf', 'tenancy_canary']) {
+        const capsule = roundOf(other, plane)
+        assert.equal(capsule.crossSiteRedirect, undefined)
+        const wire = thinWireEffectOf(capsule, WIRE_ONLY)
+        assert.ok(wire.kind !== 'live_effect' || wire.effect.kind !== 'cross_site_redirect_open')
+      }
+    })
+})
+
 describe('clean twins keep their vetoes', () => {
   test('TP twin: the same CRUD write stays a live effect under an access-control claim', () => {
     const s = crudWrite('tenancy_canary', WIRE_ONLY, {}, 'owner-a')
@@ -237,13 +298,17 @@ describe('clean twins keep their vetoes', () => {
       settle('tenancy_canary', { method: 'POST' }, SENSOR_SAW_NOOP),
       'db_sensor_confirmed_noop',
     )
-    assert.equal(settle('tenancy_canary', { method: 'POST' }, WIRE_ONLY), 'source_only')
+    assert.equal(settle('tenancy_canary', { method: 'POST' }, WIRE_ONLY), 'accepted_write')
   })
 
-  for (const oracle of ['temporal_revocation', 'mixed_op_race', 'serial_twin_race'])
+  for (const [oracle, unseen] of [
+    ['temporal_revocation', 'accepted_write'], // argued as an access-control claim (`factScopeOf`)
+    ['mixed_op_race', 'source_only'],
+    ['serial_twin_race', 'source_only'],
+  ] as const)
     test(`${oracle}: a state-plane non-authz POST is refused on a no-op`, () => {
       assert.equal(settle(oracle, { method: 'POST' }, SENSOR_SAW_NOOP), 'db_sensor_confirmed_noop')
-      assert.equal(settle(oracle, { method: 'POST' }, WIRE_ONLY), 'source_only')
+      assert.equal(settle(oracle, { method: 'POST' }, WIRE_ONLY), unseen)
     })
 })
 

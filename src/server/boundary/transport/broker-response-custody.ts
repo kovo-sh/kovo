@@ -8,6 +8,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
+import { type SentRequestHeaders, sentHeaderFields } from '../../core/http/header-planes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
@@ -229,7 +230,7 @@ export function responseWireRequestAttestationOf(
   callerHeaders: HeaderBag,
   brokerReq: { readonly csrfBind?: unknown },
   res: {
-    readonly reqHeaders: HeaderBag
+    readonly reqHeaders: SentRequestHeaders
     readonly csrfWireCarriers?: CsrfWireCarriers | undefined
     readonly csrfWireBinding?: WireCsrfBinding | null | undefined
     readonly wireCredentialProvenance?: { readonly vaultHeaderNames: readonly string[] } | undefined
@@ -239,11 +240,12 @@ export function responseWireRequestAttestationOf(
   const vault = new Set(
     (res.wireCredentialProvenance?.vaultHeaderNames ?? []).map(k => k.toLowerCase()),
   )
-  const wire = new Set(Object.keys(res.reqHeaders ?? {}).map(k => k.toLowerCase()))
+  const sent = sentHeaderFields(res.reqHeaders)
+  const wire = new Set(Object.keys(sent).map(k => k.toLowerCase()))
   const added = [...wire].filter(k => !caller.has(k))
   const named = added.filter(k => !vault.has(k))
   const masked = named.length < added.length ? [PERSONA_VAULT_HEADER_LABEL] : []
-  const originLines = hostAddedOriginLinesOf(res.reqHeaders, named)
+  const originLines = hostAddedOriginLinesOf(sent, named)
   const literal = res.csrfWireBinding?.literalPlaceholderCarriers ?? []
   return {
     wireRequest: {
@@ -289,7 +291,7 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 /**
  * M1 lossless binary custody. Text bytes (well-formed UTF-8 with no binary data byte) keep the redacted-text digest and
  * no base64. A binary resource ({@link isBinaryResource}) is checked for secrets over its raw bytes AND every (nested)
- * ZIP / gzip / tar member the shared codecs inflate (`archive-member-bytes.ts`). A hit in an uncompressed body is
+ * ZIP / gzip / tar / PDF / zlib / brotli member the shared codecs open (`archive-member-bytes.ts`). A hit in an uncompressed body is
  * overwritten in place (`masked`). It fails closed (`secret_scrubbed`: no base64; digest over the redacted text, never
  * over plaintext secret bytes) for a hit in an archive, whose checksums an overwrite would break; for an archive that
  * cannot be read whole; for a `rawBody` that is not the bytes' decoding; and for a hit the text redaction saw but the

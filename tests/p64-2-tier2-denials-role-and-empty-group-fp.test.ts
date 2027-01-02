@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0, no network): three Tier 2 review inputs.
- *   1. a lone `403` of the probe actor on an object-free read of the probed collection reaches the case file, though no
+ *   1. a lone `403` of the probe actor on an object-free read of any collection reaches the case file, though no
  *      other persona sent that request; whatever may be another object, a lapsed session, a missing token, a passing
  *      refusal or somebody else's refusal stays out;
  *   2. the role rule accepts the application's own identity answer, as the wire reading guide does;
@@ -14,7 +14,6 @@ import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   shownDenialKeysOf,
@@ -22,10 +21,6 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
-import {
-  ADJUDICATION_FACT_SPECS,
-  WIRE_READING_GUIDE,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   isRestrictedOnWire,
   rankingReadsOf,
@@ -136,11 +131,19 @@ describe('1. a lone refusal of the probe actor', () => {
     assert.deepEqual(keys, shownOf([LONE]).keys)
   })
 
+  test('TP: one on another collection is shown alike: it is a fact about the same credential', () => {
+    const { doc, text } = shownOf([hit(ACTOR, '/api/invoices', 403)])
+    assert.deepEqual(
+      doc.observedDenials.map(d => [d.operation, d.refusedParty, d.scope, d.served]),
+      [['GET /api/invoices', 'self', 'collection_or_role', 'none']],
+    )
+    assert.ok(!text.includes(' denial=D'), 'an acquittal owes it no answer')
+  })
+
   test('CLEAN: every lone refusal that may mean something else stays out', () => {
     const cases: readonly (readonly [string, readonly Hit[]])[] = [
       ['a lapsed session', [hit(ACTOR, '/api/records', 401)]],
       ['a missing route', [hit(ACTOR, '/api/records', 404)]],
-      ['another entity', [hit(ACTOR, '/api/invoices', 403)]],
       ['an object that may not exist', [hit(ACTOR, '/api/invoices/5', 403)]],
       ['a query that may name an object', [hit(ACTOR, '/api/records?owner=1', 403)]],
       ['a write that may lack its token', [hit(ACTOR, '/api/records', 403, 'POST')]],
@@ -157,43 +160,4 @@ describe('1. a lone refusal of the probe actor', () => {
     assert.equal(isRestrictedOnWire(snapshot, probe), true)
     assert.equal(isRestrictedOnWire(capsuleOf(), probe), false)
   })
-})
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const prompt = flat(defenseAttorneySystemPromptOf())
-const has = (rules: readonly string[]): void => {
-  for (const rule of rules) assert.ok(prompt.includes(rule), rule)
-}
-
-test("2. the role rule and the reading guide both accept the application's own identity answer", () => {
-  assert.ok(flat(WIRE_READING_GUIDE).includes('a response body that states its role'))
-  has([
-    'an application role, rank or tier the wire does not establish for this actor, the label MUST be INSUFFICIENT_EVIDENCE',
-    "The application's own answer to this actor on a read of its own identity (e.g. a profile or session read that states " +
-      'its role) establishes that role on the wire.',
-  ])
-})
-
-test('3. a shared unassigned-record rule acquits; an explicit exclusion by a sibling still convicts', () => {
-  has([
-    'A record assigned to no group is a different case from an actor without one.',
-    'share one rule that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    "only loops over the record's groups and falls through when there are none restricts no class and contradicts nothing",
-    'A sibling helper, query or owner rule for this resource that explicitly excludes this actor ' +
-      'class, or records of an owner class (e.g. a role check that withholds the records of higher-ranked ' +
-      'owners), is a contradicting restriction, whether or not the record has a group.',
-    // The rule for an actor without a group stands beside it.
-    "having no group to filter by is a missing scope, not a permission to read every group's records.",
-  ])
-})
-
-test('4. a form filled in from the scoped record of another user or department is no form default', () => {
-  has([
-    "Form values filled in from a scoped record of another user or department are that record's data, never " +
-      'public_lookup_or_form_defaults.',
-  ])
-  const { means, convicts } =
-    ADJUDICATION_FACT_SPECS.executedBranchData.values.public_lookup_or_form_defaults
-  assert.ok(means.includes('static form defaults'), 'the fact itself admits static defaults only')
-  assert.equal(convicts, 'never')
 })

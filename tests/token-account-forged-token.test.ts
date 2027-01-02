@@ -71,7 +71,7 @@ async function lab(t: TestContext, answer: (req: IncomingMessage, n: number) => 
   const storage = new Store(tempDir(t))
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Token app', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Token app', seeds: [origin] },
   })
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {

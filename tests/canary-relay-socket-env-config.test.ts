@@ -13,19 +13,21 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
+import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { after, afterEach, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { CanaryListenerOptions } from '../src/server/boundary/transport/canary-broker-types.ts'
 import { readCanaryRelayConfig } from '../src/server/core/config/index.ts'
-import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
-import { startExecution } from '../src/server/orchestration/execution-run-lifecycle.ts'
 // Composition-root load (as in production): `store.ts` registers the OOB relay module that `start()` binds.
 import type { Store } from '../src/server/store.ts'
 import '../src/server/store.ts'
 import { AF_UNIX_RELAY_SOURCE } from '../src/server/storage/oob-relay-ip.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { Execution } from '../src/server/execution.ts'
+import { holdEnv } from './helpers/env-hold.ts'
 
 const KEY = 'KOVO_CANARY_RELAY_SOCKET'
 const RUN_ID = 'run-relay-socket-env'
@@ -42,6 +44,9 @@ const CLEARED_KEYS = [
   'KOVO_CANARY_DNS_DOMAIN',
 ] as const
 for (const key of CLEARED_KEYS) delete process.env[key]
+// The scheduler clears away old containers as it starts: it finds no container program.
+const docker = holdEnv({ DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock' })
+after(() => docker[Symbol.dispose]())
 afterEach(() => {
   for (const key of CLEARED_KEYS) delete process.env[key]
 })
@@ -67,46 +72,35 @@ function get(target: { socketPath: string } | { port: number }, path: string): P
 }
 
 interface LifecycleHarness {
-  readonly lifecycle: { start(): Promise<void> }
+  readonly lifecycle: { start(): Promise<void>; stop(): Promise<void> }
   readonly broker: CanaryBroker
   readonly listenerCalls: CanaryListenerOptions[]
   /** The scheduler subscribed to the store's wake signal. */
   readonly schedulerStarted: () => boolean
 }
 
-/**
- * The real `startExecution(ctx)` over a real broker and store. `held`: `safetyTimer` is pre-set, so no scheduler timers
- * run; `free`: nothing but the start itself keeps the scheduler from starting.
- */
-function lifecycleHarness(
-  t: TestContext,
-  scheduler: 'held' | 'free' = 'held',
-): LifecycleHarness & { readonly store: Store } {
-  const { store } = realRunStore(fn => t.after(fn), { runs: [RUN_ID], expectNoCanary: true })
+/** The start of a real `Execution` over a real broker and store: its one run is over, so the scheduler has no work. */
+function lifecycleHarness(t: TestContext): LifecycleHarness & { readonly store: Store } {
+  const { store } = realRunStore(close => t.after(async () => (await stopAll(), close())), {
+    ...{ runs: [{ id: RUN_ID, status: 'complete', phase: 'complete' }], expectNoCanary: true },
+  })
   const broker = new CanaryBroker({
     storage: store,
   })
-  t.after(async () => {
+  const execution = new Execution(store, { canaryBroker: broker, deterministicOnly: true })
+  const stopAll = async () => {
+    await execution.stop()
     await broker.stopListener()
     broker.closeOob()
-  })
+  }
   const listenerCalls: CanaryListenerOptions[] = []
   const startListener = broker.startListener.bind(broker)
   broker.startListener = (options: CanaryListenerOptions = {}) => {
     listenerCalls.push(options)
     return startListener(options)
   }
-  // Only the members `startExecution` reads before the (pre-empted) scheduler start; canary env keys are cleared.
-  const ctx = {
-    storage: store,
-    canaryBroker: broker,
-    releaseRejectionGuard: () => {},
-    ...(scheduler === 'held' ? { safetyTimer: { sentinel: 'scheduler-not-under-test' } } : {}),
-    startup: null,
-    stopped: false,
-  } as unknown as ExecutionContext
-  const lifecycle = { start: () => startExecution(ctx) }
-  return { store, lifecycle, broker, listenerCalls, schedulerStarted: () => ctx.unsubWake != null }
+  const schedulerStarted = () => execution.unsubWake != null
+  return { store, lifecycle: execution, broker, listenerCalls, schedulerStarted }
 }
 
 describe('KOVO_CANARY_RELAY_SOCKET config', () => {
@@ -187,7 +181,7 @@ describe('startExecution() relay socket wiring', () => {
 
   it('rejects an invalid value before binding anything or starting the scheduler', async t => {
     process.env[KEY] = 'relative/relay.sock'
-    const { lifecycle, listenerCalls, schedulerStarted } = lifecycleHarness(t, 'free')
+    const { lifecycle, listenerCalls, schedulerStarted } = lifecycleHarness(t)
     await assert.rejects(
       lifecycle.start(),
       new RegExp(`^Error: ${KEY} is invalid: it must be an absolute path`),
@@ -218,5 +212,44 @@ describe('startExecution() relay socket wiring', () => {
       /local-lab OOB canary listener failed to bind: .*held by another live listener/,
     )
     assert.deepEqual(listenerCalls, [])
+  })
+
+  it('binds nothing once it was stopped, whether the stop comes before the bind or during it', async t => {
+    process.env[KEY] = join(scratchDir(t), 'relay.sock')
+    const early = lifecycleHarness(t)
+    const starting = early.lifecycle.start()
+    await Promise.all([early.lifecycle.stop(), starting])
+    assert.deepEqual(early.listenerCalls, [])
+
+    const late = lifecycleHarness(t)
+    const real = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server
+    const reached = Promise.withResolvers<() => void>()
+    const held = t.mock.method(
+      Server.prototype,
+      'listen',
+      function (this: Server, ...args: unknown[]) {
+        reached.resolve(() => void real.call(this, ...args))
+        return this
+      },
+    )
+    const binding = late.lifecycle.start()
+    const go = await reached.promise
+    held.mock.restore()
+    const stopping = late.lifecycle.stop()
+    const isOver = await Promise.race([stopping.then(() => true), delay(100, false)])
+    go()
+    await Promise.all([binding, stopping])
+    assert.equal(isOver, false, 'the stop waits for the bind')
+    assert.equal(late.broker.listenerInfo().running, false)
+    assert.equal(late.schedulerStarted(), false)
+  })
+
+  it('starts nothing when it is started after its stop', async t => {
+    process.env[KEY] = join(scratchDir(t), 'relay.sock')
+    const { lifecycle, listenerCalls, schedulerStarted } = lifecycleHarness(t)
+    await lifecycle.stop()
+    await lifecycle.start()
+    assert.deepEqual(listenerCalls, [])
+    assert.equal(schedulerStarted(), false)
   })
 })

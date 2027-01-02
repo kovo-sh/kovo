@@ -7,11 +7,12 @@ import { CliError } from './util.mjs'
 /**
  * @typedef {'openrouter' | 'deepinfra' | 'fireworks' | 'together' | 'parasail'} ProviderId
  * @typedef {'any' | 'us'} Region
- * @typedef {{ provider: ProviderId, region: Region }} ModelPlace where the model runs; `us`: only on hosts in the United States
+ * @typedef {{ provider: ProviderId, region: Region, isAsked?: true }} ModelPlace where the model runs; `us`: only on hosts in the United
+ *   States; `isAsked`: the user asks for that region now, so it counts before the one of a saved model ({@link placeOfCall})
  * @typedef {{ id: ProviderId, name: string, endpoint: string, model: string, protocol: 'responses' | 'chat-completions',
- *   keysUrl: string, variables: readonly string[], hasUs: boolean, tested: boolean }} Provider `variables`: the environment
- *   variables programs read its key from; `hasUs`: it has a choice of region that setup offers; `tested`: somebody has run Kovo there
- *   with a real account
+ *   keysUrl: string, variables: readonly string[], usEndpoint: string | null, tested: boolean }} Provider `variables`: the environment
+ *   variables programs read its key from; `usEndpoint`: its own address for hosts in the US, and so the choice of region that setup
+ *   offers; `tested`: somebody has run Kovo there with a real account
  */
 
 const DEFAULT_MODEL_LABEL = 'DeepSeek V4.1 Flash'
@@ -26,7 +27,7 @@ export const MODEL_PROVIDERS = Object.freeze([
     protocol: 'responses',
     keysUrl: 'https://openrouter.ai/settings/keys',
     variables: ['OPENROUTER_API_KEY'],
-    hasUs: false,
+    usEndpoint: null,
     tested: true,
   },
   {
@@ -37,7 +38,7 @@ export const MODEL_PROVIDERS = Object.freeze([
     protocol: 'chat-completions',
     keysUrl: 'https://deepinfra.com/dash/api_keys',
     variables: ['DEEPINFRA_API_KEY', 'DEEPINFRA_TOKEN'],
-    hasUs: false,
+    usEndpoint: null,
     tested: false,
   },
   {
@@ -48,7 +49,7 @@ export const MODEL_PROVIDERS = Object.freeze([
     protocol: 'chat-completions',
     keysUrl: 'https://app.fireworks.ai/settings/users/api-keys',
     variables: ['FIREWORKS_API_KEY'],
-    hasUs: true,
+    usEndpoint: 'https://us.api.fireworks.ai/inference/v1',
     tested: false,
   },
   {
@@ -59,7 +60,7 @@ export const MODEL_PROVIDERS = Object.freeze([
     protocol: 'chat-completions',
     keysUrl: 'https://api.together.ai/settings/api-keys',
     variables: ['TOGETHER_API_KEY'],
-    hasUs: true,
+    usEndpoint: 'https://us-api.together.ai/v1',
     tested: false,
   },
   {
@@ -70,7 +71,7 @@ export const MODEL_PROVIDERS = Object.freeze([
     protocol: 'chat-completions',
     keysUrl: 'https://platform.parasail.io/api-keys',
     variables: ['PARASAIL_API_KEY'],
-    hasUs: false,
+    usEndpoint: null,
     tested: false,
   },
 ])
@@ -113,27 +114,56 @@ export function modelProfile(/** @type {ModelPlace} */ place) {
   return { name: `${name} ${DEFAULT_MODEL_LABEL}`, endpoint, model, protocol, ...(isOpenRouter(place) ? {} : { region: place.region }) }
 }
 
+/**
+ * What a new Kovo gets at OpenRouter, with its prices: the server takes it for a model like any that the user adds, so it has no list of
+ * its own for it. At the other providers, and for everything that recognises a model, {@link modelProfile} stays the one that counts.
+ */
+const NEWEST = Object.freeze({
+  ...{ model: 'deepseek/deepseek-v4.1-flash-1214', inputCostPerMtok: 0.15, cachedInputCostPerMtok: 0.003, outputCostPerMtok: 0.6 },
+})
+/** @param {ModelPlace} place */
+export const newestAt = place => (isOpenRouter(place) ? NEWEST : null)
+
 /** The place as a record holds it: a record without one, as those of an older Kovo, is about OpenRouter. @param {ModelPlace} place */
 export const placeRecord = place => (isOpenRouter(place) ? {} : { provider: place.provider, region: place.region })
 
 /** @param {any} value @returns {value is ModelPlace} */
 export function isPlace(value) {
   const known = MODEL_PROVIDERS.find(({ id }) => id === value?.provider)
-  return known !== undefined && (value.region === 'any' || (value.region === 'us' && known.hasUs))
+  return known !== undefined && (value.region === 'any' || (value.region === 'us' && known.usEndpoint !== null))
 }
 
 /** The place {@link placeRecord} wrote. @param {any} record @returns {ModelPlace} */
 export const recordedPlace = record => (isPlace(record) ? { provider: record.provider, region: record.region } : OPENROUTER_PLACE)
 
+/**
+ * Whose address `endpoint` is, and the region that it fixes, whatever the model says; null: of no provider setup knows. OpenRouter has
+ * hosts for one region (`eu.openrouter.ai`), by the rule of the server (`isOpenRouterOrigin`).
+ * @param {unknown} endpoint @returns {{ known: Provider, fixed: string | null } | null}
+ */
+export function addressOf(endpoint) {
+  const known = MODEL_PROVIDERS.find(at => at.endpoint === endpoint || at.usEndpoint === endpoint)
+  if (known !== undefined) return { known, fixed: known.endpoint === endpoint ? null : 'us' }
+  const [openRouter] = MODEL_PROVIDERS
+  const origin = URL.canParse(String(endpoint)) ? new URL(String(endpoint)).origin : ''
+  if (origin === 'https://openrouter.ai') return { known: openRouter, fixed: null }
+  if (!origin.startsWith('https://') || !origin.endsWith('.openrouter.ai')) return null
+  return { known: openRouter, fixed: origin.slice('https://'.length, -'.openrouter.ai'.length) }
+}
+
+/** The region in which a model that the server has runs. @param {{ endpoint: string, region: string }} model */
+export const regionOf = ({ endpoint, region }) => addressOf(endpoint)?.fixed ?? region
+
 /** Where a model that the server has runs; null: not at a provider setup knows. @param {any} model @returns {ModelPlace | null} */
 export function placeOfModel(model) {
-  const known = MODEL_PROVIDERS.find(({ endpoint }) => endpoint === model?.endpoint)
-  return known === undefined ? null : { provider: known.id, region: known.hasUs && model.region === 'us' ? 'us' : 'any' }
+  const known = addressOf(model?.endpoint)?.known
+  return known === undefined ? null : { provider: known.id, region: known.usEndpoint !== null && regionOf(model) === 'us' ? 'us' : 'any' }
 }
 
 /**
  * What of the setup state says whose key it is.
- * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, declinedKeyPlace?: ModelPlace,
+ * @typedef {Partial<Record<ProviderId, string>>} UsedModels
+ * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, declinedKeyPlace?: ModelPlace, usedModels?: UsedModels,
  *   steps: Record<'model_key', any> }} KeyState
  */
 
@@ -152,6 +182,16 @@ export function placeInUse({ steps: { model_key: step }, keptKey, declinedKeyPla
  * @param {KeyState} state
  */
 export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? OPENROUTER_PLACE
+
+/**
+ * {@link wantedPlace} in a call with `flags`, which says whether the user asks for its region.
+ * @param {Record<string, unknown>} flags @param {KeyState} state @returns {ModelPlace}
+ */
+export function placeOfCall(flags, state) {
+  const place = wantedPlace(state)
+  const wish = state.modelProvider
+  return flags['model-region'] !== undefined || wish?.region === 'us' || wish?.isAsked ? { ...place, isAsked: true } : place
+}
 
 /** The title of the key step as setup stands now. @param {KeyState} state */
 export function keyTitleNow(state) {
@@ -178,11 +218,12 @@ export function askedPlace(flags, state) {
     throw new CliError(`--model-provider takes one of ${MODEL_PROVIDERS.map(({ id }) => id).join(', ')}.`, { exitCode: 8 })
   if (region === undefined) return { provider: known.id, region: before.provider === known.id ? before.region : 'any' }
   if (region !== 'any' && region !== 'us') throw new CliError('--model-region takes us or any.', { exitCode: 8 })
-  if (!known.hasUs) {
-    const those = MODEL_PROVIDERS.filter(({ hasUs }) => hasUs).map(({ id }) => id).join(' or ')
+  if (known.usEndpoint === null) {
+    const those = MODEL_PROVIDERS.filter(({ usEndpoint }) => usEndpoint !== null).map(({ id }) => id).join(' or ')
     throw new CliError(`--model-region goes with --model-provider ${those}.`, { exitCode: 8 })
   }
-  return { provider: known.id, region }
+  // `any` is there without a word of the user too, `us` never: the key can come in a later call, which has to know.
+  return { provider: known.id, region, ...(region === 'any' ? { isAsked: true } : {}) }
 }
 
 /**
@@ -196,9 +237,19 @@ export function withAskedPlace(state, place) {
   return /** @type {S} */ (rest)
 }
 
+/** `state` without a wish that what setup has saved meets already. @template {KeyState} S @param {S} state @returns {S} */
+export const withoutMetWish = state => (state.modelProvider === undefined ? state : withAskedPlace(state, state.modelProvider))
+
+/** `state` after the user has put the key off: that any region will do was about that key. @template {KeyState} S @param {S} state @returns {S} */
+export function withoutAnyWish(state) {
+  if (!state.modelProvider?.isAsked) return state
+  const { isAsked: _, ...modelProvider } = state.modelProvider
+  return { ...state, modelProvider }
+}
+
 /** The options that name `place` in a command. Without them setup means OpenRouter. @param {ModelPlace} place */
-export const placeArgs = ({ provider, region }) =>
-  provider === 'openrouter' ? [] : ['--model-provider', provider, ...(region === 'us' ? ['--model-region', 'us'] : [])]
+export const placeArgs = ({ provider, region, isAsked }) =>
+  provider === 'openrouter' ? [] : ['--model-provider', provider, ...(region === 'us' || isAsked ? ['--model-region', region] : [])]
 
 /**
  * For a provider nobody has tried with a real account, when Kovo did not use it before; else null.

@@ -18,10 +18,16 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type {
   LlmCallAsk,
   LlmCallHold,
+  LlmCallOverBudget,
   LlmCallRates,
   LlmSpendMeter,
 } from '../../core/ports/llm-spend.ts'
-import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
+import type {
+  ProviderFailureKind,
+  UsageCallback,
+  UsageCostSource,
+  UsageEvent,
+} from '../../core/ports/llm-judge.ts'
 import {
   resolveBillingPricing,
   resolveCacheWriteCostPerMtok,
@@ -33,7 +39,7 @@ import type { CallInput } from './counted-input.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
-import { ProviderFailureError, type LlmCallOverBudgetError } from './provider-core-errors.ts'
+import { ProviderFailureError } from './provider-core-errors.ts'
 import type { EventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import type { CallRoute } from './provider-routing.ts'
@@ -260,7 +266,7 @@ export function costTelemetry(
   const { costUsd, costSource, upstreamProvider } = usage
   return {
     costUsd,
-    ...(costSource !== undefined ? { costSource } : {}),
+    costSource,
     ...(upstreamProvider !== undefined ? { upstreamProvider } : {}),
   }
 }
@@ -394,7 +400,10 @@ export function estimateAbortUsage(
 
 /** The usage event of one settled HTTP 2xx attempt; `reported` is false when it billed nothing worth reporting. */
 export interface AttemptUsageSettlement {
-  readonly usage: Omit<UsageEvent, 'profileId'>
+  readonly usage: Omit<UsageEvent, 'profileId'> & {
+    readonly cachedInputTokens: number
+    readonly costSource: UsageCostSource
+  }
   readonly reported: boolean
 }
 
@@ -460,8 +469,8 @@ export interface ResolvedSessionAffinity {
 
 /** What the transport learned about one attempt, captured before `pi-ai` flattens throws to text. */
 export interface ProviderAttemptState {
-  /** The attempt's typed failure (HTTP status, in-stream `error` / `response.failed` frame, drop, stall). */
-  failure?: ProviderFailureError
+  /** The typed failure (HTTP status, in-stream `error` / `response.failed` frame, drop, stall); `null`: none so far. */
+  failure: ProviderFailureError | null
   /** What the run set aside for this attempt, and the dearest rates it was sized at (`null` = outside any run). */
   readonly budget: {
     readonly hold: LlmCallHold
@@ -469,9 +478,9 @@ export interface ProviderAttemptState {
     readonly input: CallInput
   } | null
   /** The exact request no longer fitted the run's budget, so it was never sent (no provider failure). */
-  overBudget?: LlmCallOverBudgetError
-  /** The gateway's own denial: never a provider failure, so it is carried apart from `failure`. */
-  egressDenied?: EgressDeniedError
+  overBudget?: LlmCallOverBudget
+  /** The gateway's own denial, never a provider failure, so it is carried apart from `failure`; `null`: none so far. */
+  egressDenied: EgressDeniedError | null
   /** Proactive cooldown declared by the headers of a 2xx response. */
   burstCooldown?: ProviderResponseCooldown
   /** The provider answered with a 2xx event stream: a later fault may fail over, but never re-sends to this profile. */
@@ -527,21 +536,7 @@ export function createTelemetryEmitter(
         // Every usage-bearing model call is one turn for the prompt-size quartile and per-worker buckets;
         // `recordTurnContext` drops estimated (aborted-attempt) usage so it never skews their cache-hit rates.
         if (nonNegativeTokens(payload.inputTokens) > 0) {
-          recordTurnContext({
-            runId: effectiveRunId,
-            ...(payload.usageProvenance !== undefined
-              ? { usageProvenance: payload.usageProvenance }
-              : {}),
-            ...(payload.workerId !== undefined ? { workerId: payload.workerId } : {}),
-            profileId: payload.profileId,
-            inputTokens: payload.inputTokens,
-            cachedInputTokens: payload.cachedInputTokens,
-            cacheWriteInputTokens: payload.cacheWriteInputTokens,
-            outputTokens: payload.outputTokens,
-            reasoningTokens: payload.reasoningTokens,
-            ...(payload.elapsedMs !== undefined ? { elapsedMs: payload.elapsedMs } : {}),
-            ...(payload.ttftMs !== undefined ? { ttftMs: payload.ttftMs } : {}),
-          })
+          recordTurnContext(payload)
         }
       } catch {
         /* telemetry must never throw */

@@ -10,17 +10,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import {
-  decodeSubmitVerdict,
-  selfContradictionOf,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   selectUnifiedReviewCandidates,
   type LeadWitnesses,
@@ -28,8 +24,8 @@ import {
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type { ReviewPremise } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
@@ -40,7 +36,7 @@ import {
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { bothRoles, NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 
 const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
@@ -60,28 +56,14 @@ const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
   )
 
 const convictionOn = (restrictionBasis: string) => ({
-  violationCase: 'A sibling write of the item requires an admin; this one checks nothing.',
-  steelmanDefense: 'Members may be meant to do this.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis,
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/items.js', startLine: 1, endLine: 2 }),
+  reasoning: 'A sibling write of the item requires an admin; this one checks nothing.',
+  confidence: 'high',
+  citations: [{ path: 'src/items.js', startLine: 1, endLine: 2 }],
 })
 const WRITE_BASIS = 'same_entity_same_operation_restricted'
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
+const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
   decodeSubmitVerdict(convictionOn(basis), offerOf(LABELS, premise))
-
-/** The premise of a capsule that records no probe. */
-const UNSTATED: ReviewPremise = {
-  operation: { kind: 'unstated' },
-  effectPlane: 'state',
-  acquittalObligation: 'operation_grant',
-  conflictingDenials: [],
-}
 
 const ITEM = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
 const LIVE = g4SnapshotOf(ITEM)
@@ -94,33 +76,8 @@ const operationOf = (snapshot: KernelInputSnapshotV1) =>
   reviewedOperationOf(snapshot, thinWireEffectOf(snapshot, WIRE_ONLY))
 
 describe('ReviewedOperation', () => {
-  test('TP: a request no exchange states may rest on a write restriction, with nothing sticky', () => {
-    const decoded = decodeOn(UNSTATED)
-    assert.equal(decoded.kind, 'parsed')
-    assert.equal(selfContradictionOf(decoded), null)
-  })
-
-  test('clean twin: an unstated request still never convicts on a basis that restricts nothing', () => {
-    for (const basis of ['explicit_read_grant_or_write_only', 'different_entity_only', 'none']) {
-      const decoded = decodeOn(UNSTATED, basis)
-      assert.ok(decoded.kind === 'fact_rejected', basis)
-      assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis')
-    }
-  })
-
-  test('clean twin: a read the host decoded from the wire still vetoes a write restriction, which admits nothing', () => {
-    const operation = operationOf(LIVE)
-    assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
-    const decoded = decodeOn({
-      operation,
-      effectPlane: 'state',
-      acquittalObligation: 'operation_grant',
-      conflictingDenials: [],
-    })
-    assert.ok(decoded.kind === 'fact_rejected')
-    assert.equal(decoded.reason, 'restriction_basis_not_offered')
-    assert.deepEqual([decoded.fault, decoded.detail], ['not_offered', WRITE_BASIS])
-    assert.equal(selfContradictionOf(decoded), null)
+  test('a read the host decoded from the wire owes the data it disclosed', () => {
+    assert.deepEqual(operationOf(LIVE), { kind: 'decoded', effect: 'read' })
   })
 
   test('a decoded write and a capsule with no probe both leave a write restriction open', () => {
@@ -131,9 +88,7 @@ describe('ReviewedOperation', () => {
       assert.equal(
         decodeOn({
           operation,
-          effectPlane: 'state',
-          acquittalObligation: 'operation_grant',
-          conflictingDenials: [],
+          gatedCredential: 'none',
         }).kind,
         'parsed',
         operation.kind,
@@ -234,12 +189,11 @@ describe('LeadWitnesses', () => {
         observedDenialsOf: () => [],
         record: () => undefined,
         attorney: {
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async () => ({
             kind: 'submitted',
             args: {
               ...convictionOn('same_entity_read_restricted'),
-              citations: ITEM.truthCitations.flatMap(bothRoles),
+              citations: ITEM.truthCitations,
             },
           }),
         },

@@ -9,8 +9,8 @@
  *
  * Selection (host-only, never a verdict): among the round's armed leases whose host binding received a verified
  * callback, a lease whose persona is a DIFFERENT principal than the planting writer's (both sides host-attested, sharing
- * no credential fingerprint with the writer's host identity or its write's wire record) with zero script-surface taint
- * is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
+ * no credential fingerprint with the writer's host identity or its write's wire record; for a credential-free anonymous
+ * write, any signed-in persona) with zero script-surface taint is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
  * a `page.route`, a nonce-carrying URL path / query / fragment, or a nonce-carrying typed value could have delivered
  * the nonce); else a same-principal executing lease reaches the untouched kernel, which rejects it
  * (`frame_is_writer_self_render`). The clean twin of a stored execution is the host's pre-write render of the same
@@ -42,16 +42,19 @@ import type {
   LiveScriptTaint,
   LiveWitnessUnarmed,
 } from '../../boundary/browser/scoped-browser-live-attest.ts'
+import { custodyErrorDetail } from '../../boundary/browser/browser-custody-failure.ts'
+import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf, type ProveBrowserCustody } from './prove-browser.ts'
 import { plantingWriteOf, XSS_STORED } from './prove-browser-exec-judged-class.ts'
 import { browserExecVulnClassOf } from './prove-causal-browser-exec-producer.ts'
+import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
 import { type DiffJarForkRole, diffArmJarForkRole } from './prove-diff.ts'
 import {
   browserPrincipalOf,
-  distinctPrincipals,
+  signedInViewerOf,
   type BrowserCredentialOf,
-  type BrowserPrincipal,
+  type WritePrincipal,
 } from './prove-browser-principal.ts'
 import {
   prewriteTwinForProbe,
@@ -242,6 +245,57 @@ function navigationEndOf(page: LiveWitnessPage, snap: LiveExecWitnessSnapshot): 
   )
 }
 
+const liveNavigationIdOf = ({ session }: Pick<RoundState, 'session'>, index: number): string =>
+  `${session}:live:${index + 1}`
+
+/** What one armed page the host read shows of the nonce it was armed with. */
+export type LiveExecutionReading = Pick<
+  BrowserAttestationRecord,
+  'navigationId' | 'attestationNonce' | 'callbackCount'
+>
+
+/**
+ * Every armed page of the round the host could read, `user.newPage()` and `kovo.crossSite` ones alike: an observation that
+ * selects and records nothing. Each page's own seal is memoized, so settlement later judges the very reading given here. A
+ * page that was never armed, or whose calls were not all judged while it shows none, is left out: its silence says nothing.
+ */
+export async function liveExecutionReadingsOf(
+  state: RoundState,
+  emitCounter: (name: string) => void,
+): Promise<readonly LiveExecutionReading[]> {
+  if (state.browserExecNonces.length === 0) return []
+  const unread = (err: unknown): readonly LiveExecutionReading[] => {
+    emitCounter('coding_prove.sensors.browser_exec_page_unread')
+    console.warn(`browser_exec sensor could not read a live page: ${custodyErrorDetail(err)}`)
+    return []
+  }
+  const userPage = async (page: LiveWitnessPage, index: number) => {
+    const witness = page.custody.execWitness()
+    if (witness.kind === 'unarmed') return []
+    const { nonce, attestation } = await witness.seal()
+    const navigationId = liveNavigationIdOf(state, index)
+    return [{ navigationId, attestationNonce: nonce, callbackCount: attestation.callbackCount }]
+  }
+  const deadline = AbortSignal.timeout(LIVE_PAGE_SEAL_DEADLINE_MS)
+  const crossSitePage = async ({
+    session,
+  }: ReturnType<typeof roundCrossSitePagesOf>[number]): Promise<
+    readonly LiveExecutionReading[]
+  > => {
+    const { attestation: armed, browserContextId } = session
+    if (armed.kind === 'unarmed') return []
+    const calls = await armed.attestor.settle(deadline)
+    const { nonce, callbackCount } = armed.attestor.snapshot()
+    if (calls.kind === 'unsettled' && callbackCount === 0) return []
+    return [{ navigationId: `xs:${browserContextId}`, attestationNonce: nonce, callbackCount }]
+  }
+  const readings = await Promise.all([
+    ...(PAGES_OF_ROUND.get(state) ?? []).map((page, i) => userPage(page, i).catch(unread)),
+    ...roundCrossSitePagesOf(state).map(page => crossSitePage(page).catch(unread)),
+  ])
+  return readings.flat()
+}
+
 /** The live lease as a host-attested navigation record of `slot` (its host C-8 facts, never script-supplied). */
 function liveRecordOf(
   state: RoundState,
@@ -274,7 +328,7 @@ function liveRecordOf(
   )
   return Object.freeze({
     ...facts,
-    navigationId: `${state.session}:live:${index + 1}`,
+    navigationId: liveNavigationIdOf(state, index),
     committedUrls: [first, ...rest] as const,
     finalPageUrl: null,
     // One script navigation and no driven action is a single visit; anything else, a popup included, is a session.
@@ -303,8 +357,8 @@ interface LiveLease {
 }
 
 interface LiveCandidate extends LiveLease {
-  /** The planting write's principal (actor + its wire credential); `null` = no attributable write (the kernel judges). */
-  readonly writer: BrowserPrincipal | null
+  /** The planting write's sender (actor + its wire credential); `null` = no attributable write (the kernel judges). */
+  readonly writer: WritePrincipal | null
   /** The round holds no planting write of the nonce (an ambiguous one is not none). */
   readonly unplanted: boolean
 }
@@ -433,7 +487,14 @@ export async function liveWitnessNavigationsOf(
     const writer =
       write === undefined
         ? null
-        : browserPrincipalOf(write.actorPersona, host.credentialOf, write.credentialFingerprint)
+        : {
+            persona: write.actorPersona,
+            principal: browserPrincipalOf(
+              write.actorPersona,
+              host.credentialOf,
+              write.credentialFingerprint,
+            ),
+          }
     const unplanted = planting.kind === 'resolved' && write === undefined
     const lease = { ...sealed, writer, unplanted }
     if (probe.callbackCount > 0) executing.push(lease)
@@ -445,7 +506,7 @@ export async function liveWitnessNavigationsOf(
   const clean = (c: LiveCandidate) => c.taints.length === 0
   const distinct = (c: LiveCandidate) =>
     c.writer !== null &&
-    distinctPrincipals(c.writer, browserPrincipalOf(c.probe.persona, host.credentialOf, null))
+    signedInViewerOf(c.writer, browserPrincipalOf(c.probe.persona, host.credentialOf, null))
   const chosen = executing.find(c => clean(c) && distinct(c))
   const leases = [...executing, ...silent.filter(c => c.probe.documentLoad != null)]
   const reflected = leases.find(c => deliveredByUrl(c, host))

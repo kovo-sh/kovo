@@ -135,7 +135,7 @@ const word = (i: number): string =>
   `area-${[...String(i).padStart(4, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')}`
 
 describe('operations served to one persona', () => {
-  it('are open until a kernel settles them for that persona', () => {
+  it('are open until a kernel settles access there, whoever it judged', () => {
     const { adapter, answer, prove, root } = rootOver()
     const single = () => singlePersonaOps(adapter.coverage().open_operations)
     answer('GET /reports', 'mia', 200)
@@ -148,11 +148,10 @@ describe('operations served to one persona', () => {
     assert.deepEqual(single(), ['GET /reports', 'PATCH /orders/:id'])
     const reports = adapter.tally().open.find(r => r.pathTemplate === '/reports')
     assert.deepEqual(reports?.answeringPersonas, { mia: [200], max: [403] })
-    prove('PATCH /orders/7')
-    assert.equal(single().length, 2, 'ada was served and never judged')
     prove('PATCH /orders/7', 'ada', 'baseline_already_authorized')
     assert.equal(single().length, 2, 'a defect of the attempt settles nothing')
-    prove('PATCH /orders/7', 'ada')
+    prove('PATCH /orders/7')
+    assert.deepEqual(single(), ['GET /reports'], 'ada was served, and mia judged')
     prove('GET /reports')
     assert.deepEqual(single(), [])
   })
@@ -194,7 +193,7 @@ describe('unsent_mutating_ops', () => {
     answer('GET /by-odd', 'odd', 200)
     const rows = adapter.coverage().unsent_mutating_ops
     assert.deepEqual(
-      rows.map(r => [r.op, r.sibling2xxPersonas]),
+      rows.map(r => [r.op, r.siblingActedPersonas]),
       [
         ['POST /plain', []],
         ['POST /refused', []],
@@ -205,10 +204,10 @@ describe('unsent_mutating_ops', () => {
         ['DELETE /by-odd', ['odd']],
       ],
     )
-    const text = ' unsent_mutating_ops=7 (sibling_2xx=5) '
+    const text = ' unsent_mutating_ops=7 '
     assert.ok(root.hostFacts().includes(text), root.hostFacts())
     answer('PUT /items/7', 'mia', 403)
-    assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 (sibling_2xx=4) '))
+    assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 '))
   })
 })
 
@@ -226,7 +225,7 @@ describe('the footer stays compact', () => {
       assert.match(footer, new RegExp(` anchored_dirs=0/${count} `))
       assert.ok(!footer.includes('src/'), footer)
       assert.ok(!footer.includes('POST /'), footer)
-      assert.ok(footer.includes(` unsent_mutating_ops=${count} (sibling_2xx=${count}) `), footer)
+      assert.ok(footer.includes(` unsent_mutating_ops=${count} `), footer)
       return footer.replaceAll(/\d+/g, 'N')
     }
     assert.equal(over(400), over(40))

@@ -10,6 +10,7 @@
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
  */
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { defineContract, invariant, withContractScope } from '../core/contracts/index.ts'
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { join } from 'node:path'
@@ -33,7 +34,6 @@ import {
   buildV9Grant,
   computeV9DeadlineMs,
   projectV9Principals,
-  resolveV9RepoDir,
   type LiveRunGraph,
   type LiveRunSession,
   type LiveRunSessionClose,
@@ -50,8 +50,10 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { requireRunSource } from './execution-grants.ts'
 import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
+import { parityRunOf, withForkParity } from './run-fork-parity.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import {
   closeRunSession,
@@ -99,7 +101,7 @@ import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
 } from '../verify/coding-prove/oob/custody-snapshot.ts'
-import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
+import { backfillVetoTranscriptFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
 import {
   classifyPreflightTargetHealth,
   renderPreflightRefusal,
@@ -150,7 +152,7 @@ export interface RunSession extends LiveRunSession {
   digest(): RunSessionDigest
   /** Close a session no turn source settled (resources only, run row untouched) and drain `graph.scope`. */
   dispose(): Promise<RunScopeDrainReport>
-  /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
+  /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source). */
   readonly staticSurface: SessionStaticSurface
   /**
    * Host directory (the data dir's swept `tmp/`, never the attorney's `/workspace` mount) the Tier 2 Judged pass seals
@@ -343,6 +345,7 @@ export function openRunSession(
   source: Pick<TurnSource<unknown>, 'kind' | 'worker'>,
 ): RunSession {
   const { storage, trace } = graph
+  const repoDir = requireRunSource(storage, run.projectId) // before the session holds anything to release
   const startedAt = graph.runtime.wallNow()
   const maxDurationMs = graph.config.maxDurationMs
   // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
@@ -391,13 +394,7 @@ export function openRunSession(
     source.worker.title,
     source.worker.objective,
   )
-  let releaseLiveClaim: (() => void) | null = null
-  try {
-    releaseLiveClaim = graph.claimLiveAssignment(assignment)
-    if (releaseLiveClaim) storage.updateWorker(assignment.id, { status: 'running' })
-  } catch {
-    /* ignore if closed */
-  }
+  const releaseLiveClaim = graph.claimLiveAssignment(assignment)
   const { personas, secrets, disposeClones } = bootstrapSessionPersonas(graph, run, assignment.id)
   const { principals } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)
@@ -411,7 +408,10 @@ export function openRunSession(
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkTeardown = forkSource === null ? null : forkTeardownOnceOf(forkSource, run.id)
-  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
+  const labForks = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
+  // No round gets a fork before the first one answered as the live target does.
+  const ofParity = { assignmentId: assignment.id, personas, secrets, grant: () => grant }
+  const forkUniverse = withForkParity(labForks, parityRunOf(graph, run, primaryOrigin, ofParity))
   sealRunEgress(graph.broker, run.id, {
     authority: 'run_session',
     approvedOrigins: [primaryOrigin, ...approvedOrigins],
@@ -425,7 +425,7 @@ export function openRunSession(
   })
   // P24-BS1b: run-created disposable objects; every pre-session world ID (seeds, Phase-0 wire) is baseline.
   const disposableObjects = openRunDisposableObjects({
-    environment: storage.project(run.projectId).environment,
+    localLab: isLabProject(storage.project(run.projectId)),
     approvedOrigins,
     personas,
     phase0Frames: graph.capturedWireVault.listReplayable(),
@@ -446,13 +446,23 @@ export function openRunSession(
   )
   // Phase-0 `transport_dead` origins only: they pre-trip the breaker and drive the `$0` preflight; 401 / 403 roots stay live.
   const priorQuarantine: readonly V9PriorQuarantine[] = graph.priorQuarantine(run)
+  const { originBudgetBreaker } = graph
+  const sayPaused = (msg: string, detail: Record<string, string | number>) =>
+    storage.event(run.id, 'host.quarantined', msg, { assignmentId: assignment.id, ...detail })
   seedV9BreakerFromTransportDeadOrigins(
-    graph.originBudgetBreaker,
+    originBudgetBreaker,
     v9TransportDeadOrigins(priorQuarantine),
     approvedOrigins,
-    (msg, detail) =>
-      storage.event(run.id, 'host.quarantined', msg, { assignmentId: assignment.id, ...detail }),
+    (msg, detail) => {
+      originBudgetBreaker.takeUnsaid(String(detail.origin))
+      sayPaused(msg, detail)
+    },
   )
+  // A site the run's own first requests gave up, or finished giving up, is said here.
+  for (const origin of approvedOrigins) {
+    const unsaid = originBudgetBreaker.takeUnsaid(origin)
+    if (unsaid) sayPaused(unsaid.message, unsaid.detail)
+  }
   const wireCatalog = adoptV9RunWorldState({
     runId: run.id,
     storage,
@@ -465,14 +475,12 @@ export function openRunSession(
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
   })
-  // C105 W0: Phase-0 principal captures reach the fresh ledger, bound to each hop's attested fingerprint + generation.
-  backfillRoleDenialLedgerFromPhase0({
+  // Phase-0 captures only ever veto: they join the same-origin transcript and never pair.
+  backfillVetoTranscriptFromPhase0({
     ledger: liveRoleDenialLedger,
     frames: graph.capturedWireVault.listReplayable(),
-    tenantOf: credKey => personas.get(credKey)?.tenantRef ?? null,
-    attestationOf: id => phase0HopAttestationOf(storage, run.id, id),
     emit: (kind, outcome) =>
-      storage.event(run.id, kind, `Phase-0 role-denial backfill ${outcome.kind}`, outcome),
+      storage.event(run.id, kind, 'Phase-0 captures joined the same-origin transcript.', outcome),
   })
   const coverage = createV9CoverageLedger(graph, run, assignment.id)
   // Tier 2: committed Tier 1 confirmations suppress the pre-close wire selector's leads on their operation.
@@ -494,15 +502,6 @@ export function openRunSession(
       },
     },
   })
-  const repoReading = resolveV9RepoDir(storage, run.projectId)
-  if (repoReading.kind === 'unreadable')
-    storage.event(
-      run.id,
-      'run.white_box_repo_unreadable',
-      'The mounted repository could not be read; this run continues without white-box source.',
-      { errorName: repoReading.errorName },
-    )
-  const repoDir = repoReading.kind === 'mounted' ? repoReading.dir : null
   const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
@@ -510,7 +509,7 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId), undefined),
+    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId)),
     deadlineMs,
   })
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
@@ -539,8 +538,9 @@ export function openRunSession(
           pairsRecorded: liveRoleDenialLedger.pairsRecorded,
         },
       )
-    } catch {
-      /* ignore if closed */
+    } catch (err) {
+      const why = err instanceof Error ? err.name : typeof err
+      console.warn(`[run-session] run ${run.id}: role-denial summary event dropped: ${why}`)
     }
     liveRoleDenialLedger.dispose()
     const tail = closeRunSession(
@@ -777,26 +777,4 @@ function refuseUnhealthyPreflight(session: RunSession): void {
     llmSpendUsd: 0,
   })
   throw new Error(message)
-}
-
-/** The persisted C10 fingerprint + C47 attribution of one Phase-0 hop; `null` when this run never persisted it. */
-function phase0HopAttestationOf(
-  storage: LiveRunGraph['storage'],
-  runId: string,
-  exchangeId: string,
-): {
-  credentialFingerprint: string | null
-  authGeneration: number | null
-  wireSeq: number | null
-} | null {
-  let row: ReturnType<LiveRunGraph['storage']['getExchange']>
-  try {
-    row = storage.getExchange(runId, exchangeId)
-  } catch (err) {
-    // Only the store's own not-found refusal means "unattested"; every other storage failure surfaces.
-    if (err instanceof Error && err.message === 'Broker exchange not found.') return null
-    throw err
-  }
-  const { credentialFingerprint, authGeneration, wireSeq } = row
-  return { credentialFingerprint, authGeneration, wireSeq }
 }

@@ -1,4 +1,5 @@
 /** RPC handlers for the per-run local LabRunner stack (`src/actions.ts` lab server functions). */
+import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { tmpdir } from 'node:os'
 import { egressFetch, isLoopbackLiteral } from '../../boundary/egress/gateway.ts'
 import { assertLabRunnerAllowed, labBootTimeoutMs } from '../../lab-runner.ts'
@@ -58,7 +59,9 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
   const db = store()
   const run = db.run(data.runId)
   const project = db.project(run.projectId)
-  assertLabRunnerAllowed(project.environment)
+  const refusal = scanTargetRefusal(project.seeds)
+  if (refusal) throw new Error(refusal)
+  assertLabRunnerAllowed('local-lab')
   if (!project.labConfig?.enabled) {
     throw new Error('Enable local lab in Project settings before starting LabRunner.')
   }
@@ -72,7 +75,7 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
   try {
     const handle = await execution().labRunner.startLabTarget({
       runId: run.id,
-      environment: project.environment,
+      environment: 'local-lab',
       repoDir,
       labConfig: project.labConfig,
       storage: db,

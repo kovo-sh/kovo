@@ -33,6 +33,7 @@ import {
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { SOURCE_REPO_DIR, sourceRepoPort } from './helpers/source-repo.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
 
@@ -69,7 +70,7 @@ interface LlmState {
   verifyOutcomes: string[]
 }
 interface OrgModule {
-  SWARM_SESSION_OPENERS: Readonly<Record<SwarmSessionKind, string>>
+  SWARM_SESSION_OPENERS: Readonly<Record<Exclude<SwarmSessionKind, 'root_solo'>, string>>
   normalizeModelRequest(body: unknown, protocol: 'responses' | 'chat'): ModelRequest
   routeModelRequest(req: ModelRequest, state: LlmState, port?: number): Reply
   swarmSourceTargets(): Array<{ repo: string; path: string; marker: string }>
@@ -116,7 +117,7 @@ const freshState = (): LlmState => ({
 const promptRt = {
   allowedOrigins: ['http://portal.acme.test:8080', 'http://upload.acme.test:8080'],
   personas: [],
-  repo: null,
+  repo: sourceRepoPort(),
   kernel: { listOracles: () => ['tenancy_canary'] },
   telemetry: { recordCounter: () => {} },
 }
@@ -392,15 +393,17 @@ test('the lead trace itself drives the white-box grader: all reads pass, a faile
 })
 
 test('every swarm session opener is the head of its real production prompt (no routing drift)', () => {
-  for (const kind of ['root', 'child_prover'] as const) {
+  for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
     const prompt = realPrompt(kind)
+    // Both Root prompts open alike: the script plays one Root.
+    const session = kind === 'root_solo' ? 'root' : kind
     assert.ok(
-      prompt.startsWith(org.SWARM_SESSION_OPENERS[kind]),
+      prompt.startsWith(org.SWARM_SESSION_OPENERS[session]),
       `${kind}: ${prompt.slice(0, 120)}`,
     )
     const state = freshState()
     const reply = org.routeModelRequest(swarmReq(LEAD, [], kind), state)
-    assert.equal(reply.session, kind)
+    assert.equal(reply.session, session)
     assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
   }
 })
@@ -572,7 +575,7 @@ test('worker attribution counts the session ids a real worker-shell-pool opens (
     },
     assignmentId: 'asg-root',
     runId: 'run-1',
-    reposDir: null,
+    reposDir: SOURCE_REPO_DIR,
     capacity: 1,
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => undefined,

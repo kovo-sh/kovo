@@ -14,11 +14,15 @@
  *    THAT checker against `--root .` (`trustedBaseCommand`), never the candidate's copy and never this host.
  *  - `pinLocal` names host-only inputs (a custom checker script); `stateFile` ships one (the `--delta-session` ledger).
  *  - A clean worktree runs at its exact HEAD, which can reuse the scheduler's commit bundle.
+ * A check of a commit (`runKernelCheckOf`, `kind: 'commit'`) sends what a clean worktree at that commit sends, with every
+ * question answered from the commits, so nothing is checked out here. Its reply must name that commit as the one the node
+ * ran at, else it is no verdict. Run on this host, it gets a worktree at the commit, once the lock is held, and that is
+ * removed however the run ends.
  * The remote command's stdout crosses `remote-exec --json` (which routes it to stderr) as ONE base64 frame line.
  * Fail closed: an unplaced pick, an unreachable remote, a missing frame or any routing error is `unplaced` /
  * status null -- a non-verdict every caller treats as a failed check, never a pass.
  * A transient capacity miss (post-job-remote-offload `cause: 'capacity'`, e.g. `pick: pool_saturated`) is a wait,
- * not a verdict (post-job-capacity-wait.mts): the pick is re-run every POST_JOB_WAIT_PROBE_MS (`POST_JOB_OFFLOAD_WAIT`) until
+ * not a verdict (post-job-capacity-wait.mts): the pick is re-run as leases are released (`POST_JOB_OFFLOAD_WAIT`) until
  * it places or the caller's own `timeoutMs` has passed since the first pick. A spent wait stays `unplaced`
  * (`cause: 'capacity'`); `kernelCheckResult` raises it as `KernelCheckUnplacedError`, which
  * `settleKernelCheckUnplaced` turns into the infra-fault detail `kernel-check-unplaced` (never `kernel-review-failed`).
@@ -27,7 +31,9 @@
  */
 import { spawnSync } from 'node:child_process'
 import { gzipSync } from 'node:zlib'
+import { withTempWorktree } from './merge-infra-temp-worktree.mts'
 import {
+  assertNever,
   type ChildExit,
   childVerdict,
   closeExit,
@@ -58,7 +64,8 @@ import { snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
 /** Inputs a `trusted-host` checker's remote copy must leave unchanged vs `--base`. */
-const CHECKER_INPUTS = ['scripts', ':(top,glob)package*.json'] as const
+const CHECKER_INPUTS = [':(top)scripts', ':(top,glob)package*.json'] as const
+const CHECK_WORKTREE_PREFIX = 'kovo-kernel-check-'
 /**
  * Billed as pool-profiles `merge-train-check` (typecheck-sized, placed in the `merge-gate` workload class so the
  * landing's own check is not held behind waiting gates); its 5-min lease TTL is stretched to the check's
@@ -76,6 +83,23 @@ interface LocalCheckBounds {
   readonly timeout: number
   /** Never SIGTERM: a child spinning in a synchronous loop never runs its own handler for it. */
   readonly killSignal: 'SIGKILL'
+}
+
+/** What a check reads: a worktree as it is on disk, or one commit (its full sha) of `repo`, checked out nowhere. */
+export type ReviewedTree =
+  | { readonly kind: 'worktree'; readonly worktree: string }
+  | { readonly kind: 'commit'; readonly repo: string; readonly commit: string }
+
+/** Where git answers questions about `tree`, and the revision its commit has there. */
+export function gitPlaceOf(tree: ReviewedTree): { readonly dir: string; readonly head: string } {
+  switch (tree.kind) {
+    case 'worktree':
+      return { dir: tree.worktree, head: 'HEAD' }
+    case 'commit':
+      return { dir: tree.repo, head: tree.commit }
+    default:
+      return assertNever(tree)
+  }
 }
 
 export interface KernelCheckSpec {
@@ -102,6 +126,9 @@ export interface KernelCheckSpec {
   readonly say: (line: string) => void
 }
 
+/** A check of a `ReviewedTree`. Of a commit, `local` names its tree by `--root <any>`: the worktree made for it. */
+type KernelCheckOfTree = Omit<KernelCheckSpec, 'cwd'>
+
 export type KernelCheckRun =
   | { readonly where: 'local' | 'remote'; readonly result: RunResult }
   | { readonly where: 'unplaced'; readonly cause: UnplacedCause; readonly reason: string }
@@ -124,36 +151,120 @@ const flagValue = (argv: readonly string[], flag: string): string | null => {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1]! : null
 }
 
+function withRoot(argv: readonly string[], root: string): string[] {
+  const at = argv.indexOf('--root')
+  return at < 0 ? [...argv] : argv.with(at + 1, root)
+}
+
+/** Whether `tree` holds the checker's own inputs exactly as `base` does; an unanswered question is a no. */
+function checkerInputsUnchanged(tree: ReviewedTree, base: string, env: Env): boolean {
+  const { dir } = gitPlaceOf(tree)
+  const same = (...revs: string[]) =>
+    gitOk(dir, ['diff', '--quiet', ...revs, '--', ...CHECKER_INPUTS], env).ok
+  switch (tree.kind) {
+    case 'worktree': {
+      const untracked = ['ls-files', '--others', '--exclude-standard', '--', ...CHECKER_INPUTS]
+      const extra = gitOk(dir, untracked, env)
+      return same(base) && extra.ok && !extra.out
+    }
+    case 'commit':
+      return same(base, tree.commit)
+    default:
+      return assertNever(tree)
+  }
+}
+
+/** The commit a pool node runs at to read what `tree` holds; null: its state is unreadable. */
+function shippedCommit(tree: ReviewedTree, env: Env): string | null {
+  switch (tree.kind) {
+    case 'worktree': {
+      const status = gitOk(
+        tree.worktree,
+        ['status', '--porcelain', '--untracked-files=normal'],
+        env,
+      )
+      const head = gitOk(tree.worktree, ['rev-parse', '--verify', 'HEAD'], env)
+      if (!status.ok || !head.ok || !head.out) return null
+      return status.out ? snapshotWorktree(tree.worktree, env) : head.out
+    }
+    case 'commit':
+      return tree.commit
+    default:
+      return assertNever(tree)
+  }
+}
+
+/** The check on this host, in `tree` itself or in a worktree made for it at its commit. */
+function runHere(tree: ReviewedTree, s: KernelCheckOfTree): RunResult {
+  const bounds = { timeout: s.timeoutMs, killSignal: 'SIGKILL' } as const
+  switch (tree.kind) {
+    case 'worktree':
+      return s.runLocal(s.local, tree.worktree, bounds)
+    case 'commit': {
+      if (!s.local.includes('--root')) throw new Error('a local check of a commit needs --root')
+      // A stop signals the whole process group: the checker ends by it, this process must live on to remove the tree.
+      const outlive = () => {}
+      process.on('SIGTERM', outlive)
+      try {
+        return withTempWorktree(
+          tree.repo,
+          tree.commit,
+          { prefix: CHECK_WORKTREE_PREFIX, env: s.env },
+          wt => s.runLocal(withRoot(s.local, wt), wt, bounds),
+          err => ({ status: null, stdout: '', stderr: `no worktree at ${tree.commit}: ${err}` }),
+        )
+      } finally {
+        process.off('SIGTERM', outlive)
+      }
+    }
+    default:
+      return assertNever(tree)
+  }
+}
+
+/** The commit a `remote-exec --json` reply says it ran at; null: it names none. */
+function repliedBase(stdout: string): string | null {
+  try {
+    const reply = JSON.parse(stdout.trim().split('\n').pop() ?? '') as { baseSha?: unknown } | null
+    return typeof reply?.baseSha === 'string' ? reply.baseSha : null
+  } catch {
+    return null // no reply: the caller reports a run that proved nothing, with its output
+  }
+}
+
+/** The checker's own answer from a remote run; of a commit, only from a run that names it as the one it read. */
+function remoteAnswer(tree: ReviewedTree, r: RunResult): RunResult {
+  if (tree.kind === 'commit') {
+    const at = repliedBase(r.stdout)
+    if (at !== tree.commit) {
+      const why = `remote kernel check ran at ${at ?? 'an unnamed commit'}, not at ${tree.commit}`
+      return { status: null, stdout: '', stderr: `${r.stderr}\n${why}` }
+    }
+  }
+  return unframe(r)
+}
+
 type RemoteCommand = { cmd: string; extraRef: string | null } | { reason: string }
 
 /** Resolve the exact base commit and candidate root for the remote checker. */
-function remoteCommand(s: KernelCheckSpec): RemoteCommand {
-  const args = [...s.remote]
-  const rootAt = args.indexOf('--root')
-  if (rootAt >= 0) args[rootAt + 1] = '.'
+function remoteCommand(tree: ReviewedTree, s: KernelCheckOfTree): RemoteCommand {
+  const { dir, head } = gitPlaceOf(tree)
+  const args = withRoot(s.remote, '.')
   const base = flagValue(args, '--base')
   if (base === null)
     return s.checker === 'worktree'
       ? { cmd: nodeShellCommand(args), extraRef: null }
       : { reason: 'trusted_checker_without_base' }
-  const sha = gitOk(s.cwd, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], s.env)
+  const sha = gitOk(dir, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], s.env)
   if (!sha.ok || !sha.out) return { reason: `base_unresolved(${base})` }
-  const ancestor = gitOk(s.cwd, ['merge-base', '--is-ancestor', sha.out, 'HEAD'], s.env)
+  const ancestor = gitOk(dir, ['merge-base', '--is-ancestor', sha.out, head], s.env)
   const extraRef = ancestor.ok ? null : sha.out
   args[args.indexOf('--base') + 1] = sha.out
-  if (s.checker === 'trusted-host') {
-    const same = gitOk(s.cwd, ['diff', '--quiet', sha.out, '--', ...CHECKER_INPUTS], s.env)
-    const extra = gitOk(
-      s.cwd,
-      ['ls-files', '--others', '--exclude-standard', '--', ...CHECKER_INPUTS],
-      s.env,
-    )
-    if (!same.ok || !extra.ok || extra.out) {
-      const [script, ...rest] = args
-      if (!script?.startsWith('scripts/'))
-        return { reason: 'checker_inputs_changed(checker outside scripts/)' }
-      return { cmd: trustedBaseCommand(sha.out, script, rest), extraRef }
-    }
+  if (s.checker === 'trusted-host' && !checkerInputsUnchanged(tree, sha.out, s.env)) {
+    const [script, ...rest] = args
+    if (!script?.startsWith('scripts/'))
+      return { reason: 'checker_inputs_changed(checker outside scripts/)' }
+    return { cmd: trustedBaseCommand(sha.out, script, rest), extraRef }
   }
   return { cmd: nodeShellCommand(args), extraRef }
 }
@@ -191,14 +302,29 @@ function withStateFile(
 
 const unframe = (r: RunResult): RunResult => unframeOutput(r, 'remote kernel check')
 
+/** One kernel check of the worktree `s.cwd` (`runKernelCheckOf`). */
+export function runKernelCheck({ cwd, ...s }: KernelCheckSpec): KernelCheckRun {
+  return runKernelCheckOf({ kind: 'worktree', worktree: cwd }, s)
+}
+
 /** Run one kernel check: remote when `local` is disabled and the remote run is provably identical (module doc). */
-export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
+export function runKernelCheckOf(tree: ReviewedTree, s: KernelCheckOfTree): KernelCheckRun {
   try {
-    const runHere = () =>
-      s.runLocal(s.local, s.cwd, { timeout: s.timeoutMs, killSignal: 'SIGKILL' })
+    const { dir: cwd } = gitPlaceOf(tree)
+    if (tree.kind === 'commit') {
+      // A name that can move, or no commit at all, would leave open what was reviewed.
+      const named = gitOk(
+        cwd,
+        ['rev-parse', '--verify', '--quiet', `${tree.commit}^{commit}`],
+        s.env,
+      )
+      if (!named.ok || named.out !== tree.commit)
+        return { where: 'unplaced', cause: 'routing', reason: `not_a_commit_sha(${tree.commit})` }
+    }
+    const runLocal = () => runHere(tree, s)
     const command = {
       label: s.label,
-      cwd: s.cwd,
+      cwd,
       writes: [],
       jobKind: KERNEL_CHECK_JOB_KIND,
       requiredCap: null,
@@ -206,7 +332,7 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       jobId: newPoolJobId(),
       timeoutMs: s.timeoutMs,
       env: s.env,
-      runLocal: runHere,
+      runLocal,
       scheduler: s.scheduler,
       say: s.say,
     }
@@ -214,14 +340,16 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
     if (registry.kind === 'unreadable') throw new Error(registry.why)
     if (registry.kind === 'open') {
       const out = runOffloadedPostJobCommand({ ...command, argv: s.local })
-      return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
+      return out.where === 'remote'
+        ? { where: 'remote', result: remoteAnswer(tree, out.result) }
+        : out
     }
     if (s.pinLocal !== null) {
       const cmd = JSON.stringify(s.remote.join(' '))
       s.say(`POST_JOB_OFFLOAD host=local cmd=${cmd} reason=pinned_local(${s.pinLocal})`)
-      return { where: 'local', result: withLocalPostJobLock(s.label, runHere, s.env) }
+      return { where: 'local', result: withLocalPostJobLock(s.label, runLocal, s.env) }
     }
-    const route = remoteCommand(s)
+    const route = remoteCommand(tree, s)
     if ('reason' in route) return { where: 'unplaced', cause: 'routing', reason: route.reason }
     const argv = framedRemoteArgv(s.stateFile ? withStateFile(s.stateFile, route.cmd) : route.cmd)
     const transport = s.scheduler
@@ -235,16 +363,16 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
         : (args, opts) =>
             transport(args[0] === 'remote-exec' ? [...args, '--extra-ref', extraRef] : args, opts)
     const remote = { ...command, argv, scheduler }
-    const status = gitOk(s.cwd, ['status', '--porcelain', '--untracked-files=normal'], s.env)
-    const head = gitOk(s.cwd, ['rev-parse', '--verify', 'HEAD'], s.env)
-    if (!status.ok || !head.ok || !head.out)
+    const baseRef = shippedCommit(tree, s.env)
+    if (baseRef === null)
       return { where: 'unplaced', cause: 'routing', reason: 'candidate worktree state unreadable' }
-    const baseRef = status.out ? snapshotWorktree(s.cwd, s.env) : head.out
-    const wait = { ...s, jobKind: KERNEL_CHECK_JOB_KIND }
+    const wait = { ...s, cwd, jobKind: KERNEL_CHECK_JOB_KIND }
     const out = offloadWithCapacityWait(wait, held =>
       runOnPoolNodeAtRef({ ...remote, baseRef, wait: held }),
     )
-    return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
+    return out.where === 'remote'
+      ? { where: 'remote', result: remoteAnswer(tree, out.result) }
+      : out
   } catch (err) {
     return {
       where: 'unplaced',

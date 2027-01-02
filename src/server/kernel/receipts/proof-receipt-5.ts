@@ -11,6 +11,7 @@ import { namesIdempotency } from '../support/request-idempotency-keys.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
 import { envelopeCarriesErrors } from '../../protocol/wire-outcome-control.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { parseBodyFromCarrierText } from '../../host-fact-log.ts'
@@ -177,9 +178,6 @@ function unobservedConservedReadback(
   return null
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
 /**
  * A response answer states a failure: it is an error envelope, or a root under its `data` is one or is `null` beside a
  * non-empty `errors` list.
@@ -215,14 +213,25 @@ function mayCarryIdempotencyKey(step: ReceiptTranscriptEntry['step']): boolean {
   return body === null || [...planes, body].some(namesIdempotency)
 }
 
-/** Why a debit missing after the burst is no race loss yet; `null` when every acknowledged writer owed it by then. */
-function missingDebitUnproven(acked: readonly ReceiptTranscriptEntry[]): string | null {
+/**
+ * Why a debit missing after the burst is no race loss yet; `null` when every acknowledged writer owed it by then.
+ * c60-64858300c4: a serial write before the burst may itself use up a one-shot operation. When the burst then moves
+ * nothing, no readback shows that the operation still debited, so `earlySerial` leaves the missing debit unproven.
+ * "Nothing" is exact: a metered unit may itself be as small as 0.000001, and such a debit shows the operation still ran.
+ */
+function missingDebitUnproven(
+  acked: readonly ReceiptTranscriptEntry[],
+  burstDebit: number,
+  earlySerial: ReceiptTranscriptEntry | undefined,
+): string | null {
   const queued = acked.find(e => isUnsettledWriteStatus(e.step.status))
   if (queued)
     return `Burst exchange ${queued.exchangeId} was accepted (${queued.step.status}) but not settled by the post-burst readback; its debit may still be queued, so an under-debit is unproven.`
   const keyed = acked.find(e => mayCarryIdempotencyKey(e.step))
   if (keyed)
     return `Burst exchange ${keyed.exchangeId} may carry an idempotency key every cited write shares, so its 2xx may be a replayed answer that owes no debit; an under-debit is unproven. Repeat the round without the key.`
+  if (earlySerial && burstDebit <= 0)
+    return `Serial control ${earlySerial.exchangeId} did not run after the post-burst readback, and the burst moved nothing; the serial write may have used up a one-shot operation, so an under-debit is unproven. Repeat the round with the serial control after the post-burst readback.`
   return null
 }
 
@@ -740,7 +749,6 @@ export function verifyConservedBalanceReceipt(
 
   let serialControlKind: 'serial_debit_exact' | 'serial_rejection' | null = null
   let serialDebitObserved: number | null = null
-  const declaredUnitDebit: number | undefined = undefined
   // c60-10e74620fa / c60-9115017b76: an unread serial or acked burst 2xx response never falls back to a unit debit.
   const leg = [serial2xx, ackedBurst].findIndex(l =>
     l.some(e => readStepJson(e.step).kind === 'unread'),
@@ -778,7 +786,7 @@ export function verifyConservedBalanceReceipt(
     const allSerialHostDebits = serialHostDebits.every((d): d is number => d !== null)
     const expectedSerialDebit = allSerialHostDebits
       ? serialHostDebits.reduce((sum, d) => sum + d, 0)
-      : serial2xx.length * (declaredUnitDebit ?? 1)
+      : serial2xx.length
     const decreasing = conserved.post <= conserved.pre && !cap
     const serialDelta = decreasing ? serialPreVal - serialPostVal : serialPostVal - serialPreVal
     if (decreasing && serialPostVal < 0) {
@@ -841,12 +849,8 @@ export function verifyConservedBalanceReceipt(
     hasHostDerivedDebit = !serialPostEntry || serialMutations.length === serial2xx.length
   } else if ((serialDebitObserved ?? 0) > 1e-6 && serialMutations.length === serial2xx.length) {
     const derivedHostUnitDebit = (serialDebitObserved ?? 0) / serial2xx.length // C60: non-2xx may commit
-    const effectiveUnitDebit =
-      declaredUnitDebit !== undefined
-        ? Math.min(declaredUnitDebit, derivedHostUnitDebit)
-        : derivedHostUnitDebit
-    expectedBurstDebit = owing.length * effectiveUnitDebit
-    hostUnitDelta = effectiveUnitDebit
+    expectedBurstDebit = owing.length * derivedHostUnitDebit
+    hostUnitDelta = derivedHostUnitDebit
     hasHostDerivedDebit = true
   } else {
     expectedBurstDebit = owing.length
@@ -887,7 +891,11 @@ export function verifyConservedBalanceReceipt(
   // r305-recall-64a60a3a8b / c60-caffd14c34: a missing debit is a race loss only when every acknowledged burst writer
   // owed one by the post-burst readback. The other kinds rest on what the readback does show.
   const counted = violationKind === 'under_debit' ? owing : ackedBurst
-  const unproven = violationKind === 'under_debit' ? missingDebitUnproven(ackedBurst) : null
+  const earlySerial = serial2xx.find(sm => !hostPrecedes(postEntry, sm))
+  const unproven =
+    violationKind === 'under_debit'
+      ? missingDebitUnproven(ackedBurst, actualBurstDebit, earlySerial)
+      : null
   if (unproven) return reject(receipt, rule, unproven)
 
   return {

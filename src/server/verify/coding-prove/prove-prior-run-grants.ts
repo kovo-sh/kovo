@@ -57,6 +57,7 @@ import {
 } from './prove-origin-dispatch-ledger.ts'
 import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import { windowRaceOf, type WindowRace } from './prove-window-race.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -396,8 +397,12 @@ export type ProveQuiesceWindow =
   | { readonly kind: 'run_window'; readonly proof: OriginQuiesceProof }
   | { readonly kind: 'single_worker_transcript'; readonly reason: string }
 
-const unquiesced = (reason: string): ProveQuiesceWindow => ({
+/** A window as the host mints it, with who else wrote inside it. */
+export type MintedQuiesceWindow = ProveQuiesceWindow & { readonly race: WindowRace }
+
+const unquiesced = (reason: string): MintedQuiesceWindow => ({
   kind: 'run_window',
+  race: 'none',
   proof: { kind: 'unquiesced', reason },
 })
 
@@ -486,9 +491,9 @@ export function proveOriginQuiesceWindow(
   round: readonly { readonly exchangeId: string }[],
   span: ProveQuiesceSpan,
   scope: RoundQuiesceScope,
-): ProveQuiesceWindow {
+): MintedQuiesceWindow {
   if (evidence.kind === 'unbound')
-    return { kind: 'single_worker_transcript', reason: evidence.reason }
+    return { kind: 'single_worker_transcript', reason: evidence.reason, race: 'none' }
   const judged = windowFacts(evidence.factLog, span.judged)
   const verdictControls = windowFacts(evidence.factLog, span.verdictControls)
   if (
@@ -583,9 +588,9 @@ export function proveOriginQuiesceBySeqSpan(
   round: readonly { readonly exchangeId: string }[],
   span: ProveQuiesceSeqSpan,
   scope: RoundQuiesceScope,
-): ProveQuiesceWindow {
+): MintedQuiesceWindow {
   if (evidence.kind === 'unbound')
-    return { kind: 'single_worker_transcript', reason: evidence.reason }
+    return { kind: 'single_worker_transcript', reason: evidence.reason, race: 'none' }
   const { startSeq, endSeq } = span
   if (!isSeq(startSeq) || !isSeq(endSeq) || startSeq > endSeq)
     return unquiesced('quiesce_seq_span_malformed')
@@ -605,20 +610,26 @@ export function proveOriginQuiesceBySeqSpan(
   let epochStart = 0
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
+  let foreignRecorded = 0
   for (const f of evidence.factLog.orderedExchanges()) {
     if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
     if (!own.has(f.exchangeId) && !dispatches.mayReach(f, universes)) continue
     if (f.seq < startSeq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
-    else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1
+    else if (dispatches.dispatchedAfterSeq(f) < endSeq) {
+      foreignMutationsInWindow += 1
+      if (dispatches.dispatchStampOf(f).kind === 'dispatched') foreignRecorded += 1
+    }
   }
   for (const d of unrecorded.spans) {
     if (isReplaySafeReadMethod(d.method) || !inDomain(d.origin)) continue
     if (isCreditedSignIn(d, scope.signInCredit, dispatches)) ownMutatingExchanges += 1
     else foreignMutationsInWindow += 1
   }
+  const unfinished = dispatches.unfinishedInWindow({ anchorSeq: startSeq, endSeq }, universes)
   return {
     kind: 'run_window',
+    race: windowRaceOf(foreignMutationsInWindow, foreignRecorded, uncertainEpoch || unfinished),
     proof: {
       kind: 'broker_origin_quiesced',
       epochStart,

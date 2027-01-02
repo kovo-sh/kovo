@@ -35,9 +35,6 @@ export const CASSETTE_PLAYBACK_ENV = 'KOVO_LLM_CASSETTE_PLAYBACK'
 /** Target-load knob env names (authoritative; re-exported by `target-load-policy.ts`). */
 export const TARGET_LOAD_ENV_KEYS = Object.freeze({
   loopbackOriginMaxInFlight: 'KOVO_BROKER_LOOPBACK_IN_FLIGHT',
-  externalApexMaxRps: 'KOVO_EXTERNAL_APEX_MAX_RPS',
-  externalIpMaxRps: 'KOVO_EXTERNAL_IP_MAX_RPS',
-  externalIpMaxInFlight: 'KOVO_EXTERNAL_IP_MAX_IN_FLIGHT',
   phase0OriginConcurrency: 'KOVO_PHASE0_ORIGIN_CONCURRENCY',
   phase0BrowserConcurrency: 'KOVO_PHASE0_BROWSER_CONCURRENCY',
   baselineCaptureConcurrency: 'KOVO_BASELINE_CAPTURE_CONCURRENCY',
@@ -124,17 +121,6 @@ const MODEL_ENV_DESCRIPTORS = Object.fromEntries(
 
 /** Declarative registry of every host env key this layer owns (`buildKovoConfig` + budget resolvers). */
 export const KOVO_CONFIG_KEYS = Object.freeze({
-  allowLocalLab: {
-    env: 'KOVO_ALLOW_LOCAL_LAB',
-    kind: 'safety',
-    summary:
-      'Operator opt-in for http / loopback / private local-lab targets (exactly "1"; fail-closed).',
-  },
-  allowLoopbackSlackWebhook: {
-    env: 'KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK',
-    kind: 'safety',
-    summary: 'Test servers only: accept an http loopback Slack webhook (exactly "1"; fail-closed).',
-  },
   allowedPorts: {
     env: 'KOVO_ALLOWED_PORTS',
     kind: 'safety',
@@ -228,9 +214,6 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
 } as const satisfies Record<string, ConfigKeyDescriptor>)
 
 export interface SafetyConfig {
-  readonly allowLocalLab: boolean
-  /** Test servers only: an `http://127.0.0.1` / `http://localhost` Slack webhook is accepted. */
-  readonly allowLoopbackSlackWebhook: boolean
   readonly allowedPorts: readonly number[]
   /** Absolute data dir (`KOVO_DATA_DIR`, else the `kovo-paths.ts` profile default). */
   readonly dataDir: string
@@ -320,11 +303,6 @@ export interface ModelEnvBootstrapConfig {
 // Canonical parsers (module-internal; lower layers consume the built `KovoConfig`)
 // ---------------------------------------------------------------------------
 
-/** Canonical safety opt-in: exactly `'1'`. Fail-closed — `'true'`, `'yes'`, `' 1'` stay OFF. */
-function parseSafetyFlag(raw: string | undefined): boolean {
-  return raw === '1'
-}
-
 /** Comma-separated TCP ports; keeps only integers in `[1, 65535]`. */
 function parsePortList(raw: string | undefined): number[] {
   if (!raw) return []
@@ -397,11 +375,9 @@ export function buildEngineRunConfig(env: ConfigEnv): Readonly<EngineRunConfig> 
   })
 }
 
-/** Parse only the safety slice (hot-path friendly: touches five keys). */
+/** Parse only the safety slice (hot-path friendly: touches four keys). */
 export function buildSafetyConfig(env: ConfigEnv): Readonly<SafetyConfig> {
   return Object.freeze({
-    allowLocalLab: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLocalLab.env]),
-    allowLoopbackSlackWebhook: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLoopbackSlackWebhook.env]),
     allowedPorts: Object.freeze(parsePortList(env[KOVO_CONFIG_KEYS.allowedPorts.env])),
     dataDir: resolveKovoDataDir(env),
     dockerHost: env[KOVO_CONFIG_KEYS.dockerHost.env]?.trim() || null,

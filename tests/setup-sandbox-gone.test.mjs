@@ -16,6 +16,7 @@ import {
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
+import { readSignInState, runDir, signInStatePath } from '../packages/cli/src/openrouter-signin.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
@@ -276,7 +277,12 @@ test('the sentence about lost data comes before the install starts', async t => 
 
 test('a key that was saved in the lost sandbox is asked for again, and the app is not', async t => {
   const h = await lost(t, 'the Kovo VM', { flags: [] })
-  h.setup.browserSignIn = waitingSignIn
+  // A later sign-in has saved its key there too, and no setup has read that.
+  const signIn = { kind: 'saved', pid: 1, sink: 'save', way: 'callback', profile: h.model }
+  mkdirSync(runDir(h.home), { recursive: true })
+  writeFileSync(signInStatePath(h.home), JSON.stringify(signIn), { mode: 0o600 })
+  h.setup.browserSignIn = async () =>
+    readSignInState(h.home)?.kind === 'saved' ? h.model : waitingSignIn()
   const out = await h.run()
   assert.equal(out.envelope.status, 'needs_human', out.stdout)
   assert.equal(out.data.next.step, 'model_key')

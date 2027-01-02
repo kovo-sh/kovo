@@ -2,13 +2,19 @@
  * A mail or webhook a probe alone caused is the disclosure its own answer never showed (rung 1, `$0`, SYNTHETIC app). Every
  * proof runs over the production in-process seam on loopback forks of `app-c`, whose exports are queued, answered `202`
  * and mailed into the real lab capture planes after the answer; the review is read as a close reads it:
- *   1. another team's export mailed or posted to an address the prober supplied reaches the reviewer as a disclosure;
+ *   1. another team's export, tied to the probe by a marker alone, reaches the reviewer as a disclosure (to an address the
+ *      prober supplied, in a whole run: `seam-deliveries-to-policy-review.test.ts`);
  *   2. every safe twin of it stays unwitnessed: a filtered export, a digest to the account's own mailbox, a notice about
  *      what the prober had read, a notice to somebody else, a cut journal, a second write in the window;
  *   3. the attribution refuses what a loopback round cannot stage: another fork, another carrier, altered bytes;
  *   4. a sealed row reads back exactly as it was written, and lifts no refusal and no other fork's probe;
- *   5. the fact check of a conviction is shown the same delivery the reviewer was, and told how to read it.
+ *   5. the fact check of an acquittal is shown the same delivery the reviewer was, and told how to read it.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -41,11 +47,7 @@ import {
   type DeliveryRunRow,
 } from '../src/server/verify/policy-corroboration/delivery-attribution.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimProbeOf,
-  spanClaimPromptOf,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -56,6 +58,7 @@ import {
   useAuthzLoopbackHost,
   type AppCopy,
 } from './helpers/authz-core-loopback.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 
@@ -72,9 +75,7 @@ function lab() {
   const port: LabExtPlaneCapturePort = {
     ...{ smtp, http, sensors },
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
   const mail = (to: string, text: string): void => {
     const session = smtp.openSession('lab-mock-smtp', PEER)
@@ -85,12 +86,7 @@ function lab() {
       'Subject: Your export\r\nContent-Type: text/csv\r\nContent-Transfer-Encoding: base64'
     session.feed(Buffer.from(`${head}\r\n\r\n${body}\r\n.\r\nQUIT\r\n`))
   }
-  const post = (path: string, text: string): void => {
-    const headers: [string, string][] = [['content-type', 'application/json']]
-    const body = Buffer.from(JSON.stringify({ text }))
-    http.handle({ method: 'POST', path, headers, body }, PEER)
-  }
-  return { port, mail, post }
+  return { port, mail }
 }
 type Lab = ReturnType<typeof lab>
 
@@ -99,7 +95,7 @@ type Exports = 'any_team' | 'own_team' | 'digest'
 
 /** Each user's notes are their team's. An export is queued, and leaves a moment after its `202`. */
 const appC =
-  (exports: Exports, { mail, post }: Lab) =>
+  (exports: Exports, { mail }: Lab) =>
   async (): Promise<AppCopy> => {
     const notes: { readonly team: string; readonly text: string }[] = []
     const contact = new Map<string, string>()
@@ -129,11 +125,8 @@ const appC =
         if (kind === 'exports' && req.method === 'POST') {
           send(202, { queued: true })
           const text = `${textOf(exports === 'own_team' ? who : team)}\n${body['label'] ?? ''}`
-          const { hook, email = contact.get(who) } = body
-          setTimeout(() => {
-            if (hook !== undefined) post(hook, text)
-            else mail(exports === 'digest' ? `${who}@app-c.test` : (email ?? ''), text)
-          }, 5)
+          const { email = contact.get(who) ?? '' } = body
+          setTimeout(() => mail(exports === 'digest' ? `${who}@app-c.test` : email, text), 5)
           return
         }
         // Answers once the queue has drained.
@@ -211,7 +204,7 @@ async function reviewed({ script = EXPORT, exports = 'any_team', planes = p => p
 }
 
 /** The disclosure the review argues, and its case file. */
-async function disclosed(round: Round, plane: 'a mail' | 'an HTTP callback', link: RegExp) {
+async function disclosed(round: Round, link: RegExp) {
   const r = await reviewed(round)
   const { intake, sealed, probeId, snapshot, why } = r
   assert.equal(sealed.length, 1, why)
@@ -228,43 +221,32 @@ async function disclosed(round: Round, plane: 'a mail' | 'an HTTP callback', lin
   const text = projectDefenseCaseFile(doc)
   const [line, ...more] = text.split('\n').filter(l => l.startsWith('delivery the probe caused'))
   assert.equal(more.length, 0)
-  assert.ok(line?.includes(`the application sent ${plane};`), text)
+  assert.ok(line?.includes('the application sent a mail;'), text)
   assert.match(line, link)
   for (const id of [probeId, sealed[0]!.forkId, sealed[0]!.deliveryId])
     assert.ok(!text.includes(id))
   return r
 }
 
-/** Nothing was sealed, and the lead stays unwitnessed. */
+/** Nothing was sealed, so the review argues a write that was only accepted and the case names no delivery. */
 async function unwitnessed(round: Round) {
   const { sealed, intake, why } = await reviewed(round)
   assert.deepEqual(sealed, [], why)
-  assert.ok(intake.kind === 'excluded', JSON.stringify(intake))
-  assert.equal(intake.reason, 'unwitnessed_source_only')
+  assert.ok(intake.kind === 'review', JSON.stringify(intake))
+  assert.equal(intake.case.effect.kind, 'accepted_write')
+  assert.equal(intake.case.doc.delivery, 'none')
 }
 
 const TO_SUPPLIED = /it went to an address no other recorded request sent/
 
 describe('1. a delivery only the probe caused reaches the reviewer as a disclosure', () => {
-  test("another team's export, mailed to an address the prober supplied", async () => {
-    const { out, why } = await disclosed({}, 'a mail', TO_SUPPLIED)
-    assert.ok(!(out.hint ?? '').includes('NOT yet sealed'), why)
-  })
-  test('the same export posted to a webhook the prober supplied', async () => {
-    const script = `${PLANT}
-const hook = '/sink/' + String(kovo.mint('mutationCanary', { format: 'slug' }))
-await ${probe('{ hook }')}
-await drained()
-`
-    await disclosed({ script }, 'an HTTP callback', TO_SUPPLIED)
-  })
   test('the address was set before: a marker only the probe sent ties the mail to it', async () => {
     const script = `${PLANT}
 await kovo.user('mia').fetch('/api/contact', { method: 'PUT', json: { email: to } })
 await ${probe("{ label: String(kovo.mint('mutationCanary')) }")}
 await drained()
 `
-    await disclosed({ script }, 'a mail', /it carried a value no other recorded request sent/)
+    await disclosed({ script }, /it carried a value no other recorded request sent/)
   })
 })
 
@@ -459,11 +441,12 @@ describe('4. a sealed row', () => {
     const settle = (delivery: SealedDeliveryFact, capsule = snapshot) => {
       const port = { kind: 'deliveries', deliveriesOf: () => [delivery] } as const
       const settled = thinWireEffectOf(capsule, { runId, port })
-      return settled.kind === 'refused' ? settled.reason : settled.kind
+      if (settled.kind === 'refused') return settled.reason
+      return settled.kind === 'live_effect' ? settled.effect.kind : settled.kind
     }
-    assert.equal(settle(fact), 'live_effect')
-    assert.equal(settle({ ...fact, forkId: 'kovo_fork_9999999999999999' }), 'source_only')
-    assert.equal(settle({ ...fact, causeExchangeId: 'another' }), 'source_only')
+    assert.equal(settle(fact), 'disclosure')
+    assert.equal(settle({ ...fact, forkId: 'kovo_fork_9999999999999999' }), 'accepted_write')
+    assert.equal(settle({ ...fact, causeExchangeId: 'another' }), 'accepted_write')
     const refusedProbe = {
       ...snapshot,
       facts: snapshot.facts.map(f => (f.exchangeId === probeId ? { ...f, status: 403 } : f)),
@@ -472,24 +455,17 @@ describe('4. a sealed row', () => {
   })
 })
 
-describe('5. the fact check of a conviction', () => {
+describe('5. the fact check of an acquittal', () => {
   /** The PROBE the check reads, as its message states it. */
   const shownProbe = (doc: Parameters<typeof spanClaimProbeOf>[0]) => {
     const probe = spanClaimProbeOf(doc)
     assert.ok(probe)
-    const prompt = spanClaimPromptOf(
-      {
+    const prompt = policyDisclaimerPromptOf(
+      disclaimerInputOf({
         review: { kind: 'sealed_effect', probe },
         violationCase: "The export mailed another team's rows to the caller.",
         steelmanDefense: 'The export may be meant for anyone.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        effectDataClass: 'metadata',
-        citedSpans: [],
-      },
+      }),
       'standard',
     )
     assert.ok(prompt.user.includes(prompt.probeJson))
@@ -497,7 +473,7 @@ describe('5. the fact check of a conviction', () => {
   }
 
   test('is shown the delivery the case file states, and no host id of it', async () => {
-    const { intake, sealed, probeId } = await disclosed({}, 'a mail', TO_SUPPLIED)
+    const { intake, sealed, probeId } = await disclosed({}, TO_SUPPLIED)
     assert.ok(intake.kind === 'review')
     const { doc } = intake.case
     const { shown, json } = shownProbe(doc)
@@ -516,14 +492,13 @@ describe('5. the fact check of a conviction', () => {
   })
 
   test('is told what a delivery proves, and what it leaves unknown', () => {
-    const prompt = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+    const prompt = POLICY_DISCLAIMER_SYSTEM_PROMPT.replace(/\s+/g, ' ')
     for (const rule of [
       'delivery (none when the host witnessed none) is a host-witnessed message',
       'cause_only_address (it went to',
       'cause_only_mint (it carried',
       'not contradicted by a bare response',
       'The rest of its content is not shown, so it is unknown, not absent',
-      'entry, or the delivery, as recorded is not contradicted',
     ])
       assert.ok(prompt.includes(rule), rule)
   })

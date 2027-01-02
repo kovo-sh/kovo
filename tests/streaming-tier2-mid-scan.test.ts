@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { runPhase2Replay } from '../scripts/replay-phase2-on-run.mts'
+import { runPhase2Replay } from '../scripts/lib/phase2-replay.mts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { runRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
 import {
@@ -25,7 +25,6 @@ import type {
   AttorneyBrief,
   AttorneyInvocation,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   closeScan,
   onPath,
@@ -63,7 +62,7 @@ const DONE: LiveRunSessionClose = {
   sweep: null,
 }
 const EDGES = { backend: backendOf(() => ''), profiles: [] }
-const ACQUITS = verdict({ citations: [cite(1, 'unguarded_path')] })
+const ACQUITS = verdict({ citations: [cite(1)] })
 
 const ROUTES = [
   { method: 'GET', pathTemplate: '/api/orgs/{orgId}/api-keys' },
@@ -279,11 +278,6 @@ const submits = (reply: AttorneyInvocation) => {
   const args = reply.args as Record<string, unknown>
   return { text: '', calls: [{ name: 'submit_verdict', arguments: args }] }
 }
-const CONSISTENT = {
-  text: '',
-  calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } }],
-}
-
 describe('2. a late Tier 1 confirmation is the one verdict', () => {
   const finding = (path: string, vulnClass?: string) =>
     committedFinding({ path, exchangeIds: ['elsewhere'], ...(vulnClass ? { vulnClass } : {}) })
@@ -323,19 +317,17 @@ describe('2. a late Tier 1 confirmation is the one verdict', () => {
 
   test('it voids a conviction already given (live session, production binder)', async t => {
     const s = await closeScan(t)
-    const { bodies, profile } = await modelServer(t, [submits(CONVICTS), CONSISTENT])
+    const { bodies, profile } = await modelServer(t, [submits(CONVICTS)])
     const session = s.open('ahead', undefined, { ...EDGES, profiles: [profile] })
     session.tier2Stream.start()
     s.seal(stripped())
     const turns = () => eventsOf(s, 'timeline.post_loop_review').map(e => JSON.stringify(e.detail))
-    await until('the conviction is checked', () =>
-      turns().some(d => d.includes('"fact_check_ended"')),
-    )
-    assert.equal(bodies.length, 2)
+    await until('the conviction is given', () => turns().some(d => d.includes('"verdict_given"')))
+    assert.equal(bodies.length, 1)
     const { findingId } = session.findingSink.confirm(finding(ROTATE))
     session.close(DONE)
     await session.dispose()
-    assert.equal(bodies.length, 2)
+    assert.equal(bodies.length, 1)
     assert.deepEqual(rows(s), [])
     assert.equal(s.leads()[0]?.supersededByFindingId, findingId)
     assert.equal(s.storage.run(s.runId).status, 'complete')
@@ -344,7 +336,7 @@ describe('2. a late Tier 1 confirmation is the one verdict', () => {
   test('an advisory an earlier close recorded no longer stands', async t => {
     const s = await closeScan(t)
     s.seal(stripped())
-    await s.close(s.open(), 'complete', async () => CONVICTS)
+    await s.closePaused(s.open(), async () => CONVICTS)
     assert.deepEqual(
       rows(s).map(r => r.standing.kind),
       ['standing'],
@@ -375,8 +367,8 @@ describe('3. the close reopens an early acquittal only for what it never saw', (
     const [first, second, ...more] = run.askedOf('/rotate')
     assert.ok(first && second)
     assert.equal(more.length, 0)
-    assert.ok(!first.brief.caseFile.includes('denial=D1'))
-    assert.ok(second.brief.caseFile.includes('denial=D1'))
+    assert.ok(!first.brief.caseFile.includes('refused_party=self'))
+    assert.ok(second.brief.caseFile.includes('refused_party=self'))
     assert.deepEqual([first.duringScan, second.duringScan], [true, false])
     assert.equal(rows(run.s).length, 1)
     assert.equal(counted(run.session, 'policy.review.sibling_spans.reopened'), 1)
@@ -412,7 +404,7 @@ describe('3. the close reopens an early acquittal only for what it never saw', (
     assert.deepEqual([first.brief.leadId, second.brief.leadId], [lead.id, lead.id])
     assert.deepEqual([first.duringScan, second.duringScan], [true, false])
     // Neither a new denial nor a sibling reopened it: the other probe alone did.
-    assert.ok(!second.brief.caseFile.includes('denial=D1'))
+    assert.ok(!second.brief.caseFile.includes('refused_party=self'))
     assert.equal(counted(run.session, 'policy.review.sibling_spans.reopened'), 0)
     assert.deepEqual(
       rows(run.s).map(r => r.standing.kind),
@@ -464,7 +456,7 @@ describe('4. one pass, streamed, at the close or offline', () => {
       assert.equal(others.length, 0)
       const { leads, judged, argued, outcomes, spanClaims, observedDenialCount } = end
       return {
-        ...{ leads, judged, argued, outcomes, spanClaims, observedDenialCount },
+        ...{ leads, judged, argued, outcomes, observedDenialCount },
         rows: rows(s).map(r => [r.operationKey, r.citedSpans.map(c => [c.path, c.startLine])]),
       }
     }

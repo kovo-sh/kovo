@@ -10,14 +10,15 @@ import {
   type RunCoverageOutcomeClass,
   type RunCoverageSummary,
   type RunCoverageSurface,
+  type RunSensorHealth,
 } from '../../shared/coverage-summary.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { concreteIdentityOf, OperationTemplateIndex } from '../core/coverage/operation-identity.ts'
 import {
+  isOwnFact,
   surfaceOutcomeOf,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
-  type SurfacePhase,
 } from '../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../core/url/lead-operation-key.ts'
@@ -43,6 +44,7 @@ import {
   observedRunExchangeGroups,
   type ObservedExchangeGroup,
 } from '../storage/repos/run-coverage-reads.ts'
+import { collectRunSensorHealth } from './run-sensor-health-summary.ts'
 
 /** Only terminal classes are settled: a transient, blocked or open verdict decided nothing. */
 function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
@@ -62,9 +64,6 @@ function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
 
 /** The strongest verdict first: what an oracle finally said of one persona on one operation. */
 const OUTCOME_PRECEDENCE: readonly RunCoverageOutcomeClass[] = RUN_COVERAGE_OUTCOME_CLASSES
-
-/** Seen by this run, in this session or an earlier one of it (a prior run reports its own). */
-const isOwnFact = ({ phase }: { readonly phase: SurfacePhase }): boolean => phase !== 'prior_run'
 
 /** One outcome per distinct `(operation, oracle, persona)` a round of this run judged. */
 function provedOutcomesOf(
@@ -95,6 +94,7 @@ export interface RunCoverageSummaryInput {
   /** The run's secrets, removed from every route name. */
   readonly secrets: readonly NamedSecret[]
   readonly stopReason: string
+  readonly sensorHealth: RunSensorHealth
 }
 
 /**
@@ -342,6 +342,7 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
     gtC: n === 0 ? null : 1 - f1 / n,
     hasUninspectedModules: inspectedFiles.size < moduleFiles.size,
     surface: saved === null ? { kind: 'not_recorded' } : coverageSurfaceOf(saved, input),
+    sensorHealth: input.sensorHealth,
   }
 }
 
@@ -368,6 +369,7 @@ export function collectRunCoverageSummary(
     checkpoint,
     secrets: session.secrets,
     stopReason,
+    sensorHealth: collectRunSensorHealth(graph.storage.db, run.id),
   })
 }
 

@@ -225,6 +225,7 @@ function session(t: TestContext, repoDir: string) {
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: null,
         persona: 'mia',
         req: {
           ...{ url: `${TARGET}${path}`, ...requestOf(request), caller: rootCaller() },
@@ -243,6 +244,7 @@ function session(t: TestContext, repoDir: string) {
     const exchanges = [
       {
         ...{ exchangeId, persona: 'mia', method: 'POST', path, status: 200, preview: '' },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: responseBody.length, bodyDigest, foreignCanaryHits: [] },
         archive: {
           ...{ origin: TARGET, contentType: 'application/json', bodyTruncated: false, bodyDigest },
@@ -363,7 +365,7 @@ describe('an introspection answer', () => {
     const hostile = ['a#b', 'a|b', 'a\nb', '', '1a', '__proto__', '__schema', '__typename', 'é']
     for (const name of hostile) assert.equal(isValidGraphqlUserFieldName(name), false, name)
     assert.deepEqual(parseGraphqlIntrospectionOperations(schemaOf([...hostile, 'ok_1'])), [
-      { opType: 'query', field: 'ok_1', args: [] },
+      { opType: 'query', field: 'ok_1', args: [], paramRead: 'whole' },
     ])
     const s = session(t, repo(t, SPLIT))
     s.post('/api/echo', { text: 'x' }, schemaOf(['me'], ['addNote']))

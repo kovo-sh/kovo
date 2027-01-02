@@ -8,7 +8,8 @@
  *     by name. Any number of provers may fork one snapshot: it never changes, and each fork has its own workspace and claims.
  *   - The fork appends ONE user message to the inherited history; nothing before it is rewritten. An auditor's fork reads
  *     `renderForkHandoff`; a prover's reads {@link buildProverForkHandoffText}, since the proving rules are above it already.
- *   - A fork that would open at the checkpoint ratio of its window is started fresh instead, and the Root is told so.
+ *   - A fork that would open at the checkpoint ratio of its window is started fresh instead, and the Root is told so; its brief
+ *     then states what that worker proved (`withParentFootholds`).
  *     So is a prover on the lead of an auditor that has published no snapshot yet.
  *
  * Run-scoped: `ContextSnapshots.dispose()` drops every snapshot when the run ends.
@@ -111,7 +112,7 @@ export function forkedWorkerIn(text: string): string | null {
 interface ForkRequest {
   readonly workerId: string
   readonly area: string
-  /** The brief of a forked prover (`forkedProverBrief`): its duty line, focus lines, source lines and the Root's own words. */
+  /** The brief of a forked prover (`forkedProverBrief`, or `focusedWorkerBrief` on another worker's lead): its duty line, focus lines, source lines and the Root's own words. */
   readonly brief: string
 }
 
@@ -127,9 +128,8 @@ export function renderForkHandoff(
     `Worker id: ${workerId}\nYour area: ${area}`,
     `Fresh /kovo-scratch (parent ${parent}'s spilled files are not mounted here); /repos and /kovo-shared are shared.`,
     proverRules,
-    'Now prove your lead: kovo-board claim <lead#>, then kovo-run --prove. Do not read again what you read above. Each ' +
-      `time a lead is settled, check kovo-board leads --open for sibling leads of Auditor ${parent} or of this area and ` +
-      'prove them here too; when none is open, call end_task({ summary }).',
+    'Now prove your lead: kovo-board claim <lead#>, then kovo-run --prove. Do not read again what you read above. Then follow ' +
+      `the research workflow above, taking sibling leads of Auditor ${parent} or of this area first.`,
     renderRootWorkerBrief(workerId, { area, brief }),
   ].join('\n\n')
 }
@@ -160,6 +160,8 @@ export interface OpenedContext {
   readonly facts: string
   /** `coding_swarm.<name>` to count, or `null`. */
   readonly counter: string | null
+  /** The worker asked for that was too near its window to copy, so the new one starts without its context (`null`: none). */
+  readonly outgrownParent: string | null
 }
 
 /** A worker that opens on its own prompt. */
@@ -167,6 +169,7 @@ const unforked = (publisher: ContextPublisher): OpenedContext => ({
   context: { kind: 'publishes', publisher },
   facts: '',
   counter: null,
+  outgrownParent: null,
 })
 
 /** A fork's handoff as `open` writes it, and what the pool still appends (`''`: nothing), which the window must hold too. */
@@ -195,8 +198,11 @@ export interface ActiveForks {
 /** The run's published worker contexts, and who forked each. */
 export class ContextSnapshots {
   private readonly byWorker = new Map<string, WorkerContextSnapshot>()
-  /** Every worker opened, with a snapshot or not. */
-  private readonly opened = new Map<string, ForkParentKind>()
+  /** Every worker opened, with a snapshot or not, and the area it was sent to. */
+  private readonly opened = new Map<
+    string,
+    { readonly duty: ForkParentKind; readonly area: string }
+  >()
   private readonly forksOf = new Map<string, string[]>()
   private disposed = false
 
@@ -207,6 +213,11 @@ export class ContextSnapshots {
 
   get(workerId: string): WorkerContextSnapshot | undefined {
     return this.byWorker.get(workerId)
+  }
+
+  /** The area `workerId` was opened on (`undefined`: no worker of this run). */
+  areaOf(workerId: string): string | undefined {
+    return this.opened.get(workerId)?.area
   }
 
   /** Each of `workers` with its {@link ActiveForks}. */
@@ -230,7 +241,7 @@ export class ContextSnapshots {
   /** Why a `fork_from` cannot be forked (`null`: it can, or none was named). */
   refusalOf(forkFrom: string | null): string | null {
     if (forkFrom === null || this.byWorker.has(forkFrom)) return null
-    const kind = this.opened.get(forkFrom)
+    const kind = this.opened.get(forkFrom)?.duty
     const why =
       kind === undefined
         ? `'${forkFrom}' is no Source Auditor or prover of this run`
@@ -241,7 +252,7 @@ export class ContextSnapshots {
 
   /** The context worker `r.workerId` opens on; `parent`: the worker it was asked to fork, or the auditor of its lead. */
   open(duty: SubWorkerDuty, parent: string | null, r: ForkRequest): OpenedContext {
-    this.opened.set(r.workerId, duty)
+    this.opened.set(r.workerId, { duty, area: r.area })
     const publisher: ContextPublisher = { parentKind: duty, publish: this.publish }
     switch (duty) {
       case 'auditor':
@@ -267,6 +278,7 @@ export class ContextSnapshots {
         context: { kind: 'publishes', publisher },
         facts: ` fork_skipped_no_snapshot=${parent} (no completed turn of it to fork yet; ${r.workerId} starts fresh)`,
         counter: 'root.spawn.fork_skipped_no_snapshot',
+        outgrownParent: null,
       }
     const { lastUsageTokens, contextWindow } = snapshot
     const { handoff, rest } = handoffOf(snapshot, r)
@@ -280,6 +292,7 @@ export class ContextSnapshots {
           ` fork_skipped_near_window=${parent} projected_tokens=${projected} ` +
           `checkpoint_tokens=${Math.floor(limit)}`,
         counter: 'root.spawn.fork_skipped_near_window',
+        outgrownParent: parent,
       }
     const existing = this.forksOf.get(parent) ?? []
     this.forksOf.set(parent, [...existing, r.workerId])
@@ -287,6 +300,7 @@ export class ContextSnapshots {
       context: { kind: 'forked', fork: { snapshot, handoff }, publisher },
       facts: ` forked_from=${parent} existing_forks=${existing.join(',') || 'none'}`,
       counter: 'root.spawn.context_forked',
+      outgrownParent: null,
     }
   }
 }

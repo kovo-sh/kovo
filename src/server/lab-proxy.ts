@@ -1,4 +1,5 @@
-import { chmodSync, chownSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, chownSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
@@ -33,9 +34,11 @@ import {
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
   composeHealthcheckToSpec,
+  lowerProcessSettings,
   validateEnvMap,
 } from './runtime/lab/lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './runtime/lab/lab-proxy-spec.ts'
+import { classifyContainerUser, DEFAULT_UNPRIVILEGED_LAB_USER } from './runtime/lab/lab-container-user.ts'
 
 // Backward-compatible facade: cohesive lab helpers live in `./runtime/lab/lab-proxy-*.ts`. Code that
 // reads `process.env`, holds a baselined cap/slice, or dials raw `fetch` stays pinned here.
@@ -52,6 +55,7 @@ export {
   validateEnvMap,
 } from './runtime/lab/lab-proxy-spec.ts'
 export type { DockerRunner, LabConfig, LabServiceHealthcheck, LabServiceSpec } from './runtime/lab/lab-proxy-spec.ts'
+export { DEFAULT_UNPRIVILEGED_LAB_USER } from './runtime/lab/lab-container-user.ts'
 export { choosePrimaryService } from './runtime/lab/lab-proxy-compose.ts'
 export {
   buildLabContainerRunArgs,
@@ -87,25 +91,20 @@ export const MAX_LAB_CONTAINERS = MAX_SERVICE_COUNT
 /** Proxy container image: a known-good Node runtime that runs only the trusted relay script. */
 export const LAB_PROXY_IMAGE_DEFAULT = 'node:24-bookworm-slim'
 
-/** Dedicated unprivileged uid:gid (`nobody:nogroup`) that owns no Kovo host files. */
-export const DEFAULT_UNPRIVILEGED_LAB_USER = '65534:65534'
-
 /**
  * Choose the non-root user lab containers run as. Defaults to the invoking uid:gid so a bind
  * mounted, owner-only IAST telemetry dir or proxy handshake dir stays writable without world
- * permissions; when Kovo itself runs as root the container falls back to nobody:nogroup.
+ * permissions; a primary gid 0 is replaced by the unprivileged group (the owner uid is what those dirs need), and when
+ * Kovo itself runs as root the container falls back to nobody:nogroup. An explicit `KOVO_LAB_USER` is never rewritten:
+ * one naming uid or gid 0 is refused.
  */
 export function resolveLabContainerUser(env: NodeJS.ProcessEnv = process.env): string {
   const override = env[LAB_CONTAINER_USER_ENV]?.trim()
-  const candidate = override && override.length > 0
-    ? override
-    : (() => {
-      const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
-      if (uid === undefined || uid === 0) return DEFAULT_UNPRIVILEGED_LAB_USER
-      const gid = typeof process.getgid === 'function' ? process.getgid() : uid
-      return `${uid}:${gid}`
-    })()
-  return assertValidNonRootNumericUser(candidate, LAB_CONTAINER_USER_ENV)
+  if (override) return assertValidNonRootNumericUser(override, LAB_CONTAINER_USER_ENV)
+  const uid = process.getuid?.()
+  if (uid === undefined) return DEFAULT_UNPRIVILEGED_LAB_USER
+  const invoking = classifyContainerUser({ uid, gid: process.getgid?.() ?? uid })
+  return invoking.kind === 'root' ? DEFAULT_UNPRIVILEGED_LAB_USER : invoking.user
 }
 
 /**
@@ -229,6 +228,7 @@ export function validateRawServiceObject(raw: Record<string, unknown>, fallbackN
     ...(pidsLimit !== undefined ? { pidsLimit: pidsLimit } : {}),
     ...(dependsOn !== undefined ? { dependsOn: dependsOn } : {}),
     ...(networkAliases !== undefined ? { networkAliases: networkAliases } : {}),
+    ...lowerProcessSettings(name, { workingDir: raw.workingDir ?? raw.working_dir, hostname: raw.hostname, init: raw.init }),
   }
 }
 
@@ -422,7 +422,7 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
 }
 
 /**
- * `mkdtemp` prefix of the proxy handshake dir whose deepest socket (a fork sinkhole's `f<6>/sink.sock`) still fits
+ * Path prefix of the proxy handshake dir whose deepest socket (a fork sinkhole's `f<6>/sink.sock`) still fits
  * AF_UNIX `sun_path`: under `baseDir` with the run slug, else without it, else under the short `/tmp`. Every choice
  * keeps `LAB_PROXY_DIR_PREFIX`, which the recorded-path cleanup (`safeRemoveLabTempDir`) matches on.
  */
@@ -433,9 +433,10 @@ function labProxyDirTemplate(baseDir: string, slug: string): string {
   return underBase.find(deepestSocketFits) ?? join('/tmp', LAB_PROXY_DIR_PREFIX)
 }
 
-/** Create the owner-only proxy handshake dir (socket + target file live here). */
+/** Create the owner-only proxy handshake dir (socket + target file live here). `onNamed` hears its path before it exists. */
 export function createLabProxyDir(
   runId: string,
+  onNamed: (dir: string) => void,
   containerUser = resolveLabContainerUser(),
   baseDir = tmpdir(),
 ): string {
@@ -450,11 +451,19 @@ export function createLabProxyDir(
     )
   }
   const slug = runId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'run'
-  const dir = mkdtempSync(labProxyDirTemplate(baseDir, slug))
+  // Six characters, as the budget of the template counts them.
+  const dir = labProxyDirTemplate(baseDir, slug) + randomBytes(6).toString('base64url').slice(0, 6)
+  onNamed(dir)
+  mkdirSync(dir, { mode: 0o700 })
   chmodSync(dir, 0o700)
   if (hostUid === 0) {
     const [uidRaw, gidRaw] = containerUser.split(':')
-    try { chownSync(dir, Number(uidRaw), Number(gidRaw)) } catch { /* perms stay 0700 */ }
+    try {
+      chownSync(dir, Number(uidRaw), Number(gidRaw))
+    } catch (err) {
+      rmSync(dir, { recursive: true })
+      throw err
+    }
   }
   return dir
 }

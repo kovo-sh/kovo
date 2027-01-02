@@ -32,7 +32,7 @@ import { declaredNamesReader, undeclaredSentCountOf } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import { testedInputsOf } from './unproved-operations.ts'
-import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { decodeOptionalRow, sqlText, type RowCodec } from '../../storage/repos/decode-row.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
 import { FRONTIER_ITEMS_TABLE } from '../../storage/schema-control-plane.ts'
@@ -66,6 +66,12 @@ const credentialBearing = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('issued'), carrier: issuance }),
   z.strictObject({ kind: z.literal('issuing_exchange'), exchangeId: text }),
 ])
+const anonymousCarriers = z
+  .discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('bare') }),
+    z.strictObject({ kind: z.literal('presented'), carrierNames: z.array(text).min(1).readonly() }),
+  ])
+  .optional()
 const legacyAnswerFields = {
   phase,
   exchangeId: text,
@@ -82,6 +88,8 @@ const legacyAnswerFields = {
   credentialIssued: issuance.optional(),
   /** A row saved before it named what signed its request in holds none. */
   requestAuth: z.enum(['cookie_only', 'non_cookie', 'mixed', 'anonymous']).optional(),
+  /** A row saved before it named what a signed-out request presented holds none, and is never read as a bare one. */
+  anonymousCarriers,
   /** A row saved before it read a GraphQL answer's errors holds none. */
   graphqlErrors: z
     .strictObject({ kind: z.enum(['refused', 'partial']), erroredFields: z.array(text).readonly() })
@@ -157,16 +165,31 @@ const verdictSchema = z.discriminatedUnion('kind', [
     kind: z.literal('kernel_judged'),
     outcome: z.enum(['enforced_control', 'not_applicable', 'open']),
   }),
-  z.strictObject({ kind: z.literal('policy_sealed'), outcome: z.literal('open') }),
+  z.strictObject({
+    kind: z.literal('policy_sealed'),
+    outcome: z.literal('open'),
+    /** A row saved before its verdict held them names its claims beside it, or nowhere, and no round (`proofSchema`). */
+    sealed: z
+      .discriminatedUnion('kind', [
+        z.strictObject({ kind: z.enum(['named', 'dropped']), claims: z.array(text).readonly() }),
+        z.strictObject({ kind: z.literal('unnamed') }),
+      ])
+      .optional(),
+    rounds: z.array(z.array(text).readonly()).readonly().default([]),
+  }),
   z.strictObject({
     kind: z.literal('host_unarmed'),
     outcome: z.enum(['open', 'blocked_missing_prereq', 'transient_error']),
   }),
 ])
-const proofSchema = z.strictObject({
+const savedProofSchema = z.strictObject({
   ...proofFields,
   attestedOwners,
   verdict: verdictSchema,
+  /** A row saved before it named what its signed-out probe presented holds none, and settles no request known to present one. */
+  anonymousCarriers,
+  /** Where an older sealed row named its claims: read, never written. */
+  sealedClaims: z.array(text).readonly().optional(),
   /** A row saved before it named the fact holds none, and settles nothing on it. */
   nonceReflection: z.enum(['live_markup', 'absent', 'unattested']).optional(),
   /** A row saved before it named the parameters it tested is unattributed. */
@@ -176,6 +199,12 @@ const proofSchema = z.strictObject({
       z.strictObject({ kind: z.literal('unattributed') }),
     ])
     .optional(),
+})
+const proofSchema = savedProofSchema.transform(({ sealedClaims: claims, verdict, ...proof }) => {
+  if (verdict.kind !== 'policy_sealed') return { ...proof, verdict }
+  const older =
+    claims === undefined ? { kind: 'unnamed' as const } : { kind: 'named' as const, claims }
+  return { ...proof, verdict: { ...verdict, sealed: verdict.sealed ?? older } }
 })
 
 const legacySettlementSchema = z.discriminatedUnion('kind', [
@@ -272,6 +301,7 @@ const operationFields = {
   spelledInSource: z.boolean().default(false),
   /** Written only where a source route names one; an older row names none. */
   handlers: z.array(text).readonly().default([]),
+  guardNotes: z.array(text).readonly().default([]),
   /** Each written only where there is one; an older row holds none. A sent name is saved only if the app declares it. */
   declaredParams: z.array(declaredParam).readonly().default([]),
   sentParams: z.array(sentParam).readonly().default([]),
@@ -332,7 +362,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
     version: 4,
     operations: s.operations.map(o => {
-      const { identity, sources, spelledInSource, handlers, answers } = o
+      const { identity, sources, spelledInSource, handlers, guardNotes, answers } = o
       const { declaredParams, unreadRequests } = o
       const { sentParams, proofs } = declaredNamesOf(o)
       const undeclaredSentCount = undeclaredSentCountOf(
@@ -346,6 +376,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
         sources: [...sources],
         ...(spelledInSource ? { spelledInSource } : {}),
         ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
+        ...(guardNotes.length > 0 ? { guardNotes: [...guardNotes] } : {}),
         ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
         ...(sentParams.length > 0 ? { sentParams: [...sentParams] } : {}),
         ...(unreadRequests > 0 ? { unreadRequests } : {}),
@@ -377,11 +408,6 @@ const isActionCanonical = (
   return undeclaredActionOf({ origin, method, path: `${template}?${action}` }, operation) === action
 }
 
-const canonicalOriginOf = (raw: string): CanonicalOrigin | null => {
-  const origin = toCanonicalOrigin(raw)
-  return origin === raw ? origin : null
-}
-
 /** Parse an untrusted (`JSON.parse`d) checkpoint body. */
 export function parseSurfaceCheckpoint(
   body: unknown,
@@ -398,14 +424,16 @@ export function parseSurfaceCheckpoint(
     const named = [...facts.answers, ...facts.proofs]
     if (!named.every(f => isActionCanonical(identity, f.undeclaredAction)))
       return { kind: 'invalid', reason: 'action_not_canonical' }
-    operations.push({ ...{ identity, ...facts }, ...{ paramSlots: [], liveExemplar: null } })
+    const unkept = { paramSlots: [], liveExemplar: null, mountPaths: [] }
+    operations.push({ identity, ...facts, ...unkept })
   }
   if (new Set(operations.map(o => o.identity.key)).size !== operations.length)
     return { kind: 'invalid', reason: 'operation_repeated' }
   const mounts: ObservedMountFact[] = []
   for (const m of parsed.data.mounts) {
-    const origin = canonicalOriginOf(m.origin)
-    if (origin === null) return { kind: 'invalid', reason: 'mount_origin_not_canonical' }
+    const origin = toCanonicalOrigin(m.origin)
+    if (origin === null || origin !== m.origin)
+      return { kind: 'invalid', reason: 'mount_origin_not_canonical' }
     mounts.push({ ...m, origin })
   }
   return { kind: 'loaded', surface: { operations, mounts } }
@@ -416,25 +444,20 @@ export function writeSurfaceCheckpoint(
   options: FrontierStoreOptions,
   surface: RestorableSurface,
 ): void {
-  const store = new FrontierStore(options)
-  try {
-    store.put({
-      itemKey: CHECKPOINT_ITEM_KEY,
-      lane: CHECKPOINT_LANE,
-      origin: '',
-      classSig: CHECKPOINT_ITEM_KEY,
-      status: 'saved',
-      tieKey: CHECKPOINT_ITEM_KEY,
-      features: {},
-      payload: surfaceCheckpointOf(surface),
-      attempts: 0,
-    })
-  } finally {
-    store.close()
-  }
+  new FrontierStore(options).put({
+    itemKey: CHECKPOINT_ITEM_KEY,
+    lane: CHECKPOINT_LANE,
+    origin: '',
+    classSig: CHECKPOINT_ITEM_KEY,
+    status: 'saved',
+    tieKey: CHECKPOINT_ITEM_KEY,
+    features: {},
+    payload: surfaceCheckpointOf(surface),
+    attempts: 0,
+  })
 }
 
-/** The operations nothing was ever sent to, nor proved on. */
+/** The operations this run sent nothing to, nor proved on (`wasSent`). */
 export const untestedIn = ({
   operations,
 }: Pick<RunSurfaceSnapshot, 'operations'>): readonly SurfaceOperationRecord[] =>
@@ -457,16 +480,27 @@ function readCheckpointRow(db: DatabaseSync, runId: string): SurfaceCheckpointRe
     .get(runId, CHECKPOINT_ITEM_KEY)
   const row = decodeOptionalRow(checkpointRowCodec, found)
   if (row === undefined) return { kind: 'absent' }
-  return row.lane === CHECKPOINT_LANE
-    ? parseSurfaceCheckpoint(JSON.parse(row.payload_json))
-    : { kind: 'invalid', reason: 'wrong_lane' }
+  if (row.lane !== CHECKPOINT_LANE) return { kind: 'invalid', reason: 'wrong_lane' }
+  let body: unknown
+  try {
+    body = JSON.parse(row.payload_json)
+  } catch {
+    return { kind: 'invalid', reason: 'malformed_json' }
+  }
+  return parseSurfaceCheckpoint(body)
 }
 
 /**
  * Only reads: a `FrontierStore` brings the table's schema up to date when it opens, which fails on a read-only database
  * an older Kovo wrote.
  */
-export function readSurfaceCheckpoint({ db, runId }: FrontierStoreOptions): SurfaceCheckpointRead {
+export function readSurfaceCheckpoint({
+  db,
+  runId,
+}: {
+  readonly db: DatabaseSync | string
+  readonly runId: string
+}): SurfaceCheckpointRead {
   if (typeof db !== 'string') return readCheckpointRow(db, runId)
   if (!existsSync(db)) return { kind: 'absent' }
   const own = new DatabaseSync(db, { readOnly: true })

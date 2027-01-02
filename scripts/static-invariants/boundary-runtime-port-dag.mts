@@ -1,7 +1,7 @@
 /**
  * Boundary -> runtime/orchestration port inversion (Council 15 Phase 2), static half of
  * `tests/boundary-runtime-port-dag.test.ts` (the registered judge adapter identity and the fail-closed unregistered
- * port stay runtime tests there): the Tier-3 Safety Judge (`approval-judge.ts`) and `canary-broker.ts` import no
+ * port stay runtime tests there): the approval seam (`approval-judge.ts`) and `canary-broker.ts` import no
  * runtime/orchestration/engine/app module (value or type-only; the judge reaches the provider stack through
  * `core/ports/llm-judge.ts`), and `core/ports/llm-judge.ts` imports only shared/core.
  */

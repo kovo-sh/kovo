@@ -33,6 +33,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { shownEventsOf } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -138,7 +139,7 @@ const exclusionOf = (...args: Parameters<typeof decide>): string => {
 const listedIn = ({ timeline, suspectedGrants }: ReturnType<typeof argued>['doc']) =>
   timeline.filter(t => suspectedGrants.includes(t.exchangeId)).map(t => `${t.method} ${t.path}`)
 
-describe('TP: a grant only the window ties to the probe is shown, not dropped', () => {
+describe('TP: an earlier grant is shown, not dropped', () => {
   test('the lead is argued beside the raw exchange, and the case file asks about it', () => {
     const { doc } = argued([round([grant()])])
     assert.deepEqual(listedIn(doc), ['POST /api/folders/31/shares'])
@@ -163,7 +164,7 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
     assert.ok(!projectDefenseCaseFile(doc).includes('may be active grants'))
   })
 
-  test('the structured fact keeps the raw event, its exchange id and its fork scope', () => {
+  test('the structured fact keeps its exchange id, which names the raw event, and its fork scope', () => {
     const told: SuspectedGrantFact[] = []
     const onSuspected = (g: SuspectedGrantFact): void => void told.push(g)
     const authority: RunAuthority = {
@@ -171,16 +172,18 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
       windowGrants: { kind: 'shown_to_reviewer', onSuspected },
     }
     assert.equal(statePollutionOf(round([grant()]), authority), null)
-    const pollution = {
-      code: SEALED_GRANT_BEFORE_PROBE,
-      events: ['POST /api/folders/31/shares -> 201'],
-      forkScope: ['live_target'],
-      scope: 'principal_authority',
-      causes: { kind: 'exchanges', ids: ['g'] },
-    }
-    assert.deepEqual(told, [{ ...pollution, exchangeIds: ['g'] }])
-    // Every other reader of the scan still counts it as pollution.
-    assert.deepEqual(statePollutionOf(round([grant()]), NO_RUN_AUTHORITY), pollution)
+    assert.deepEqual(told, [
+      {
+        code: SEALED_GRANT_BEFORE_PROBE,
+        forkScope: ['live_target'],
+        exchangeIds: ['g'],
+      },
+    ])
+    assert.deepEqual(shownEventsOf(round([grant()]), told[0]!), [
+      'POST /api/folders/31/shares -> 201',
+    ])
+    // Read on its own, with no run around it, the capsule is refused for nothing the host only suspects.
+    assert.equal(statePollutionOf(round([grant()]), NO_RUN_AUTHORITY), null)
   })
 
   test('a grant another attempt recorded is attached to the argued one it may have reached', () => {
@@ -199,6 +202,26 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
       assert.equal(probe, 'clean', 'an attempt with no such grant is argued first')
       assert.deepEqual(listedIn(doc), ['POST /api/folders/31/shares'])
     }
+  })
+
+  test('of an overlapping attempt, only the grants not on the run record after the argued probe are attached', () => {
+    const early = grant({}, 'early', '/api/folders/32/shares')
+    const late = grant({}, 'late', '/api/folders/33/shares')
+    const overlapping = round([early, late], { probeId: 'p2' })
+    const listedUnder = (order: readonly string[]): readonly string[] => {
+      const at = (id: string): number => order.indexOf(id)
+      const recordedBefore: RunAuthority['recordedBefore'] = (a, b) =>
+        at(a.exchangeId) >= 0 && at(a.exchangeId) < at(b.exchangeId)
+      const authority = { ...NO_RUN_AUTHORITY, recordedBefore }
+      const { doc, probe } = argued([round([], { probeId: 'clean' }), overlapping], { authority })
+      assert.equal(probe, 'clean')
+      return listedIn(doc).toSorted()
+    }
+    const [first, second] = ['POST /api/folders/32/shares', 'POST /api/folders/33/shares']
+    assert.deepEqual(listedUnder(['early', 'clean', 'late', 'p2']), [first])
+    // TP twins: a grant recorded before the probe, or one the run cannot place, still reaches the reviewer.
+    assert.deepEqual(listedUnder(['early', 'late', 'clean', 'p2']), [first, second])
+    assert.deepEqual(listedUnder(['early', 'clean', 'p2']), [first, second])
   })
 
   test('a grant on a fork the argued probe never ran on is not attached', () => {
@@ -226,27 +249,40 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
   })
 })
 
-describe('CLEAN: what the host can attest still keeps the lead out of review', () => {
-  test('a grant a recorded fact ties to the probe', () => {
+describe('what names the actor or the record is the reviewer’s to weigh as well', () => {
+  test('an earlier write is shown whatever it names, and never ends the lead', () => {
     const token = 'zq81-Kd93x'
     const presents = { probed: { requestHeaders: { 'x-invite': token } } }
-    const cases: readonly (readonly [string, KernelInputSnapshotV1])[] = [
-      ['names the probed record', round([grant({}, 'g', `${DOC}/shares`)])],
-      ['names the actor', round([grant({ requestBody: `{"to":"${ACTOR}"}` })])],
-      ['sent by the actor itself', round([grant({ actorPersona: ACTOR })])],
-      ['handed the probe a token', round([grant(answering({ token }))], presents)],
-      ['a cut answer', round([grant({ responseHeaders: { [BROKER_CUT_MARK_HEADER]: '1' } })])],
-      ['beside a window grant', round([grant(), grant({}, 'g2', `${DOC}/shares`)])],
+    const shares = `POST ${DOC}/shares`
+    const folder = 'POST /api/folders/31/shares'
+    const cases: readonly (readonly [string, KernelInputSnapshotV1, ...string[]])[] = [
+      ['names the probed record', round([grant({}, 'g', `${DOC}/shares`)]), shares],
+      ['names the actor', round([grant({ requestBody: `{"to":"${ACTOR}"}` })]), folder],
+      ['sent by the actor itself', round([grant({ actorPersona: ACTOR })]), folder],
+      ['handed the probe a token', round([grant(answering({ token }))], presents), folder],
+      [
+        'a cut answer',
+        round([grant({ responseHeaders: { [BROKER_CUT_MARK_HEADER]: '1' } })]),
+        folder,
+      ],
+      ['beside a window grant', round([grant(), grant({}, 'g2', `${DOC}/shares`)]), shares, folder],
     ]
-    for (const [name, s] of cases) assert.equal(exclusionOf([s]), 'state_pollution', name)
-    assert.equal(exclusionOf([round([grant(answering({ token }))])]), 'review', 'TP twin: unused')
+    for (const [name, s, ...shown] of cases)
+      assert.deepEqual(listedIn(argued([s]).doc).toSorted(), shown.toSorted(), name)
   })
 
-  test('a kernel-cited pollution, whatever the window holds', () => {
-    const cited = { ...round([grant()]), reasonCode: 'intervening_role_mutation' }
-    assert.equal(exclusionOf([cited as KernelInputSnapshotV1]), 'state_pollution')
+  test('so is a change the kernel reports, unless no recorded exchange shows it', () => {
+    const cited = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => ({
+      ...s,
+      reasonCode: 'intervening_role_mutation',
+    })
+    const { doc } = argued([cited(round([grant()]))])
+    assert.deepEqual(listedIn(doc), ['POST /api/folders/31/shares'])
+    assert.equal(exclusionOf([cited(round())]), 'state_pollution', 'CLEAN: nothing to show')
   })
+})
 
+describe('CLEAN: what the host itself proves still keeps the lead out of review', () => {
   test('a persona authority flip, never hidden by a suspected grant beside it', () => {
     const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
     const flip = {
@@ -262,7 +298,7 @@ describe('CLEAN: what the host can attest still keeps the lead out of review', (
       assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution', entry.kind)
       assert.deepEqual(entry.pollution, [
         {
-          ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+          ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event] },
           scope: 'principal_authority',
           causes: { kind: 'exchanges', ids: ['w'] },
         },

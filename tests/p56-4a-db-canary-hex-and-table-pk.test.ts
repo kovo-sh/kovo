@@ -7,6 +7,8 @@
  *   - `buildLiveDbBracketScope`: two tables' rows sharing one pk stay two targets, each with its own owner.
  * Synthetic names only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -98,7 +100,6 @@ describe('canaryTokenOf: the hex tail before the base64url draw', () => {
       [{ owner: 'alice', plaintext }],
       { personas: [] },
       new AbortController().signal,
-      'one',
     )
     assert.deepEqual(located, [{ kind: 'row', table: 'notes', pk: '7', plantIndex: 0 }])
   })
@@ -129,8 +130,10 @@ describe('buildLiveDbBracketScope: rows are bound by (table, pk)', () => {
       exec,
       connections: async () => ({ conns: [conn], gaps: [] }),
     }),
+    onCounter: undefined,
   }
-  const round = { fork: newSharedRoundForkLedger(), explore: false }
+  const clock = new ProveRoundClock(liveHostRuntime)
+  const round = { fork: newSharedRoundForkLedger(), explore: false, clock }
   const alice = { principal: 'alice', tenant: 'tenant_a' }
   const bob = { principal: 'bob', tenant: 'tenant_b' }
 

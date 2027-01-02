@@ -1,9 +1,9 @@
 /**
  * The end of a `kovo scan`: its files are written as soon as the run is over, before anything is torn down. A teardown
  * that hangs, or is killed for hanging, then loses no finding. Whatever the teardown still changed (a stopped run's last
- * records, the seed restore) is written once it is over.
+ * records, what its last model calls cost, the seed restore) is written once it is over.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { autoCertifyAdvisoriesForRun } from '../../src/server/app/cli/advisory-cli.ts'
 import { loadExportRedactionPolicy } from '../../src/server/app/export/export-redaction-policy.ts'
@@ -19,6 +19,7 @@ import {
 import { exportReportMarkdown } from '../../src/server/report-export.ts'
 import { exportReportSarif } from '../../src/server/sarif-export.ts'
 import type { Store } from '../../src/server/store.ts'
+import { exportedAccountOf } from '../../src/shared/unfinished-checks.ts'
 import type { CliOptions } from './cli-args.ts'
 import {
   buildCliTierSummary,
@@ -37,8 +38,8 @@ type Advisories = Awaited<ReturnType<typeof autoCertifyAdvisoriesForRun>>
 
 export interface CliScanFinish {
   readonly storage: Store
-  /** The run row once the scan stopped waiting for it. */
-  readonly finalRun: ReturnType<Store['run']>
+  /** The run the scan stopped waiting for. Each export reads its row again: a review under way is still charged to it. */
+  readonly runId: string
   readonly opts: Pick<CliOptions, 'outputDir' | 'sarifPath' | 'failOn'>
   readonly diffScopes: readonly { repo: string; diffBase: string; changedFiles: string[] }[]
   readonly modelProfiles: CliModelProfileSource | null
@@ -65,8 +66,8 @@ export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
 
 /** Exports, tears down, exports what changed, prints the summary, and returns the scan's exit code. */
 export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict['exitCode']> {
-  const { storage, finalRun, opts, emit, labSeed } = scan
-  const files = openCliExportFiles(storage, finalRun, {
+  const { storage, runId, opts, emit, labSeed } = scan
+  const files = openCliExportFiles(storage, storage.run(runId), {
     outputDir: opts.outputDir,
     sarifPath: opts.sarifPath,
   })
@@ -85,8 +86,11 @@ export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict
   const settled = new Map<string, string>()
   const { verdict, summary } = exportFiles(scan, recordingInto(settled, null), facts)
   // All four again, never some: they describe one state of the run.
-  if ([...settled].some(([path, content]) => early.get(path) !== content))
+  if ([...settled].some(([path, content]) => early.get(path) !== content)) {
     exportFiles(scan, files, facts)
+    // A later report has a file name of its own. The early one goes only once the new files are there.
+    for (const path of early.keys()) if (!settled.has(path)) rmSync(path, { force: true })
+  }
   if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
   console.log(JSON.stringify(summary))
   return verdict.exitCode
@@ -108,11 +112,11 @@ function recordingInto(
 }
 
 function exportFiles(
-  { storage, finalRun, opts, diffScopes, modelProfiles }: CliScanFinish,
+  { storage, runId, opts, diffScopes, modelProfiles }: CliScanFinish,
   files: CliExportFiles,
   { fixtureSnapshot, advisory }: TeardownFacts,
 ) {
-  const runId = finalRun.id
+  const finalRun = storage.run(runId)
   const latestReport = storage.runDetail(runId).reports[0]
   if (latestReport)
     files.write('markdown', () => {
@@ -165,6 +169,7 @@ function exportFiles(
     outcome: verdict.outcome,
     stopReason: verdict.stopReason,
     settlement: verdict.settlement,
+    ...exportedAccountOf(finalRun),
     failOn: opts.failOn,
     exitCode: verdict.exitCode,
     // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Live Verified,

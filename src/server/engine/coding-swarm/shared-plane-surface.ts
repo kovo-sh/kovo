@@ -1,6 +1,6 @@
 /**
  * Run-shared plane surface facts of the production coding swarm (C44 cutover): the ONE place the swarm's raw surface
- * lives for every session, black-box and white-box alike (`/kovo-shared`, read-only in every workspace; host-only
+ * lives for every session (`/kovo-shared`, read-only in every workspace; host-only
  * `<scratch>/shared` without one — `run-artifacts.ts`).
  *
  *   - `observed-surface.jsonl`: the raw observed runtime surface (captured wire templates, projected `/surface/`

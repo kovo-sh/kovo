@@ -16,7 +16,7 @@
  *        by a production-consumed module) from the unwired metric so only true cross-module dead
  *        primitives are counted.
  *      - Allows explicit `keep-unwired` entries with a measured-gate ticket + reason so
- *        precision-sensitive primitives (e.g. signed-scope enforcement) are never rushed live,
+ *        precision-sensitive primitives are never rushed live,
  *        and notes stale `keep-unwired` entries once wired internally/externally or deleted.
  *      - Fails on any NEW un-baselined / un-annotated unwired value export. Resolved baseline entries
  *        (`resolvedBaselineExports`, stale `keep-unwired`) only print a prune NOTE: a branch that wires a baselined
@@ -42,6 +42,9 @@
  *      - Fails on any NEW unreachable active-zone module not in the shrink-only `ACTIVE_ENGINE_UNREACHABLE_BASELINE`;
  *        baseline entries that became reachable (or were deleted) print a prune NOTE.
  *
+ *   2e. Write-only capability ports (`scripts/lib/check-unwired-capability-ports.ts`): fails on a property of a core runtime
+ *      handle that production code writes and never reads (also under `--prod-only`). Its exceptions are removal-only.
+ *
  * This file keeps the scan, `--prod-only`, the monotone baseline writer and the CLI. Siblings in `scripts/lib/`:
  * `unwired-model.ts` (types, entrypoint lists), `unwired-import-cycles.ts`, `unwired-reachability.ts`, and
  * `unwired-ratchet.ts` (baseline loading and comparison).
@@ -65,6 +68,11 @@ import {
   loadRepoMoveLedger,
 } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import {
+  type CapabilityPortReport,
+  checkRepoCapabilityPorts,
+  renderCapabilityPortFinding,
+} from './lib/check-unwired-capability-ports.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 import { shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
@@ -527,11 +535,23 @@ export function runProdOnlyReport(options: { rootDir: string }): ProdOnlyReport 
   }
 }
 
-function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean): number {
+/** The write-only capability-port check over the checkout's production files. */
+function capabilityPorts(rootDir: string, ctx: StaticCheckContext | undefined): CapabilityPortReport {
+  return checkRepoCapabilityPorts({
+    rootDir,
+    files: collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tools']),
+    isProduction: rel => !TEST_FILE_RE.test(rel),
+    ledger: loadRepoMoveLedger(rootDir),
+    requireHandles: isKovoRepoRoot(rootDir),
+    ctx,
+  })
+}
+
+function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean, ports: CapabilityPortReport): number {
   const report = runProdOnlyReport({ rootDir })
   const found = report.testOnlyExports.length + report.testOnlyFiles.length
   if (json) {
-    console.log(JSON.stringify(report, null, 2))
+    console.log(JSON.stringify({ ...report, capabilityPorts: ports }, null, 2))
   } else {
     console.log(
       `check-unwired --prod-only: testOnlyFiles=${report.testOnlyFiles.length} (${report.testOnlyFileLoc} LOC), `
@@ -544,7 +564,7 @@ function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean): 
       console.log(`  [test-only-export] ${e.key} (${e.loc} LOC; tests=[${e.testImporters.slice(0, 3).join(', ')}])`)
     }
   }
-  return failOnTestOnly && found > 0 ? 1 : 0
+  return ports.findings.length > 0 || (failOnTestOnly && found > 0) ? 1 : 0
 }
 
 /**
@@ -588,7 +608,9 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
       console.error('check-unwired: --prod-only is report-only and cannot be combined with --write-baseline')
       return 2
     }
-    return mainProdOnly(rootDir, json, failOnTestOnly)
+    const ports = capabilityPorts(rootDir, ctx)
+    for (const finding of ports.findings) console.error(renderCapabilityPortFinding(finding))
+    return mainProdOnly(rootDir, json, failOnTestOnly, ports)
   }
 
   const resolvedBaselinePath = baselinePath ?? join(rootDir, 'scripts/unwired-baseline.json')
@@ -633,14 +655,18 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   })
   for (const m of gate.messages) console.error(`check-unwired: ${m}`)
   if (gate.exitCode !== 0) return gate.exitCode
+  // Before the import scan, so the typed program and the parsed files are never both in memory.
+  const ports = capabilityPorts(rootDir, ctx)
   const res = runUnwiredCheck({ rootDir, baselinePath: resolvedBaselinePath, now: nowDate, moveLedger: ledger })
+  for (const finding of ports.findings) console.error(renderCapabilityPortFinding(finding))
+  const ok = res.ok && ports.findings.length === 0
   if (json) {
-    console.log(JSON.stringify(res, null, 2))
-    return res.ok ? 0 : 1
+    console.log(JSON.stringify({ ...res, ok, capabilityPorts: ports }, null, 2))
+    return ok ? 0 : 1
   }
 
   console.log(
-    `check-unwired: ${res.ok ? 'PASS' : 'FAIL'} `
+    `check-unwired: ${ok ? 'PASS' : 'FAIL'} `
     + `(files=${res.filesScanned}, cycles=${res.cycles.length}, newCycles=${res.newCycles.length}, `
     + `serverExports=${res.totalServerValueExports}, wired=${res.wiredExportCount}, `
     + `ownModuleOnly=${res.ownModuleOnlyExportCount}, unwired=${res.unwiredExports.length}, `
@@ -649,7 +675,8 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     + `reachability=[entrypoints=${res.reachability.entrypoints}, reachable=${res.reachability.reachable}, `
     + `testOnly=${res.reachability.testOnly}, unreachable=${res.reachability.unreachable}], `
     + `activeEngine=[modules=${res.activeEngine.activeModules}, reachable=${res.activeEngine.reachable}, `
-    + `unreachable=${res.activeEngine.unreachable.length}, new=${res.activeEngine.newUnreachable.length}], ${res.durationMs}ms)`,
+    + `unreachable=${res.activeEngine.unreachable.length}, new=${res.activeEngine.newUnreachable.length}], `
+    + `capabilityPorts=${ports.portsChecked}, ${res.durationMs}ms)`,
   )
 
   if (res.proofKernelCyclePresent) {
@@ -689,7 +716,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   for (const stale of res.activeEngine.staleBaseline) {
     console.log(`NOTE: ${stale} is now active-engine reachable (or deleted) — prune it from ACTIVE_ENGINE_UNREACHABLE_BASELINE in scripts/lib/unwired-model.ts.`)
   }
-  return res.ok ? 0 : 1
+  return ok ? 0 : 1
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

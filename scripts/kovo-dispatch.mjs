@@ -64,9 +64,11 @@ import { runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { serializedNodeTargets } from './lib/kovo-dispatch-dag-targets.mts'
 import { dagPlanEdges } from './lib/kovo-dispatch-dag.mjs'
 import { APPEND_FLAG, APPEND_WINDOW_SEC, dagRunsDir, openDagRun, runDagAppend } from './lib/kovo-dispatch-dag-inbox.mts'
-import { awaitDispatchQueue, nodeExclusiveWaiter, nodeQueueWaiter, resumeDispatchQueue } from './lib/kovo-dispatch-lease-queue.mts'
+import { nodeExclusiveWaiter } from './lib/kovo-dispatch-exclusive-gate.mts'
+import { awaitDispatchQueue, nodeQueueWaiter, resumeDispatchQueue } from './lib/kovo-dispatch-lease-queue.mts'
 import { probeRepairClaim } from './lib/kovo-dispatch-repair-claim.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
+import { createDropReport } from './lib/kovo-dispatch-producer-restart.mts'
 import { remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { QUEUE_WAIT_TIMEOUT_REASON, ledgerNodeWaitFailures, recordDispatchParkFailure } from './lib/kovo-dispatch-queue-timeout-ledger.mts'
@@ -121,7 +123,7 @@ import { runJobDoneWithResume } from './lib/kovo-dispatch-job-done.mts'
 import { logDispatchStart, poolRegistry, unplacedRow } from './lib/kovo-dispatch-execute.mts'
 import { executeDispatch, handoffPathFor } from './lib/kovo-dispatch-retry.mts'
 import { HANDOFF_OVERRIDE_DETAIL } from './lib/gate-override.mts'
-import { ensureTarget, promoteTargetToMain } from './lib/kovo-dispatch-target-landing.mts'
+import { ensureTarget, promoteRunToMain, promoteTargetToMain } from './lib/kovo-dispatch-target-landing.mts'
 
 export { withMergeLock } from './lib/kovo-dispatch-results.mjs'
 export { KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER, extractFinalResult, finalExitCode } from './lib/kovo-dispatch-results.mjs'
@@ -285,7 +287,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const ensure = (o) => ensureTarget(o, repoRoot, deps, say, env, repoExternal)
     const syncEarly = createEarlyTargetSync({ git: deps.git ?? defaultGit, repoRoot, ensure, say })
     // Per node: a handoff_override node returns before its own promotion, so its unlanded list is always empty here.
-    const promote = (o, code) => promoteTargetToMain(o, code, { repoRoot, env, deps, say, unlanded: [] })
+    const promote = (o, code, abort) => promoteTargetToMain(o, code, { repoRoot, env, deps, say, unlanded: [], abort })
     return (targets = serializedNodeTargets({ ensure, promote, syncEarly }))
   }
   const syncTargetEarly = (ref) => targets?.syncEarly({ ...opts, targetBranch: ref })
@@ -321,7 +323,10 @@ export async function runKovoDispatch(argv, deps = {}) {
   const executeRecorded = passed === 'admission' ? admittedRun : withMergeTrainPressure(opts.dag ? escalating : admittedRun, pressure)
   const queueCtx = { repoDir, stateDir: dagRunsDir(env), say }
   // AFTER_BRANCH_PRODUCER_FAILED: one watch re-judges the producers for the whole park (dispatch-wide and per node)
-  const producers = { env, repoDir, stateDir: queueCtx.stateDir, say, pollMs: opts.queuePollMs ?? QUEUE_POLL_MS }
+  const drops = createDropReport()
+  const producers = { env, repoDir, stateDir: queueCtx.stateDir, say, pollMs: opts.queuePollMs ?? QUEUE_POLL_MS,
+    now: () => performance.now(), onDropped: drops.add }
+  const sayDropped = () => { const line = drops.line(opts); if (line !== null) say(line) } // the dispatcher's last line
   const park = (signal) => awaitDispatchQueue(opts, queueCtx, signal) // --after-branch / --wait-leases ($0 park)
   const failedExit = QUEUE_WAIT_TIMEOUT_EXIT_CODE
   if (passed) resumeDispatchQueue(queueCtx.stateDir)
@@ -329,7 +334,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   // QUEUE_WAIT_TIMEOUT: a failed park / node wait never spawns a worker; its ledger row surfaces in --status silent_failures
   const recordQueueWait = (jobs, message) => rejected(QUEUE_WAIT_TIMEOUT_REASON, { jobs, message })
   if (queued === QUEUE_WAIT_TIMEOUT_EXIT_CODE) recordDispatchParkFailure(opts.jobs, opts.afterBranches ?? [], queued, recordQueueWait)
-  if (queued !== 0) return queued
+  if (queued !== 0) return (sayDropped(), queued)
   if (opts.dag && !opts.dryRun && (await restartIfChanged('queue')) === 'aborted') return ABORT_EXIT_CODE
   // The single-job plan was cut before the park: its baseSha is the pre-landing HEAD (DAG nodes plan after it).
   const queueGated = Boolean(opts.afterBranches?.length) || opts.waitLeases === true
@@ -343,7 +348,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     host.checkoutRoot = () => (deps.git ?? defaultGit)(repoDir, ['rev-parse', '--show-toplevel']).stdout || repoDir
     host.queueWait = failFastQueueWaiter(nodeQueueWaiter(opts, queueCtx), producers) // per-node "afterBranches"
-    host.exclusiveWait = nodeExclusiveWaiter(opts, queueCtx) // per-node "exclusive" claim (released at terminal state)
+    host.exclusiveWait = nodeExclusiveWaiter(opts, queueCtx) // per-node "exclusive" claim (until nothing of it can land)
     ledgerNodeWaitFailures(host, opts.dag, recordQueueWait)
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     dagDeps.labelsLogged = opts.jobs.length > 1 // per-node start lines skip the title/why already printed
@@ -386,15 +391,16 @@ export async function runKovoDispatch(argv, deps = {}) {
     host.remerge = (branch, { abort, node }) => dagDeps.mergeTrain
       ? dagDeps.mergeTrain.remerge(branch, node) : runMergeStreamOffLoop(branch, { repoRoot, env, say, abort })
     let exitCode
-    let unlanded = null // set by every settled run; an unreported list throws in promoteTargetToMain, never promotes
+    let unlanded = null // set by every settled run; an unreported list throws in promoteRunToMain, never promotes
     host.onUnlanded = (ids) => { unlanded = ids }
     try {
       exitCode = await runDagDispatch(opts, host)
     } finally {
       sessions.close() // terminal: every ledgered stream's transcript (+ a landed job's clean worktree) is removed
     }
-    const dagCode = await promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say, unlanded })
+    const dagCode = await promoteRunToMain(opts, exitCode, { repoRoot, env, deps, say, unlanded })
     signoffs.settle({ repoRoot }) // SIGNOFF_DUE once every implement branch of a milestone is on the mainline
+    sayDropped()
     return dagCode
   }
   deps.compactOutput?.arm()
@@ -414,7 +420,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   const { exitCode, rows } = res
   stdout.write(formatSummary(rows, exitCode))
   const unlanded = rows.filter((r) => r.detail === HANDOFF_OVERRIDE_DETAIL).map((r) => r.stream)
-  const code = await promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say, unlanded })
+  const code = await promoteRunToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say, unlanded })
   signoffs.settle({ repoRoot: plan.repoRoot })
   return code
 }
@@ -432,7 +438,7 @@ function mainMergeTrain(opts, repo, deps, say) {
 
 /** Plan builder at the CURRENT repo state (re-based on the integration branch tip under --target-branch). */
 function planForCwd(cwd, env, deps, external = false) {
-  return (o) => {
+  return (o, planDeps) => {
     const base = resolveRepoContext(cwd, { env, git: deps.git })
     const ctx = external ? externalRepoContext(base, { env }) : base
     const say = (l) => (deps.stderr ?? process.stderr).write(`${l}\n`)
@@ -443,7 +449,7 @@ function planForCwd(cwd, env, deps, external = false) {
     const early = { branchPrefix: BRANCH_PREFIX, env, git, claim, say, UsageError: KovoDispatchUsageError }
     resolveBeforeDispatch(o, ctx.repoRoot, early) // a branch started on unlanded upstream code: only its own change stays
     const mainCtx = o.nodeStart?.context(ctx) ?? ctx // an early-started DAG node branches from its upstreams' checked heads
-    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx)
+    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx, planDeps)
     return assertLocalPlacementAllowed(plan, o, env, say)
   }
 }

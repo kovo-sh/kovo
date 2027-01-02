@@ -10,6 +10,7 @@
 import type { drizzle } from 'drizzle-orm/node-sqlite'
 import type { PublicPersona } from '../../../domain.ts'
 import type { ScopePolicy } from '../scope/policy.ts'
+import type { FilesToRemovePort } from './files-to-remove.ts'
 import type { BoundaryRowsPort } from './storage-boundary-ports.ts'
 
 /** Drizzle handle the storage facade exposes (schema-less `drizzle-orm/node-sqlite` database). */
@@ -18,9 +19,8 @@ type BoundaryDb = ReturnType<typeof drizzle>
 /** Project-row fields boundary code reads (scope anchors, environment, tenant, id). */
 interface BoundaryProjectRow {
   readonly id: string
-  readonly seeds: readonly string[] | null
+  readonly seeds: readonly string[]
   readonly defaultScope: readonly string[] | null
-  readonly environment: 'public' | 'local-lab'
   readonly tenantId?: string | null
 }
 
@@ -48,7 +48,10 @@ export interface BoundaryStore extends RealStore {
   readonly db: BoundaryDb
   readonly workspace: { readonly id: string }
   readonly directory: string
-  readonly session: { listProjectPersonas(projectId: string): PublicPersona[] }
+  readonly session: {
+    listProjectPersonas(projectId: string): PublicPersona[]
+    readonly filesToRemove: FilesToRemovePort
+  }
   /** Persona / canary / project-asset / run-write rows (`storage/repos/boundary-rows.ts`). */
   readonly boundaryRows: BoundaryRowsPort
   /** `durable`: it returns once the result is on the disk, so a power cut cannot take it back. */

@@ -4,6 +4,8 @@
  * when there is one, else the stored session, which already knows the headers it qualified: a refresh whose values
  * changed again takes one sign-in. No other persona's session is ever sent or written, and none is read here.
  */
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
+import type { Throttled } from './sign-in-failure.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
 import { heldHeaders } from '../custody/vault-header-custody.ts'
 import {
@@ -53,7 +55,7 @@ export async function proveIssuedSessionHeaders(
     /** The persona's stored session, read only. */
     readonly held: MintedPersonaSession | null
   },
-): Promise<IssuedHeaderProofs> {
+): Promise<Result<IssuedHeaderProofs, Throttled>> {
   const { candidates: byOrigin, verifyUrl, pass, held, ...shared } = input
   const pages = [...(verifyUrl === null ? [] : [verifyUrl.href]), ...input.pages]
   const proofs = new Map<string, ProvenOrigin>()
@@ -63,8 +65,9 @@ export async function proveIssuedSessionHeaders(
       compared: comparisonFor(origin, pass, held),
       verifyUrl: verifyUrl?.origin === origin ? verifyUrl.href : null,
     })
-    if (proof.kind === 'needs_second_sign_in') return proof
-    proofs.set(origin, proof)
+    if (isErr(proof)) return proof
+    if (proof.value.kind === 'needs_second_sign_in') return ok(proof.value)
+    proofs.set(origin, proof.value)
   }
-  return { kind: 'decided', byOrigin: proofs }
+  return ok({ kind: 'decided', byOrigin: proofs })
 }

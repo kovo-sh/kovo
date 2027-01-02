@@ -25,6 +25,7 @@ const step = (overrides: Partial<ImpactStep>): ImpactStep => ({
   status: 200,
   actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer', sameSite: null },
   origin: ORIGIN,
+  requestHeaders: {}, // recorded and empty: an unrecorded plane never binds a readback
   ...overrides,
 })
 

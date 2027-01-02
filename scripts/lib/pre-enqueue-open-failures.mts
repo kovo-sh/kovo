@@ -8,8 +8,7 @@
  * (a type error says nothing about the tests that failed before it).
  * Reader: gate-failure-history.mts, which also closes the record of a branch that landed or was dropped since.
  *
- * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts: the reader sits in the gate selector's
- * static closure (`gateSelectorFiles`).
+ * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -27,12 +26,12 @@ export interface OpenCheckFailure {
   readonly failedTests: readonly string[]
 }
 
-const recordPath = (queueDir: string, branch: string): string =>
-  join(queueDir, OPEN_FAILURES_DIR, `${encodeURIComponent(branch)}${RECORD_SUFFIX}`)
+const recordPath = (queueDir: string, dir: string, branch: string): string =>
+  join(queueDir, dir, `${encodeURIComponent(branch)}${RECORD_SUFFIX}`)
 
 /** Replace the branch's record (a sibling renamed over it: a reader never sees a torn one from this writer). */
 export function writeOpenCheckFailure(queueDir: string, failure: OpenCheckFailure): void {
-  const file = recordPath(queueDir, failure.branch)
+  const file = recordPath(queueDir, OPEN_FAILURES_DIR, failure.branch)
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   writeFileSync(tmp, `${JSON.stringify(failure)}\n`)
@@ -40,7 +39,7 @@ export function writeOpenCheckFailure(queueDir: string, failure: OpenCheckFailur
 }
 
 export function clearOpenCheckFailure(queueDir: string, branch: string): void {
-  rmSync(recordPath(queueDir, branch), { force: true })
+  rmSync(recordPath(queueDir, OPEN_FAILURES_DIR, branch), { force: true })
 }
 
 /** The record in `text`; throws on a malformed one. */
@@ -60,7 +59,16 @@ function parseRecord(text: string): OpenCheckFailure {
   return { at, branch, sha, main, failedTests }
 }
 
-/** Every branch's record; null when nothing was ever recorded here. A damaged one is counted, never thrown. */
+/** The record in `file`; null when there is none, `unreadable` when it is damaged or cannot be read. */
+function readRecord(file: string): OpenCheckFailure | 'unreadable' | null {
+  try {
+    return parseRecord(readFileSync(file, 'utf8'))
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable'
+  }
+}
+
+/** Every branch's record of failed tests; null when nothing was ever recorded here. A damaged one is counted, never thrown. */
 export function readOpenCheckFailures(
   queueDir: string,
 ): { readonly failures: readonly OpenCheckFailure[]; readonly unreadable: number } | null {
@@ -75,12 +83,9 @@ export function readOpenCheckFailures(
   let unreadable = 0
   for (const name of names.sort()) {
     if (!name.endsWith(RECORD_SUFFIX)) continue // a writer's sibling before its rename
-    try {
-      failures.push(parseRecord(readFileSync(join(dir, name), 'utf8')))
-    } catch (err) {
-      // Removed since the listing (its branch passed): closed. Anything else is a damaged record.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') unreadable += 1
-    }
+    const record = readRecord(join(dir, name))
+    if (record === 'unreadable') unreadable += 1
+    else if (record !== null) failures.push(record) // null: removed since the listing (its branch passed)
   }
   return { failures, unreadable }
 }

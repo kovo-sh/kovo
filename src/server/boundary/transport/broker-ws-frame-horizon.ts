@@ -17,7 +17,9 @@
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { BrokerWsSession } from './broker-ws-session.ts'
+import type { WsSessionFailure } from './transport-websocket.ts'
 
 /** Why a raw script stopped reading without error, decided by the bound on its last wait. */
 export type WsReaderStop =
@@ -25,33 +27,40 @@ export type WsReaderStop =
   | { readonly kind: 'full_quiet_window' }
   | { readonly kind: 'deadline' }
 
-/** How a raw script that returned without error stopped reading (module doc); never `byte_budget` / `idle_window`. */
+/** How a raw script that returned without error stopped reading (module doc); never `byte_budget` / `idle_window`.
+ *  What the target sent after the script's last read can still fail the session. */
 export async function wsScriptStop(
   session: BrokerWsSession,
   reader: WsReaderStop,
   endsAt: number,
   signal: AbortSignal,
-): Promise<StreamCaptureStop> {
+): Promise<Result<StreamCaptureStop, WsSessionFailure>> {
   if (!session.isOpen) {
     let unread = false
     // A closed session never waits: each read takes one queued message, until none is left.
-    while (await session.recvUncaptured(0)) unread = true
-    if (!unread) return 'eof'
-    return reader.kind === 'frame_budget' ? 'event_budget' : 'duration_window'
+    for (;;) {
+      const more = await session.recvUncaptured(0)
+      if (isErr(more)) return more
+      if (!more.value) break
+      unread = true
+    }
+    if (!unread) return ok('eof')
+    return ok(reader.kind === 'frame_budget' ? 'event_budget' : 'duration_window')
   }
   switch (reader.kind) {
     case 'frame_budget': {
       const remaining = endsAt - Date.now()
-      if (remaining <= 0 || signal.aborted) return 'event_budget'
+      if (remaining <= 0 || signal.aborted) return ok('event_budget')
       const quietMs = STREAM_CAPTURE_BUDGETS.ws.replyQuietMs
       const clipped = remaining < quietMs
       const talking = await session.recvUncaptured(Math.min(remaining, quietMs))
-      return talking || clipped ? 'event_budget' : 'eof'
+      if (isErr(talking)) return talking
+      return ok(talking.value || clipped ? 'event_budget' : 'eof')
     }
     case 'full_quiet_window':
-      return signal.aborted ? 'duration_window' : 'eof'
+      return ok(signal.aborted ? 'duration_window' : 'eof')
     case 'deadline':
-      return 'duration_window'
+      return ok('duration_window')
     default:
       return assertNever(reader)
   }

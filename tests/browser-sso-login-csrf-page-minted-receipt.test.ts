@@ -31,6 +31,7 @@ import { createHostFactLog } from '../src/server/verify/coding-prove/support/hos
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -148,7 +149,7 @@ function hostFor(t: TestContext, app: App) {
   }
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
@@ -178,7 +179,11 @@ function hostFor(t: TestContext, app: App) {
         headers: Object.fromEntries(res.headers.entries()),
         body: await res.text(),
         headerCustody: { locationCount, headerTruncated: false },
-        ...responseWireRequestAttestationOf(req.headers ?? {}, {}, { reqHeaders: headers }),
+        ...responseWireRequestAttestationOf(
+          req.headers ?? {},
+          {},
+          { reqHeaders: sentHeadersOf(headers) },
+        ),
       }
     },
   })

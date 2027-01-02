@@ -3,6 +3,7 @@
  * (persona vault header injection) -> production hop recorder (`sendBrokerProveHop`) -> real `CodingProveHost` -> untouched
  * kernel (`proveHostTestPorts`). Hermetic, `$0`; every listener and broker is disposed by the test that opened it.
  */
+import assert from 'node:assert/strict'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import { brokerBodyFields } from '../../src/server/boundary/transport/broker-wire-body.ts'
@@ -208,6 +209,28 @@ function loopbackWsSend(
   return { kind: 'bound', send }
 }
 
+type HostStamps = ReturnType<
+  NonNullable<Parameters<NonNullable<CodingProveHostOptions['send']>>[3]>
+>
+
+/** A run fact log that keeps each hop's path as it was sent and the prove host's own stamps on it, as the live seam does. */
+class StampedFactLog extends HostFactLog {
+  private readonly sent = new Map<string, readonly [pathAndQuery: string, HostStamps | undefined]>()
+
+  stamp(exchangeId: string, pathAndQuery: string, stamps: HostStamps | undefined): void {
+    this.sent.set(exchangeId, [pathAndQuery, stamps])
+  }
+
+  override recordExchange(
+    input: Parameters<HostFactLog['recordExchange']>[0],
+  ): ReturnType<HostFactLog['recordExchange']> {
+    const sent = this.sent.get(input.exchangeId ?? '')
+    if (sent === undefined) return super.recordExchange(input)
+    const [pathAndQuery, stamps] = sent
+    return super.recordExchange({ ...stamps, ...input, pathAndQuery })
+  }
+}
+
 /**
  * The brokered loopback transport: a real `RequestBroker` (persona header injection) whose every hop the production
  * hop recorder (`sendBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
@@ -224,7 +247,7 @@ export function loopbackBrokerSend(
   const broker = loopbackBroker(t)
   const grant = loopbackGrant(origin, personas, also)
   let seq = 0
-  return async (actor, req, signal) => {
+  return async (actor, req, signal, custody) => {
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
@@ -245,7 +268,15 @@ export function loopbackBrokerSend(
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
     return await sendBrokerProveHop({
       factLog,
-      exchangeIdOf: () => `universal-loopback:x${++seq}`,
+      exchangeIdOf: () => {
+        const exchangeId = `universal-loopback:x${++seq}`
+        if (factLog instanceof StampedFactLog) {
+          const { origin, method, pathAndQuery } = brokerReq
+          const hop = { exchangeId, origin, method, pathAndQuery }
+          factLog.stamp(exchangeId, pathAndQuery, custody?.(hop))
+        }
+        return exchangeId
+      },
       scriptRequest: req,
       brokerRequest: brokerReq,
       execute: armed => broker.executeHttp(armed, grant, signal),
@@ -276,6 +307,8 @@ export interface LoopbackProveHostPorts {
   readonly allowedOrigins?: CodingProveHostOptions['allowedOrigins']
   /** `unavailable` unless bound: the lab fork universe `kovo.fork` checks out (its hops ride the real broker fork dial). */
   readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
+  /** `unavailable` unless bound: the original lab's log reader (`kovo.targetLogs`). */
+  readonly targetLogs?: CodingProveHostOptions['targetLogs']
   /** `unavailable` unless bound: the sentinel write dir the live lab mounts (`kovo.mint('fsSentinel')`). */
   readonly fsSentinels?: CodingProveHostOptions['fsSentinels']
   /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */
@@ -294,6 +327,32 @@ export interface LoopbackProveHostPorts {
   readonly sessions?: 'live' | 'frozen_at_first_hop'
   /** `distinct_ms`: no hop starts in the host millisecond another ended in (a race window orders hops by those stamps). */
   readonly hopSpacing?: 'distinct_ms'
+  /** `recorded`: each hop's fact keeps the path as sent and the host's own stamps, which a chain composite settles by. */
+  readonly hostStamps?: 'recorded'
+  /** `injected`: the test breaks a bound sensor itself. Otherwise a bound sensor that cannot answer fails the proof call. */
+  readonly sensorFaults?: 'injected'
+}
+
+/** Fail on any provisioned sensor a round asked that could not answer (`prove-sensor-readiness.ts`). */
+export function assertProvisionedSensorsHealthy(counters: ReadonlyMap<string, number>): void {
+  const prefix = 'coding_prove.sensors.degraded.'
+  const degraded = [...counters].flatMap(([name, rounds]) => {
+    if (!name.startsWith(prefix)) return []
+    const [sensor, plane, ...reason] = name.slice(prefix.length).split('.')
+    return [`${sensor} on ${plane}: ${reason.join('.')} (x${rounds})`]
+  })
+  assert.deepEqual(degraded, [], 'a provisioned host sensor was asked and could not answer')
+}
+
+/** Make every proof call of `host` fail once a provisioned sensor could not answer. */
+function failOnDegradedSensors(host: CodingProveHost, counters: ReadonlyMap<string, number>): void {
+  // `runProofScript` calls it too, so one seam covers both entries.
+  const decisive = host.runProofScriptDecisive.bind(host)
+  host.runProofScriptDecisive = async (...call) => {
+    const out = await decisive(...call)
+    assertProvisionedSensorsHealthy(counters)
+    return out
+  }
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -303,8 +362,17 @@ export function loopbackProveHost(
   personas: readonly LoopbackPersona[],
   ports: LoopbackProveHostPorts = {},
 ) {
-  const factLog = new HostFactLog()
-  const { browserPort, sendWebsocket, redirects, hopSpacing, sessions, ...bound } = ports
+  const {
+    browserPort,
+    sendWebsocket,
+    redirects,
+    hopSpacing,
+    hostStamps,
+    sessions,
+    sensorFaults,
+    ...bound
+  } = ports
+  const factLog = hostStamps === 'recorded' ? new StampedFactLog() : new HostFactLog()
   const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
   const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
   const brokerSend: typeof wireSend =
@@ -330,6 +398,7 @@ export function loopbackProveHost(
     personas: loopbackPersonaInfos(personas),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
+  if (sensorFaults === undefined) failOnDegradedSensors(host, counters)
   return { host, counters, factLog }
 }
 
@@ -370,6 +439,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     event: (_runId: string | null, kind: string) => {
       if (kind !== KIS_TELEMETRY) failures.push(kind)
     },
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const vault = new Map(

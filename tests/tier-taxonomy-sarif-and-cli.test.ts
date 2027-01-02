@@ -16,8 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import {
   buildCliTierSummary,
   determineExitCodeFromSarif,
@@ -100,50 +99,39 @@ function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     preWriteOwner: 'none',
+    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
     premise: {
       operation: { kind: 'decoded', effect: 'read' },
-      effectPlane: 'state',
-      acquittalObligation: 'operation_grant',
-      conflictingDenials: [],
+      gatedCredential: 'none',
     },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
-        violationCase: 'The member reads another tenant record.',
-        steelmanDefense: 'The route might be public.',
-        platformGlobalAuthority: 'none' as const,
-        executedBranchData: 'tenant_private_or_state_change' as const,
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
+        reasoning: 'The member reads another tenant record.',
         effectDataClass: 'metadata',
-        policyDisclaimerCitations: [],
-        addressedDenials: [],
-        acquittalGrant: { kind: 'unstated' },
-        primaryEntity: { kind: 'unstated' },
-        missingFact: null,
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
+        confidence: 'high',
+        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
       },
-      checks: CITATION_ROLES.map(() => ({
-        kind: 'verified' as const,
-        span: {
-          spanId: 'span-1',
-          path: repoPath('src/notes.ts'),
-          startLine: 3,
-          endLine: 9,
-          commitSha: 'c'.repeat(40),
-          fileSha256: 'f'.repeat(64),
-          spanSha256: 'e'.repeat(64),
-          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+      checks: [
+        {
+          kind: 'verified' as const,
+          span: {
+            spanId: 'span-1',
+            path: repoPath('src/notes.ts'),
+            startLine: 3,
+            endLine: 9,
+            commitSha: 'c'.repeat(40),
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+          },
+          executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-        executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
-      })),
-      spanClaim: { kind: 'consistent' },
+      ],
     },
   })
   assert.equal(verdict.tier, 'judged')

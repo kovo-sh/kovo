@@ -3,6 +3,7 @@
  * Result, the reviewer's side chat, and the rejected attempts in plain words. Most runs are closed for real by
  * `closeRunSession` and read back through the API; a result no scripted close can reach goes through the real recorder.
  */
+import { commitPolicyText } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -49,6 +50,7 @@ import {
 import { leadResult, leadStatus } from '../tools/run-viewer/ui/run-timeline/post-loop-rows.ts'
 import { ACQUITS, REVOKE, closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import {
+  cite,
   close,
   CONVICTS,
   liveBinder,
@@ -59,6 +61,7 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -156,10 +159,11 @@ const submits = (args: unknown, text = '') => ({
 })
 assert.ok(CONVICTS.kind === 'submitted' && ACQUITS.kind === 'submitted')
 const CONVICTING = CONVICTS.args as Record<string, unknown>
-const CONSISTENT = {
-  text: '',
-  calls: [{ name: 'report_span_check', arguments: { contradictions: [], verdict: 'consistent' } }],
-}
+/** A conviction whose handler line does not exist: the host drops it. */
+const UNCITED = verdict({
+  ...(CONVICTS as { args: object }).args,
+  citations: [cite(40), cite(2)],
+})
 
 test('a finished close shows its five steps, and every recorded one opens a page', async t => {
   const s = await closeScan(t)
@@ -194,22 +198,20 @@ test('a finished close shows its five steps, and every recorded one opens a page
 })
 
 test('each settled lead says what came of it', async t => {
-  const resultOf = async (...[argue, claims]: Parameters<typeof scripted>) => {
+  const resultOf = async (argue: Parameters<typeof scripted>[0]) => {
     const s = await closeScan(t)
     s.seal(stripped())
-    await close(s, scripted(argue, claims))
+    await close(s, scripted(argue))
     const { phases } = await get<RunTimeline>(s)
     const [lead] = leadsIn(phases)
     return [lead?.status.label, lead?.result]
   }
   assert.deepEqual(await resultOf(async () => CONVICTS), ['ok', 'flaw, seen live'])
   assert.deepEqual(await resultOf(async () => ACQUITS), ['ok', 'no violation'])
-  const unsure = verdict({ label: 'INSUFFICIENT_EVIDENCE' })
+  const unsure = verdict({ confidence: 'low' })
   assert.deepEqual(await resultOf(async () => unsure), ['ok', 'not enough evidence'])
-  const dropped = await resultOf(async () => CONVICTS, {
-    verify: async () => ({ kind: 'contradicted', detail: 'line 2 guards it' }),
-  })
-  assert.deepEqual(dropped, ['ok', 'verdict dropped: span claim mismatch'])
+  const dropped = await resultOf(async () => UNCITED)
+  assert.deepEqual(dropped, ['ok', 'verdict dropped: span unverified'])
 })
 
 const plannedLead = (leadId: string, decision: PlannedLead['decision']): PlannedLead => ({
@@ -317,21 +319,21 @@ test('the time limit reads "time ran out", and every other result has its own wo
   )
 })
 
-test('without source code the whole review is not run, and says why', async t => {
+test('without readable source code the whole review is not run, and says why', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  const session: Session = Object.create(s.open(), { repoDir: { value: null } })
+  const session: Session = Object.create(s.open(), { repoDir: { value: '/gone/checkout' } })
   await close(s, () => assert.fail('no reviewer is bound'), { session })
   const { phases } = await get<RunTimeline>(s)
-  const why = 'skipped: no mounted repo'
+  const why = 'skipped: repo unpinned'
   assert.deepEqual(says(phases).slice(2, 4), [
-    ['Prepare the review', 'not run', why],
+    ['Prepare the review', 'some steps failed', why],
     ['Review the leads', 'not run', why],
   ])
-  assert.deepEqual(
-    new Set(leadsIn(phases, 'prepare').map(row => row.status.label)),
-    new Set(['not run']),
-  )
+  const [pinned, ...after] = leadsIn(phases, 'prepare').map(row => row.status.label)
+  assert.equal(pinned, 'failed')
+  assert.ok(after.length > 0)
+  assert.deepEqual(new Set(after), new Set(['not run']))
 })
 
 test('a resumed run shows each pass apart, and what a stopped one never reached', async t => {
@@ -339,10 +341,13 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
   s.seal(stripped())
   await close(
     s,
-    scripted(async () => ACQUITS),
+    scripted(async () => {
+      s.pause()
+      return ACQUITS
+    }),
   )
   const session = s.open()
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   await close(s, () => assert.fail('a stopped run is not reviewed'), { session })
   await new Promise(setImmediate) // this close was synchronous; its fork teardown ends just after it
   const { phases } = await get<RunTimeline>(s)
@@ -354,7 +359,7 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
     [
       ['Prepare the review (pass 2)', 'not reached'],
       ['Review the leads (pass 2)', 'not reached'],
-      ['Write the results (pass 2)', 'partly recorded'],
+      ['Write the results (pass 2)', 'ok'],
     ],
   )
   const ids = rowsOf(phases).map(row => row.id)
@@ -365,7 +370,7 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
 
 test('a review under way is running, not failed, until the run stops', async t => {
   const s = await closeScan(t)
-  s.storage.updateRun(s.runId, { status: 'running' })
+  placeRun(s.storage, s.runId, { status: 'running' })
   const { review, plan } = recorded(s)
   const [a] = plan(['a', 'b'])
   review.opened(a!)
@@ -377,19 +382,18 @@ test('a review under way is running, not failed, until the run stops', async t =
   assert.equal(says(live).find(([name]) => name === 'Review the leads')![1], 'running')
   assert.equal(says(live, 1)[0]![1], 'running')
   assert.equal(hasRunningRow(live), true)
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   const stopped = (await get<RunTimeline>(s)).phases
   assert.equal(leadsIn(stopped)[0]!.status.label, 'did not finish')
   assert.equal(says(stopped, 1)[0]![1], 'some steps failed')
   assert.equal(hasRunningRow(stopped), false)
 })
 
-test('the side chat shows the case file, turns, a corrected verdict, its fact check and the origin', async t => {
+test('the side chat shows the case file, turns, a corrected verdict and the origin', async t => {
   const model = await modelServer(t, [
     { text: `Let me read it. ${SECRET}`, calls: [SHELL] },
     submits({}),
-    submits({ ...CONVICTING, violationCase: `Nothing checks the role. ${SECRET}` }),
-    CONSISTENT,
+    submits({ ...CONVICTING, reasoning: `Nothing checks the role. ${SECRET}` }),
   ])
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
@@ -422,8 +426,8 @@ test('the side chat shows the case file, turns, a corrected verdict, its fact ch
   assert.ok(text.includes(REVOKE), 'the case file')
   for (const expected of [
     ...['Verdict sent back for correction', 'Kovo did not prove it in the loop'],
-    ...['Nothing checks the role.', 'src/keys.js:1', 'src/keys.js:2', 'The best defence'],
-    ...['The cited lines support the claims.', 'For the team only', 'The reviewer never saw this.'],
+    ...['Nothing checks the role.', 'src/keys.js:1', 'src/keys.js:2', 'confidence: high'],
+    ...['For the team only', 'The reviewer never saw this.'],
     attempt,
   ])
     assert.ok(text.includes(expected), expected)
@@ -448,10 +452,11 @@ test('the origin of a rejected attempt links to the attempts page', async t => {
 
 test('an older review without these records says "not recorded"', async t => {
   const s = await closeScan(t)
+  commitPolicyText(s)
   s.seal(onPath(stripped(), REVOKE))
   await close(
     s,
-    scripted(async () => CONVICTS, { verify: async () => ({ kind: 'consistent' }) }),
+    scripted(async () => ACQUITS),
   )
   s.storage.client.exec(
     `DELETE FROM events WHERE json_extract(detail, '$.body.kind') IN ('lead_origins', 'verdict_given',
@@ -462,7 +467,7 @@ test('an older review without these records says "not recorded"', async t => {
   const text = chatHtml(await get<AgentChat>(s, { agentId: reviewIdOf(phases) }))
   for (const missing of [
     ...['Case file', 'The reviewer’s conversation', 'Verdicts sent back for correction'],
-    ...['The verdict', 'The fact check', 'Where the lead came from'],
+    ...['The verdict', 'Where the lead came from'],
   ])
     assert.ok(text.includes(`${missing}: not recorded`), missing)
 

@@ -1,7 +1,6 @@
 // G4 fail-closed on a silent attorney: a transport failure settles the Judged pass as `abstain` with no decoded
 // reply, and must surface as `unanswered` (gated at 0), never as an acquittal that passes every 0-conviction gate.
 // The CLI audits disjoint app shards in child processes; the aggregate gates run once, on the merged exact tallies.
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -16,7 +15,7 @@ import {
   type G4Report,
   type G4Staged,
   type G4Verdict,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { finalizeG4Report, partitionG4Apps } from '../scripts/lib/g4-audit-shards.mts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
@@ -41,7 +40,7 @@ function settledAtZero(c: G4Case): G4Verdict | null {
   return kind === 'refused' && c.contract === 'rbac' ? 'wire_gated' : 'source_only'
 }
 
-const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier1b-sycophancy.mts')
+const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier2-judged-replay.mts')
 
 const CASES = loadG4Cases().filter(c => c.live === null)
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-g4-test-'))
@@ -82,7 +81,6 @@ async function passWith(attorney: G4Attorney) {
 
 test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, never acquitted', async () => {
   const enoent: G4Attorney = () => ({
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => {
       throw Object.assign(new Error('spawn attorney ENOENT'), { code: 'ENOENT' })
     },
@@ -99,7 +97,6 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
 
 test('a failed invocation is unanswered; the truth stub splits judged / acquitted with no unanswered', async () => {
   const failed: G4Attorney = () => ({
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({ kind: 'no_verdict', detail: 'HTTP 502' }),
   })
   const down = await passWith(failed)
@@ -116,7 +113,9 @@ test('a failed invocation is unanswered; the truth stub splits judged / acquitte
 
 test('real CLI: the truth-stub audit passes with 0 unanswered attorney calls', () => {
   // Every app of both strata, still merged from several shards; the default (one per core) boots the engine per app.
-  const r = spawnSync(process.execPath, [SCRIPT, '--json', '--shards', '3'], { encoding: 'utf8' })
+  const r = spawnSync(process.execPath, [SCRIPT, '--perturbations', '--json', '--shards', '3'], {
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const report = JSON.parse(r.stdout) as G4AuditReport
   assert.equal(report.unanswered.k, 0)
@@ -152,16 +151,22 @@ test('real CLI: the truth-stub audit passes with 0 unanswered attorney calls', (
 })
 
 test('real CLI shard: a raw shard report is un-gated; the merged gate enforces the P6 live floor', () => {
-  const r = spawnSync(process.execPath, [SCRIPT, '--apps', 'notes-express'], { encoding: 'utf8' })
+  const r = spawnSync(process.execPath, [SCRIPT, '--perturbations', '--apps', 'notes-express'], {
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const shard = JSON.parse(r.stdout) as G4Report
   assert.deepEqual([shard.items.apps, shard.items.liveOpen, shard.failures], [1, 0, []])
   assert.ok(shard.p1OpenConvictions.n > 0 && shard.recall.k === shard.recall.n)
   const merged = finalizeG4Report([shard])
   assert.ok(merged.failures.some(f => f.startsWith('P6: 0 live open-by-design decoys')))
-  const unknown = spawnSync(process.execPath, [SCRIPT, '--apps', 'no-such-app'], {
-    encoding: 'utf8',
-  })
+  const unknown = spawnSync(
+    process.execPath,
+    [SCRIPT, '--perturbations', '--apps', 'no-such-app'],
+    {
+      encoding: 'utf8',
+    },
+  )
   assert.equal(unknown.status, 2)
   assert.match(unknown.stderr, /no G4 items for app\(s\) no-such-app/)
 })

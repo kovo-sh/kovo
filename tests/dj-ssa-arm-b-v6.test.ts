@@ -100,12 +100,12 @@ describe('what the workers are told', () => {
     for (const family of ['compute_expr', 'xss_stored', 'file_boundary'])
       assert.ok(head.includes(family), family)
     const said = [...Object.values(SESSION_STATIC_HEAD), KOVO_BOARD_USAGE, FORKED_PROVER_LINE]
-    for (const text of [...said, workerDutyLine('auditor', 'mounted')])
+    for (const text of [...said, workerDutyLine('auditor')])
       assert.doesNotMatch(text, /--impact|\[impact\]|\[high\]/)
   })
 
   it('Root and provers rank browser and cross-tenant flaws as equals', () => {
-    for (const kind of ['root', 'child_prover'] as const)
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const)
       assert.match(
         SESSION_STATIC_HEAD[kind],
         /stored browser execution, .* and cross-tenant authorization are equally high/,
@@ -137,28 +137,25 @@ describe('what the workers are told', () => {
 })
 
 describe('shouldWakeRoot beside a running fork', () => {
-  const slots = { activeProvers: 1, liveMaxProvers: 3 }
   const { board } = factBoundBoard()
   const by = (workerId: string, text: string): RootWakeEvent => ({
     kind: 'board',
     event: board.postLead(workerId, 'src', text, { kind: 'model_authored' }).event,
   })
 
-  it('a lead wakes it whoever posted it, and waits only for a free prover slot', () => {
-    for (const auditor of ['w1', 'w2']) {
-      assert.equal(shouldWakeRoot(by(auditor, 'a'), slots), true, auditor)
-      assert.equal(shouldWakeRoot(by(auditor, 'b'), { ...slots, activeProvers: 3 }), false, auditor)
-    }
+  it('a lead wakes it whoever posted it', () => {
+    for (const auditor of ['w1', 'w2'])
+      assert.equal(shouldWakeRoot(by(auditor, 'a')), true, auditor)
   })
 
   it('a settled or silent worker and a confirmation wake it all the same', () => {
-    assert.equal(shouldWakeRoot({ kind: 'worker_settled' }, slots), true)
-    assert.equal(shouldWakeRoot({ kind: 'worker_quiet' }, slots), true)
+    assert.equal(shouldWakeRoot({ kind: 'worker_settled' }), true)
+    assert.equal(shouldWakeRoot({ kind: 'worker_quiet' }), true)
     const confirmed = { kind: 'confirmed', workerId: 'w1' } as Extract<
       RootWakeEvent,
       { kind: 'board' }
     >['event']
-    assert.equal(shouldWakeRoot({ kind: 'board', event: confirmed }, slots), true)
+    assert.equal(shouldWakeRoot({ kind: 'board', event: confirmed }), true)
   })
 })
 

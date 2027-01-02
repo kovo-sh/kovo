@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog.tsx'
-import { Input, NativeSelect } from '../ui/input.tsx'
+import { Input } from '../ui/input.tsx'
 import { mergeOrigins, OriginChipInput, summarizeOrigins } from './OriginChipInput.tsx'
 import type { ProjectLoaderData } from './types.ts'
 
@@ -24,7 +24,6 @@ interface Props {
 
 export function ProjectEditModal({ open, project, onClose, onSaved }: Props) {
   const [name, setName] = useState(() => project.name)
-  const [environment, setEnvironment] = useState<'public' | 'local-lab'>(() => project.environment)
   const [seeds, setSeeds] = useState<string[]>(() => mergeOrigins([], project.seeds))
   const action = useAction()
   const nameRef = useRef<HTMLInputElement | null>(null)
@@ -39,14 +38,13 @@ export function ProjectEditModal({ open, project, onClose, onSaved }: Props) {
     openKeyRef.current = openKey
     if (openKey === null) return
     setName(project.name)
-    setEnvironment(project.environment)
     setSeeds(mergeOrigins([], project.seeds))
-  }, [openKey, project.name, project.environment, project.seeds])
+  }, [openKey, project.name, project.seeds])
 
   const parsedSeeds = seeds
   const invalidSeeds = summarizeOrigins(seeds).invalidTokens
   const nameMissing = !name.trim()
-  const switchingToPublicWithLab = project.environment === 'local-lab' && environment === 'public' && Boolean(project.labConfig)
+  const seedsChanged = seeds.length !== project.seeds.length || seeds.some((seed, i) => seed !== project.seeds[i])
 
   return (
     <Dialog
@@ -73,8 +71,8 @@ export function ProjectEditModal({ open, project, onClose, onSaved }: Props) {
                 requestId: crypto.randomUUID(),
                 projectId: project.id,
                 name: name.trim(),
-                environment,
-                seeds: parsedSeeds,
+                // New sites have to be lab addresses; a rename leaves an older project as it is.
+                ...(seedsChanged ? { seeds: parsedSeeds } : {}),
               },
             }), () => {
               onSaved?.()
@@ -123,29 +121,8 @@ export function ProjectEditModal({ open, project, onClose, onSaved }: Props) {
               onChange={setSeeds}
               name="seeds"
               disabled={action.pending}
-              placeholder={environment === 'local-lab' ? 'http://localhost:3000' : 'https://app.example.com'}
+              placeholder="http://localhost:3000"
             />
-            <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-              Environment
-              <NativeSelect
-                className="w-full"
-                name="environment"
-                value={environment}
-                disabled={action.pending}
-                onChange={e => setEnvironment(e.target.value === 'local-lab' ? 'local-lab' : 'public')}
-              >
-                <option value="public">Public website</option>
-                <option value="local-lab">Local lab (localhost / private staging)</option>
-              </NativeSelect>
-            </label>
-            {switchingToPublicWithLab && (
-              <p
-                role="status"
-                className="m-0 rounded-lg border border-warn-line bg-warn-soft px-3 py-2 text-[12px] text-fg"
-              >
-                Switching to a public project will clear this project&apos;s local lab configuration.
-              </p>
-            )}
             <FormError error={action.error} />
           </DialogBody>
           <DialogFooter>

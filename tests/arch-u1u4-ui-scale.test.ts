@@ -15,8 +15,7 @@ import {
   RUN_DETAIL_PROJECTION_CAPS,
 } from '../src/server/app/rpc/run-projection.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
-import { buildRunModel, isApprovalExpired } from '../src/components/run/model.ts'
-import type { Approval, Detail, QueueItem, QueueSection, RunEvent } from '../src/components/run/model.ts'
+import type { Detail, RunEvent } from '../src/components/run/model.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -62,11 +61,6 @@ function loadRunDataHelpers() {
     SSE_REFRESH_DEBOUNCE_MS: number
     MAX_CLIENT_RUN_EVENTS: number
     iterativeMin: (values: Iterable<number>, fallback?: number) => number
-    nextApprovalExpiryDelayMs: (
-      approvals: readonly { status: string; expiresAt?: number | null }[],
-      now: number,
-      maxIntervalMs?: number,
-    ) => number | null
     createSseRefreshCoalescer: (opts: {
       debounceMs?: number
       refreshDetail: () => Promise<unknown>
@@ -204,14 +198,11 @@ test('U1: buildBoundedRunProjection caps inline slices with exact totals and que
     requestId: randomUUID(),
     name: 'Scale Test App',
     seeds: ['https://app.acme.co.uk'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const run = db.createRun({
     requestId: randomUUID(),
     projectId: proj.id,
     goal: 'Check large-run bounded projection',
-    sourceMode: 'public',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
     budgetUsd: 5,
@@ -398,118 +389,7 @@ test('U1: createSseRefreshCoalescer coalesces rapid bursts and NEVER drops the f
   assert.equal(timers.size, 0)
 })
 
-// ============================================================================
-// Move U3: Reconciling Optimistic Decisions & Single Shared Expiry Clock
-// ============================================================================
-
-test('U3: reconcileOptimisticDecisions and deriveQueueDecisions drop settled/expired shadows on server refresh', () => {
-  const { reconcileOptimisticDecisions, deriveQueueDecisions } = loadExportedTsxSymbols<{
-    reconcileOptimisticDecisions: (
-      all: Record<string, { act: string; at: number; state: string }>,
-      queueItem: Map<string, QueueItem>,
-      now?: number,
-    ) => Record<string, { act: string; at: number; state: string }>
-    deriveQueueDecisions: (
-      base: Record<QueueSection, QueueItem[]>,
-      queueItem: Map<string, QueueItem>,
-      all: Record<string, { act: string; at: number; state: string }>,
-      now?: number,
-    ) => {
-      sections: Record<QueueSection, QueueItem[]>
-      activePendingApprovals: Approval[]
-      activeDecideCount: number
-    }
-  }>(
-    'src/components/run/decisions.tsx',
-    ['computeQueueProgress', 'reconcileOptimisticDecisions', 'deriveQueueDecisions'],
-    { isApprovalExpired },
-  )
-
-  const now = 1_700_000_500_000
-  const apActive: Approval = {
-    id: 'ap-active',
-    runId: 'run-u1u4',
-    assignmentId: 'w-1',
-    origin: 'https://app.example.test',
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    status: 'pending',
-    createdAt: now - 10_000,
-    expiresAt: now + 60_000,
-    decidedAt: null,
-  } as unknown as Approval
-  const apServerDenied: Approval = {
-    ...apActive,
-    id: 'ap-settled',
-    status: 'denied',
-    decidedAt: now - 1_000,
-  } as unknown as Approval
-  const apExpired: Approval = {
-    ...apActive,
-    id: 'ap-expired',
-    status: 'pending',
-    expiresAt: now - 100,
-  } as unknown as Approval
-
-  const model = buildRunModel(makeFakeDetail({ approvals: [apActive, apServerDenied, apExpired] }), now)
-
-  const staleOptimistic = {
-    'ap:ap-active': { act: 'approve', at: now - 500, state: 'sent' },
-    'ap:ap-settled': { act: 'approve', at: now - 500, state: 'sent' },
-    'ap:ap-expired': { act: 'approve', at: now - 500, state: 'sent' },
-    'ap:ap-vanished': { act: 'approve', at: now - 500, state: 'sent' },
-  }
-
-  const reconciled = reconcileOptimisticDecisions(staleOptimistic, model.queueItem, now)
-  assert.deepEqual(
-    Object.keys(reconciled),
-    ['ap:ap-active'],
-    'Only still-pending non-expired approvals may retain an optimistic overlay',
-  )
-
-  // Even if caller passes raw stale map into deriveQueueDecisions, settled/expired items reconcile cleanly
-  const derived = deriveQueueDecisions(model.queue, model.queueItem, staleOptimistic, now)
-  assert.equal(derived.activeDecideCount, 0)
-  assert.equal(derived.activePendingApprovals.length, 0)
-  assert.equal(derived.sections.done.some(it => it.key === 'ap:ap-settled'), true)
-  assert.equal(derived.sections.done.some(it => it.key === 'ap:ap-expired'), true)
-
-  // Once ap-active ALSO expires on the shared clock, its optimistic overlay is reconciled away immediately
-  const afterExpiry = now + 65_000
-  const reconciledAfter = reconcileOptimisticDecisions(reconciled, model.queueItem, afterExpiry)
-  assert.deepEqual(Object.keys(reconciledAfter), [])
-})
-
-test('U3: single shared expiry clock lives in RunDataProvider (exact next-expiry wakeup, zero duplicate interval in decisions.tsx)', () => {
-  const helpers = loadRunDataHelpers()
-  const now = 1_700_000_000_000
-  assert.equal(helpers.nextApprovalExpiryDelayMs([], now), null)
-  assert.equal(
-    helpers.nextApprovalExpiryDelayMs([{ status: 'approved', expiresAt: now + 2000 }], now),
-    null,
-  )
-  assert.equal(
-    helpers.nextApprovalExpiryDelayMs(
-      [
-        { status: 'pending', expiresAt: now + 9_000 },
-        { status: 'pending', expiresAt: now + 3_200 },
-        { status: 'pending', expiresAt: now - 500 },
-      ],
-      now,
-    ),
-    3_200,
-    'clock must schedule right at the earliest future pending approval expiry',
-  )
-  assert.equal(
-    helpers.nextApprovalExpiryDelayMs([{ status: 'pending', expiresAt: now + 60_000 }], now, 15_000),
-    15_000,
-    'delay must cap at maxIntervalMs',
-  )
-
-  const decisionsSrc = readRepo('src/components/run/decisions.tsx')
-  assert.equal(decisionsSrc.includes('setInterval'), false, 'decisions.tsx must not run a duplicate expiry setInterval')
-  assert.match(decisionsSrc, /const \{[^}]*\bnow\b[^}]*\} = useRun\(\)/, 'decisions.tsx must read shared `now` from useRun()')
-
+test('U3: run data reconciles after a disconnect or a failed refresh', () => {
   const dataSrc = readRepo('src/components/run/data.tsx')
   assert.match(dataSrc, /needsSyncRef\.current = true/, 'data.tsx must mark needsSync on disconnect/refresh failure')
   assert.match(dataSrc, /coalescer\.forceSync\(true\)/, 'data.tsx must force-reconcile on SSE reconnect')
@@ -520,7 +400,7 @@ test('U3: single shared expiry clock lives in RunDataProvider (exact next-expiry
 // ============================================================================
 
 test('U4: server computes the authoritative scope ranking and consent.tsx no longer imports public-suffix-list.ts', () => {
-  const consentSrc = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
+  const consentSrc = ['consent.tsx', 'start-model.ts']
     .map(f => readRepo(`src/components/run/views/${f}`))
     .join('\n')
   assert.equal(
@@ -530,7 +410,6 @@ test('U4: server computes the authoritative scope ranking and consent.tsx no lon
   )
   assert.doesNotMatch(consentSrc, /from\s+['"]node:/, 'consent.tsx must remain free of Node builtins')
   assert.match(consentSrc, /detail\.recommendedScopeAssetIds/, 'consent.tsx must consume server recommendedScopeAssetIds')
-  assert.match(consentSrc, /detail\.highSignalScopeAssetIds/, 'consent.tsx must consume server highSignalScopeAssetIds')
 
   // Every named first-party host is recommended (no count cap); third-party and retired-discovery rows are not.
   const named = Array.from({ length: 35 }, (_, i) => ({
@@ -542,7 +421,7 @@ test('U4: server computes the authoritative scope ranking and consent.tsx no lon
       approved: [],
       candidates: [
         { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true },
-        { id: 'discovered', origin: 'https://api.app-a.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'app-a.example' } },
+        { id: 'discovered', origin: 'https://api.app-a.example', source: 'subdomain_discovery', thirdParty: false },
         ...named,
         { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false },
       ],

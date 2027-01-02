@@ -3,7 +3,10 @@
  * instead of module maps keyed on its identity. It lives and dies with its round. A sub-round opens its own
  * (`subRoundOf`): it demands its own arms, and a memo of the parent never answers for it (`measuredLimits` alone is shared).
  */
+import type { Result } from '../../../core/fx/result.ts'
+import type { ArmSendFailure } from '../prove-transport-error.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import type { WindowRace } from '../prove-window-race.ts'
 import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
 import { CandidateTranscriptOverlay } from './transcript-overlay.ts'
 
@@ -50,7 +53,7 @@ export type MadeUpTwinOutcome =
 
 export interface RoundChoreographyState {
   /** The arms the round's current probe bracket dispatched, by demand (`choreography/control-arm-builders.ts`). */
-  readonly armDemands: Map<string, Promise<RecordedProveExchange>>
+  readonly armDemands: Map<string, Promise<Result<RecordedProveExchange, ArmSendFailure>>>
   /** The round's CSRF warm-ups, by (universe, origin) (`csrf-surface-custody.ts`). */
   readonly csrfSurfaces: Map<string, Promise<CsrfSurfaceOutcome>>
   /** Which universal candidate sent which host control, and the view each one settles over. */
@@ -65,6 +68,8 @@ export interface RoundChoreographyState {
   readonly unfetchedListings: Set<string>
   /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
   burstIntruder: string | null
+  /** Who else wrote inside the windows the round settled on (`prove-window-race.ts`). */
+  windowRace: WindowRace
 }
 
 export const newRoundChoreographyState = (): RoundChoreographyState => ({
@@ -76,4 +81,5 @@ export const newRoundChoreographyState = (): RoundChoreographyState => ({
   reportedTwins: new Set(),
   unfetchedListings: new Set(),
   burstIntruder: null,
+  windowRace: 'none',
 })

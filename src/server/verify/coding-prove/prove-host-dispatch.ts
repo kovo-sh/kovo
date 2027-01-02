@@ -4,11 +4,13 @@
  * `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import type {
   RuntimeHttpResponse,
   RuntimeRouteStamp,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-custody.ts'
+import { err, isErr, isOk, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { hopJarLineageOf } from '../../boundary/transport/broker-response-custody.ts'
@@ -21,14 +23,10 @@ import {
 } from './choreography/anon-control.ts'
 import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
-import {
-  ChainAblationNotSent,
-  resolveProveWire,
-  sendChainDecoyFirst,
-} from './prove-chain-ablation.ts'
+import { chainAblationActorOf, hopMintHandlesOf, resolveProveWire } from './prove-chain-ablation.ts'
 import { PERSONA_RIDE, type HopRide, type JarAccountCustody } from './prove-auth-jar-account.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
+import { hopRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { committedHostHopOf } from './prove-host-hop.ts'
@@ -37,7 +35,12 @@ import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
 import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
-import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
+import {
+  noAnswer,
+  type NoAnswer,
+  noAnswerError,
+  proveSendFailureOf,
+} from './prove-transport-error.ts'
 import {
   asMisuse,
   parseStructuredProveResponse,
@@ -81,7 +84,6 @@ import {
 } from './prove-round-quiesce.ts'
 import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { hopPlantOf } from './prove-quiet-window.ts'
-import { hopMintHandlesOf } from './prove-hop-mint-handles.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
   dispatchPersonaOf,
@@ -147,6 +149,20 @@ import { activeDialOf, UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { sessionFieldsOf, voidSessionGaps } from './prove-session-gap.ts'
 import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
 
+/** One host send of `rawReq` as `requestedPersona`, `pins` laid over the prepared hop: its exchange, or no answer. */
+export async function sendExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  requestedPersona: string,
+  rawReq: ProveHttpRequest,
+  pins: Partial<PreparedExchange> = {},
+): Promise<Result<RecordedRoundExchange, NoAnswer>> {
+  const prepared = await preparePersonaHop(core, state, requestedPersona, rawReq, false)
+  if (isErr(prepared)) return prepared
+  return sendPreparedHop(core, state, { ...prepared.value, ...pins })
+}
+
+/** A script's `fetch()`, or a settlement leg: no answer rejects, and ends the settlement unjudged. */
 export async function dispatchExchange(
   core: ProveHostCore,
   state: RoundState,
@@ -158,18 +174,23 @@ export async function dispatchExchange(
   return dispatchPreparedExchange(core, state, prepared)
 }
 
+/** {@link dispatchExchange} of a hop already prepared. */
+export const dispatchPreparedExchange = async (
+  ...args: Parameters<typeof sendPreparedHop>
+): Promise<RecordedRoundExchange> => unwrapOrThrow(await sendPreparedHop(...args), noAnswerError)
+
 /** The wire + record legs of one prepared hop under its round's quiesce admission (`kovo.http`). */
-export async function dispatchPreparedExchange(
+async function sendPreparedHop(
   core: ProveHostCore,
   state: RoundState,
   prepared: PreparedExchange,
-): Promise<RecordedRoundExchange> {
+): Promise<Result<RecordedRoundExchange, NoAnswer>> {
   let sent: SentExchange
   let postRead: PostReadBracket
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
-    let admission = await roundHopQuiesceOf(
+    const admission = await roundHopQuiesceOf(
       core,
       state,
       prepared.resolvedUrl.origin,
@@ -177,57 +198,47 @@ export async function dispatchPreparedExchange(
       prepared.plant,
       prepared.dial,
     )
-    // A chain value hop's ablation decoy is answered strictly before the real request reaches the transport. The real
-    // hop rides the decoy's LIVE admission: a throttled decoy may have yielded the round's hold and re-resolved it.
-    const authenticated = personaInfoOf(core, prepared.persona).authenticated
-    await sendChainDecoyFirst(
-      state,
-      core.targetOrigin,
-      { ...prepared, authenticated },
-      async d => {
-        // P5C: the decoy rides its hop's own dial; a forked twin's wire takes no extra hop.
-        if (prepared.dial.kind === 'fork' && prepared.dial.role !== 'probe')
-          throw new ChainAblationNotSent('fork_scope_unsupported')
-        // The hop's own `secrets` and `jarBearer` ride along: a decoy refused for its sign-in proves nothing.
-        const decoy: PreparedExchange = { ...prepared, ...d, wireArm: 'chain_ablation_decoy' }
-        const decoySent = await sendAdmittedExchange(core, state, decoy, admission).catch(err => {
-          throw proveSendFailureOf(err, 'http')
-        })
-        admission = decoySent.admission
-        const ledger: PreparedExchange = { ...decoy, persona: d.ledgerActor }
-        return recordPreparedExchange(core, state, ledger, decoySent.sent).exchangeId
-      },
-      (name, delta) => core.onCounter?.(name, delta),
-    )
     postRead = await openPostReadBracket(core, state, prepared)
     sent = await sendPreparedExchange(core, state, prepared, admission)
-  } catch (err) {
-    throw proveSendFailureOf(err, 'http')
+  } catch (cause) {
+    return err(proveSendFailureOf(cause, 'http'))
   }
   const { ride } = prepared
   const persona =
-    ride.kind === 'jar'
-      ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
-      : prepared.persona
+    prepared.wireArm === 'chain_ablation_decoy'
+      ? chainAblationActorOf(prepared.persona, personaInfoOf(core, prepared.persona).authenticated)
+      : ride.kind === 'jar'
+        ? ride.account.recordedAs(
+            state,
+            { ...prepared, ...recordedTargetOf(prepared.resolvedUrl) },
+            sent.res,
+          )
+        : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
-  await sealDbBracketsOnArrival(core, state, prepared, recorded, postRead)
-  const subset = temporalSubsetBaselineOf(state, prepared, recorded)
-  if (subset !== null) await dispatchPreparedExchange(core, state, subset)
-  return recorded
+  if (isErr(recorded)) return recorded
+  await sealDbBracketsOnArrival(core, state, prepared, recorded.value, postRead)
+  const subset = temporalSubsetBaselineOf(state, prepared, recorded.value)
+  const baseline = subset === null ? recorded : await sendPreparedHop(core, state, subset)
+  return isErr(baseline) ? baseline : recorded
 }
+
+/** {@link preparePersonaHop} for a caller that rejects without an answer ({@link dispatchExchange}). */
+export const prepareExchange = async (
+  ...args: Parameters<typeof preparePersonaHop>
+): Promise<PreparedExchange> => unwrapOrThrow(await preparePersonaHop(...args), noAnswerError)
 
 /**
  * Everything a hop does before the wire: persona / scope / redirect checks fail closed here, mint handles resolve, and
  * a due pre-probe anonymous control is sent. `kovo.sync` prepares EVERY arm before it releases any of them. The hop
  * runs on the host queue (outside the realm watchdog): `scriptReq` is read only as a script-free host snapshot.
  */
-export async function prepareExchange(
+function preparePersonaHop(
   core: ProveHostCore,
   state: RoundState,
   requestedPersona: string,
   scriptReq: ProveHttpRequest,
   followRedirects: boolean,
-): Promise<PreparedExchange> {
+): Promise<Result<PreparedExchange, NoAnswer>> {
   // An anonymous script hop may be the owner's own sign-in, so it counts as the owner's.
   const plane = (persona: string): HopSecretPlane =>
     factorsOnlyPlaneOf(
@@ -252,7 +263,7 @@ const factorsOnlyPlaneOf = (state: RoundState, sender: FactorSender): HopSecretP
  * placeholders resolve to the wire from the registries of the round that owns the jar (`owner`). The jar may be signed in
  * as anyone, so its hops hand plaintext to jar `jarId`, never to the anonymous persona.
  */
-export function prepareJarExchange(
+export async function prepareJarExchange(
   core: ProveHostCore,
   state: RoundState,
   owner: RoundState,
@@ -268,7 +279,8 @@ export function prepareJarExchange(
   // An `afterEach` cleanup runs in a sub-round of its own, which owns no persona.
   const persona = state === owner ? account.persona() : ANONYMOUS_PERSONA
   const ride: HopRide = { kind: 'jar', account }
-  return prepareHop(core, state, persona, scriptReq, false, plane, ROUND_DIAL, jar, ride)
+  const args = [core, state, persona, scriptReq, false, plane, ROUND_DIAL, jar, ride] as const
+  return unwrapOrThrow(await prepareHop(...args), noAnswerError)
 }
 
 async function prepareHop(
@@ -281,7 +293,7 @@ async function prepareHop(
   dialSource: HopDialSource,
   recipientOf: (persona: string) => NonceRecipient,
   ride: HopRide = PERSONA_RIDE,
-): Promise<PreparedExchange> {
+): Promise<Result<PreparedExchange, NoAnswer>> {
   const rawReq = harmlessRequestOf(
     state,
     snapshotRealmInput(scriptReq, 'req', NO_REALM_HANDLES, httpMisuse) as ProveHttpRequest,
@@ -295,20 +307,15 @@ async function prepareHop(
   const persona = dispatchPersonaOf(core, state, requestedPersona, 'round_dial')
   const secretPlane = secretPlaneOf(persona)
   const signal = effectiveRoundSignal(state.signal)
-  if (signal.aborted) {
-    throw new ProveHttpTransportError(
-      `round ${state.round} aborted: ${String(signal.reason)}`,
-      'round_aborted',
-    )
-  }
+  if (signal.aborted)
+    return err(noAnswer(`round ${state.round} aborted: ${String(signal.reason)}`, 'round_aborted'))
   const method = (rawReq.method ?? 'GET').toUpperCase()
   const headerFields = new Map<string, string>()
   for (const [k, v] of Object.entries(rawReq.headers ?? {}))
     headerFields.set(k, harmlessText(state, String(v)))
-  // An unauthenticated or jar hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
-  if (ride.kind === 'jar' || !personaInfoOf(core, persona).authenticated)
-    for (const [k, v] of anonTargetRoutingHeaders(core.personaMap.values(), headerFields.keys()))
-      headerFields.set(k, v)
+  // A hop that rides no vault frame carries the target-wide routing selector every persona's frame sends.
+  const routing = hopRoutingHeaders(core, persona, ride, rawReq.url, headerFields.keys())
+  for (const [k, v] of routing) headerFields.set(k, v)
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {
@@ -329,9 +336,11 @@ async function prepareHop(
   const factors = factorHandlesOf(secretPlane.custody)
   const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, factors, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
-  const resolved = asMisuse(() =>
+  const wire = asMisuse(() =>
     resolveProveWire(core.targetOrigin, state.mints, recipientOf(persona), raw),
   )
+  if (isErr(wire)) return wire
+  const resolved = wire.value
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
   // Again on the resolved carriers: a mint's plaintext can complete a credential placeholder the raw text only held in
   // parts, and the factor substitution below reads the same registry.
@@ -341,12 +350,13 @@ async function prepareHop(
     secretPlane,
     hopCarriersOf(resolvedHref, resolvedHeaders, resolvedBody, resolved.resolvedWireBody),
   )
-  if (!core.allowedOrigins.has(resolvedUrl.origin)) {
-    throw new ProveHttpTransportError(
-      `origin "${resolvedUrl.origin}" is outside allowedOrigins${uncoveredNote(resolvedUrl.origin, core.uncoveredOrigins)}`,
-      'off_scope_origin',
+  if (!core.allowedOrigins.has(resolvedUrl.origin))
+    return err(
+      noAnswer(
+        `origin "${resolvedUrl.origin}" is outside allowedOrigins${uncoveredNote(resolvedUrl.origin, core.uncoveredOrigins)}`,
+        'off_scope_origin',
+      ),
     )
-  }
   // The hop's universe, captured now: an auto-forked explore round checks its fork out on its first canonical hop; a
   // hop the fork does not serve re-checks its persona on the shared recon lane (`canonical_only`).
   const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource)
@@ -357,10 +367,6 @@ async function prepareHop(
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   // A `stepUpFactor` handle resolves on each leg instead, to the code valid when that leg is sent.
-  const carriesFactor = [...usedHandles].some(h => factors.has(h))
-  // The chain's ablation decoy would spend the one-time code first: a refused factor would pass for a refused value.
-  if (carriesFactor && [...usedHandles].some(h => state.mints.get(h)?.kind === 'chainValue'))
-    throw httpMisuse('a hop cannot carry both a stepUpFactor handle and a kovo.bindFromHop value')
   const check = () =>
     prepareHopSecrets(secretPlane, {
       ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
@@ -400,7 +406,7 @@ async function prepareHop(
   const rideFrozen = hostRideAutoReauthOf(core, persona) === 'disabled'
   if (rideFrozen) core.onCounter?.('coding_prove.persona_ride.auto_reauth_disabled')
   const lone = hopVaultAtomOf(state, { persona, method, path: resolvedUrl.pathname })
-  return {
+  return ok({
     ...{
       persona,
       rawReq,
@@ -422,7 +428,7 @@ async function prepareHop(
     hopRole: role,
     dbPreWindow,
     hostCookieCustody: lone,
-  }
+  })
 }
 
 /** An answered hop carried >= 1 host-computed `stepUpFactor` code. */
@@ -457,8 +463,7 @@ async function drawHopWire(
 
 /**
  * The wire leg of one prepared hop under its resolved quiesce admission (throttle deferrals paced, never failed). The
- * hop is the last user of `quiesce`: a throttle sleep may yield its hold (the token is then released), so a caller
- * sending a later hop on the same admission threads {@link sendAdmittedExchange}'s live admission instead.
+ * hop is the last user of `quiesce`: a throttle sleep may yield its hold (the token is then released).
  */
 export async function sendPreparedExchange(
   core: ProveHostCore,
@@ -466,16 +471,6 @@ export async function sendPreparedExchange(
   p: PreparedExchange,
   quiesce: ProveHopQuiesce,
 ): Promise<SentExchange> {
-  return (await sendAdmittedExchange(core, state, p, quiesce)).sent
-}
-
-/** {@link sendPreparedExchange} plus the admission the hop was finally answered on (re-resolved after a yield). */
-async function sendAdmittedExchange(
-  core: ProveHostCore,
-  state: RoundState,
-  p: PreparedExchange,
-  quiesce: ProveHopQuiesce,
-): Promise<{ readonly sent: SentExchange; readonly admission: ProveHopQuiesce }> {
   let sentOrder = 0
   let releases: readonly NonceRelease[] = []
   let admission = quiesce
@@ -491,6 +486,7 @@ async function sendAdmittedExchange(
     core,
     state.clock,
     p.signal,
+    p.method,
     async () => {
       // Drawn per attempt: a throttled hop's code may have expired while it waited.
       const wire = await drawHopWire(core, state, p, aroundWait)
@@ -551,7 +547,7 @@ async function sendAdmittedExchange(
   )
   if (p.secrets.kind === 'carried' && p.secrets.carriesFactor)
     core.onCounter?.(STEP_UP_FACTOR_DISPATCHED_COUNTER)
-  return { sent: { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }, admission }
+  return { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }
 }
 
 /**
@@ -574,7 +570,7 @@ export function recordPreparedExchange(
   state: RoundState,
   p: PreparedExchange,
   sent: SentExchange,
-): RecordedRoundExchange {
+): Result<RecordedRoundExchange, NoAnswer> {
   const { res } = sent
   const { persona, rawReq, resolvedUrl, usedHandles } = p
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round. A substituted vault
@@ -589,7 +585,9 @@ export function recordPreparedExchange(
   const { headers: resHeaders, body: resBody } = echo
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
-  const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
+  const fingerprint = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
+  if (isErr(fingerprint)) return fingerprint
+  const credFp = fingerprint.value
   const wire: RuntimeHttpResponse = res // DJ-RCP S3: a cut response `Set-Cookie` line seals `header_truncated`
   const jarLineage = hopJarLineageOf({
     jarLineage: wire.jarLineage,
@@ -649,7 +647,7 @@ export function recordPreparedExchange(
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)
-  return committed
+  return ok(committed)
 }
 
 /** The persona's registered host ride's re-auth policy (`broker` for every non-host persona). */
@@ -673,7 +671,7 @@ async function sendHostControl(
   req: ProveHttpRequest,
   lane: 'round' | AnonControlLane,
   dialSource: HopDialSource,
-): Promise<RecordedRoundExchange> {
+): Promise<Result<RecordedRoundExchange, NoAnswer>> {
   const jar = typeof lane === 'string' ? lane : 'absent'
   const rides =
     jar === 'control' && persona === ANONYMOUS_PERSONA && URL.canParse(req.url)
@@ -691,22 +689,18 @@ async function sendHostControl(
         ? state.session
         : state.personaSessionOf(persona)
   return sendWithOriginDownResend(
-    async () =>
-      dispatchPreparedExchange(core, state, {
-        ...(await prepareHop(
-          core,
-          state,
-          persona,
-          req,
-          false,
-          () => factorsOnlyPlaneOf(state, sender),
-          dialSource,
-          sentAs => nonceRecipientOf(core, sentAs),
-        )),
-        sessionKey,
-        ...(typeof lane === 'string' ? {} : { hostCookieCustody: lane }),
-      }),
-    e => classifyTargetLoadStatus(e.status) === 'origin_down',
+    async () => {
+      const prepared = await prepareHop(
+        ...([core, state, persona, req, false] as const),
+        () => factorsOnlyPlaneOf(state, sender),
+        dialSource,
+        sentAs => nonceRecipientOf(core, sentAs),
+      )
+      if (isErr(prepared)) return prepared
+      const pins = typeof lane === 'string' ? {} : { hostCookieCustody: lane }
+      return sendPreparedHop(core, state, { ...prepared.value, sessionKey, ...pins })
+    },
+    sent => isOk(sent) && classifyTargetLoadStatus(sent.value.status) === 'origin_down',
     () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
   )
 }
@@ -715,12 +709,12 @@ async function sendHostControl(
  * One settlement-time anonymous send. The `absent` jar is released once answered: no absent-object control and no made-up
  * twin shares it.
  */
-async function sendAnonControl(
+export async function sendAnonControl(
   core: ProveHostCore,
   state: RoundState,
   req: ProveHttpRequest,
   lane: AnonControlLane,
-): Promise<RecordedRoundExchange> {
+): Promise<Result<RecordedRoundExchange, NoAnswer>> {
   try {
     return await sendHostControl(core, state, ANONYMOUS_PERSONA, req, lane, ROUND_DIAL)
   } finally {
@@ -735,7 +729,7 @@ const surfaceDialOf = (state: RoundState, source: HopDialSource): HopDial =>
 
 /**
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):
- * the arm's request under its host-owned role tag (failures surface to the sandwich).
+ * the arm's request under its host-owned role tag (a failed anonymous one is counted; the sandwich reads every one).
  */
 const hostArmDispatch =
   (
@@ -743,18 +737,22 @@ const hostArmDispatch =
     state: RoundState,
     jar: 'round' | RoundEphemeralJarClass,
     dialSource: HopDialSource,
-  ): ArmDispatch<CausalArm> =>
-  arm => {
+  ): ArmDispatch<CausalArm, NoAnswer> =>
+  async arm => {
     const { role: _priorTag, ...request } = arm.request
     const tagged = arm.role === null ? request : { ...request, role: arm.role }
-    return sendHostControl(core, state, arm.persona, tagged, jar, dialSource).catch(
-      (err: unknown) => {
-        const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-        if (arm.persona === ANONYMOUS_PERSONA)
-          core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
-        throw err
-      },
-    )
+    const failed = (kind: 'transport' | 'error'): void => {
+      if (arm.persona === ANONYMOUS_PERSONA)
+        core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
+    }
+    try {
+      const sent = await sendHostControl(core, state, arm.persona, tagged, jar, dialSource)
+      if (isErr(sent)) failed('transport')
+      return sent
+    } catch (bug) {
+      failed('error')
+      throw bug
+    }
   }
 
 /**
@@ -768,13 +766,13 @@ function hostAnonControlArmDispatch(
   core: ProveHostCore,
   state: RoundState,
   dialSource: HopDialSource,
-): ArmDispatch<CausalArm> {
+): ArmDispatch<CausalArm, NoAnswer> {
   const sendArm = hostArmDispatch(core, state, 'control', dialSource)
-  const send = async (arm: CausalArm): Promise<RecordedRoundExchange> => {
+  const send: typeof sendArm = async arm => {
     const control = await sendArm(arm)
-    if (arm.code === 'delete_anon_control') {
+    if (isOk(control) && arm.code === 'delete_anon_control') {
       const read = isReplaySafeReadMethod(arm.request.method ?? 'GET')
-      await closeCredentialFreeRedirect(core, control, arm.request, read, (req, jar) =>
+      await closeCredentialFreeRedirect(core, control.value, arm.request, read, (req, jar) =>
         sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar, dialSource),
       )
     }
@@ -805,7 +803,7 @@ export function hostPreProbeArmDispatch(
   state: RoundState,
   personaJar: 'round' | RoundEphemeralJarClass,
   dialSource: HopDialSource,
-): ArmDispatch<CausalArm> {
+): ArmDispatch<CausalArm, NoAnswer> {
   const anon = hostAnonControlArmDispatch(core, state, dialSource)
   const persona = hostArmDispatch(core, state, personaJar, dialSource)
   return arm => (arm.persona === ANONYMOUS_PERSONA ? anon(arm) : persona(arm))
@@ -863,6 +861,3 @@ export function sendRoleAnonControl(
     return sendAnonControl(core, state, tagged, jar)
   })
 }
-
-/** Host-stamped fact-log id header (the run transport's id of a `kovo.http` hop). */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'

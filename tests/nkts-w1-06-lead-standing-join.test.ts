@@ -39,6 +39,7 @@ import { Store } from '../src/server/store.ts'
 import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const DIGEST = 'a'.repeat(64)
@@ -47,7 +48,7 @@ const JUDGED = {
   tier: 'judged',
   ciExitPolicy: 0,
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  steelmanDefense: 'none',
+  reasoning: 'none',
   citedSpans: [
     {
       ...{ spanId: 's1', path: 'src/docs.js', startLine: 1, endLine: 1 },
@@ -248,7 +249,7 @@ test('the live close: board posts change no stored row, standing or retracted, a
     await broker.closeTransport()
     disposeRunScope(runId)
   })
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,

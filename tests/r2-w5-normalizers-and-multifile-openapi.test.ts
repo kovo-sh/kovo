@@ -170,6 +170,7 @@ describe('F-09: multi-file OpenAPI', () => {
       unresolvedPathRefs: 0,
       incompleteBodies: 0,
       serverMountGaps: [],
+      refusedPathKeys: 0,
     })
     assert.deepEqual(ir.truncated, [])
   }

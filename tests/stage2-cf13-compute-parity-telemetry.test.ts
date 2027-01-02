@@ -8,6 +8,7 @@
  *   4. the turn driver and the stop gate end on USD, deadline or abort, never on a turn count;
  *   5. the real `wave-forensics-summary.mjs` process reads evaluated leads from `v9.lead.settled`.
  */
+import { POLICY_DISCLAIMER_TOOLS } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
@@ -37,7 +38,6 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -46,6 +46,9 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
+import { realScanRuntime } from './helpers/real-scan-seam.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -237,7 +240,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
       (user: string) => ({
         system: 's',
         user,
-        tools: SPAN_CLAIM_TOOLS,
+        tools: POLICY_DISCLAIMER_TOOLS,
         quotable: () => ['line 3 has no guard'],
         decode: decodeSpanClaimReport,
       }),
@@ -331,7 +334,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
       storage,
       signal,
       run: storage.run(runId),
-      // No profile to serve: an ADMITTED turn fails typed, a refused one returns no actions.
+      // No profile to serve: an ADMITTED turn fails, a refused one is `stopped`.
       pool: [],
       secrets: [],
       metrics,
@@ -361,26 +364,24 @@ describe('runs end on operator budgets, never on a turn count', () => {
       })
     assert.equal(admitted, TURNS)
     spend(10)
-    assert.deepEqual(await turn(TURNS), [])
+    assert.deepEqual(await turn(TURNS), err({ kind: 'stopped' }))
     assert.equal(metrics.terminationReason, 'budget_exhausted')
   })
 
   it('the live turn driver refuses the first turn past the deadline or after an abort', async t => {
     const late = await driverOn(t, Date.now() - 1)
-    assert.deepEqual(await late.turn(0), [])
+    assert.deepEqual(await late.turn(0), err({ kind: 'stopped' }))
     assert.equal(late.metrics.terminationReason, 'timed_out')
     const cancelled = await driverOn(t, Date.now() + 60_000, AbortSignal.abort())
-    assert.deepEqual(await cancelled.turn(0), [])
+    assert.deepEqual(await cancelled.turn(0), err({ kind: 'stopped' }))
     assert.equal(cancelled.metrics.terminationReason, 'aborted')
   })
 
-  it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', () => {
-    let [spend, now] = [0, 0]
-    const rt = {
-      hostRuntime: { ...liveHostRuntime, wallNow: () => now },
-      telemetry: { recordCounter: () => undefined, spendUsd: () => spend, elapsedSec: () => 0 },
-    } as unknown as KovoScanRuntime
+  it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', t => {
+    let now = 0
     const open = (deadlineMs?: number) => {
+      const { runtime, stored, run } = realScanRuntime(t, { origins: ['http://127.0.0.1:9'] })
+      const rt: KovoScanRuntime = { ...runtime, hostRuntime: liveRuntimeAtWall(() => now) }
       const gate = new RunStopGate(rt, {
         target: 'http://127.0.0.1:9',
         budgetUsd: 1,
@@ -392,13 +393,13 @@ describe('runs end on operator budgets, never on a turn count', () => {
         onTurnBudget: () => assert.fail('no operator turn budget was set'),
       })
       for (let n = 0; n < TURNS; n += 1) assert.equal(admit(), true)
-      return { gate, admit }
+      const spend = (usd: number) => stored.store.recordLlmSpend(run.id, { usd })
+      return { gate, admit, spend }
     }
     const usd = open()
-    spend = 1
+    usd.spend(1)
     assert.equal(usd.admit(), false)
     assert.equal(usd.gate.first, 'usd_budget')
-    spend = 0
     const timed = open(10_000)
     now = 10_000
     assert.equal(timed.admit(), false)

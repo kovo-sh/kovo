@@ -14,10 +14,9 @@
  */
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +26,7 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { endTask, proveCall, startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -206,12 +206,12 @@ new URL('http://x').toString(1)`
     )
     assert.equal(
       fix.at(-1),
-      'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run --prove',
+      'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run',
     )
     const named = (await lint(`kovo.mint()`, 'cross_tenant_read'))?.diagnostic.fix ?? []
-    assert.match(named.at(-1) ?? '', /re-run kovo-run --prove cross_tenant_read$/)
+    assert.match(named.at(-1) ?? '', /re-run kovo-run --oracle cross_tenant_read$/)
     const syntax = (await lint(`const = 1`))?.diagnostic.fix ?? []
-    assert.equal(syntax.at(-1), 'fix the syntax, then re-run kovo-run --prove')
+    assert.equal(syntax.at(-1), 'fix the syntax, then re-run kovo-run')
     assert.ok(![...fix, ...syntax].some(l => l.includes('--prove universal')))
   })
 })
@@ -244,7 +244,7 @@ describe('chain: prove-host -> script preflight -> ts preflight -> type_error fr
       "2 | await kovo.htttp('alice', '/y')",
       '  |            ^^^^^',
     ])
-    assert.ok(out.typeError?.next.some(l => l.endsWith('re-run kovo-run --prove')))
+    assert.ok(out.typeError?.next.some(l => l.endsWith('re-run kovo-run')))
   })
 })
 
@@ -275,13 +275,12 @@ const MISUSE_RBAC = `await kovo.probe(() => kovo.patch('alice', '/api/projects/7
   before: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
   after: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
 })`
-/** A sentence only one prover decision's story holds -> the reply it gets; every other prompt gets `HOLDS`. */
+/** A sentence only one prover decision's story holds -> the reply it gets; every other prompt ends the session. */
 const REPLIES: readonly (readonly [string, string])[] = [
   ['Hypothesis: creating a webhook needs no session', GOOD_WEBHOOK],
   ['Hypothesis: a user of another org reads an expediente', GOOD_EXPEDIENTE],
   ['Hypothesis: the lower-ranked org-1 member renames project 7', MISUSE_RBAC],
 ]
-const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
 
 describe('pre-kernel attrition of proof scripts', () => {
   it('the host preflight refuses SDK misuse only, never strict-type noise', async () => {
@@ -291,60 +290,24 @@ describe('pre-kernel attrition of proof scripts', () => {
   })
 
   it('the real flash-dx-eval CLI names the refusal; --min-pass-rate 0.9 fails the run', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'djblh-gate1-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
-    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-      let raw = ''
-      req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
-      req.on('end', () => {
-        const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-        const user = body.messages.find(m => m.role === 'user')?.content ?? ''
+    const { dir, env, nodeArgs } = await startLiveEvalStandIn(t, {
+      answer: ({ user }) => {
         const script = REPLIES.find(([story]) => user.includes(story))?.[1]
-        const content = script === undefined ? HOLDS : `\`\`\`ts\n${script}\n\`\`\`\nDone.`
-        res.setHeader('content-type', 'application/json')
-        res.end(
-          JSON.stringify({
-            choices: [{ message: { content }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
-          }),
-        )
-      })
+        return {
+          toolCalls: [script === undefined ? endTask('The rule holds.') : proveCall(script)],
+        }
+      },
     })
-    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-    t.after(
-      () =>
-        new Promise<void>(r => {
-          server.closeAllConnections()
-          server.close(() => r())
-        }),
-    )
-    const creds = join(root, 'data', 'credentials')
-    mkdirSync(creds, { recursive: true, mode: 0o700 })
-    writeFileSync(join(creds, 'loopback-cred'), 'sk-loopback-test\n')
-    chmodSync(join(creds, 'loopback-cred'), 0o600)
-    const dump = join(root, 'dump')
+    const dump = join(dir, 'dump')
     const res = await spawnAsync(
       t,
       process.execPath,
       [
-        join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
+        ...[...nodeArgs, join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts')],
         ...['--spec', join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')],
-        ...[
-          '--model',
-          'deepseek/deepseek-v4.1-flash-1017',
-          '--trials',
-          '1',
-          '--min-pass-rate',
-          '0.9',
-        ],
-        ...['--base-url', `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`],
-        ...['--credential-id', 'loopback-cred', '--dump-dir', dump],
+        ...['--trials', '1', '--min-pass-rate', '0.9', '--dump-dir', dump],
       ],
-      {
-        cwd: REPO_ROOT,
-        env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-        signal: t.signal,
-      },
+      { cwd: REPO_ROOT, env, signal: t.signal },
     )
     assert.equal(res.status, 1, res.stderr)
     assert.match(res.stderr, /is below --min-pass-rate 0\.9/)

@@ -14,6 +14,7 @@ import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireFraming } from '../../core/ports/session-custody-port.ts'
+import type { SentRequestHeaders } from '../../core/http/header-planes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { WireBodyCaptureFlag } from '../../core/http/wire-contracts.ts'
 import type {
@@ -22,6 +23,7 @@ import type {
   RuntimeHostCookieSlotSwap,
   RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
+  RuntimeForgedSession,
   RuntimeMadeUpTwinSource,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
@@ -36,12 +38,7 @@ import {
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
-import {
-  type AggregateBucketKind,
-  type TargetClass,
-  type TargetLoadStatusClass,
-} from '../../target-load-policy.ts'
-import type { ScopeHook } from '../../core/scope/policy.ts'
+import { type TargetLoadStatusClass } from '../../target-load-policy.ts'
 import type {
   AdmissionDecision,
   AdmissionReasonCode,
@@ -49,6 +46,7 @@ import type {
 } from './request-admission.ts'
 import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { SseCaptureSummary } from '../egress/gateway-sse.ts'
+import type { LoadSource } from './broker-fork-admission.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
@@ -185,6 +183,12 @@ export interface BrokerHttpRequest {
    */
   readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
   /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read presents the JWS
+   * the host signed as its one credential (`forgedSessionBindingOf`). A hop that holds any other credential, or a JWS a
+   * persona vault already holds, is denied, and nothing is sent.
+   */
+  readonly hostForgedSession?: Pick<RuntimeForgedSession, 'carrier' | 'jws'>
+  /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
    */
@@ -269,8 +273,6 @@ export interface BrokerHttpRequest {
   followRedirects?: boolean
   /** Host-stamped egress admission, required: which plane sent the hop, in which round, and who judges its repeats. */
   readonly egress: HttpEgressAdmission
-  /** v6: explicit staging setup/cleanup hook context (scope-policy). */
-  scopeHook?: ScopeHook
   secrets?: readonly NamedSecret[]
   maxBodyBytes?: number
   /**
@@ -341,12 +343,7 @@ export {
   routeScopeTemplate,
   routeTemplateForPath,
 } from './broker-route-scope.ts'
-export type {
-  AggregateRateBucket,
-  OriginHealth,
-  RouteHealth,
-  RouteThrottleHealth,
-} from './broker-health-types.ts'
+export type { OriginHealth, RouteHealth, RouteThrottleHealth } from './broker-health-types.ts'
 
 /** The broker's serialized capture state. Only an incomplete capture can carry a lossy redaction marker. */
 export type BrokerBodyCaptureState =
@@ -411,7 +408,7 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   personaHandle: string | null
   status: number
   mediaType: string
-  reqHeaders: BrokerHeaderFields
+  reqHeaders: SentRequestHeaders
   respHeaders: BrokerHeaderFields
   respTrailers?: Record<string, string> // redacted trailer fields (`brokerTrailerProjection`); absent = none
   setCookies: SetCookieSummary[]
@@ -496,14 +493,16 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
 }
 
 /** Redacted request-body projection: scrubbed BEFORE clipping to the exchange's body ceiling (`maxBodyBytes`). */
-export interface BrokerRequestBodyProjection {
+export type BrokerRequestBodyProjection = {
   /** Secret-scrubbed UTF-8 text, clipped to `min(maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)` bytes. */
   readonly text: string
   /** Byte length of the body actually written on the wire (pre-redaction). */
   readonly wireBytes: number
-  /** True when `text` was clipped at the body ceiling (truncation telemetry). */
-  readonly truncated: boolean
-}
+} & (
+  | { readonly truncated: false }
+  /** `text` lost a part of the body; `wireSha256` (hex) names the whole body written on the wire (pre-redaction). */
+  | { readonly truncated: true; readonly wireSha256: string }
+)
 
 /** Attested quiesce attribution of one exchange (persisted as `broker_exchanges` attribution columns). */
 export interface OriginQuiesceStamp {
@@ -554,8 +553,6 @@ export type BrokerLoadEventKind =
   | 'broker.target_throttled'
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
-  | 'broker.aggregate_cap_wait'
-  | 'broker.quiesce.race_exclusive_grants'
   | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
 
@@ -563,7 +560,8 @@ export interface BrokerLoadEvent {
   kind: BrokerLoadEventKind
   runId: string | null
   origin: string
-  targetClass: TargetClass
+  /** The live target, or the lab copy of `origin` this is about: a copy's outage says nothing about the live target. */
+  from: LoadSource
   status?: number
   statusClass?: TargetLoadStatusClass
   retryAfterSec?: number
@@ -572,8 +570,6 @@ export interface BrokerLoadEvent {
   consecutiveOpens?: number
   backoffMs?: number
   routeTemplate?: string
-  bucketKind?: AggregateBucketKind
-  bucketKey?: string
   waitMs?: number
   reason: string
   timestamp: number

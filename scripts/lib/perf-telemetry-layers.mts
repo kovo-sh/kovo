@@ -11,7 +11,6 @@
  *   pre-enqueue-check.mts formatPreEnqueueLine  `PRE_ENQUEUE_CHECK|PRE_ENQUEUE_FAIL <who> ... selected=<n> elapsed_ms=<ms> ... sharded=<n>`
  *   pre-enqueue-phase-ms.mts                    PRE_ENQUEUE_PHASE_FIELDS (`<phase>_ms=<n>`: phases + setup sub-phases)
  *   gate-batch-dispatch.mts                     PRE_ENQUEUE_SHARD_THRESHOLD (a selection of at least it is eligible to shard)
- *   merge-train-batch-size.mts                  `BATCH_ADAPT outcome=<passed_first_try|split|none> ...`
  *   merge-batch-solo-fanout.mts                 `SOLO_FANOUT batch=...`
  *   merge-infra-verdict.mts                     `MERGE_INFRA_FAULT site=...`
  *   merge-train-generated-reset.mts             `GENERATED_RESET_FAILED path=...`, `chore(merge-train): regen ...` commits
@@ -40,7 +39,6 @@ import { GATE_START_TAG } from './merge-batch-gate-log-lines.mts'
 import { LANDING_TIMING_TAG } from './merge-batch-landing-timing.mts'
 import { SOLO_FANOUT_TAG } from './merge-batch-solo-fanout.mts'
 import { MERGE_INFRA_FAULT_TAG } from './merge-infra-verdict.mts'
-import { BATCH_ADAPT_TAG } from './merge-train-batch-size.mts'
 import {
   GENERATED_RESET_FAILED_TAG,
   GENERATED_RESET_SUBJECT,
@@ -101,7 +99,6 @@ export interface PreEnqueueHealth {
   readonly shardEligibleChecks: number
   /** Shard-eligible checks that ran on one node (`sharded=0`, or a fanout no peer joined: `sharded=1`), over all of them. */
   readonly preEnqueueSingleNodeFallbackPct: Pct
-  readonly avgMatchedGuards: number | null
   readonly timedTests: number
   readonly opaqueTests: number
   readonly timedTestCpuSec: number
@@ -118,8 +115,6 @@ export interface MergeTrainHealth {
   /** Distinct landed SHAs over `LANDING_TIMING` lines (a landing is echoed by its gate log and the standing log). */
   readonly landings: number
   readonly avgBranchesPerLanding: number | null
-  readonly batchAdaptOutcomes: number
-  readonly batchAdaptSplitPct: Pct
   readonly soloFanouts: number
   /** Landed batches with >= 1 timeout-class flake-ledger row on any of their landing SHAs. */
   readonly timeoutFlakeBatches: number
@@ -196,8 +191,6 @@ const LOGS = ['mergeLogs'] as const
 export const MERGE_TRAIN_INPUTS = {
   landings: LOGS,
   avgBranchesPerLanding: ['mainLandings'],
-  batchAdaptOutcomes: LOGS,
-  batchAdaptSplitPct: LOGS,
   soloFanouts: LOGS,
   timeoutFlakeBatches: ['mainLandings', 'flakeLedger'],
   trainTimeoutFlakePct: ['mainLandings', 'flakeLedger'],
@@ -407,7 +400,6 @@ export function reducePreEnqueue(
 ): PreEnqueueHealth {
   const elapsed = preEnqueueElapsedMs(texts)
   const phases = new Map<PreEnqueuePhaseField, number[]>(PRE_ENQUEUE_PHASE_FIELDS.map(f => [f, []]))
-  const guards: number[] = []
   let failures = 0
   let eligible = 0
   let singleNode = 0
@@ -429,8 +421,6 @@ export function reducePreEnqueue(
       eligible++
       if (Number(sharded[1]) <= 1) singleNode++
     }
-    const g = /\bmatched_guards=(\d+)/.exec(rest)
-    if (g) guards.push(Number(g[1]))
   }
   const timed = timings ?? {}
   const cpuMs = Object.values(timed).reduce((a, b) => a + b, 0)
@@ -447,9 +437,6 @@ export function reducePreEnqueue(
     ) as Record<PreEnqueuePhaseField, PhaseQuantiles>,
     shardEligibleChecks: eligible,
     preEnqueueSingleNodeFallbackPct: pct(singleNode, eligible),
-    avgMatchedGuards: guards.length
-      ? Math.round((guards.reduce((a, b) => a + b, 0) / guards.length) * 10) / 10
-      : null,
     timedTests: Object.keys(timed).length,
     opaqueTests: testFiles.filter(f => !(f in timed)).length,
     timedTestCpuSec: Math.round(cpuMs / 100) / 10,
@@ -490,7 +477,6 @@ const minutes = (ms: number | null) => (ms === null ? null : Math.round(ms / 6_0
 const isRegenCommitSubject = (s: string): boolean =>
   s === GENERATED_RESET_SUBJECT || s.startsWith(`${ENQUEUE_AUTOFIX_SUBJECT}: `)
 
-const BATCH_ADAPT_RE = anywhere(BATCH_ADAPT_TAG, ' outcome=(\\S+)')
 const GATE_START_RE = anywhere(GATE_START_TAG, ' label=')
 const LANDING_RE = anywhere(LANDING_TIMING_TAG, ' group=')
 const SOLO_FANOUT_RE = anywhere(SOLO_FANOUT_TAG, ' batch=')
@@ -498,7 +484,6 @@ const GENERATED_RESET_FAILED_RE = anywhere(GENERATED_RESET_FAILED_TAG)
 const MERGE_INFRA_FAULT_RE = anywhere(MERGE_INFRA_FAULT_TAG, ' site=')
 const LANDING_SHA_RE = anywhere(LANDING_TIMING_TAG, ' group=\\S* sha=(\\S+)')
 const COUNTED_RES = [
-  BATCH_ADAPT_RE,
   GATE_START_RE,
   LANDING_RE,
   SOLO_FANOUT_RE,
@@ -509,7 +494,6 @@ const COUNTED_RES = [
 export function reduceMergeTrain(i: MergeInputs): MergeTrainHealth {
   const lines = i.mergeLogTexts.flatMap(t => t.split('\n'))
   const count = (re: RegExp) => lines.filter(l => re.test(l)).length
-  const adapt = lines.flatMap(l => BATCH_ADAPT_RE.exec(l)?.[1] ?? [])
   const batches = new Set(i.landings.map(l => l.batchId)).size
   const flakeBatches = timeoutFlakeBatchCount(i.landings, i.timeoutFlakeShas)
   const gates = count(GATE_START_RE)
@@ -521,8 +505,6 @@ export function reduceMergeTrain(i: MergeInputs): MergeTrainHealth {
   return {
     landings: landedShas.size,
     avgBranchesPerLanding: batches ? Math.round((i.landings.length / batches) * 100) / 100 : null,
-    batchAdaptOutcomes: adapt.length,
-    batchAdaptSplitPct: pct(adapt.filter(o => o === 'split').length, adapt.length),
     soloFanouts: count(SOLO_FANOUT_RE),
     timeoutFlakeBatches: flakeBatches,
     trainTimeoutFlakePct: pct(flakeBatches, batches),

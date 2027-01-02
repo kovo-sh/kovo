@@ -104,7 +104,6 @@ const KERNEL = {
   // contradicting arms (never a clean refutation) are host-resuppliable; malformed declarations are integrity.
   writer_authority_missing: 'flash_suppliable',
   after_readback_echo: 'flash_suppliable',
-  cross_tenant_unproven: 'flash_suppliable',
   restricted_premise_missing: 'premise_gap',
   restricted_premise_identity_field: 'premise_gap',
   restricted_premise_unbound: 'premise_gap',
@@ -188,6 +187,14 @@ const KERNEL = {
   bystander_read_unproven: 'inconclusive',
   // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
   grace_window_open: 'inconclusive',
+  // CC0405-D1 step_up_bypass factor mint chain: another mint request or a fresh code may still prove it, so no gap here
+  // says the target is safe; a probe that repeats the wrong code is the script's own defect.
+  factor_mint_unattested: 'flash_suppliable',
+  factor_mint_leaf_mismatch: 'script_defect',
+  factor_mint_carries_proof: 'flash_suppliable',
+  factor_mint_account_mismatch: 'flash_suppliable',
+  factor_mint_not_issued: 'flash_suppliable',
+  factor_mint_not_fresh: 'flash_suppliable',
   // C104a credential_redemption: custody / twin-shape gaps are resuppliable or integrity (never a refutation).
   actor_unattested: 'flash_suppliable',
   anon_control_has_session: 'script_defect',

@@ -118,7 +118,7 @@ type ProbeFields = Partial<DiskAndContainers & ContainerActivity> & {
   readonly hasDocker: boolean
   readonly hasKvm: boolean
   readonly hasPodman: boolean
-  /** Live warm-farm scans (REMOTE_SCAN_LOCKS_SH). */
+  /** Live scans that need a quiet node (REMOTE_SCAN_LOCKS_SH). */
   readonly scanLocks: number
   readonly heavyProcs: HeavyCensus | null
   readonly benchmarkProcs?: number | null
@@ -234,13 +234,14 @@ export async function probeLocal(
 }
 
 /**
- * `sl` = warm-farm scans that hold a node lock: `~/.cache/kovo/node-locks/<app>.lock/pid` names a live process. The scan's
+ * `sl` = scans that asked for a quiet node because their timings are signed off: `~/.cache/kovo/node-locks/<app>.quiet.lock/pid`
+ * names a live process. A plain `<app>.lock` only keeps a second scan of that app away; checks run beside it. The scan's
  * shell removes its lock on exit; a lock whose process died counts for nothing. ssh hands the probe to the user's login
  * shell, and zsh (the macOS default) ends a script at a glob without a match: `sh` expands this one.
  */
 const REMOTE_SCAN_LOCKS_SH =
   "sl=$(sh -c '" +
-  'sl=0; for q in "$HOME"/.cache/kovo/node-locks/*.lock/pid; do [ -r "$q" ] || continue; read -r qp < "$q" || :; ' +
+  'sl=0; for q in "$HOME"/.cache/kovo/node-locks/*.quiet.lock/pid; do [ -r "$q" ] || continue; read -r qp < "$q" || :; ' +
   'case "$qp" in ""|*[!0-9]*) ;; *) kill -0 "$qp" 2>/dev/null && sl=$((sl + 1));; esac; done; echo "$sl"' +
   "')"
 
@@ -453,7 +454,7 @@ function fixedProbe(node: PoolNodeConfig, lines: ProbeLines): PoolNodeState {
 
 /**
  * The orphan reaper module, loaded at the call site: dispatcher-side housekeeping that only the reaping subcommands
- * run (its edits are graph-scoped like any helper; only the runner file itself is `gateRunnerFiles`).
+ * run.
  */
 const loadOrphanReaper = () => import('./pool-orphan-reaper.mts')
 

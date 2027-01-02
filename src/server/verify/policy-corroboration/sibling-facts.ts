@@ -1,16 +1,17 @@
 /**
  * What the rest of the run recorded beside one probe, and which of it a case file shows: refusals on sibling routes, and
- * the reads the application answered for the probe's own actor and for a persona the probed record's own references name
- * (`actor-identity-reads.ts`). Host side only: a selected fact
+ * the reads the application answered for the probe's own actor, for a persona the probed record's own references name and
+ * for a counterparty the capsule attests, or with neither for the other recorded accounts (`actor-identity-reads.ts`). Host side only: a selected fact
  * still names its persona and its universe, and `case-file.ts` blinds every one before a reader sees it.
  *
  * A denial is shown under exactly one structural class (`DenialScope`), never a conclusion:
  *   - `same_object`: the refused request names the probed object;
  *   - `parent_object`: it names an outer path / query binding of the probe, or an id the probe's own response states under
  *     a key naming that collection (`{"projectId":7}` beside `/projects/7`);
- *   - `collection_or_role`: a `401` / `403` (never a `404`) of a request naming no object at all, or only a query on a
- *     collection the probe's route names too, while another persona was served the very same request. A `403` nobody else
- *     was recorded being served (`UnpairedDenialFact`) counts only for a read of a collection the probe's route names;
+ *   - `collection_or_role`: a `401` / `403` (never a `404`) of a request naming no object at all, or only a query, while
+ *     another persona was served the very same request; or a `403` of a read naming no object which nobody else was
+ *     recorded being served (`UnpairedDenialFact`). Neither depends on which collection was refused: one credential refused
+ *     elsewhere is a raw fact about that credential, and the reader decides whether it bears on the probe;
  *   - `owner_query`: a `403` of a read of that collection filtered by an id the probed record itself held before the probe
  *     (`?user=1` beside a record of user 1, `pre-write-owner.ts`), whether or not another persona was served it.
  * All but the first are kept for the actor itself alone: a peer's refusal counts only on the probed object. A `302` that
@@ -59,6 +60,7 @@ import {
   type OwnerReference,
   type PreWriteRecord,
 } from './pre-write-owner.ts'
+import { counterpartiesOf } from './probed-object-owner.ts'
 import { calledResourceOf, protocolCallOf, referentOfArgument } from './protocol-call.ts'
 import { foldedName, referentOf } from './referent-names.ts'
 import { recordedPrincipalIdsOf } from './prober-recipient.ts'
@@ -160,7 +162,7 @@ export interface SelectedDenial {
 export interface ShownSiblings {
   readonly denials: readonly SelectedDenial[]
   readonly identityReads: readonly KisFact[]
-  /** What the application answered the other personas the probed record's references name about themselves. */
+  /** What the application answered the other side of the probed record, or else the other accounts, about itself. */
   readonly ownerIdentity: readonly OwnerIdentityFact[]
   /** Whose record a write probe changed, as recorded before it; `null`: a read, or nothing certain was recorded. */
   readonly preWrite: OwnedPreWriteRecord | null
@@ -282,7 +284,8 @@ function placeReaderOf(
     }
   }
   /**
-   * The refused read is of a collection the probe names too. Every call of a multiplexed endpoint shares its path, so there
+   * The refused read is of a collection the probe names too: an `owner_query` is a listing of the probed entity, and it
+   * alone obliges an acquittal to answer it. Every call of a multiplexed endpoint shares its path, so there
    * the call itself must be named after what the probe's argument refers to (`records` beside `recordId`).
    */
   const isOfProbedCollection = (d: RouteDenialFact | UnpairedDenialFact): boolean => {
@@ -308,9 +311,7 @@ function placeReaderOf(
       case 'unpaired_denial':
         if (party !== 'self') return null
         if (refused.bindings.size > 0) return ownerQueryOf(d, refused)
-        return isForbiddenAnswer(d.refused) && isOfProbedCollection(d)
-          ? placed('collection_or_role')
-          : null
+        return isForbiddenAnswer(d.refused) ? placed('collection_or_role') : null
       case 'route_denial':
       case 'query_denial':
       case 'object_denial':
@@ -332,9 +333,7 @@ function placeReaderOf(
       case 'route_denial':
         return placed('collection_or_role')
       case 'query_denial':
-        return requestsAgree(probed, refused) && isOfProbedCollection(d)
-          ? placed('collection_or_role')
-          : null
+        return requestsAgree(probed, refused) ? placed('collection_or_role') : null
       case 'object_denial':
         return null
       default:
@@ -400,7 +399,10 @@ export function shownSiblingsOf(context: SiblingContext): ShownSiblings {
   return {
     denials: selectDenials(context, probe, before),
     identityReads: actorIdentityReadsOf(snapshot, probe, principalIds, reads),
-    ownerIdentity: ownerIdentityFactsOf(snapshot, probe, references, principalIds, reads),
+    ownerIdentity: ownerIdentityFactsOf(
+      ...([snapshot, probe, references, principalIds, reads] as const),
+      counterpartiesOf(snapshot, probe, probed),
+    ),
     preWrite:
       before === null || decodedRequestOf(probe).isReadOperation
         ? null
@@ -423,16 +425,27 @@ function identityKeyOf(read: KisFact): string {
   return `${read.method.toUpperCase()} ${target} identity ${shown}`
 }
 
-/** The key of every identity read a case shows, and of each reference that made an owner's shown. */
+/** What made an owner's identity reads shown. */
+function shownForOf({ relation, references }: OwnerIdentityFact): string {
+  switch (relation) {
+    case 'referenced':
+      return references.map(({ name, value }) => `${name}=${value}`).join(' ')
+    case 'attested_counterparty':
+      return 'attested counterparty'
+    case 'none_recorded':
+      return 'another recorded account'
+    default:
+      return assertNever(relation, 'OwnerIdentityRelation')
+  }
+}
+
+/** The key of every identity read a case shows, and of what made an owner's shown. */
 const identityKeysOf = (
   { identityReads, ownerIdentity }: Pick<ShownSiblings, 'identityReads' | 'ownerIdentity'>,
   keyOf: (read: KisFact) => string,
 ): readonly string[] => [
   ...identityReads.map(keyOf),
-  ...ownerIdentity.flatMap(({ references, reads }) => {
-    const named = references.map(({ name, value }) => `${name}=${value}`).join(' ')
-    return reads.map(read => `${keyOf(read)} of ${named}`)
-  }),
+  ...ownerIdentity.flatMap(fact => fact.reads.map(read => `${keyOf(read)} of ${shownForOf(fact)}`)),
 ]
 
 /**

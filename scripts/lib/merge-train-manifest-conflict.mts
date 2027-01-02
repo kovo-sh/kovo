@@ -10,7 +10,7 @@
  * stays a conflict; union-regen rows: that structural merge, then the generator prunes the union; the fast-test
  * timing seed: per-key union, a divergent weight takes the max), staged, and the merge commit completes on top of
  * `base` (reviewed history is never rebased). Then every conflicted file's own freshness check AND the trusted
- * `check-kernel-review.ts --root <wt> --base <base>` must exit 0. Any path outside the registry, tool exit, merge
+ * `check-kernel-review.ts --root <wt> --base <base>` must pass. Any path outside the registry, tool exit, merge
  * conflict, spawn error or timeout fails closed (a `plans/*.md` ledger resolves when every hunk is append-only on both
  * sides: merge-train-plans-append.mts; a retired generated file takes main's side: merge-train-retired-paths.mts): the
  * worktree is reset to `base` and the caller keeps its conflict
@@ -29,21 +29,20 @@
  * A row regen cannot fix is `unrepaired`: the caller keeps the plain merge, so the gate fails on the real error.
  *
  * Tool commands are argv arrays; tests inject stubs via the registry's KOVO_MANIFEST_*_CMD variables (JSON string
- * arrays; a malformed value fails closed). The review command gets `--root <wt> --base <base>`.
+ * arrays; a malformed value fails closed). The review stand-in gets `--root <wt> --base <base>`.
  * Every row's generator and check (each loads the TypeScript compiler) runs through post-job-remote-offload.mts: on
  * a pool remote when this host's `local` node is disabled for heavy compute (the regenerated file copied back into
  * the merge worktree; a `pool_saturated` pick waits (post-job-capacity-wait.mts); no remote = fail closed), else
- * serialized under the row's host-wide post-job lock. Only the trusted kernel review runs inline here. Both block this
- * process: the consumer runs its preflight and compose steps in a child (merge-train-compose-child.mts).
+ * serialized under the row's host-wide post-job lock. The trusted kernel review is placed by the same rule
+ * (kernel-check-offload.mts): a merge host without `node_modules` runs none of them. All block this process: the
+ * consumer runs its preflight and compose steps in a child (merge-train-compose-child.mts).
  *
  * CLI (merge-stream.sh; a merge of <branch> onto <base> is in progress and conflicted in <wt>):
  *   node scripts/lib/merge-train-manifest-conflict.mts --worktree <wt> --base <sha> --branch <name> --deps-source <repo>
- *   exit 0 + merge sha on stdout when resolved; exit 1 (worktree reset to <base>) otherwise.
+ *   exit 0 + merge sha on stdout when resolved; else the worktree is reset to <base>: exit 1 conflict, 75 no verdict.
  */
-import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { identityEnv } from './merge-batch-landing.mts'
 import { withTempWorktree } from './merge-infra-temp-worktree.mts'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -59,6 +58,7 @@ import {
   gateExits,
   gateVerdict,
   INFRA_FAULT_EXIT,
+  reviewOutcome,
   shellExit,
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
@@ -87,14 +87,12 @@ import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
 import {
   runOffloadedPostJobCommand,
-  type SchedulerSpawn,
+  runOnPoolNodeAtRef,
   spawnPoolScheduler,
   type UnplacedCause,
 } from './post-job-remote-offload.mts'
-import {
-  CHECK_KERNEL_REVIEW_SCRIPT,
-  KERNEL_REVIEW_CHILD_TIMEOUT_MS,
-} from './merge-train-kernel-review.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS, trainKernelReview } from './merge-train-kernel-review.mts'
+import { exitText, spawnTool } from './merge-train-tool-spawn.mts'
 
 export { KERNEL_MANIFEST_PATH } from './merge-train-regen-registry.mts'
 
@@ -135,12 +133,10 @@ function toolCmd(env: Env, spec: ToolSpec): readonly string[] {
   return v as string[]
 }
 
-/** The review runs this checkout's trusted copy, never the merged tree's. */
-function reviewCmd(env: Env): readonly string[] {
-  return toolCmd(env, {
-    envKey: 'KOVO_MANIFEST_REVIEW_CMD',
-    argv: [process.execPath, '--experimental-strip-types', CHECK_KERNEL_REVIEW_SCRIPT],
-  })
+/** The tests' stand-in for the kernel review (`reviewMerge`); null: the real one. */
+function reviewStub(env: Env): readonly string[] | null {
+  const argv = toolCmd(env, { envKey: 'KOVO_MANIFEST_REVIEW_CMD', argv: [] })
+  return argv.length === 0 ? null : argv
 }
 
 export type GeneratedJsonRegen = {
@@ -215,56 +211,20 @@ export function worktreeConflictPaths(worktree: string): readonly string[] {
   return lines(gitOut(worktree, ['diff', '--name-only', '--diff-filter=U'], process.env))
 }
 
-/** One tool run: how it ended (merge-infra-verdict ChildExit), its failure text ('' = pass) and all it printed. */
-function spawnTool(cmd: readonly string[], extra: readonly string[], cwd: string, env: Env) {
-  const r = spawnSync(cmd[0]!, [...cmd.slice(1), ...extra], {
-    cwd,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv(env),
-    timeout: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
-    maxBuffer: 64 << 20,
-  })
-  const output = `${r.stderr ?? ''}${r.stdout ?? ''}`
-  if (r.error) {
-    const message = r.error.message
-    const timedOut = (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? message : ''
-    const exit: ChildExit = timedOut
-      ? closeExit(r.status, r.signal, timedOut)
-      : { kind: 'spawn_error', message }
-    return { exit, output, detail: `${cmd.join(' ')}: ${message}` }
+/**
+ * The R3-05 check of the merge commit in `c.wt` (null = passed), placed as the merge gate's own review
+ * (merge-train-kernel-review.mts): on a pool node when this host is parked, since the checker needs the npm packages. Only
+ * the checker's own answer is a `violation`; a checker that crashed or was never placed is an `infra_fault`. `special` is
+ * empty: the callers' range review, which follows, judges the kernel paths the manifest does not list.
+ */
+function reviewMerge(c: MergeCtx, stub: readonly string[] | null): MergeFail | null {
+  const { wt, base, env } = c
+  if (stub !== null) {
+    const r = spawnTool(stub, ['--root', wt, '--base', base], wt, env)
+    return r.detail ? toolFail({ kind: 'failed', ...r, node: null }) : null
   }
-  const exit = closeExit(r.status, r.signal, '')
-  const detail = exitText(cmd, r.status ?? r.signal, r.stdout || '', r.stderr || '')
-  return { exit, output, detail }
-}
-
-/** A local tool run (the trusted kernel review) as a MergeFail (null = passed). */
-function runTool(
-  cmd: readonly string[],
-  extra: readonly string[],
-  cwd: string,
-  env: Env,
-): MergeFail | null {
-  const r = spawnTool(cmd, extra, cwd, env)
-  return toolFail(r.detail ? { kind: 'failed', ...r, node: null } : { kind: 'passed', node: null })
-}
-
-/** The last lines of `text`, one line (` | `-joined) so a ledger line keeps them. */
-const tailOf = (text: string) =>
-  text
-    .split('\n')
-    .map(l => l.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(' | ')
-
-/** A failed tool's one-line text: its stderr tail (the cause a check reports), and its stdout tail when it has one. */
-function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr: string): string {
-  if (code === 0) return ''
-  const err = tailOf(stderr)
-  const out = tailOf(stdout)
-  const tail = [err && `stderr: ${err}`, out && `stdout: ${out}`].filter(Boolean).join('; ')
-  return `${cmd.join(' ')} exited ${code ?? 'signal'}: ${tail || '(no output)'}`
+  const o = reviewOutcome(trainKernelReview({ worktree: wt, baseRef: base, special: [], env }))
+  return o.kind === 'pass' ? null : o
 }
 
 /**
@@ -276,7 +236,12 @@ function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr:
  */
 export type RowToolOutcome =
   /** `node`: the pool node it ran on; null: this host. */
-  | { readonly kind: 'passed'; readonly node: string | null }
+  | {
+      readonly kind: 'passed'
+      readonly node: string | null
+      /** All it printed. */
+      readonly output: string
+    }
   | {
       readonly kind: 'failed'
       readonly detail: string
@@ -302,17 +267,9 @@ const rowToolDeadline = () =>
   String(Math.floor((Date.now() + KERNEL_REVIEW_CHILD_TIMEOUT_MS) / 1000))
 
 /**
- * The pool transport whose pick skips `node` as well: `pick` keeps its last `--exclude-node`, and the `local` it drops is
- * not in the registry whenever a tool goes to the pool at all (`isLocalNodeDisabled`).
- */
-const schedulerAvoiding =
-  (node: string): SchedulerSpawn =>
-  (args, opts) =>
-    spawnPoolScheduler(args[0] === 'pick' ? [...args, '--exclude-node', node] : args, opts)
-
-/**
  * Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. `avoid`: a
  * pool node an earlier run of the same tool ended on. `jobId`: the job the tool is part of, when its caller has an id for it.
+ * `commit`: run on a pool node only, at this commit of `wt`'s repository; null: what `wt` holds now, wherever the route says.
  */
 function runOnRowHost(
   argv: readonly string[],
@@ -322,6 +279,7 @@ function runOnRowHost(
   say: (line: string) => void,
   avoid: string | null = null,
   jobId?: string,
+  commit: string | null = null,
 ): RowToolOutcome {
   // The remote route reads the caller's base (resolved here), never the snapshot the job script pins; a local run
   // reads `env` itself.
@@ -339,7 +297,7 @@ function runOnRowHost(
   const run = { label, jobKind, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
   const out = offloadWithCapacityWait({ ...run, clock: wallClock }, wait => {
     tool = attested()
-    return runOffloadedPostJobCommand({
+    const command = {
       ...run,
       wait,
       ...(jobId === undefined ? {} : { jobId }),
@@ -347,12 +305,17 @@ function runOnRowHost(
       writes: host.writes,
       requiredCap: host.requiredCap,
       ...(host.cost === null ? {} : { cost: host.cost }),
+      ...(avoid === null ? {} : { avoidNode: avoid }),
+      scheduler: spawnPoolScheduler,
+    }
+    if (commit !== null) return runOnPoolNodeAtRef({ ...command, baseRef: commit })
+    return runOffloadedPostJobCommand({
+      ...command,
       runLocal: (_attested, cwd) => {
         // the raw tool: spawnSync observes its exit directly
         const r = spawnTool(argv, [], cwd, { ...env, [ROW_TOOL_DEADLINE_ENV]: rowToolDeadline() })
         return { status: r.detail ? exitStatus(r.exit) : 0, stdout: r.output, stderr: r.detail }
       },
-      scheduler: avoid === null ? spawnPoolScheduler : schedulerAvoiding(avoid),
     })
   })
   const failed = (
@@ -361,7 +324,9 @@ function runOnRowHost(
     output: string,
     node: string | null = null,
   ): RowToolOutcome =>
-    detail ? { kind: 'failed', detail, exit: exit(), node, output } : { kind: 'passed', node }
+    detail
+      ? { kind: 'failed', detail, exit: exit(), node, output }
+      : { kind: 'passed', node, output }
   switch (out.where) {
     case 'unplaced':
       return {
@@ -429,7 +394,7 @@ const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
 
 /**
  * A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. `avoid`: the pool
- * node a first run of it ended on; `say` gets the routing lines; `jobId`: `runOnRowHost`.
+ * node a first run of it ended on; `say` gets the routing lines; `jobId`, `commit`: `runOnRowHost`.
  */
 export function runRowTool(
   tool: RowTool,
@@ -438,8 +403,9 @@ export function runRowTool(
   avoid: string | null = null,
   say: (line: string) => void = stderrSay,
   jobId?: string,
+  commit: string | null = null,
 ): RowToolOutcome {
-  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid, jobId)
+  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid, jobId, commit)
 }
 
 /**
@@ -451,7 +417,8 @@ export function toolFail(out: RowToolOutcome): MergeFail | null {
     case 'passed':
       return null
     case 'unplaced':
-      return faultOutcome('setup', out.detail)
+      // A full pool is no head's fault: the ticket re-queues uncharged, as for the kernel review.
+      return faultOutcome(out.cause === 'capacity' ? 'unplaced' : 'setup', out.detail)
     case 'failed':
       return foldInfraVerdict(
         // A row tool (generator / check / `node --test`) names a failure only with exit 1; 2 (usage / setup) names none.
@@ -563,7 +530,7 @@ function completeMerge(
 ): ManifestRegenOutcome {
   const { wt, env } = c
   try {
-    const review = reviewCmd(env)
+    const stub = reviewStub(env) // as the row checks below
     for (const r of checkRows) toolCmd(env, r.check) // a malformed override fails before any step runs
     const checks = checkRows.map(r => [r.path, r.check] as const)
     const steps: Array<readonly [string, () => MergeFail | null]> = [
@@ -590,11 +557,7 @@ function completeMerge(
       ...checks.map(
         ([path, tool]) => [`check ${path}`, () => toolFail(runRowTool(tool, wt, env))] as const,
       ),
-      [
-        'review',
-        // Same R3-05 check as the merge gate (merge-train-kernel-review.mts).
-        () => runTool(review, ['--root', wt, '--base', c.base], wt, env),
-      ],
+      ['review', () => reviewMerge(c, stub)],
     ]
     for (const [name, step] of steps) {
       const err = step()

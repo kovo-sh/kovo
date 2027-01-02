@@ -233,8 +233,14 @@ export interface LabContainerRunArgsInput {
   networkAliases?: string[]
   /** Docker `--entrypoint` override (Compose `entrypoint`). */
   entrypoint?: string
+  /** Docker `--workdir` (Compose `working_dir`); the image's own `WORKDIR` when undeclared. */
+  workingDir?: string
+  /** Docker `--hostname` (Compose `hostname`). */
+  hostname?: string
+  /** Docker `--init` (Compose `init: true`). */
+  init?: boolean
   /** Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`); validated fail-closed by {@link labOwnerLabelArgs}. */
-  extraLabels?: Readonly<Record<string, string>>
+  extraLabels: Readonly<Record<string, string>>
   resolver: LabContainerResolver
   networkIdentity: LabContainerNetworkIdentity
 }
@@ -294,6 +300,9 @@ export function labOwnerLabelArgs(ownerLabels: Readonly<Record<string, string>>)
   return args
 }
 
+/** The folder that Kovo itself mounts in memory on every lab container it boots; the app never declared it. */
+export const LAB_BOOT_TMPFS_TARGET = '/tmp'
+
 /** Pure builder for the `docker run` argv; exported so security invariants are unit-testable. */
 export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): string[] {
   const imageName = assertSafeLabImageReference(
@@ -310,7 +319,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
     `${LAB_LABELS.run}=${input.runId}`,
     `${LAB_LABELS.service}=${input.serviceName}`,
   ]
-  const ownerLabelArgs = input.extraLabels === undefined ? [] : labOwnerLabelArgs(input.extraLabels)
+  const ownerLabelArgs = labOwnerLabelArgs(input.extraLabels)
   const args: string[] = [
     'run',
     '-d',
@@ -325,7 +334,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   args.push('--user', containerUser, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges')
   args.push(...LOGGED)
   if (input.readOnly !== false) args.push('--read-only')
-  args.push('--tmpfs', '/tmp:rw,nosuid,nodev,size=64m')
+  args.push('--tmpfs', `${LAB_BOOT_TMPFS_TARGET}:rw,nosuid,nodev,size=64m`)
   for (const spec of input.writableTmpfs ?? []) args.push('--tmpfs', spec)
   args.push(
     '--memory',
@@ -340,6 +349,9 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   for (const label of labels) args.push('--label', label)
   args.push(...ownerLabelArgs)
   if (input.entrypoint) args.push('--entrypoint', input.entrypoint)
+  if (input.workingDir !== undefined) args.push('--workdir', input.workingDir)
+  if (input.hostname !== undefined) args.push('--hostname', input.hostname)
+  if (input.init === true) args.push('--init')
   args.push(
     ...buildSyntheticEnvArgs(input.internalPort, input.env, input.extraEnv),
     ...input.mountArgs,

@@ -12,9 +12,11 @@ import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-ro
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { liveWitnessesOf } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts'
 import { globalDominanceCounterCell } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
+import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -42,7 +44,7 @@ function ledgerWith(
       credKey: h.who,
       tenant: TENANT,
       dispatchedAfter: n,
-      requestHeaders: { cookie: `sid=${h.who}`, accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ cookie: `sid=${h.who}`, accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(h.body),
       ...custodyStamps({ factLogSeq: (n += 1) }),
@@ -103,7 +105,7 @@ test('ownership 404s never form a tenant-global counter-cell', () => {
   const ledger = ledgerWith([...ROLE_403, ...REVERSE_404])
   const core = { roleWitnesses: createRoleWitnessPort(ledger) } as unknown as ProveHostCore
   const probe = { origin: O, actorTenant: TENANT } as unknown as RecordedProveExchange
-  const witnesses = liveWitnessesOf(core, probe, { universe: { kind: 'live' } })
+  const witnesses = liveWitnessesOf(core, probe, { universe: LIVE_UNIVERSE })
   assert.deepEqual(
     witnesses.map(w => w.kind),
     ['operation_denial'],

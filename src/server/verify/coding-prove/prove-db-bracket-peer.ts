@@ -202,7 +202,7 @@ export const selectDischargingPeer = (
  */
 export async function discoverPeerRow(
   core: ProveHostCore,
-  state: Pick<RoundState, 'fork'>,
+  state: Pick<RoundState, 'fork' | 'clock'>,
   at: BracketAddress,
   scope: {
     readonly targets: readonly DbRowTarget[]

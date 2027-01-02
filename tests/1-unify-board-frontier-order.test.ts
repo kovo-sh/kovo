@@ -12,7 +12,10 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import type { SiblingPersona } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
+import {
+  MethodSiblingFrontier,
+  type SiblingPersona,
+} from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { singlePersonaOps } from './helpers/open-rows.ts'
@@ -119,12 +122,57 @@ describe('the order of kovo-board open', () => {
     h.hop('GET /mine/7', 'ada', 403)
     const shown = h
       .rows()
-      .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('sibling2xxPersonas='))])
+      .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('siblingActedPersonas='))])
     assert.deepEqual(shown, [
-      ['DELETE /mine/:id', ['sibling2xxPersonas=bob']],
+      ['DELETE /mine/:id', ['siblingActedPersonas=bob']],
       ['POST /alone', []],
       ['GET /mine/:id', []],
     ])
+  })
+})
+
+describe('the sibling lists kovo-board open reads', () => {
+  it('are the ones the full read has, drawn without looking at any unsent route', t => {
+    const h = harness(t)
+    h.declare('DELETE /mine/:id', 'GET /unsent')
+    h.hop('GET /mine/7', 'ada', 200)
+    h.hop('GET /declares', 'ada', 405, 'PATCH')
+    const { operations, mounts } = h.ledger.snapshot()
+    const siblings = new MethodSiblingFrontier()
+    for (const { identity } of operations)
+      if (identity.operation.template === '/declares')
+        siblings.observe(
+          identity,
+          { allowedMethods: ['PATCH'], formActions: [], exchangeId: 'x2' },
+          a => h.ledger.identityOf(a, a.formPairs),
+        )
+    const { unsentMutating, unsentSourceReads, ...full } = siblings.read(operations, mounts)
+    assert.deepEqual(
+      [...unsentMutating, ...unsentSourceReads].map(r => r.op),
+      ['DELETE /mine/:id', 'GET /unsent'],
+    )
+    const unread = (fact: string) => (): never => assert.fail(`${fact} was read`)
+    const guarded = operations.map(o =>
+      Object.defineProperties(
+        { ...o },
+        {
+          handlers: { get: unread('handlers') },
+          guardNotes: { get: unread('guardNotes') },
+          sources: { get: unread('sources') },
+        },
+      ),
+    )
+    assert.throws(() => siblings.read(guarded, mounts), /was read/, 'the guard trips on a scan')
+    const light = siblings.frontierSiblings(guarded)
+    assert.deepEqual(light, full)
+    assert.deepEqual(
+      light.getOnlyPaths.map(p => p.path),
+      ['/mine/:id', '/declares'],
+    )
+    assert.deepEqual(
+      light.unsentAllowed.map(a => a.methods),
+      [['PATCH']],
+    )
   })
 })
 

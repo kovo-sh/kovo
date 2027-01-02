@@ -137,7 +137,7 @@ function resultStating(f: KisFact, object: ProtocolArgument): JsonRecord | null 
 }
 
 /** The object's own record in a whole served answer: the outermost one that states its id and stands alone. */
-function recordIn(f: KisFact, object: TargetObject): JsonRecord | null {
+export function recordIn(f: KisFact, object: TargetObject): JsonRecord | null {
   if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return null
   if (!answersObject(f, object)) return null
   if (object.kind === 'protocol_arg') return resultStating(f, object)
@@ -145,6 +145,28 @@ function recordIn(f: KisFact, object: TargetObject): JsonRecord | null {
     .filter(([, record]) => readOwnPrimaryId(record) === object.id)
     .toSorted(([a], [b]) => a.split('.').length - b.split('.').length)
   return own?.[1] ?? null
+}
+
+/** `f` is a served create that answers with the object as its own record: the id was issued, not addressed, by `f`. */
+export function createsObject(f: KisFact, object: TargetObject): boolean {
+  if (decodedRequestOf(f).isReadOperation) return false
+  switch (object.kind) {
+    case 'rest_path':
+      return (
+        segmentsOf(f).at(-1) === object.collection &&
+        !mayName(f, object.id) &&
+        recordIn(f, object) !== null
+      )
+    case 'protocol_arg':
+      return (
+        outcomeIsOk(foldStatus(f.status)) &&
+        !carriesBrokerCutMark(f.responseHeaders) &&
+        !mayName(f, object.id) &&
+        resultStating(f, object) !== null
+      )
+    default:
+      return assertNever(object, 'TargetObject')
+  }
 }
 
 /** The ids `value` states under an id key: one, or a whole list. `null`: any of them is unreadable. */

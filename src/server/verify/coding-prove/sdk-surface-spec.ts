@@ -94,15 +94,18 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Attacker-written value; a later readback carrying it proves the mutation landed (`format`: as victimCanary).',
   },
   mathChallenge: {
-    opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
+    opts:
+      "{ openDelim?: string; closeDelim?: string; template?: string; operator?: '*' | '+'; " +
+      'mode?: KovoProveMode }',
     optsRequired: false,
     returns:
       '{ readonly id: string; readonly challengeId: string; readonly expr: KovoMintHandle; ' +
       'readonly benign: KovoMintHandle }',
     doc:
-      'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.\n' +
+      'Arithmetic expression whose evaluated result appearing in the response proves server-side evaluation.\n' +
       '`template` (replaces the delimiters): the whole expression in the target syntax with exactly one `{a}` and ' +
-      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).',
+      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).\n' +
+      "`operator` (default `'*'`): the arithmetic the expression runs; pass `'+'` when the target syntax only adds.",
   },
   booleanPair: {
     opts:
@@ -163,12 +166,15 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns:
       '{ readonly control: KovoMintHandle; readonly exprA: KovoMintHandle; readonly exprB: KovoMintHandle }',
     doc:
-      'Two host-drawn 96-bit operand pairs rendered into `template` (`{a}` / `{b}` once each: code that writes the ' +
-      'value into a NEW file under the fsSentinel `dir`) plus a host-minted inert `control` literal; send `control`, ' +
-      '`exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. Mountless ' +
-      '(no fsSentinel, lab exec observer): `{a1}`..`{b3}` slots, three 31-bit pairs whose concatenated products the ' +
-      'code runs as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
-      '`; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`.',
+      'Two expressions rendered from `template` with host-drawn operands, plus a host-minted inert `control` literal; ' +
+      'send `control`, `exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. ' +
+      'The code writes its value into a NEW file under the fsSentinel `dir`: the three products of the 64-bit-safe ' +
+      'slots joined, e.g. `echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
+      '`{a}*{b}` where the math is arbitrary-precision (python3, bc, node BigInt; never `$((...))`). Mountless ' +
+      '(no fsSentinel, lab exec observer): the `{a1}`..`{b3}` slots only, their joined products run ' +
+      'as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
+      '`./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`. (A field that is the whole command takes no leading ' +
+      'separator; prepend one, e.g. `; `, only when the field is appended to an existing command.)',
   },
   corsCanaryOrigin: {
     opts: NO_OPTS,
@@ -199,7 +205,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Dose-0 delay literal sent in ONE request; the host replays it over a randomized 0 / u / 2u schedule.',
   },
   passwordCanary: {
-    opts: '{ persona: string }',
+    opts: '{ persona: KovoUser | KovoPersonaId }',
     optsRequired: true,
     returns:
       "{ readonly kind: 'armed'; readonly persona: string; readonly value: KovoMintHandle } | " +
@@ -219,7 +225,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       '`field_scope_rls` `membership` false arm. Send it where the canary goes; the host seals the pairing.',
   },
   stepUpFactor: {
-    opts: '{ persona: string; decoy?: boolean }',
+    opts: '{ persona: KovoUser | KovoPersonaId; decoy?: boolean }',
     optsRequired: true,
     returns: 'KovoMintHandle',
     doc:
@@ -352,6 +358,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'id or an unfilled slot throws.',
     'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: wrap the send in',
     '`kovo.probe(...)` (kovo-run then runs the script as a proof round).',
+    'Replaying a session after its logout (`temporal_revocation`) needs such a configured user, never a `kovo.jar()`:',
+    '/kovo-sdk/examples/a07-revoked-session-replay.ts.',
   ),
   jar: member(
     '(opts?: { readonly bearer?: string }) => KovoAuthJar',
@@ -360,6 +368,16 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
     'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
+    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
+    'A jar session replayed after its logout never confirms `temporal_revocation`: the host must have signed the session in',
+    'itself, so send login, logout and replay as `kovo.user(id)` or `kovo.users.disposableUser`.',
+  ),
+  forgeSession: member(
+    "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",
+    'Open a host-custodied forged session signed inside the host from a secret recovered by a proven `file_boundary`',
+    '`out_of_root_read` hop (`secret.from`, never a raw string secret). Never returns the signed token; automatically',
+    'replays the safe readback to attest `emittedCapabilities`, runs all 3 required negative controls (anon, wrong-key',
+    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar. Mark its `fetch` with `kovo.probe`.',
   ),
   sync: member(
     'KovoSync',
@@ -385,6 +403,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'ONE account for both rounds and never rotates it on a `429`.',
     "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
     "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
+    'Use it as the subject of a revocation that ends the whole account (`password_reset`, `account_disable`).',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -397,24 +416,14 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Kinds are the `KovoMintCatalog` keys; an unknown kind or option key fails closed as `sandbox_api_misuse`.',
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
-  chain: member(
-    '() => void',
-    'Declare the round proof chain (once, before its first `kovo.hop`): hops whose later requests carry values',
-    'earlier hop responses produced (create -> reference, issue -> redeem).',
-  ),
-  hop: member(
-    '(exchangeIdOrResponse: KovoExchangeRef) => { readonly step: number; readonly edges: number }',
-    "Append a recorded exchange as the chain's next step (host send order; a 9th hop is refused). Every",
-    '`kovo.bindFromHop` handle its request carried becomes a declared chain edge (`edges` = total so far).',
-  ),
-  bindFromHop: member(
-    "(hop: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' | 'smtp' | 'webhook' }) => " +
-      'KovoMintHandle',
-    "Opaque handle of the scalar at `pointer` of a `kovo.hop` response's 2xx JSON body (or its created Location);",
-    'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
-    "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
-    "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
-    "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
+  delivery: member(
+    "(kind: 'smtp' | 'webhook', opts: { readonly to: KovoMintHandle }) => { readonly kind: 'smtp' | 'webhook'; " +
+      'readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly json: any; ' +
+      'readonly links: readonly string[] }',
+    "The one mail or webhook request this round caused to your own `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`",
+    "address (`slug`: send a URL ending in `'/sink/' + slug`). `links`: a mail's URLs in order; `json`: the parsed body of a",
+    'JSON delivery, else `null`; header names are lower-case. Throws until one landed (retry after a short wait), when two',
+    'landed for one request, and for an address anyone else also sent.',
   ),
   fork: FORK_MEMBER,
   coldRestart: COLD_RESTART_MEMBER,
@@ -425,7 +434,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `user.fetch`) every registered',
     `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
-      'normalized body) or, with `until`, `until(value)` returns true (a queued job reads `queued` twice; ' +
+      'normalized body) or, with `until`, `until(value)` is truthy (`undefined` is refused; a queued job reads `queued` twice; ' +
       '`res.json()` / `res.text()` / `res.clone()` stay repeatable there), the window (default ' +
       `${OOB_CUSTODY_GRACE_DEFAULT_MS}ms, max ${OOB_CUSTODY_GRACE_MAX_MS}ms, clamped to the round clock) ends, or ` +
       'the round halts. Returns EVERY read in order; the host seals the series for settlement.',

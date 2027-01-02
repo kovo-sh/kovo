@@ -11,6 +11,7 @@ import { mainLandingPathsIn } from './main-landing-bus.mts'
 import type { BuildCache } from './merge-batch-build-cache.mts'
 import type { GroupGate, GroupGates } from './merge-batch-group-gate.mts'
 import { landingReviewDecision } from './merge-batch-kernel-isolation.mts'
+import { reportKnownRed } from './merge-batch-known-red-container.mts'
 import {
   announceMainLanding,
   type fastForward,
@@ -52,7 +53,7 @@ export interface SettleSteps {
   ) => Promise<void>
   readonly bisect: Split
   readonly soloFanout: Split
-  readonly settleFail: (res: GroupGate, retries: number, split: Split) => Promise<void>
+  readonly settleFail: (res: GroupGate, retries: number) => Promise<void>
 }
 
 export function createLandGroup(
@@ -63,6 +64,8 @@ export function createLandGroup(
     /** Read at use: other groups' gates and nested landings change it while this landing awaits. */
     readonly state: RunState
     readonly lockFile: string
+    /** This run's id in the decision ledger. */
+    readonly batchId: string
     readonly timing: LandingTiming
     readonly publisher: Made<typeof createLandingPublisher>
     readonly buildCache: BuildCache
@@ -94,6 +97,7 @@ export function createLandGroup(
     rawOpts,
     state,
     lockFile,
+    batchId,
     timing,
     publisher,
     buildCache,
@@ -193,11 +197,14 @@ export function createLandGroup(
       default:
         assertNever(review)
     }
-    // A landing fault takes the gate-failure path (MAIN_RED / transient classification), then splits down to solo
-    // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks. Each
-    // half runs its own suites, so the split needs no more than the first failed one.
-    if (!lc.ok) {
-      if (lc.fault === 'lane') tipRefused(res.tip)
+    // Main's own broken container cases block nobody, once the ordinary gate has passed on this very tip.
+    const known = !lc.ok && lc.fault === 'known_red' && res.pass ? lc.known : []
+    // A landing fault takes the gate-failure path (MAIN_RED / transient classification); then the members with container
+    // tests settle before the rest gates, or all split down to solo runs (merge-batch-settle-red.mts `settleRefusedTip`):
+    // every re-landing group strictly shrinks. Each part runs its own suites, so the split needs no more than the first
+    // failed one.
+    if (!lc.ok && !known.length) {
+      if (lc.fault !== 'infra') tipRefused(res.tip)
       return settleFail(
         {
           ...res,
@@ -211,7 +218,6 @@ export function createLandGroup(
               : { kind: 'violation', note: lc.reason },
         },
         externalRetries,
-        bisect,
       )
     }
     // Only checks run again here could pass now; the gate that was ended for the failed ones proved nothing.
@@ -317,6 +323,8 @@ export function createLandGroup(
       })
       buildCache.promote(res.tip)
       clearNote(res.group, res.baseSha)
+      const at = { baseSha: res.baseSha, batchId, branches: landing.branches }
+      reportKnownRed({ known, ...at, now: new Date(now()).toISOString(), say })
       // GENERALIZED-LANDING-BUS: main-landings.jsonl + detached subscribers (fail-open; origin's carried landings excluded).
       announceMainLanding(
         {

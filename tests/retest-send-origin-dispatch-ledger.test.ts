@@ -19,6 +19,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 async function heldWriteTarget(t: test.TestContext) {
   let releaseWrite: () => void = () => undefined
@@ -90,7 +91,7 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
       personas: provePersonasOfGrant(grant),
       createdAt: Date.now(),
     }),
-    sanitizedRepoDir: null,
+    sanitizedRepoDir: SOURCE_REPO_DIR,
     onCounter: name => counters.push(name),
   })
   const factLog = evidenceFactLog(deps.evidence)
@@ -139,6 +140,14 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
     'the write is marked as sent before the read landed (never its completion order)',
   )
   assert.equal(ledger.dispatchStampOf(readFact).kind, 'dispatched')
+  const marks = [
+    ...[writeFact.runSentOrder, readFact.runSentOrder],
+    ...[readFact.runDoneOrder, writeFact.runDoneOrder],
+  ].map(Number)
+  assert.ok(
+    marks.every((m, i) => i === 0 || marks[i - 1]! < m),
+    'the facts carry the straddle: write sent, read sent, read landed, write landed',
+  )
   assert.deepEqual(ledger.unrecorded(), [], 'every retest dispatch closed on its fact')
   assert.deepEqual(counters, [], 'the real broker admits every retest hop at its quiesce barrier')
 })

@@ -31,6 +31,7 @@ import {
 import { listenDisposable } from './helpers/disposable.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO, SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -195,7 +196,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
       redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
-      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: TEST_SOURCE_REPO,
       declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
@@ -246,7 +247,7 @@ describe('Gate-6 retest wiring binds a recording fact log', () => {
     const deps = gate6ProveRetestDeps({
       ...{ runId: run.id, broker, grant },
       artifact,
-      sanitizedRepoDir: null,
+      sanitizedRepoDir: SOURCE_REPO_DIR,
     })
     assert.equal(deps.evidence.kind, 'recorded')
     assert.ok(deps.evidence.kind === 'recorded')

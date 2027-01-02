@@ -9,7 +9,6 @@
  *   - past the deadline, a kill switch or a caller-bounded disposal still cuts the review;
  *   - before the deadline: a stop cuts the review, and one that came before the close skips Phase 2 without a trace.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -38,6 +37,7 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Shorter than any repo pin: a drain nobody holds disposes the run's resources first. */
 const DRAIN_MS = 1
@@ -93,14 +93,13 @@ async function settledScan(t: TestContext, deadline: 'passed' | 'ahead'): Promis
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
 
   const log: Scan['log'][number][] = []
   const binder: Tier2AttorneyBinder = () => ({
     kind: 'bound',
     model: 'scripted',
     port: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async () => {
         log.push('argued')
         return { kind: 'no_verdict', detail: 'scripted abstain' }

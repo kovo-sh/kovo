@@ -8,15 +8,18 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import type { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -24,22 +27,22 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LAB_PATHS } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import {
   ContainerSupervisor,
   labRunRecordPath,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import type {
-  LabRunRecord,
-  SupervisedTargetState,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import type { LabRunRecord } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { ATTACH_RUN, attachedStack } from './helpers/attach-fork-primary-engine.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
-const RUN = 'run-leftovers-a'
+const RUN = 'run-leftovers-a' as LabRunId
+const LAB_STATES = new URL('./helpers/lab-states.ts', import.meta.url).href
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
 /** Root removes a folder whatever its mode. */
@@ -89,7 +92,7 @@ function harness(t: TestContext, docker: DockerRunner = async () => '') {
   }
 }
 
-function liveState(sanitizedRepoDir: string, proxyDir: string): SupervisedTargetState {
+function liveState(sanitizedRepoDir: string, proxyDir: string): PlainStack {
   const forwarder = new EventEmitter() as unknown as Server
   Object.assign(forwarder, { close: (cb: () => void) => cb() })
   return {
@@ -134,13 +137,13 @@ describe('a stray stop of a run that is not active', () => {
   })
 })
 
-test('a boot whose record became unreadable fails instead of overwriting it', t => {
+test('a boot whose record became unreadable fails instead of overwriting it', async t => {
   const h = harness(t)
   t.after(h.cleanup)
-  h.supervisor.markBooting(RUN)
+  markBooting(h.supervisor, RUN)
   writeFileSync(h.path, '{', { mode: 0o600 })
-  assert.throws(() => h.supervisor.registerActiveRun(RUN, liveState('', '')), /unreadable/)
-  h.supervisor.clearBooting(RUN)
+  assert.throws(() => putUp(h.supervisor, RUN, liveState('', '')), /unreadable/)
+  await clearBooting(h.supervisor, RUN)
   assert.ok(!h.supervisor.hasActiveRun(RUN) && !h.supervisor.isBooting(RUN))
   assert.equal(h.text(), '{')
 })
@@ -152,7 +155,7 @@ describe('a scratch folder that could not be removed', { skip }, () => {
     const proxy = h.scratch('proxyPrefix', 'a')
     const unlock = lock(t, repo)
     t.after(h.cleanup)
-    h.supervisor.registerActiveRun(RUN, liveState(repo, proxy))
+    putUp(h.supervisor, RUN, liveState(repo, proxy))
     await h.supervisor.stopRun(RUN)
     assert.ok(!existsSync(proxy))
     assert.ok(h.text().includes(repo), 'the source copy is still named')
@@ -203,11 +206,11 @@ describe('a scratch folder that could not be removed', { skip }, () => {
     const unlock = lock(t, old)
     t.after(h.cleanup)
     h.write({ proxyDir: old })
-    h.supervisor.markBooting(RUN)
+    markBooting(h.supervisor, RUN)
     h.supervisor.claimArtifact(RUN, { kind: 'proxy_dir', path: proxy, scope: 'base' })
     assert.ok(h.text().includes(old) && h.text().includes(proxy))
-    h.supervisor.registerActiveRun(RUN, liveState('', proxy))
-    h.supervisor.clearBooting(RUN)
+    putUp(h.supervisor, RUN, liveState('', proxy))
+    await clearBooting(h.supervisor, RUN)
     assert.ok(h.text().includes(old), 'going live rewrites the record with it')
     unlock()
     await h.supervisor.stopRun(RUN)
@@ -229,8 +232,9 @@ describe('a scratch folder that could not be removed', { skip }, () => {
       script,
       `import { EventEmitter } from 'node:events'
 import { ContainerSupervisor } from ${JSON.stringify(SUPERVISOR)}
-new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} })
-  .registerActiveRun(${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitter() })
+import { putUp } from ${JSON.stringify(LAB_STATES)}
+const crashed = new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} })
+putUp(crashed, ${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitter() })
 `,
     )
     const env = {
@@ -284,6 +288,36 @@ new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} })
       assert.equal(h.text().includes(proxyDir), locked)
     })
 
+  test('a failed boot keeps the name of a source copy that stayed', async t => {
+    let copy = ''
+    let unlock = () => {}
+    const docker: DockerRunner = async args => {
+      if (args[0] !== 'network' || args[1] !== 'create') return ''
+      copy = String((JSON.parse(h.text()) as Partial<LabRunRecord>).leftDirs?.[0])
+      unlock = lock(t, copy)
+      throw new Error('engine refused the network')
+    }
+    const h = harness(t, docker)
+    const repoDir = join(h.root, 'repo')
+    mkdirSync(repoDir)
+    const ambient = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TMPDIR: h.root })
+    t.after(() => ambient[Symbol.dispose]())
+    const { supervisor } = h
+    const runner = new LabRunner({ docker, supervisor, listSqliteFiles: noSqliteSearch })
+    const labConfig = { enabled: true, image: 'node:24-bookworm-slim', startCommand: 'node a.js' }
+    await assert.rejects(
+      runner.startLabTarget({ runId: RUN, environment: 'local-lab', repoDir, labConfig }),
+      /engine refused the network/,
+    )
+    t.after(h.cleanup)
+    assert.ok(basename(copy).startsWith(LAB_PATHS.repoPrefix))
+    assert.ok(existsSync(copy) && h.text().includes(copy))
+    unlock()
+    await supervisor.recoverAll()
+    assert.ok(!existsSync(copy))
+    assert.equal(h.text(), '')
+  })
+
   test('the fork proxy of an attached run gives up its slot, not the name of its folder', async t => {
     t.mock.method(console, 'warn', () => undefined)
     const stack = await attachedStack(t, { user: '1000:1000' })
@@ -327,4 +361,49 @@ test('startup recovery names a corrupt record, leaves it, and recovers the other
     assert.ok(h.warned().includes(name), h.warned())
     assert.equal(readFileSync(join(h.stateDir, name), 'utf8'), text)
   }
+})
+
+test('startup recovery removes a half-written record only when no live process writes it', async t => {
+  const h = harness(t)
+  t.after(h.cleanup)
+  const NS = 'pid:[4026531836]'
+  const [dead, live, recycled] = [4_001, 4_002, 4_003]
+  // The real writer, killed before its rename: the name of each file is the one it gives.
+  const names = new Map<string, string>()
+  const halfWrite = (what: string, pid: number, pidNs: string) => {
+    const before = new Set(existsSync(h.stateDir) ? readdirSync(h.stateDir) : [])
+    mkdirSync(h.path, { recursive: true }) // the rename onto a folder fails
+    const unlink = t.mock.method(fs, 'unlinkSync', () => {})
+    syncBuiltinESMExports()
+    assert.throws(() => h.write({ pid, pidNs, pidStartTime: '77' }))
+    unlink.mock.restore()
+    syncBuiltinESMExports()
+    rmSync(h.path, { recursive: true })
+    const [name = ''] = readdirSync(h.stateDir).filter(n => n.endsWith('.tmp') && !before.has(n))
+    names.set(name, what)
+    return join(h.stateDir, name)
+  }
+  halfWrite('dead', dead, NS)
+  halfWrite('live', live, NS)
+  halfWrite('recycled pid', recycled, NS)
+  halfWrite('other namespace', dead, 'pid:[1]')
+  const old = halfWrite('other namespace, old', dead, 'pid:[1]')
+  const unnamed = ['new', 'old'].map(age => {
+    const name = `.run-a-0123abcd.json.${age}.tmp`
+    writeFileSync(join(h.stateDir, name), '{')
+    names.set(name, `no writer, ${age}`)
+    return join(h.stateDir, name)
+  })
+  for (const path of [old, unnamed[1]!]) utimesSync(path, 1, 1)
+  await new ContainerSupervisor({
+    ...{ docker: async () => '', stateDir: h.stateDir, env: {}, ownerPid: 4_004, ownerPidNs: NS },
+    isPidAlive: pid => pid !== dead,
+    readPidStartTime: pid => (pid === live ? '77' : '78'),
+  }).recoverAll()
+  assert.deepEqual(
+    readdirSync(h.stateDir)
+      .map(name => names.get(name))
+      .sort(),
+    ['live', 'no writer, new', 'other namespace'],
+  )
 })

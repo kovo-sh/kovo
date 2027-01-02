@@ -210,7 +210,8 @@ const FROZEN: Record<string, FrozenSurface> = {
         'type LabExternalListenerFaults = Record<keyof LabExternalEndpoints, { count: number; lastMessage: string | null; }>;',
       LabExtCloneScope:
         'interface LabExtCloneScope { readonly clone: VmCloneListener; readonly smtp: MockSmtpInbox; ' +
-        'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; close(): Promise<void>; }',
+        'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; ' +
+        'readonly oidc: IdpIssuanceLedgerPlane; close(): Promise<void>; }',
       LabExternalServicesHost:
         'class LabExternalServicesHost { readonly oidc: MockOidcProvider; readonly smtp: MockSmtpInbox; ' +
         'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; ' +
@@ -239,7 +240,7 @@ const FROZEN: Record<string, FrozenSurface> = {
         'entryIndex: number | null = null); }',
       StaticPersonaBundleEntry:
         "interface StaticPersonaBundleEntry extends PersonaBundleEntryBase { authKind: 'cookie' | 'bearer' | 'header'; " +
-        'headerName: string | null; email: string | null; }',
+        'headerName: string | null; email: string | null; verifyPath?: string; }',
       LoginPersonaBundleEntry:
         "interface LoginPersonaBundleEntry extends PersonaBundleEntryBase { authKind: 'login'; loginConfig: PersonaLoginConfig; }",
       PersonaBundleEntry:
@@ -261,11 +262,16 @@ const FROZEN: Record<string, FrozenSurface> = {
         "type SeedRecipeDriftReason = 'RECIPE_SCHEMA_INVALID' | 'RECIPE_REF_MALFORMED' | " +
         "'RECIPE_PLAINTEXT_SECRET_FORBIDDEN' | 'SHARED_OBJECT_CANARY_FORBIDDEN' | " +
         "'PRIVATE_CANARY_REQUIRES_TENANT_REF' | 'CANARY_OBJECT_UNDECLARED' | 'CANARY_TENANT_MISMATCH' | " +
-        "'MINT_INPUT_INVALID' | 'MINT_MARKER_SHAPE_INVALID';",
-      SeedRecipeDriftError:
-        "class SeedRecipeDriftError extends Error { readonly code = 'SEED_RECIPE_DRIFT' as const; " +
-        'readonly stage: SeedRecipeDriftStage; readonly reason: SeedRecipeDriftReason; readonly path: string; ' +
-        'constructor(stage: SeedRecipeDriftStage, reason: SeedRecipeDriftReason, path: string, detail: string); }',
+        "'MINT_INPUT_INVALID';",
+      SeedDriftOf:
+        'interface SeedDriftOf<Reason extends string> { readonly stage: SeedRecipeDriftStage; readonly reason: Reason; ' +
+        'readonly path: string; readonly detail: string; }',
+      SeedRecipeResult:
+        'type SeedRecipeResult<T> = { readonly ok: true; readonly value: T; } | ' +
+        '{ readonly ok: false; readonly error: SeedDriftOf<SeedRecipeDriftReason>; };',
+      seedDrift:
+        'function seedDrift<Reason extends string>(stage: SeedRecipeDriftStage, reason: Reason, path: string, ' +
+        'detail: string): { readonly ok: false; readonly error: SeedDriftOf<Reason>; };',
       SeedMintRef:
         "type SeedMintRef = { readonly kind: 'secret'; readonly handle: string; } | " +
         "{ readonly kind: 'email'; readonly handle: string; } | " +
@@ -274,6 +280,9 @@ const FROZEN: Record<string, FrozenSurface> = {
         "type SeedRef = { readonly kind: 'mint'; readonly raw: string; readonly mint: SeedMintRef; } | " +
         "{ readonly kind: 'capture' | 'ext' | 'smtp_link' | 'origin'; readonly raw: string; readonly path: string; } | " +
         "{ readonly kind: 'cookie'; readonly raw: string; readonly persona: string | null; readonly name: string; };",
+      readRecipeRefs:
+        'function readRecipeRefs(node: unknown, rootPath: string): ' +
+        'SeedRecipeResult<Array<{ path: string; ref: SeedRef; }>>;',
       collectRecipeRefs:
         "function collectRecipeRefs(node: unknown, rootPath = '$'): Array<{ path: string; ref: SeedRef; }>;",
       containsHostMarkerLiteral: 'function containsHostMarkerLiteral(node: unknown): boolean;',
@@ -281,8 +290,9 @@ const FROZEN: Record<string, FrozenSurface> = {
       SeedRecipePersona: "type SeedRecipePersona = SeedRecipe['personas'][number];",
       SeedRecipeObject: "type SeedRecipeObject = SeedRecipe['objects'][number];",
       SeedRecipeStep: "type SeedRecipeStep = SeedRecipe['steps'][number];",
-      parseSeedRecipe: 'function parseSeedRecipe(input: unknown): SeedRecipe;',
-      assertRecipeSecretFree: 'function assertRecipeSecretFree(recipe: unknown): void;',
+      parseSeedRecipe: 'function parseSeedRecipe(input: unknown): SeedRecipeResult<SeedRecipe>;',
+      checkRecipeSecretFree:
+        'function checkRecipeSecretFree(recipe: unknown): SeedRecipeResult<void>;',
     },
     localClosure: [
       'REF_ARG_RE',

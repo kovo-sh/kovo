@@ -2,6 +2,7 @@
  * Server-authoritative scope ranking for the run consent/review view (`runData`): which of a lab's hosts are
  * pre-selected, and the order they are listed in. The client never derives either on its own.
  */
+import { isScanTargetOrigin } from '../../../domain/project-inputs.ts'
 import type { EndpointSource } from '../../../domain.ts'
 
 export interface ServerScopeRanking {
@@ -65,14 +66,13 @@ interface ScopeCandidate {
   origin: string
   source?: string
   thirdParty: boolean
-  dnsSource?: unknown
 }
 
 /**
  * Pre-selection: a confirmed scope revision is used verbatim. Before one exists, approved Inventory hosts and
  * first-party hosts a bound persona starts on are always selected; a project without a saved scope adds its other
- * first-party hosts. A stored host that carries DNS evidence came from the retired subdomain discovery or DNS import:
- * nobody named it, so it stays unchecked until the operator picks it.
+ * first-party hosts that Kovo may scan: a stored host outside every lab (from the retired subdomain discovery, say) stays
+ * unchecked.
  */
 export function computeServerScopeRanking(
   run: { scopeRevision: number; approved: readonly string[]; candidates: readonly ScopeCandidate[] },
@@ -98,7 +98,7 @@ export function computeServerScopeRanking(
     const key = scopeOriginKey(c.origin)
     return key !== null && (approvedKeys.has(key) || (!c.thirdParty && personaKeys.has(key)))
   })
-  const named = run.candidates.filter(c => !c.thirdParty && !c.dnsSource)
+  const named = run.candidates.filter(c => !c.thirdParty && isScanTargetOrigin(c.origin))
   const idsOf = (candidates: readonly ScopeCandidate[]): string[] => [...new Set(candidates.map(c => c.id))]
   const highSignal = idsOf([...pinned, ...named])
   const fresh = project.defaultScope.length > 0 ? idsOf(pinned) : highSignal

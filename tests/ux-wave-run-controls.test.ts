@@ -5,15 +5,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript-v6'
+import { defaultScopeAssetIds } from '../src/components/run/views/start-model.ts'
 import { newRun, runCommand } from '../src/domain.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
-const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
-  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
-const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 function makeStore(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-run-controls-'))
@@ -34,13 +33,11 @@ function setupApprovedRun(
     requestId: randomUUID(),
     name: `Run Controls ${randomUUID().slice(0, 6)}`,
     seeds: [origins[0]!.origin],
-    environment: 'public',
   })
   const { id: runId } = store.createRun(newRun.parse({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify run controls, resume semantics, and board wakeups',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 25,
     budgetRequests: 2000,
@@ -70,7 +67,7 @@ function setupApprovedRun(
     consent: true,
     capabilityTier: 2,
   }))
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return { projectId: project.id, runId, run: store.run(runId) }
 }
 
@@ -107,53 +104,58 @@ function loadExportedTsxFn<T extends (...args: never[]) => unknown>(
 // 1. Resume (setStatus(run, 'running')) invariants
 // ---------------------------------------------------------------------------
 
-test('Resume only re-queues paused assignments in current goalRevision and never resurrects failed/denied or stale-goal workers', t => {
+test('Resume only re-queues a paused Verify Fix in current goalRevision and never resurrects failed/denied or stale-goal workers', t => {
   const store = makeStore(t)
   const { runId, run } = setupApprovedRun(store)
   const candidate = run.candidates[0]!
 
   // Goal revision 0: one paused worker and one failed worker (must NOT resurrect after goal revision!)
   const oldPaused = store.makeWorker(run, 'investigation', candidate, 'Old goal paused', 'Check old goal')
-  store.updateWorker(oldPaused.id, { status: 'paused', outcome: 'Paused before revise' })
+  placeWorker(store, oldPaused.id, { status: 'paused', outcome: 'Paused before revise' })
   const oldFailed = store.makeWorker(run, 'investigation', candidate, 'Old goal failed', 'Check old goal')
-  store.updateWorker(oldFailed.id, { status: 'failed', outcome: 'Denied by policy' })
+  placeWorker(store, oldFailed.id, { status: 'failed', outcome: 'Denied by policy' })
 
   // Revise goal to revision 1
   store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'revise', goal: 'Focus on tenant isolation only' }))
-  // Re-force oldPaused/oldFailed statuses to directly test goalRevision filtering on setStatus(run, 'running')
-  store.updateWorker(oldPaused.id, { status: 'paused' })
-  store.updateWorker(oldFailed.id, { status: 'failed' })
+  // The new goal ends the work on the old one
+  const oldEnd = store.worker(oldPaused.id)
+  assert.equal(oldEnd.status, 'canceled')
 
   const rev1Run = store.run(runId)
   assert.equal(rev1Run.goalRevision, 1)
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
 
   // Goal revision 1 workers in every relevant status
   const curPaused = store.makeWorker(rev1Run, 'investigation', candidate, 'Current paused', 'Active work')
-  store.updateWorker(curPaused.id, { status: 'running', lease: randomUUID() })
+  placeWorker(store, curPaused.id, { status: 'running', lease: randomUUID() })
 
   const curFailed = store.makeWorker(rev1Run, 'investigation', candidate, 'Current failed', 'Denied probe')
-  store.updateWorker(curFailed.id, { status: 'failed', outcome: 'Approval denied by operator' })
+  placeWorker(store, curFailed.id, { status: 'failed', outcome: 'Approval denied by operator' })
 
   const curCanceled = store.makeWorker(rev1Run, 'investigation', candidate, 'Current canceled', 'Revoked')
-  store.updateWorker(curCanceled.id, { status: 'canceled', outcome: 'Canceled by operator' })
+  placeWorker(store, curCanceled.id, { status: 'canceled', outcome: 'Canceled by operator' })
 
   const curComplete = store.makeWorker(rev1Run, 'investigation', candidate, 'Current complete', 'Done')
-  store.updateWorker(curComplete.id, { status: 'complete', outcome: 'Finished' })
+  placeWorker(store, curComplete.id, { status: 'complete', outcome: 'Finished' })
+
+  const curRetest = store.makeWorker(rev1Run, 'retest', candidate, 'Current Verify Fix', 'Asked for by a person')
+  placeWorker(store, curRetest.id, { status: 'running', lease: randomUUID() })
 
   // Pause run -> running worker becomes paused; failed/canceled/complete stay untouched
   store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'pause' }))
   assert.equal(store.worker(curPaused.id).status, 'paused')
+  assert.equal(store.worker(curRetest.id).status, 'paused')
   assert.equal(store.worker(curFailed.id).status, 'failed')
 
-  // Resume run -> ONLY curPaused (current goalRevision & paused) is re-queued
+  // Resume run -> ONLY the paused Verify Fix is re-queued: the resumed scan makes workers of its own
   store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'resume' }))
   assert.equal(store.run(runId).status, 'running')
-  assert.equal(store.worker(curPaused.id).status, 'queued', 'current goalRevision paused worker must be re-queued')
+  assert.equal(store.worker(curRetest.id).status, 'queued', 'current goalRevision paused Verify Fix must be re-queued')
+  assert.equal(store.worker(curPaused.id).status, 'canceled', 'a paused scan worker ends: nothing would start it')
   assert.equal(store.worker(curFailed.id).status, 'failed', 'failed/denied worker must NEVER be resurrected by Resume')
   assert.equal(store.worker(curCanceled.id).status, 'canceled', 'canceled worker must stay canceled')
   assert.equal(store.worker(curComplete.id).status, 'complete', 'complete worker must stay complete')
-  assert.equal(store.worker(oldPaused.id).status, 'paused', 'old goalRevision paused worker must NOT be resurrected')
+  assert.deepEqual(store.worker(oldPaused.id), oldEnd, 'old goalRevision paused worker must NOT be resurrected')
   assert.equal(store.worker(oldFailed.id).status, 'failed', 'old goalRevision failed worker must NOT be resurrected')
 })
 
@@ -163,7 +165,7 @@ test('RPS-only raise_budget succeeds near budget cap, and budget_paused resume p
   const candidate = run.candidates[0]!
 
   const failedWorker = store.makeWorker(run, 'investigation', candidate, 'Denied worker', 'Should stay failed')
-  store.updateWorker(failedWorker.id, { status: 'failed', outcome: 'Denied' })
+  placeWorker(store, failedWorker.id, { status: 'failed', outcome: 'Denied' })
 
   // Spend right up to budget cap ($24.98 of $25.00)
   store.recordLlmSpend(runId, { usd: 24.98, tokens: 1000, turns: 5 })
@@ -202,7 +204,7 @@ test('RPS-only raise_budget succeeds near budget cap, and budget_paused resume p
 test('Operator board_post defaults sourceOrigins to approved origins and refuses specialist mentions', t => {
   const store = makeStore(t)
   const { runId } = setupApprovedRun(store, [
-    { origin: 'https://app.example.test' },
+    { origin: 'http://app.localhost:3000' },
     { origin: 'https://unapproved.example.test', thirdParty: true },
   ], 1)
 
@@ -216,7 +218,7 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
   const post = store.listBoardMessages(runId).at(-1)!
   assert.equal(post.authorHandle, 'operator')
   assert.deepEqual(post.mentions, ['verifier'])
-  assert.deepEqual(post.sourceOrigins, ['https://app.example.test'])
+  assert.deepEqual(post.sourceOrigins, ['http://app.localhost:3000'])
 
   // 2. No specialist roster exists to wake: a specialist mention is refused, never silently parked
   assert.throws(
@@ -235,7 +237,7 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
     body: '@coordinator inspect search filter',
     sourceOrigins: [],
   })
-  assert.deepEqual(emptyOrigPost.sourceOrigins, ['https://app.example.test'])
+  assert.deepEqual(emptyOrigPost.sourceOrigins, ['http://app.localhost:3000'])
 })
 
 // ---------------------------------------------------------------------------
@@ -243,37 +245,27 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
 // ---------------------------------------------------------------------------
 
 test('defaultScopeAssetIds lets project defaultScope override !thirdParty so approved 3P hosts stay checked', () => {
-  type DefaultScopeFn = (
-    run: { scopeRevision: number; approved: readonly string[]; candidates: readonly { id: string }[] },
-    serverRecommendedIds: readonly string[],
-  ) => string[]
-
-  const defaultScopeAssetIds = loadExportedTsxFn<DefaultScopeFn>(
-    'src/components/run/views/consent-scope-model.ts',
-    'defaultScopeAssetIds',
-  )
-
   const candidates = [
-    { id: 'c-first', origin: 'https://app.example.test', thirdParty: false, dnsSource: null },
-    { id: 'c-sub', origin: 'https://api.example.test', thirdParty: false, dnsSource: { source: 'ct' } },
-    { id: 'c-3p-approved', origin: 'https://docs.example.test', thirdParty: true, dnsSource: { externalAliases: ['hosting.gitbook.io'] } },
-    { id: 'c-3p-unapproved', origin: 'https://status.example.test', thirdParty: true, dnsSource: { externalAliases: ['statuspage.io'] } },
+    { id: 'c-first', origin: 'http://app-a.localhost:3000', thirdParty: false },
+    { id: 'c-sub', origin: 'https://api.example.test', thirdParty: false },
+    { id: 'c-3p-approved', origin: 'https://docs.example.test', thirdParty: true },
+    { id: 'c-3p-unapproved', origin: 'https://status.example.test', thirdParty: true },
   ]
   const pendingRun = { scopeRevision: 0, approved: [], candidates }
   // Ranking is server-authoritative; the client filters the server ids to live candidates.
   const serverRecommended = (defaultScope: readonly string[]): string[] =>
     computeServerScopeRanking(
       pendingRun,
-      { seeds: ['https://app.example.test'], defaultScope },
+      { seeds: ['http://app-a.localhost:3000'], defaultScope },
     ).recommendedScopeAssetIds
 
   // Saved project defaultScope includes a third-party host -> MUST stay checked!
   assert.deepEqual(
-    defaultScopeAssetIds(pendingRun, serverRecommended(['https://app.example.test', 'https://docs.example.test'])),
+    defaultScopeAssetIds(pendingRun, serverRecommended(['http://app-a.localhost:3000', 'https://docs.example.test'])),
     ['c-first', 'c-3p-approved'],
   )
 
-  // Empty project defaultScope -> falls back to first-party non-DNS seeds only
+  // Empty project defaultScope -> falls back to the first-party hosts of the lab
   assert.deepEqual(defaultScopeAssetIds(pendingRun, serverRecommended([])), ['c-first'])
 
   // Existing scopeRevision > 0 -> always honors run.approved verbatim
@@ -283,41 +275,30 @@ test('defaultScopeAssetIds lets project defaultScope override !thirdParty so app
   )
 })
 
-test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for public vs local-lab', () => {
-  const effectiveRpsCap = loadExportedTsxFn<(env: string) => number>(
-    'src/components/run/header-popovers.tsx',
-    'effectiveRpsCap',
-    { maxRpsPerOriginCeiling: 100, PUBLIC_MAX_RPS_CAP: 20 },
-  )
-  assert.equal(effectiveRpsCap('public'), 20)
-  assert.equal(effectiveRpsCap('local-lab'), 100)
-
+test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly', () => {
   type BuildBudgetFn = (
     run: { status: string; budgetUsd: number; spentUsd: number; budgetRequests: number; spentRequests: number; maxRpsPerOrigin: number },
     draft: { usd: number; unlimited: boolean; cap: number; rps: number },
-    rpsMax: number,
   ) => Record<string, unknown> | null
 
   const buildBudgetCommand = loadExportedTsxFn<BuildBudgetFn>(
     'src/components/run/header-popovers.tsx',
     'buildBudgetCommand',
-    { maxBudgetRequests: 250_000 },
+    { maxBudgetRequests: 250_000, maxRpsPerOriginCeiling: 100 },
   )
 
-  // Near budget cap ($24.97 / $25.00): RPS-only edit omits budgetUsd and budgetRequests and clamps public RPS to 20
+  // Near budget cap ($24.97 / $25.00): RPS-only edit omits budgetUsd and budgetRequests and clamps RPS to 100
   const rpsOnly = buildBudgetCommand(
     { status: 'running', budgetUsd: 25, spentUsd: 24.97, budgetRequests: 1000, spentRequests: 999, maxRpsPerOrigin: 5 },
-    { usd: 25, unlimited: false, cap: 1000, rps: 35 },
-    20,
+    { usd: 25, unlimited: false, cap: 1000, rps: 350 },
   )
-  assert.deepEqual(rpsOnly, { action: 'raise_budget', resume: false, maxRpsPerOrigin: 20 })
+  assert.deepEqual(rpsOnly, { action: 'raise_budget', resume: false, maxRpsPerOrigin: 100 })
 
   // No-op when nothing changed on a running run
   assert.equal(
     buildBudgetCommand(
       { status: 'running', budgetUsd: 25, spentUsd: 10, budgetRequests: 0, spentRequests: 100, maxRpsPerOrigin: 5 },
       { usd: 25, unlimited: true, cap: 2500, rps: 5 },
-      20,
     ),
     null,
   )
@@ -326,7 +307,6 @@ test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for
   const resumeBudget = buildBudgetCommand(
     { status: 'budget_paused', budgetUsd: 25, spentUsd: 25, budgetRequests: 0, spentRequests: 100, maxRpsPerOrigin: 5 },
     { usd: 35, unlimited: true, cap: 2500, rps: 5 },
-    20,
   )
   assert.deepEqual(resumeBudget, { action: 'raise_budget', resume: true, budgetUsd: 35 })
 })
@@ -388,7 +368,7 @@ test('Overview live strip emits Authenticating test accounts… during threat_mo
   assert.equal(staticOnlyMsg, 'Mapping')
 })
 
-test('Header and Consent/ScopeOverlay structural invariants hold cleanly', () => {
+test('Header and start sheet structural invariants hold cleanly', () => {
   const headerSrc = readFileSync(join(REPO_ROOT, 'src/components/run/header.tsx'), 'utf8')
   assert.doesNotMatch(headerSrc, /startRunLabAction|stopRunLabAction|checkRunLabHealthAction/, 'duplicate Local Lab actions must be removed from header')
   assert.doesNotMatch(headerSrc, /approve_all_pending/, 'redundant Approve all pending item removed from header menu')
@@ -396,15 +376,6 @@ test('Header and Consent/ScopeOverlay structural invariants hold cleanly', () =>
   assert.match(headerSrc, /hasRunningLab/)
   assert.match(headerSrc, /Stop lab & delete run/)
 
-  const consentSrc = readConsentSources()
-  assert.doesNotMatch(consentSrc, /workerMaxTurns|workerConcurrency/, 'ScopeCard KV must omit Workers / Max turns')
-  assert.match(consentSrc, /\{!discovery && <button[\s\S]*?\{editing \? 'Reset hosts' : 'Edit scope'\}/, 'Edit scope button must be hidden during phase === consent')
-  assert.match(consentSrc, /<ScopeCard[\s\S]*?inDialog[\s\S]*?scopeOnly/, 'ScopeOverlay must render scopeOnly (hosts + personas + tier only)')
-  assert.match(consentSrc, /await send\(command\)[\s\S]*?overlays\.closeScope\(\)/, 'ScopeOverlay must commit BEFORE closing modal')
-  assert.match(consentSrc, /Reload latest scope/, 'ScopeOverlay must offer inline 1-click Reload latest scope on revision conflict')
-  assert.match(consentSrc, /<select[\s\S]*?value=\{scanMode\}[\s\S]*?aria-label="Scan mode"/, 'ScopeCard Scan mode must render as a compact <select> dropdown')
-  assert.match(consentSrc, /label:\s*'Passive Scan'[\s\S]*?label:\s*'Supervised Scan'[\s\S]*?label:\s*'Autonomous Scan'/, 'ScopeCard Scan mode options must include Passive Scan, Supervised Scan, and Autonomous Scan')
-  assert.doesNotMatch(consentSrc, /role="group"\s+aria-label="Scan mode"/, 'ScopeCard Scan mode must not use the old segmented button group')
-  assert.doesNotMatch(consentSrc, /Safe checks auto-approve; deletes, uploads, and execution proofs ask first\./, 'Scope Review must not render redundant per-mode Scan Mode helper line')
-  assert.doesNotMatch(consentSrc, /q\.decide\(ck,\s*'scope'/, 'Approve & start must execute immediately via send(command), without delayed undo toast')
+  const consentSrc = readFileSync(join(REPO_ROOT, 'src/components/run/views/consent.tsx'), 'utf8')
+  assert.doesNotMatch(consentSrc, /workerMaxTurns|workerConcurrency/, 'the start sheet must omit Workers / Max turns')
 })

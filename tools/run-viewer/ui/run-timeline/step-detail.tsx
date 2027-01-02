@@ -107,6 +107,7 @@ const CUT_OFF: Record<Extract<LoopState, { kind: 'stopped' }>['reason'], string>
   budget_spent: 'This was cut off because the run’s budget was spent.',
   deadline_passed: 'This was cut off when the run’s deadline passed.',
   stopped_by_root: 'This was cut off because the Root stopped the agent.',
+  sibling_confirmed: 'This was cut off because another attempt of its group proved the agent’s lead.',
   empty_replies: 'The agent was stopped because the model kept replying with nothing.',
 }
 
@@ -420,7 +421,6 @@ const SKIP_REASONS: Record<Skipped['reason'], string> = {
   declared_surface_covers_target: 'the declared API surface already covers the target',
   not_public_target: 'the target is not public',
   no_repository: 'no repository',
-  live_requests_not_allowed: 'live requests are not allowed for this run',
 }
 
 const STOP_REASONS: Record<StopReason, string> = {

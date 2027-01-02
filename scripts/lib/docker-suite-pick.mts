@@ -22,7 +22,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { parseArgs } from 'node:util'
-import { plainDockerSuites } from './mac-docker-suites.mts'
+import { plainDockerSuites, SUITE_FILES } from './mac-docker-suites.mts'
 import { scanSource } from './test-impact-scan.mts'
 
 const WORKFLOW = '.github/workflows/verify.yml'
@@ -106,7 +106,7 @@ function readBlobs(repo: string, names: readonly string[]): ReadonlyMap<string, 
 /** Every suite of these commits. A tag at any of them counts, so a diff that untags or deletes a suite answers for it. */
 function readSuites(repo: string, revs: readonly string[], { boundary, pool }: Untagged) {
   const args = ['grep', '-l', '-G', '-e', '^ [*] @landing-docker-images ', ...revs]
-  const tagged = git(repo, [...args, '--', 'tests/*.test.ts'], [0, 1]).toString('utf8')
+  const tagged = git(repo, [...args, '--', ...SUITE_FILES], [0, 1]).toString('utf8')
   const files = new Set(
     tagged
       .split('\n')

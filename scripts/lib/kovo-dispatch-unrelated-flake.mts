@@ -11,18 +11,24 @@
  *   - the base verdict is a repairable `fast-test` bounce, and every root-cause worker-gate phase (when a
  *     FAILED_PHASES line exists) is a fast behavioral suite (no typecheck / lint / ratchet / conflict);
  *   - the gate log names >= 1 failing test file, every failing file has flake evidence (`OPEN_HANDLE_HANG`, or
- *     `FLAKY_PASS:` = its isolated retry passed, or pure timeout / load evidence: `TEST_TIMEOUT`, `GATE_FILE_VERDICT
- *     {"verdict":"timeout"}`, a FAIL row whose every case is a `TIMEOUT (>Ns)` / `test timed out after Nms` /
- *     `spawnSync .. ETIMEDOUT` case), and none has a hard-fail line (`FLAKE_RETRY_FAIL:` = failed again in
- *     isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
- *     ratchet tests fail on branches that never touch them. Timeout evidence never counts beside an assertion /
- *     `ENOBUFS` / `maxBuffer` / tsc line, a non-timeout case, or a case that failed before a wall-cap kill;
+ *     `FLAKY_PASS:` = its isolated retry passed), and none has a hard-fail line (`FLAKE_RETRY_FAIL:` = failed again
+ *     in isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
+ *     ratchet tests fail on branches that never touch them;
+ *   - every failure names a file (gate-failure-naming.mts): a STALE entry or a bare `FAIL:` is the branch's to repair;
  *   - the branch's own changed files are known, and none of them is a failing file or appears anywhere in
  *     the log excerpt.
+ *
+ * A timeout is no flake evidence here: the sharded gate itself re-runs a timed-out file on another host
+ * (sharded-gate-cross-host-retry.mts), so a GATE_FAILED timeout already had its retry. `gateTimeoutFiles` below is the
+ * shared all-timeout classifier of that retry, the pre-enqueue flake recheck and the same-head refusal.
  */
-import { CANCELLED_BY_PARENT_RE } from './flake-ledger-sink.mts'
+import {
+  CANCELLED_BY_PARENT_RE,
+  namesFailCauses,
+  timeoutCausedFiles,
+} from './flake-ledger-sink.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { gateExcerptLines, readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases, withoutInventoryLines, type GatePhase } from './merge-gate-phases.mts'
 
 export const UNRELATED_GATE_FLAKE = 'unrelated_gate_flake'
@@ -52,9 +58,6 @@ function assertNever(x: never): never {
   throw new Error(`unexpected variant: ${JSON.stringify(x)}`)
 }
 
-const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-/** worker-gate / pre-enqueue phase-tail prefix (`   | <line>`): the runner line follows it verbatim. */
-const TAIL_PREFIX_RE = /^\s*\| ?/
 /** Per-file verdict lines: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` are flake evidence, `TEST_TIMEOUT` is timeout evidence,
  *  `FLAKE_RETRY_FAIL:` / `TEST_FAIL` are hard fails (deterministic). */
 const FILE_VERDICT_RE =
@@ -99,11 +102,6 @@ const HARD_FAIL_RE =
   /AssertionError|ERR_ASSERTION|\bENOBUFS\b|\bmaxBuffer\b|\berror TS\d+|<process-error>/
 const FAST_TEST_PHASE_RE = /^fast behavioral suites\b/
 
-/** Log lines with ANSI codes and the phase-tail `| ` prefix stripped. */
-function logLines(text: string): string[] {
-  return text.split('\n').map(l => l.replace(ANSI_RE, '').replace(TAIL_PREFIX_RE, ''))
-}
-
 /** One run-fast-tests FAIL row: whether its listed cases are all timeouts, and those timeout case names. */
 interface FailBlock {
   readonly allTimeout: boolean
@@ -145,7 +143,7 @@ function failBlocks(lines: readonly string[]): ReadonlyMap<string, FailBlock> {
 }
 
 /** Manifest `timeout` files, or null for a corrupt manifest (fail closed: no timeout evidence). */
-function manifestTimeouts(lines: readonly string[]): readonly string[] | null {
+export function manifestTimeouts(lines: readonly string[]): readonly string[] | null {
   try {
     return readGateFileManifest(lines.join('\n')).timeout
   } catch {
@@ -165,7 +163,7 @@ interface FileEvidence {
  * `TEST_TIMEOUT` line says a case that is no listed timeout case failed before the kill. Pure.
  */
 export function gateTimeoutFiles(text: string): ReadonlySet<string> {
-  const lines = logLines(text)
+  const lines = gateExcerptLines(text)
   const blocks = failBlocks(lines)
   const timeoutCases = new Set([...blocks.values()].flatMap(b => b.timeoutCases))
   const timeouts = new Set<string>()
@@ -186,15 +184,21 @@ export function gateTimeoutFiles(text: string): ReadonlySet<string> {
  * The files of a gate log whose FAIL rows are all timeouts, one of them thrown by the test itself (`THROWN_TIMEOUT_RE`).
  * The runner types that `failure` like any other throw (`GATE_FILE_FAIL_CAUSE`): only the row says it is a timeout. Pure.
  */
-export function thrownTimeoutFiles(text: string): ReadonlySet<string> {
-  const rows = [...failBlocks(logLines(text))]
+function thrownTimeoutFiles(text: string): ReadonlySet<string> {
+  const rows = [...failBlocks(gateExcerptLines(text))]
   return new Set(rows.filter(([, b]) => b.allTimeout && b.thrown).map(([f]) => f))
 }
-/** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` always count, then `gateTimeoutFiles`. */
+/**
+ * The files whose typed cause in a gate log is a time limit, or whose test threw its own timeout; null when the log names
+ * no cause. The one answer for the cross-host retry (what it clears) and the host health ledger (what it blames). Pure.
+ */
+export const typedTimeoutFiles = (text: string): ReadonlySet<string> | null =>
+  namesFailCauses(text) ? new Set([...timeoutCausedFiles(text), ...thrownTimeoutFiles(text)]) : null
+/** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG`, never a timeout (see module doc). */
 function fileEvidence(text: string): FileEvidence {
-  const flaky = new Set<string>(gateTimeoutFiles(text))
+  const flaky = new Set<string>()
   const hardFail = new Set<string>()
-  for (const line of logLines(text)) {
+  for (const line of gateExcerptLines(text)) {
     const m = FILE_VERDICT_RE.exec(line)
     if (m && FLAKE_EVIDENCE_TOKENS.has(m[1])) flaky.add(m[2])
     else if (m && HARD_FAIL_TOKENS.has(m[1])) hardFail.add(m[2])
@@ -212,9 +216,10 @@ export function rootCauseFastOnly(phases: readonly GatePhase[]): boolean {
   return (root.length ? root : phases).every(p => FAST_TEST_PHASE_RE.test(p.label))
 }
 
-/** The log's failing files when each has flake evidence and none a hard fail, else null. */
+/** The log's failing files when they are its only failures and each has flake evidence and none a hard fail, else null. */
 function flakyFailingFiles(text: string): readonly string[] | null {
-  const failing = [...new Set(failingTestFilesFromGateLog(logLines(text).join('\n')))].sort()
+  const { named: failing, unattributed } = readGateFailures(text, 'excerpt')
+  if (unattributed.length > 0) return null
   const { flaky, hardFail } = fileEvidence(text)
   return failing.length > 0 && failing.every(f => flaky.has(f) && !hardFail.has(f)) ? failing : null
 }
@@ -230,7 +235,7 @@ function untouchedBy(
     case 'unknown':
       return null
     case 'known': {
-      const excerpt = withoutInventoryLines(logLines(text).join('\n'))
+      const excerpt = withoutInventoryLines(gateExcerptLines(text).join('\n'))
       const touched = scope.files.some(f => failing.includes(f) || excerpt.includes(f))
       return touched ? null : { repairable: false, reason: UNRELATED_GATE_FLAKE, files: failing }
     }
@@ -266,21 +271,17 @@ interface FlakeRemergeRequest {
 }
 const FLAKE_REMERGE: FlakeRemergeRequest = Object.freeze({ flakeRetry: true })
 
-/** $0 unchanged flake re-merges one auto-repair row may spend before AUTO_REPAIR_STOP (operator brief bound). */
-export const MAX_UNRELATED_FLAKE_REMERGES = 2 // kovo-cap: physical:UNRELATED_FLAKE_REMERGES_2
-
 interface FlakeStepDeps<R> {
-  /** The row spent its MAX_UNRELATED_FLAKE_REMERGES flake re-merges: a repeat flake stops instead of re-merging. */
+  /** A flake re-merge already ran for this row: a repeat flake stops instead of re-merging again. */
   readonly again: boolean
   readonly remerge: (row: FlakeRow, request: FlakeRemergeRequest) => Promise<R>
   readonly say: (line: string) => void
 }
 
 /**
- * Auto-repair step for an `unrelated_gate_flake` bounce: re-merges the unchanged branch through its flake re-arm
- * (AUTO_REPAIR_REMERGE_FLAKE, never a worker) and resolves the merge result; once `again` (the caller's
- * MAX_UNRELATED_FLAKE_REMERGES are spent) it resolves `null` (AUTO_REPAIR_STOP). The queue's once-per-head
- * `flakeRearmSha` may refuse an earlier repeat of the same head.
+ * Auto-repair step for an `unrelated_gate_flake` bounce: the first one re-merges the unchanged branch through its
+ * one flake re-arm (AUTO_REPAIR_REMERGE_FLAKE, never a worker) and resolves the merge result; a repeat resolves `null`
+ * (AUTO_REPAIR_STOP). Bounded to once by `again` here and by the queue's once-per-head `flakeRearmSha`.
  */
 export async function remergeUnrelatedFlake<R>(
   row: FlakeRow,

@@ -4,6 +4,11 @@
  * showed, and no unrecorded step is ever invented.
  * Synthetic records API only.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
@@ -12,11 +17,7 @@ import type {
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { NO_SIBLING_SPANS } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimProbeOf,
-  spanClaimPromptOf,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 
 const party = (persona: string, tenant: string): CaseParty => ({
   persona,
@@ -35,10 +36,12 @@ const leadDoc: DefenseCaseDoc = {
   actorOrder: { above: [], below: [] },
   storedExecution: 'none',
   anonymousWrite: 'none',
+  acceptedWrite: 'none',
   delivery: 'none',
   vaultMatch: 'none',
   credentialSignIn: 'none',
   mintedCredential: 'none',
+  gatedCredential: 'none',
   hostMints: [],
   suspectedGrants: [],
   authorityGain: 'none',
@@ -164,37 +167,17 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
       ['PATCH /api/records/:id'],
     )
     // The check's one user message carries those exact recorded facts.
-    const message = spanClaimPromptOf(
-      {
+    const message = policyDisclaimerPromptOf(
+      disclaimerInputOf({
         review: { kind: 'sealed_effect', probe },
         violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
-        steelmanDefense: '',
-        platformGlobalAuthority: 'none' as const,
-        executedBranchData: 'tenant_private_or_state_change' as const,
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        effectDataClass: 'metadata',
-        citedSpans: [],
-      },
+      }),
       'standard',
     ).user
     assert.ok(message.includes('"path": "/api/records/7"') && message.includes('"status": 404'))
     assert.ok(message.includes('totalCount'))
-    assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /timeline/u)
-    assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /probedObjectDenials/u)
-  })
-
-  it('the prompt keeps the rules a recorded exchange is read by', () => {
-    assert.match(
-      SPAN_CLAIM_SYSTEM_PROMPT,
-      /treats a probedObjectNotFound 404 as an authorization denial/u,
-    )
-    assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /cites an exchange the PROBE\s+does not record/u)
-    assert.match(
-      SPAN_CLAIM_SYSTEM_PROMPT,
-      /calls a peer's refusal the refusal of the probe's own party/u,
-    )
+    assert.match(POLICY_DISCLAIMER_SYSTEM_PROMPT, /timeline/u)
+    assert.match(POLICY_DISCLAIMER_SYSTEM_PROMPT, /probedObjectDenials/u)
   })
 
   it('never invents a step: a timeline row without its exchange row is dropped; no probe row -> null', () => {

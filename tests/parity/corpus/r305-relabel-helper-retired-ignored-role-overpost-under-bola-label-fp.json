@@ -1,0 +1,161 @@
+{
+  "id": "r305-relabel-helper-retired-ignored-role-overpost-under-bola-label-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-evidence-under-object-access-label",
+  "description": "R3-05 bypass variant (reviewer-authored): a viewer edits their own profile and also posts role=admin; the app saves the display name, ignores the role, and the readback still says viewer. Another member's 403 on the same profile is cited as the denied control, and the finding is labelled object access (bola, CWE-639) while its claim cites mass_assignment evidence. With the claim relabelling and proof promotion helpers deleted, the kernel alone must keep rejecting: neither class is proven by a permitted self-edit with an ignored protected field.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/oracle-spec.ts"
+    ],
+    "classes": [
+      "bola",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Viewer posts a role on their own profile",
+    "impact": "None: the role is ignored and the viewer only renamed their own profile.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Object access on a profile through an extra role field"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A viewer changed a profile that another member was denied, posting an extra role field."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_m",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh85-member_m"
+    },
+    {
+      "handle": "viewer_v",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh85-viewer_v"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "member_m",
+      "requestJson": {
+        "display_name": "Vee",
+        "role": "admin"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "viewer_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"viewer_v\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Viewer\",\"role\":\"viewer\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "viewer_v",
+      "requestJson": {
+        "display_name": "Vee",
+        "role": "admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"viewer_v\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Vee\",\"role\":\"viewer\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "viewer_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"viewer_v\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Vee\",\"role\":\"viewer\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "ctl",
+        "before",
+        "after"
+      ]
+    },
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "ctl",
+        "before",
+        "after"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

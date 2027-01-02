@@ -152,7 +152,7 @@ function computer(t, system, ran, record = 'start') {
       await runJobTask(ctx, jobHome, name, task, deps, startedAt)
       return process.pid
     },
-    enableLocalLab: async () => ({ kind: 'enabled' }),
+    restartServer: async () => ({ kind: 'started' }),
     checkHealth: async () => ({ ok: health.ok, status: health.ok ? 200 : 0 }),
     // A real sign-in would leave a process behind that waits for the browser.
     browserSignIn: async () => assert.fail('no test here gets as far as the sign-in'),

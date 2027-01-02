@@ -29,7 +29,7 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
-  dispatchOnHostJar,
+  sendOnHostJar,
   replayRequestOf,
 } from '../src/server/verify/coding-prove/prove-control-replay.ts'
 import type { ProveHopRequest } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
@@ -402,10 +402,14 @@ test('the host replays a recorded write verbatim on the frozen fork, without ano
   const whole = sent.at(-1)!
   const jar = state.personaSessionOf('owner')
   const omit = omits('cookie:csrftoken')
-  await dispatchOnHostJar(core, state, source.actorPersona, replayRequestOf(source, []), {
-    sessionKey: roundReadbackJarSessionKey(state.session),
-    cookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: jar },
-  })
+  const resent = await sendOnHostJar(
+    ...([core, state, source.actorPersona, replayRequestOf(source, [])] as const),
+    {
+      sessionKey: roundReadbackJarSessionKey(state.session),
+      cookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: jar },
+    },
+  )
+  assert.ok(resent.ok)
   const hop = sent.at(-1)!
   assert.notEqual(hop, whole)
   assert.deepEqual(

@@ -12,9 +12,12 @@
  * Hits share one value: callers treat it as immutable.
  */
 import { resolve } from 'node:path'
+import { isErr, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import {
+  repoRootError,
   repoWalkSealHolds,
   walkRepoTopology,
+  type RepoRootUnreadable,
   type RepoTopologyDigest,
   type RepoWalkSeal,
 } from './repo-topology.ts'
@@ -39,17 +42,27 @@ interface SealedTopology {
 }
 let latest: SealedTopology | null = null
 
-/** Walk `repoRoot` or reuse the still-sealed latest walk (unreadable root: `RepoRootUnreadableError`; abort throws). */
+/** {@link readSurfaceTopology} for a caller that cannot go on without the repository: an unreadable root is thrown. */
 export function buildSurfaceTopology(
   repoRoot: string,
   signal: AbortSignal | null,
 ): SurfaceTopology {
+  return unwrapOrThrow(readSurfaceTopology(repoRoot, signal), repoRootError)
+}
+
+/** Walk `repoRoot` or reuse the still-sealed latest walk (abort throws). */
+export function readSurfaceTopology(
+  repoRoot: string,
+  signal: AbortSignal | null,
+): Result<SurfaceTopology, RepoRootUnreadable> {
   if (signal?.aborted)
     throw signal.reason ?? new DOMException('surface topology aborted', 'AbortError')
   const root = resolve(repoRoot)
-  if (latest?.root === root && repoWalkSealHolds(root, latest.seal)) return latest.topology
+  if (latest?.root === root && repoWalkSealHolds(root, latest.seal)) return ok(latest.topology)
   const startedAt = Date.now()
-  const { digest, withheldSpecPaths, withheldSdlPaths, seal } = walkRepoTopology(root)
+  const walk = walkRepoTopology(root)
+  if (isErr(walk)) return walk
+  const { digest, withheldSpecPaths, withheldSdlPaths, seal } = walk.value
   const complete = digest.telemetry.truncated === 0
   // The walker admits each listed file against the registered declared-spec ceilings (per-file + total bytes, OOM guard)
   // BEFORE reading it and drops non-spec JSON / YAML at once; every drop is a `truncated` row. A digest that lost entries
@@ -63,5 +76,5 @@ export function buildSurfaceTopology(
   const topology: SurfaceTopology = { digest, withheldSdlPaths, openapiRoutes }
   latest =
     complete && seal.newestChangeMs < startedAt - SEAL_SETTLE_MS ? { root, seal, topology } : null
-  return topology
+  return ok(topology)
 }

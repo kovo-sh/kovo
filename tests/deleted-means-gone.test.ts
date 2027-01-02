@@ -55,7 +55,6 @@ const makeProject = (store: Store) =>
     requestId: randomUUID(),
     name: 'App A',
     seeds: [ORIGIN],
-    environment: 'public',
   })
 
 const makeRun = (store: Store, projectId: string) =>
@@ -282,6 +281,64 @@ test('a checkout that can be neither replaced nor put back is kept, until a late
   assert.equal(readFileSync(join(checkout, 'README.md'), 'utf8'), 'version 2\n')
   assert.equal(cleanupOrphanedRepoDirs(root).removed.length, 1)
   assert.deepEqual(readdirSync(owner), ['app'])
+})
+
+test('a backup that could not be put back is named also when the run stops meanwhile, or another repo failed first', async t => {
+  const { dir, store } = openStore(t)
+  const { options, publish } = origin(dir)
+  const project = makeProject(store)
+  const root = projectReposDir(dir, project.id)
+  const owner = join(root, 'acme')
+  const checkout = join(owner, 'app')
+  const sync = () => cloneGithubRepos(['acme/app'], root, undefined, options)
+  const backup = () =>
+    join(
+      owner,
+      readdirSync(owner).find(name => name.startsWith('.old-app-'))!,
+    )
+  await sync()
+  publish('version 2\n')
+
+  const run = makeRun(store, project.id)
+  const stop = new AbortController()
+  const stopped = withFailingRename(
+    t,
+    checkout,
+    () => {
+      stop.abort(new Error('run paused'))
+      return true
+    },
+    () =>
+      syncLinkedReposAtScanStart(
+        store,
+        { id: run.id, projectId: project.id },
+        { env: {}, hasCredential: () => true, syncOptions: options, signal: stop.signal },
+      ),
+  )
+  await assert.rejects(stopped, /run paused/)
+  const told = store.client
+    .prepare(`SELECT message FROM events WHERE run_id = ? AND kind = 'repo.scan_sync_warning'`)
+    .all(run.id) as { message: string }[]
+  assert.equal(told.length, 1, 'the stopped run says where the last copy is')
+  assert.ok(told[0]!.message.includes(backup()))
+
+  await sync()
+  publish('version 3\n')
+  const both = withFailingRename(
+    t,
+    checkout,
+    () => true,
+    () =>
+      cloneGithubRepos(['acme/none', 'acme/app'], root, undefined, {
+        ...options,
+        continueOnError: true,
+      }),
+  )
+  await assert.rejects(both, (error: Error) => {
+    assert.match(error.message, /acme\/none/)
+    assert.ok(error.message.includes(backup()), error.message)
+    return true
+  })
 })
 
 test('unlinking a repo removes its own leftovers first, and never the last copy of another repo', async t => {

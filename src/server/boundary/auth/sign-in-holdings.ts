@@ -12,6 +12,7 @@ import { cookieCodec } from './auth-credential-codec.ts'
 import { readContextStorageState } from './context-storage-state.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { isOriginInScope, personaCookieRecords } from './persona-auth-cookies.ts'
+import type { MailedSecret } from './sign-in-mail.ts'
 import { selectLoginWireTruthBearers, storageStateTokenCandidates } from './session-liveness.ts'
 
 /** What the browser holds at one moment. */
@@ -105,3 +106,10 @@ export function broughtSession(
     return prior === undefined || (prior.value !== value && !visitors.has(name))
   })
 }
+
+/** What the page got of the account's secret. `before`: what the browser held right before Kovo first typed the password. */
+export type Given =
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'password_typed'; readonly before: Held }
+  | { readonly kind: 'password_pressed'; readonly before: Held }
+  | { readonly kind: 'mailed'; readonly secret: MailedSecret }

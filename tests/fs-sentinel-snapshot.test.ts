@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   Dir,
   mkdirSync,
   mkdtempSync,
@@ -18,8 +19,12 @@ import { test, type TestContext } from 'node:test'
 import { RUN_FS_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-run-fs.ts'
 import {
   LAB_FS_SENTINEL_HEX_BYTES,
+  listFsSentinelTree,
   snapshotFsSentinelDir,
+  snapshotFsSentinelTree,
+  type FsSentinelUsernsWalk,
 } from '../src/server/runtime/lab/fs-sentinel-snapshot.ts'
+import { walkInRootlessUserns } from '../src/server/runtime/lab/fs-sentinel-userns.ts'
 import {
   emitLabFsSentinelAvailability,
   LAB_FS_SENTINEL_FILE_ENV,
@@ -201,4 +206,123 @@ test('the handoff refuses linked descriptors and linked or oversized secrets', t
   rmSync(read)
   writeFileSync(read, `${mount.readSecret}   `)
   assert.throws(load, /exceeds the \d+-byte bound/)
+})
+
+const NONCE = 'c'.repeat(BOUND)
+const TREE_BOUND = RUN_FS_BUDGETS.defaultSliceBytes
+const PRODUCT = `${'7'.repeat(BOUND + 40)}\n`
+
+/** The drop tree as the prove host lists it, with each entry's content. */
+function contentsOf(drop: string, inUserns: FsSentinelUsernsWalk) {
+  const opts = { maxCanonicalExpectedBytes: TREE_BOUND, nonce: NONCE, inUserns }
+  const snap = snapshotFsSentinelTree(drop, opts)
+  assert.ok(snap.kind === 'complete')
+  return Object.fromEntries(snap.entries.map(e => [e.name, e.content]))
+}
+const withheld = (reason: string) => ({ kind: 'withheld', reason })
+
+/** A namespace that may read what this process may not: it opens `paths` for the length of its walk. */
+function usernsOpening(modes: Readonly<Record<string, number>>, seen: number[][]) {
+  return ((owners, request) => {
+    seen.push([...owners])
+    for (const [path, mode] of Object.entries(modes)) chmodSync(path, mode)
+    try {
+      return listFsSentinelTree(request)
+    } finally {
+      for (const path of Object.keys(modes)) chmodSync(path, 0)
+    }
+  }) satisfies FsSentinelUsernsWalk
+}
+
+test('a denied file and a denied subdirectory are read whole in the user namespace', t => {
+  const drop = scratch(t)
+  const [file, dir] = [join(drop, 'k'), join(drop, 'sub')]
+  writeFileSync(file, PRODUCT)
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'nested'), PRODUCT)
+  for (const path of [file, dir]) chmodSync(path, 0)
+  const seen: number[][] = []
+  const whole = { kind: 'whole', text: PRODUCT }
+  const contents = contentsOf(drop, usernsOpening({ [file]: 0o600, [dir]: 0o700 }, seen))
+  chmodSync(dir, 0o700) // the scratch cleanup enters it
+  assert.deepEqual(contents, {
+    k: whole,
+    sub: { kind: 'directory' },
+    'sub/nested': whole,
+  })
+  assert.deepEqual(seen, [[process.getuid!()]], 'one walk, told who owns the denied entries')
+})
+
+test('the namespace reads no link, FIFO, binary or oversized file, and a denied one stays unreadable', t => {
+  const root = scratch(t)
+  const drop = join(root, 'drop')
+  mkdirSync(drop)
+  const file = join(drop, 'denied')
+  writeFileSync(file, PRODUCT)
+  chmodSync(file, 0)
+  writeFileSync(join(root, 'outside'), PRODUCT)
+  symlinkSync(join(root, 'outside'), join(drop, 'link'))
+  assert.equal(spawnSync('mkfifo', [join(drop, 'fifo')], { timeout: 1_000 }).status, 0)
+  writeFileSync(join(drop, 'binary'), Buffer.from([0xff, 0xfe, 0x00]))
+  writeFileSync(join(drop, 'large'), 'd'.repeat(TREE_BOUND + 1))
+  const refused = {
+    binary: withheld('non_utf8'),
+    fifo: withheld('non_regular'),
+    large: withheld('oversized'),
+    link: withheld('non_regular'),
+  }
+  assert.deepEqual(contentsOf(drop, usernsOpening({ [file]: 0o600 }, [])), {
+    denied: { kind: 'whole', text: PRODUCT },
+    ...refused,
+  })
+  const unreadable = { denied: withheld('unreadable'), ...refused }
+  assert.deepEqual(
+    contentsOf(drop, () => null),
+    unreadable,
+    'no namespace',
+  )
+  assert.deepEqual(
+    contentsOf(drop, (_, req) => listFsSentinelTree(req)),
+    unreadable,
+    'denied too',
+  )
+  const elsewhere = scratch(t)
+  writeFileSync(join(elsewhere, 'denied'), PRODUCT)
+  const swapped: FsSentinelUsernsWalk = (_, req) => listFsSentinelTree({ ...req, dir: elsewhere })
+  assert.deepEqual(contentsOf(drop, swapped), unreadable, 'another root is never credited')
+})
+
+test('a tree this process reads whole never enters the namespace', t => {
+  const drop = scratch(t)
+  writeFileSync(join(drop, 'k'), PRODUCT)
+  const contents = contentsOf(drop, () => assert.fail('nothing was denied'))
+  assert.deepEqual(contents, { k: { kind: 'whole', text: PRODUCT } })
+})
+
+test('rootless podman: a 0600 file of a container sub-uid is read whole, a link beside it never', t => {
+  const podman = (...argv: string[]) =>
+    execFileSync('podman', ['unshare', ...argv], { stdio: ['ignore', 'pipe', 'ignore'] })
+  try {
+    podman('true')
+  } catch {
+    return t.skip('this host has no rootless podman')
+  }
+  const root = mkdtempSync(join(tmpdir(), 'kovo-sentinel-userns-'))
+  t.after(() => podman('rm', '-rf', root))
+  const drop = join(root, 'drop')
+  mkdirSync(join(drop, 'sub'), { recursive: true })
+  writeFileSync(join(drop, 'k'), PRODUCT)
+  writeFileSync(join(drop, 'sub', 'nested'), NONCE)
+  writeFileSync(join(root, 'outside'), PRODUCT)
+  symlinkSync(join(root, 'outside'), join(drop, 'link'))
+  podman('chown', '-R', '1000:1000', join(drop, 'k'), join(drop, 'sub'), join(root, 'outside'))
+  podman('chmod', '0600', join(drop, 'k'), join(root, 'outside'))
+  podman('chmod', '0700', join(drop, 'sub'))
+  assert.throws(() => readFileSync(join(drop, 'k')), { code: 'EACCES' })
+  assert.deepEqual(contentsOf(drop, walkInRootlessUserns), {
+    k: { kind: 'whole', text: PRODUCT },
+    link: withheld('non_regular'),
+    sub: { kind: 'directory' },
+    'sub/nested': { kind: 'whole', text: NONCE },
+  })
 })

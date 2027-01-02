@@ -1,6 +1,5 @@
 /**
- * The run page says what current Kovo does: agent names on the board, Mapping / Testing / Review phases, requests the
- * policy allowed and denied apart, no rounds, no planner, and no error box for a long but healthy event history.
+ * The run page says what current Kovo does: agent names on the board, Mapping / Testing / Review phases, no rounds, no planner, and no error box for a long but healthy event history.
  * Pure helpers and the real board store first, then the rendered pages (harness: tests/helpers/run-workbench-harness.ts).
  */
 import assert from 'node:assert/strict'
@@ -19,10 +18,12 @@ import {
 } from '../../src/components/run/board-post.ts'
 import { historyBackfillNotice } from '../../src/components/run/history-backfill.ts'
 import { PHASE_LABEL } from '../../src/components/run/meta.ts'
-import type { QueueItem } from '../../src/components/run/model.ts'
-import { policyDecisionOf } from '../../src/components/run/policy-decision.ts'
 import { phaseNames, RUN_PHASES, runPhaseOf } from '../../src/components/run-state.ts'
-import { kovoInstallKind } from '../../src/server/app/update-check.ts'
+import {
+  checkForKovoUpdate,
+  createUpdateCheckStore,
+  kovoInstallKind,
+} from '../../src/server/app/update-check.ts'
 import type { RuntimeSourceLead } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindSwarmLeadPersistence } from '../../src/server/engine/live-adapters.ts'
 import { Store } from '../../src/server/store.ts'
@@ -43,10 +44,10 @@ function storedPosts(t: TestContext, leads: readonly RuntimeSourceLead[]) {
   const store = new Store(dir)
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Read board posts.', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Read board posts.' },
     ...{ capabilityTier: 2, budgetUsd: 5, budgetRequests: 200, maxRpsPerOrigin: 30 },
     ...{ workerConcurrency: 2, workerMaxTurns: 20 },
   })
@@ -141,11 +142,10 @@ describe('run vocabulary', () => {
 
   it('a default scan goal names the scan mode, and the run viewer titles it by app and target', () => {
     const none = { mountedRepos: [], diff: null }
-    const goals = ([0, 1, 2, 3] as const).map(tier =>
+    const goals = ([1, 2, 3] as const).map(tier =>
       defaultScanGoal({ tier, origins: [ORIGIN], ...none }),
     )
     assert.deepEqual(goals, [
-      `Offline Review of ${ORIGIN}.`,
       `Passive Scan of ${ORIGIN}.`,
       `Passive Scan of ${ORIGIN}.`,
       `Supervised Scan of ${ORIGIN}.`,
@@ -161,21 +161,11 @@ describe('run vocabulary', () => {
     )
     const title = { title: `app-a · ${ORIGIN}`, permissionLevel: null }
     for (const name of [...goals, full]) assert.deepEqual(runTitleOf({ name, app: 'app-a' }), title)
-    const sources = defaultScanGoal({ tier: 0, origins: [], ...none })
+    const sources = defaultScanGoal({ tier: 1, origins: [], ...none })
     assert.equal(
       runTitleOf({ name: sources, app: 'app-a' }).title,
       'app-a · mounted source repositories',
     )
-  })
-
-  it('splits what the policy allowed from what it denied', () => {
-    const of = (status: string, decidedBy: string | null) =>
-      policyDecisionOf({ kind: 'approval', ap: { status, decidedBy } } as unknown as QueueItem)
-    assert.equal(of('approved', 'auto-yolo'), 'allowed')
-    assert.equal(of('denied', 'auto-review:local-lab'), 'denied')
-    assert.equal(of('expired', 'auto-review:rule'), null)
-    assert.equal(of('denied', 'operator'), null)
-    assert.equal(of('pending', null), null)
   })
 
   it('a long history is no error, but a history that did not load is', () => {
@@ -191,6 +181,37 @@ describe('run vocabulary', () => {
     assert.equal(kovoInstallKind(image('v1.2.3')), 'cli')
     assert.equal(kovoInstallKind({}), 'cli')
   })
+
+  const RC = 'v0.0.7-rc.4'
+  const OWN = 'example.test/kovo-worker:v0.0.7'
+  for (const [what, built, worker, newest, shown, offered] of [
+    ['a final that reuses the preview image', RC, 'v0.0.7', '0.0.7', '0.0.7', false],
+    ['the same final as `latest`', RC, 'latest', '0.0.7', '0.0.7', false],
+    ['that final when a later one is out', RC, 'v0.0.7', '0.0.8', '0.0.7', true],
+    ['`latest` when a later one is out', RC, 'latest', '0.0.8', '0.0.7', true],
+    ['the real preview', RC, RC, '0.0.7', '0.0.7-rc.4', true],
+    ['the real preview, later one out', RC, RC, '0.0.8', '0.0.7-rc.4', true],
+    ['a worker of another version', RC, 'v0.0.8', '0.0.8', '0.0.7-rc.4', true],
+    ['a preview with a commit worker', RC, 'sha-63a498c', '0.0.7', '0.0.7-rc.4', true],
+    ["a worker image of the user's own", RC, OWN, '0.0.7', '0.0.7-rc.4', true],
+    ['a final built as itself', 'v0.0.7', 'v0.0.7', '0.0.7', '0.0.7', false],
+    ['a commit build', 'sha-63a498c', 'sha-63a498c', '0.0.7', null, false],
+    ['a development build', 'dev', 'latest', '0.0.7', null, false],
+  ] as const) {
+    it(`the update check names the running version: ${what}`, async () => {
+      const status = await checkForKovoUpdate({
+        env: {
+          KOVO_VERSION: built,
+          KOVO_WORKER_IMAGE: worker === OWN ? OWN : `ghcr.io/kovo-sh/kovo-worker:${worker}`,
+          KOVO_APP_ROOT: '/nonexistent',
+        },
+        fetchImpl: async () => Response.json({ tag_name: `v${newest}` }),
+        store: createUpdateCheckStore(),
+      })
+      assert.equal(status.latestVersion, newest)
+      assert.deepEqual([status.currentVersion, status.updateAvailable], [shown, offered])
+    })
+  }
 })
 
 describe('rendered run page', () => {
@@ -215,19 +236,6 @@ describe('rendered run page', () => {
         '[final_reply w2 (child) @ src/users]\nNothing found.',
       ]
       bodies.forEach((body, i) => post.run(`audit-post-${i}`, runId, 1000 + i, body, at + i * 1000))
-      const approval = db.prepare(
-        `INSERT INTO approval_requests (id, run_id, assignment_id, scope_revision, origin, method, path_and_query,
-           rationale, request_preview, status, decided_by, decided_at, expires_at, created_at)
-         VALUES (?, ?, 'w-0', 1, 'https://app.acme-cloud.example', 'POST', ?, 'r', 'p', ?, ?, ?, ?, ?)`,
-      )
-      const rows = [
-        ['approved', 'auto-yolo'],
-        ['denied', 'auto-review:local-lab'],
-        ['denied', 'auto-review:local-lab'],
-      ] as const
-      rows.forEach(([status, by], i) =>
-        approval.run(`audit-ap-${i}`, runId, `/api/items/${i}`, status, by, at, at + 60_000, at),
-      )
       const { workspace_id } = db
         .prepare('SELECT workspace_id FROM runs WHERE id = ?')
         .get(runId) as { workspace_id: string }
@@ -249,7 +257,7 @@ describe('rendered run page', () => {
 
   for (const combo of COMBOS.filter(c => c.width >= 1280 && !c.reduced)) {
     it(
-      `overview, queue, activity and board at ${comboName(combo)}`,
+      `overview, activity and board at ${comboName(combo)}`,
       { timeout: 240_000 * CI_MULT },
       async t => {
         const { seeded } = h
@@ -291,16 +299,6 @@ describe('rendered run page', () => {
           await board.getByRole('button', { name: 'Agents (3)' }).click()
           await page.locator('[data-agent="w1"]').click()
           assert.deepEqual(await board.locator('[data-board-author]').allInnerTexts(), ['w1'])
-        })
-
-        await visit('queue', async page => {
-          const done = page.locator('[data-policy-group]')
-          if (!(await done.count())) await page.getByText('Done', { exact: true }).first().click()
-          await done.first().waitFor({ state: 'visible' })
-          const group = (d: string) => page.locator(`[data-policy-group="${d}"]`)
-          assert.match(await group('allowed').innerText(), /^Allowed by policy\s*1/)
-          assert.match(await group('denied').innerText(), /^Denied by policy\s*2/)
-          assert.equal(await group('denied').locator('[data-id]').count(), 2)
         })
 
         await visit('activity', async page => {

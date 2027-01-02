@@ -3,7 +3,7 @@
  * its convicted witness is the same. Its stored row stands (`policy-corroborated-assessments.ts` keeps the first one), so
  * another review could only cost money.
  *
- * The key is never the packet hash: a brief's label order and neutral tokens are fresh host draws, so no two packets of one
+ * The key is never the packet hash: a brief's confidence order and neutral tokens are fresh host draws, so no two packets of one
  * case are equal. It names the lead (one stored anew has no row) and the convicted witness, by its probe exchange, then
  * covers whatever may excuse the actor: the intake commit, the question, the sealed effect, the shown denials, each identity
  * read with the universe it ran in, the suspected grants, and whose record was written. Anything else new is a new key and
@@ -105,6 +105,5 @@ export const withoutConvicted = (
           kind: 'excluded',
           sourceLeadRef: entry.lead.id,
           reason: 'already_judged',
-          absorbed: [],
         },
   )

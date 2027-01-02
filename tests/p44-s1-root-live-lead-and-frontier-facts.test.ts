@@ -27,14 +27,14 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
-  'can seal the live effect (`effect_policy_open`) for policy review: ' +
-  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: object]
@@ -147,12 +147,15 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   )
   assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
-  const OPEN = '(authz,input_execution,header_contract) untested=anonymous'
+  const OPEN =
+    '(authz,input_execution,header_contract) ' +
+    'coverage=single_persona_2xx served=bob untested=anonymous proves=0'
   assert.deepEqual(
     next.split('\n').slice(1),
     [
+      NO_PROVES_LINE,
       `[host facts] unproved_served_claims=2 [GET /openapi.json ${OPEN}; GET /api/items/:id ${OPEN}]`,
-      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_2xx=bob)]',
+      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_acted=bob)]',
     ],
     'the footer keeps counts, each served read has a row, and no lead has one',
   )
@@ -210,12 +213,12 @@ function harness(leadPacket: LeadPacketReader = () => null) {
   const role = { kind: 'root', orchestrator, brief: '' } as const
   let state = FRESH_ROLE_PROGRESS
   const progress = (): string => {
-    const facts = roleProgressFacts(role, () => {}, state)
+    const facts = roleProgressFacts(role, () => {}, state, null)
     state = facts.state
     return facts.text
   }
   /** The full footer, as a fresh session reads it. */
-  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS).text
+  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS, null).text
   const spawn = (args: object) =>
     orchestrator.dispatch({
       id: 'c',
@@ -230,7 +233,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
 }
 
 describe('(b) spawned lead seqs', () => {
-  test('only a claim decrements open_leads; a spawn and a failed launch hold no lead', async () => {
+  test('only a claim decrements open_leads: a spawn on a lead takes one, a failed launch gives it back', async () => {
     const uses: number[] = []
     const h = harness(seq => {
       uses.push(seq)
@@ -251,11 +254,10 @@ describe('(b) spawned lead seqs', () => {
     assert.match(h.footer(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/)
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
-    assert.match(h.footer(), / open_leads=2 /, 'the worker claims its lead itself')
+    assert.match(h.progress(), / open_leads=1 /, 'the spawn claimed the lead for its worker')
     const wire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     h.board.leads.claim(2, 'w1', wire)
-    assert.match(h.progress(), / open_leads=1 /)
-    h.board.leads.claim(1, 'root', { readWire: cursor => ({ rows: [], cursor }) })
+    assert.equal(h.board.leads.claim(1, 'root', wire).kind, 'refused')
     assert.match(h.progress(), / open_leads=none/)
     assert.doesNotMatch(h.progress(), /open_leads/, 'a zero is stated once')
   })

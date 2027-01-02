@@ -25,6 +25,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -352,9 +353,9 @@ describe('v9 turn driver', () => {
           { role: 'user', content: 'Dossier.' },
         ],
       }
-      const actions = await driver(request)
+      const result = await driver(request)
       const ids = w.sent.slice(from).map(s => s.id)
-      return { actions, ids, counters: readTurnLlmCounters(actions) }
+      return { result, ids, counters: readTurnLlmCounters(result) }
     }
     const events = (kind: string) => storage.eventsAfter(runId, 0).filter(e => e.kind === kind)
     const failures = () =>
@@ -432,7 +433,7 @@ describe('v9 turn driver', () => {
     test(`an accepted stream's ${name} frame is never re-sent to the primary`, async t => {
       const d = await driven(t, [sse(CREATED, frame)])
       await d.runtime.run(async () => {
-        await d.turn('a').catch(() => undefined)
+        await d.turn('a')
         assert.equal(d.sent.filter(s => s.id === 'primary').length, 1)
       })
       assert.equal(d.events('v9.option7.provider_peak_load_retry').length, 0)
@@ -461,8 +462,8 @@ describe('v9 turn driver', () => {
         () => d.controller.abort(new Error('run cancelled')),
         'ref',
       )
-      const { actions, ids } = await d.turn('a')
-      assert.equal(actions.length, 0)
+      const { result, ids } = await d.turn('a')
+      assert.deepEqual(result, err({ kind: 'stopped' }))
       assert.deepEqual(ids, ['primary'])
       assert.equal(d.runtime.monotonicNow() - d.sent[0]!.atMs, jitter.minMs / 2)
     })
@@ -479,8 +480,8 @@ for (const [code, kind] of [
   ] as const)
     test(`a ${name} frame's numeric code ${code} is recorded as text and still types the failure`, () => {
       const failure = failureFromFrame(frame, { emitted: false })
-      assert.equal(failure.providerErrorCode, String(code))
-      assert.equal(failure.providerErrorStatus, code)
+      assert.equal(failure.errorFrame?.code, String(code))
+      assert.equal(failure.errorFrame?.status, code)
       assert.equal(failure.status, code)
       assert.equal(failure.kind, kind)
     })

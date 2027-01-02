@@ -80,7 +80,6 @@ function withStore<R>(fn: (storage: Store, projectId: string) => Promise<R> | R)
       requestId: randomUUID(),
       name: 'Platform scope producer',
       seeds: [ORIGIN],
-      environment: 'public',
     })
     return Promise.resolve(fn(storage, projectId)).finally(done)
   } catch (error) {

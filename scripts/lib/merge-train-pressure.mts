@@ -6,7 +6,7 @@
  *
  *   node scripts/lib/merge-train-pressure.mts admit --stream <s> --priority critical|high|normal|low
  *        --mode implement|research|review|ops [--critical-reason merge-infra|main-red|p0] [--lease a,b,...]
- *        [--repair-class conflict-repair|post-merge-p0|flaky-fix] [--json]
+ *        [--repair-class conflict-repair|post-merge-p0|flaky-fix] [--hold] [--json]
  *     -> {"kind":"admit","stream":…,"why":{"kind":…}} | {"kind":"park","stream":…,"prediction":{"kind":…},"position":…}
  *   node scripts/lib/merge-train-pressure.mts release --stream <s> [--json]   operator release of a parked run
  *   node scripts/lib/merge-train-pressure.mts status [--json]                 predicted wait, parked runs, last release
@@ -19,15 +19,19 @@
  * the train host is down or unrecorded.
  *
  * Prediction (PRESSURE-FRESH-STATS a, merge-train-queue-wait.mts): the LIVE wait of the oldest non-held `queued` ticket
- * of `<queue dir>/merge-train-queue.json` (waiting since the latest of `enqueuedAt` and `requeues[].at`). No queued
- * ticket ahead always admits; otherwise it parks only while that oldest wait exceeds 20 min
+ * of `<queue dir>/merge-train-queue.json` (waiting since the latest of `enqueuedAt` and `requeues[].at`) that the next
+ * group may take (merge-train-batch-size.mts). Left out (`WaitsFor`): a ticket whose own pre-enqueue check is being run
+ * again (`recheck_pending`, its owner alive), one that gates alone, and a `low` one, which others overtake on purpose:
+ * parking new work lands none of them sooner (2027-01-02: such tickets, up to 177 min old, parked 11 runs). `status`
+ * names the oldest left-out one. No such queued ticket ahead always admits; otherwise it parks only while that oldest wait exceeds 20 min
  * (`PRESSURE_QUEUED_WAIT_TARGET_MS`). No queue-count cap and no historical window: the pressure clears the moment the
  * old ticket is claimed or lands. The in-flight count and the 60 min landed e2l median (merge-train-e2l.mts) are
  * `status` telemetry only. A run never counts its own stream's ticket as waiting ahead of it.
  *
  * Rules: under target admits every run; over target parks it. Never parked: `--mode research|review|ops`, an operator
  * `--critical-reason`, a red main (`main-red.lock` in the gate dir), a lease that is wholly merge-train tooling
- * (merge-train-priority.mts `isTrainToolingDiff`), and (NEVER-AGAIN a, superseding BACKPRESSURE-2's "a post-merge P0
+ * (merge-train-priority.mts `isTrainToolingDiff`), a held run that may write tests only (`proof_only`: a prove-review.mts
+ * review adds nothing to the train), and (NEVER-AGAIN a, superseding BACKPRESSURE-2's "a post-merge P0
  * fix parks") every queue-unblocking repair run (`repairClassOf`): a conflict repair (`targetBranch` / `remerge-*`), a
  * post-merge P0 fix (`fix-p0-*`) or a flaky-test fix (`fix-flaky-*`). Any other
  * `--priority critical` run (TD-FASTTRACK b, `critical_priority`; the dispatcher defaults its reason to `p0`) is
@@ -44,9 +48,9 @@
  * `malformedLedgerLines`); the next append terminates a torn tail first so it never glues onto it.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { bootIdentity, type OwnerAlive, sameOwner } from './boot-safe-lock.mts'
+import { bootIdentity, ownerAlive, type OwnerAlive, sameOwner } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 import {
   resolveKovoStateDir,
@@ -60,6 +64,7 @@ import {
   measureNormalE2l,
   type NormalE2l,
 } from './merge-train-e2l.mts'
+import { gatesAlone } from './merge-train-batch-size.mts'
 import { activeHold, type HoldView, type OperatorHold } from './merge-train-operator.mts'
 import {
   PRESSURE_QUEUED_WAIT_TARGET_MS,
@@ -71,6 +76,8 @@ import {
 } from './merge-train-queue-wait.mts'
 import {
   TICKET_PRIORITIES,
+  entryPriority,
+  isTestsOnlyDiff,
   isTrainToolingDiff,
   parseCriticalReason,
   parseTicketPriority,
@@ -98,6 +105,7 @@ import {
   type RepairClass,
   type RunMode,
 } from './merge-train-pressure-ledger.mts'
+import { recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { statCached } from './stat-cached-read.mts'
 
 const LEDGER_LOCK = {
@@ -140,6 +148,8 @@ export interface AdmitRequest {
   readonly lease: readonly string[]
   /** NEVER-AGAIN (a): a queue-unblocking repair run (`repairClassOf`) never parks; null = an ordinary run. */
   readonly repair: RepairClass | null
+  /** `--hold`: the run's branch is never enqueued, so it adds nothing to the train. */
+  readonly held: boolean
 }
 
 /** The structured repair facts of one run (kovo-dispatch: the job / node target). */
@@ -186,13 +196,19 @@ const queuedWaitTargetMin = PRESSURE_QUEUED_WAIT_TARGET_MS / 60_000
 // Inputs (any throw here is an input failure: the caller fails open)
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * What a queued ticket waits for. `operator_hold`: kept queued on purpose (merge-train-operator.mts); `own_check`: its
+ * pre-enqueue check is being run again by a live process (a dead owner's ticket is claimable: it waits for the train);
+ * `own_turn`: it gates alone, in no group; `higher_priority`: a `low` one, which the other lanes overtake.
+ */
+type WaitsFor = 'train' | 'operator_hold' | 'own_check' | 'own_turn' | 'higher_priority'
+
 type LiveTicket =
-  /** `held`: an operator hold keeps it queued on purpose (merge-train-operator.mts), never waiting on the train. */
   | {
       readonly state: 'queued'
       readonly branch: string
       readonly stream: string | null
-      readonly held: boolean
+      readonly waitsFor: WaitsFor
       readonly sinceMs: number
     }
   | { readonly state: 'in_flight'; readonly branch: string; readonly stream: string | null }
@@ -221,6 +237,19 @@ function readQueue(file: string): QueueDoc {
   return { entries: data.entries, holds: holds as OperatorHold[] }
 }
 
+function waitsFor(
+  q: QueueDoc,
+  e: Record<string, unknown>,
+  branch: string,
+  queueDir: string,
+): WaitsFor {
+  if (activeHold(q as HoldView, branch) !== null) return 'operator_hold'
+  const recheck = recheckPendingFact(e)
+  if (recheck !== null && ownerAlive(recheck.pid, recheck.owner)) return 'own_check'
+  if (gatesAlone({ ...e, branch, sha: String(e.sha) }, queueDir)) return 'own_turn'
+  return entryPriority(e) === 'low' ? 'higher_priority' : 'train'
+}
+
 function liveTickets(file: string, q: QueueDoc): LiveTicket[] {
   const live: LiveTicket[] = []
   for (const e of q.entries as Record<string, unknown>[]) {
@@ -237,8 +266,12 @@ function liveTickets(file: string, q: QueueDoc): LiveTicket[] {
       throw new Error(
         `merge-train queue ${file}: queued ticket ${e.branch} without a parseable enqueue time`,
       )
-    const held = activeHold(q as HoldView, e.branch) !== null
-    live.push({ ...ticket, state: 'queued', held, sinceMs })
+    live.push({
+      ...ticket,
+      state: 'queued',
+      waitsFor: waitsFor(q, e, e.branch, dirname(file)),
+      sinceMs,
+    })
   }
   return live
 }
@@ -282,11 +315,25 @@ function pressureOf(inputs: Inputs, self: string | null): Pressure {
     t => self === null || (t.stream !== self && t.branch !== `agents/${self}`),
   )
   const prediction = predict({
-    queuedSinceMs: ahead.flatMap(t => (t.state === 'queued' && !t.held ? [t.sinceMs] : [])),
+    queuedSinceMs: ahead.flatMap(t =>
+      t.state === 'queued' && t.waitsFor === 'train' ? [t.sinceMs] : [],
+    ),
     inFlight: ahead.filter(t => t.state === 'in_flight').length,
     nowMs: inputs.nowMs,
   })
   return assess(prediction)
+}
+
+/** The longest-waiting queued ticket the pressure leaves out, so that nobody forgets it (never one held on purpose). */
+function oldestLeftOut(inputs: Inputs) {
+  const oldest = inputs.tickets
+    .flatMap(t =>
+      t.state === 'queued' && t.waitsFor !== 'train' && t.waitsFor !== 'operator_hold' ? [t] : [],
+    )
+    .sort((a, b) => a.sinceMs - b.sinceMs)[0]
+  if (oldest === undefined) return null
+  const waitMin = Math.max(0, Math.round((inputs.nowMs - oldest.sinceMs) / 60_000))
+  return { branch: oldest.branch, waitMin, waitsFor: oldest.waitsFor }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -300,6 +347,7 @@ function exemption(req: AdmitRequest, p: Paths): ExemptReason | null {
   if (req.priority === 'critical') return 'critical_priority' // TD-FASTTRACK b: a critical run never parks
   if (existsSync(p.redLock)) return 'main_red'
   if (isTrainToolingDiff(req.lease)) return 'train_tooling'
+  if (req.held && isTestsOnlyDiff(req.lease)) return 'proof_only'
   return null
 }
 
@@ -513,6 +561,7 @@ export async function status(env: Env) {
     queuedWaitTargetMin,
     prediction: pressure?.prediction ?? null,
     overTarget: pressure ? pressure.kind === 'over' : null,
+    oldestLeftOut: inputs ? oldestLeftOut(inputs) : null,
     // Telemetry only: the landed e2l of the last 60 min (median / sample count / excluded), never a parking trigger.
     e2lMedianMin: inputs ? e2lMedianMin(inputs.e2l) : null,
     e2lSamples: inputs?.e2l.samplesMin.length ?? null,
@@ -577,10 +626,11 @@ function parseAdmit(values: Record<string, string | boolean | undefined>): Admit
   const stream = requireStream(str('stream'))
   const repair =
     parseRepairClass(str('repair-class')) ?? repairClassOf({ stream, targetBranch: null })
-  return { stream, priority, mode: parseMode(str('mode')), criticalReason, lease, repair }
+  const held = values.hold === true
+  return { stream, priority, mode: parseMode(str('mode')), criticalReason, lease, repair, held }
 }
 
-/** `queued=<n> oldest_queued_wait_min=<m|none> in_flight=<k>` (queued: non-held tickets waiting ahead). */
+/** `queued=<n> oldest_queued_wait_min=<m|none> in_flight=<k>` (queued: tickets ahead that wait for the train). */
 function predictionText(p: Prediction): string {
   switch (p.kind) {
     case 'drained':
@@ -607,6 +657,7 @@ async function main(argv: readonly string[]): Promise<number> {
       'critical-reason': { type: 'string' },
       lease: { type: 'string' },
       'repair-class': { type: 'string' },
+      hold: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
     },
     strict: true,
@@ -630,6 +681,7 @@ async function main(argv: readonly string[]): Promise<number> {
         s,
         [
           `${s.prediction ? predictionText(s.prediction) : 'prediction=unknown'} queued_wait_target_min=${s.queuedWaitTargetMin} over_target=${s.overTarget}`,
+          `oldest_left_out=${s.oldestLeftOut ? `${s.oldestLeftOut.branch} wait_min=${s.oldestLeftOut.waitMin} waits_for=${s.oldestLeftOut.waitsFor}` : 'none'}`,
           `e2l_median_min=${s.e2lMedianMin ?? 'none'} e2l_samples=${s.e2lSamples} excluded_e2l_tickets=${s.excludedE2lTickets} main_red=${s.mainRed}`,
           `parked=${s.parkedCount}${s.parked.map(x => ` ${x.stream}(${x.priority})`).join('')}`,
           `last_release=${s.lastRelease ? `${s.lastRelease.stream}@${s.lastRelease.at} via ${s.lastRelease.cause.kind}` : 'none'}`,

@@ -15,7 +15,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
@@ -63,6 +63,11 @@ function attempt({
   const facts = [
     ...(granted
       ? [
+          // The same write, refused before the grant: the flip is proven.
+          hop('refused', {
+            ...{ ...json, method: 'PATCH', actorPersona: 'member', status: 403 },
+            ...{ requestBody: JSON.stringify({ title: TITLE }), responseBody: '{}' },
+          }),
           hop('grant', {
             ...{ ...json, method: 'PATCH', path: '/api/members/9' },
             ...{ requestBody: '{"user":"member","role":"admin"}', responseBody: '{"ok":true}' },
@@ -171,14 +176,16 @@ describe('TP: a retry that adds to the kept attempt rides as an alternate', () =
     assert.equal(arguedOn(review([polluted, clean])), 'b-probe')
   })
 
-  test('a sealed effect is argued where the first attempt was only served, in one universe', () => {
+  test('a witnessed effect is argued where the first attempt was only accepted, in one universe', () => {
     for (const on of [undefined, CANONICAL, fork('f-1')]) {
       const served: Attempt = { id: 'a', on }
       const sealed: Attempt = { id: 'b', on, effect: true }
       const alone = review([served])
-      assert.equal(alone.kind === 'excluded' && alone.reason, 'unwitnessed_source_only')
+      assert.equal(alone.kind === 'review' && alone.case.effect.kind, 'accepted_write')
       assert.deepEqual(select(served, sealed), KEPT_BOTH)
-      assert.equal(arguedOn(review([served, sealed])), 'b-probe')
+      const both = review([served, sealed])
+      assert.equal(arguedOn(both), 'b-probe')
+      assert.equal(both.kind === 'review' && both.case.effect.kind, 'state_delta')
     }
   })
 

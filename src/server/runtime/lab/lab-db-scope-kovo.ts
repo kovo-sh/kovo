@@ -2,8 +2,9 @@
  * DJ-DBDIFF S2: lab DB discovery for both lab shapes (`layer: runtime`), closing the `LabDbScope` gap for targets the
  * `LabRunner` booted itself. Both scopes reuse the ONE container-to-connection path (`candidateConnections`:
  * `inspectContainerMeta` env / `serverConnection` for PostgreSQL / MySQL / MariaDB, `findSqlite` for SQLite):
- *  - `kovo_lab`: every container stamped `dev.kovo.run=<runId>` (`LAB_LABELS.run`), the run's own booted lab, but Kovo's
- *    own SQLite helpers: they hold no database, they mount the app's;
+ *  - `kovo_lab`: the run's own booted services: every container stamped `dev.kovo.run=<runId>` (`LAB_LABELS.run`) that
+ *    names a `dev.kovo.service` and no `dev.kovo.role`. Kovo stamps a role on all it adds beside them: a fork and its
+ *    cloned DB servers (copies, never the live data), relays, sensors and SQLite helpers;
  *  - `compose_project`: a warm-farm compose project (`labDbConnections`, its DSN-alias anchoring included);
  *  - `attach_origin`: a running target attached by its loopback origin, resolved to its compose project through the
  *    container publishing its port (`resolveAttachContainersByOrigin`, podman label parity as the target log reader).
@@ -20,7 +21,8 @@ import {
   labDbConnections,
   type LabContainerRuntime,
 } from './lab-db-plant-startup.ts'
-import { LAB_LABELS, LAB_SQLITE_HELPER_ROLE } from './lab-labels.ts'
+import { LAB_LABELS } from './lab-labels.ts'
+import { LAB_BOOT_TMPFS_TARGET } from './lab-proxy-container-args.ts'
 import { SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
@@ -80,21 +82,21 @@ export async function discoverKovoLabDbConnections(
       return discoverKovoLabDbConnections(exec, project, signal, excludeContainerIds)
     }
     case 'kovo_lab': {
-      // The listing names the role: a helper may be gone before an `inspect` could tell it.
-      const row = `{{.ID}} {{.Label "${LAB_LABELS.role}"}}`
+      // The listing names both labels: a fork or a helper may be gone before an `inspect` could tell them.
+      const row = `{{.ID}} {{.Label "${LAB_LABELS.service}"}} {{.Label "${LAB_LABELS.role}"}}`
       const ofRun = `label=${LAB_LABELS.run}=${runId}`
       const argv = ['ps', '--no-trunc', '--filter', ofRun, '--format', row]
       assertSandboxRuleArgv(argv, 'lab')
       const ids = (await exec.run(argv, signal))
         .split('\n')
         .map(line => line.trim().split(' '))
-        .flatMap(([id, role]) => (id && role !== LAB_SQLITE_HELPER_ROLE ? [id] : []))
+        .flatMap(([id, service, role]) => (id && service && !role ? [id] : []))
       // Every container is inspected and searched concurrently; connections keep the container order.
       const perContainer = await Promise.all(
         [...new Set(ids)].map(async (id): Promise<KovoLabDbDiscovery> => {
           const read = await inspectContainerMeta(exec, id, signal)
           return read.kind === 'inspected'
-            ? candidateConnections(read.meta, exec, signal, runId)
+            ? candidateConnections(read.meta, exec, signal, runId, [LAB_BOOT_TMPFS_TARGET])
             : { conns: [], gaps: [dbUnreachable(read.detail)] }
         }),
       )

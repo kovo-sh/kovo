@@ -16,15 +16,16 @@ import {
   parseDecodedFormUrlEncodedPlane,
   parseDecodedQueryPlane,
 } from '../../core/http/decoded-param-plane.ts'
+import { isOk } from '../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
+import { sendCounted } from './choreography/public-page-twins.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
+import { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
 
 const COUNTER = 'coding_prove.neg_control.open_redirect.benign_twin'
 
@@ -143,11 +144,7 @@ export async function armRedirectBenignTwin(
     core.onCounter?.(`${COUNTER}.skipped.${twin.reason}`)
     return
   }
-  try {
-    await dispatchExchange(core, state, twin.persona, twin.request)
-    core.onCounter?.(`${COUNTER}.sent`)
-  } catch (err) {
-    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-    core.onCounter?.(`${COUNTER}.failed.${kind}`)
-  }
+  const send = () => sendExchange(core, state, twin.persona, twin.request)
+  const sent = await sendCounted(core, send, `${COUNTER}.failed`)
+  if (isOk(sent)) core.onCounter?.(`${COUNTER}.sent`)
 }

@@ -6,6 +6,7 @@ import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import { endpointOn } from './lab-fork-cloned-server.ts'
 import type { ForkIsolation } from './lab-fork-cloned-server.ts'
 import { errDetail } from './lab-fork-lifetime.ts'
+import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import type { ForkLifetime } from './lab-fork-pool-types.ts'
 import { removeLabForkTarget, writeLabForkTarget } from './lab-proxy-relay.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
@@ -17,13 +18,17 @@ interface RestartSite {
   readonly containerId: string
   readonly forkId: string
   readonly isolation: Pick<ForkIsolation, 'network' | 'appBridges'>
+  /** Every frozen sibling of the stack, and whose network its clone runs in. */
+  readonly siblings: readonly (Pick<OpaqueSiblingS0, 'netnsOwner'> & {
+    readonly live: Pick<OpaqueSiblingS0['live'], 'name'>
+  })[]
   readonly proxyDir: string
   readonly port: number
   readonly health: Omit<Parameters<typeof waitForForkHealthOrExit>[1], 'containerName'>
 }
 
 const BOOT_FORMAT =
-  '[{{json .Id}},{{json .State.StartedAt}},{{json .State.Pid}},{{json .State.Running}},{{json .NetworkSettings.Networks}}]'
+  '[{{json .ID}},{{json .State.StartedAt}},{{json .State.Pid}},{{json .State.Running}},{{json .NetworkSettings.Networks}}]'
 
 const runningBoot = z.tuple([
   z.string(),
@@ -149,7 +154,11 @@ async function coldRestartAppContainer(
   }
 }
 
-/** Bind the app ID and the sensor watch to one launch and drain any restart before its containers are removed. */
+/**
+ * Bind the app ID and the sensor watch to one launch and drain any restart before its containers are removed. An app
+ * whose network other containers joined is never restarted: it would come back in a new network without them, and
+ * restarting them too would lose what they hold in memory, which a proof would then blame on the app.
+ */
 export function bindForkColdRestart(
   site: RestartSite,
   lifetime: ForkLifetime,
@@ -167,7 +176,11 @@ export function bindForkColdRestart(
     await active
     await releaseSensors()
   })
+  const joined = site.siblings.filter(({ netnsOwner }) => netnsOwner.kind === 'primary')
+  const containers = Object.freeze(joined.map(({ live }) => live.name))
   return async signal => {
+    if (containers.length > 0)
+      return Object.freeze({ kind: 'unsupported', reason: 'shared_network', containers })
     if (active !== null)
       return Object.freeze({
         kind: 'failed',

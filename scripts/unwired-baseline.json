@@ -5,18 +5,6 @@
   ],
   "keepUnwired": [
     {
-      "key": "src/server/core/scope/policy.ts::evaluateSignedScopeRequest",
-      "disposition": "keep-unwired",
-      "ticket": "MEASURED-GATE-SIGNED-SCOPE",
-      "reason": "Precision-sensitive signed-scope request enforcement; keep unwired until measured-gate ticket lands."
-    },
-    {
-      "key": "src/server/core/scope/policy.ts::signScopeManifest",
-      "disposition": "keep-unwired",
-      "ticket": "MEASURED-GATE-SIGNED-SCOPE",
-      "reason": "Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands."
-    },
-    {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
       "disposition": "keep-unwired",
       "ticket": "C60-W1-S1B-WIRING",
@@ -69,8 +57,7 @@
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
-    "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-fork-universe.ts::transitionToTwinFork"
+    "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
   ],
   "ticketedAdditions": [
     {
@@ -167,12 +154,6 @@
       "key": "src/server/runtime/lab/lab-sql-canary-plant.ts::readSqlCanaryCell",
       "owner": "kvm-witnesses",
       "ticket": "kvmw-w2-sql-canary-wiring",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-fork-universe.ts::transitionToTwinFork",
-      "owner": "k2-w0-d-fork-pair-custody",
-      "ticket": "K2-W2-A-HOST-WIRING-KIS",
       "expires": "2027-01-31"
     }
   ]

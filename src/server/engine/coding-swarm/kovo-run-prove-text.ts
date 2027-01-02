@@ -5,7 +5,8 @@
  * One structured model, two serializations: {@link buildProveJsonV2} is the `--json` v2 document and
  * {@link renderProveRunPlainText} is a pure projection of that same document, so the two never drift.
  *   - line 1 is the single-line header grammar ({@link formatProveHeader} / {@link parseProveHeader}, exact round trip):
- *     `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>` or `CONFIRMED <oracle>[/<mode>] r<round>`;
+ *     `CONFIRMED <oracle>[/<mode>] r<round>`, `SEALED [policy_sealed] <reasonCode> <oracle>[/<mode>] r<round>` (handed to the
+ *     Tier 2 policy review, no failure) or `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>`;
  *     the bracketed kind is the `proveDispositionOf` kind verbatim (never a second classifier);
  *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
  *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
@@ -14,11 +15,12 @@
  *     reads) and `example:` its worked script, printed whole on its first hit in the conversation, else `example: <id> is
  *     shown in p<N> above`; both precede every evidence block;
  *   - `kernel:` the kernel's typed miss: an obligation's fields (`code`, `cause.kind` + its `cause.<operand>=` fields,
- *     `unmet`) or a causal primitive and its `cause.reason=`; one `candidate:` line per non-first universal candidate's own rejection facts;
+ *     `unmet`), every open contract slot (`gaps=`, `contractGapIdOf`) or a causal primitive and its `cause.reason=`; one `candidate:` line per non-first universal candidate's own rejection facts;
+ *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line), ahead of
+ *     the longer timeline so a `head` preview shows the line to fix;
  *   - `timeline:` one row per recorded exchange (`#<step> <exchangeId> <status> <METHOD> <path>`), the Round-2 diverged
  *     step marked with its raw `r1=` / `r2=` statuses, then ` | ` and the row's computed wire trace (persona, role tag,
  *     sent keys, seen shape);
- *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line);
  *   - `roles:` / `sweep:` the rejection's settlement diagnostics ({@link proveDiagnosticsOf}: missing role
  *     tags), on EVERY miss (never only the first) and persisted in `p<N>.json`;
  *   - `hint:` / `console:` / `escalation:` the outcome's own host lines, `recipe:` the session's first-miss registry
@@ -43,9 +45,10 @@ import {
   type PlainRejectHint,
   plainRejectHintOf,
 } from '../../verify/coding-prove/prove-reject-plain-text.ts'
-import type {
-  ProveRejectionFacts,
-  RejectRepeatCount,
+import {
+  contractGapIdOf,
+  type ProveRejectionFacts,
+  type RejectRepeatCount,
 } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { scriptCodeFrameOf } from '../../verify/coding-prove/prove-ts-typecheck.ts'
 import {
@@ -78,6 +81,7 @@ export const proveReasonTokenOf = (reasonCode: string | null): string => reasonC
 /** Every `ProveDispositionKind` the header grammar parses (a kind missing here fails the round trip closed). */
 const DISPOSITION_KINDS = [
   'confirmed',
+  'policy_sealed',
   'not_applicable',
   'no_round',
   'host_unarmed',
@@ -109,11 +113,15 @@ const routeOf = (h: ProveHeader): string => (h.mode === null ? h.oracle : `${h.o
 export const isProveHeaderToken = (s: string): boolean =>
   s !== '' && [...s].every(c => c.trim() !== '')
 
+/** The verdict word of an unconfirmed header: a sealed round is handed to the policy review, never a failed prove. */
+const unconfirmedWordOf = (kind: Exclude<ProveDispositionKind, 'confirmed'>) =>
+  kind === 'policy_sealed' ? 'SEALED' : 'REJECTED'
+
 /** The header line, a pure function of the header grammar (total: callers validate with the round trip). */
 function headerLineOf(h: ProveHeader): string {
   const tail = `${routeOf(h)} r${h.round}`
   if (h.kind === 'confirmed') return `CONFIRMED ${tail}`
-  return `REJECTED [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
+  return `${unconfirmedWordOf(h.kind)} [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
 }
 
 /** Parse one header line; `null` for anything outside the grammar (fail closed, never a guessed field). */
@@ -134,7 +142,8 @@ export function parseProveHeader(line: string): ProveHeader | null {
   const kind = bracket.startsWith('[') && bracket.endsWith(']') ? bracket.slice(1, -1) : ''
   if (!isProveHeaderToken(reason)) return null
   const reasonCode = reason === NO_REASON ? null : reason
-  if (verdict !== 'REJECTED' || !isDispositionKind(kind) || kind === 'confirmed') return null
+  if (!isDispositionKind(kind) || kind === 'confirmed') return null
+  if (verdict !== unconfirmedWordOf(kind)) return null
   return { kind, reasonCode, oracle, mode, round }
 }
 
@@ -241,6 +250,8 @@ export interface ProveJsonV2 {
   readonly disposition: ProveDispositionKind
   /** Whom the verdict settles its operation for (`actor`, `claim`: the route stays open for the rest). */
   readonly scope: ProveDispositionScope
+  /** Why no Tier 1 claim accepts this shape (`null`: none ruled out); the plain text says it in `diagnosis:`. */
+  readonly tier1Reach: ProveDisposition['tier1Reach']
   readonly reasonCode: string | null
   readonly operationKey: string | null
   readonly receiptId: string | null
@@ -293,7 +304,8 @@ function kernelFieldsOf(
   text: (raw: string) => string,
 ): ProveKernelFields | null {
   if (facts === undefined) return null
-  const gaps = facts.contractGaps.map(g => g.slot)
+  // `core` erases a gap to its slot; the wire still carries the verify-owned union.
+  const gaps = (facts as ProveRejectionFacts).contractGaps.map(contractGapIdOf)
   const w: Readonly<Record<string, unknown>> | null = facts.witness
   if (w === null)
     return gaps.length === 0
@@ -332,7 +344,7 @@ function factLinesOf(facts: ProveRejectionFactsWire | undefined): string[] {
 export function rejectHintOf(o: ProofScriptOutcome): PlainRejectHint | null {
   if (o.confirmed) return null
   const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
-  if (witness === null || witness.kind === 'contract_slot') return null
+  if (witness === null || !('fact' in witness)) return null
   return witness.fact ? plainRejectHintOf(witness.fact) : null
 }
 
@@ -416,6 +428,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     header: formatProveHeader(header),
     disposition: d.kind,
     scope: d.scope,
+    tier1Reach: d.tier1Reach,
     reasonCode: d.reasonCode,
     operationKey: dispositionKeyOf(d),
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,
@@ -493,8 +506,8 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     ...doc.cleanup,
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
     ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),
-    ...renderProveWireTimelineLines(doc.timeline, doc.diagnostics.trace),
     ...(doc.codeFrame.length === 0 ? [] : ['frame:', ...doc.codeFrame.map(l => `  ${l}`)]),
+    ...renderProveWireTimelineLines(doc.timeline, doc.diagnostics.trace),
     ...(doc.console.length === 0 ? [] : ['console:', ...doc.console.map(l => `  ${l}`)]),
     ...(doc.escalation === null ? [] : [`escalation: ${JSON.stringify(doc.escalation)}`]),
     ...(doc.repeatCount === null || doc.repeatCount.crossRoute < 2

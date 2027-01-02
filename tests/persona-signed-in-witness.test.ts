@@ -92,7 +92,6 @@ async function spa(
   const origins = [origin, ...(app.elsewhere ?? [])]
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Signed-in witness', seeds: origins },
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
@@ -137,7 +136,6 @@ async function spa(
     addAddress: (origin: string) =>
       storage.projectsRepo.addProjectAsset({
         ...{ requestId: randomUUID(), projectId, origin, source: 'API', thirdParty: false },
-        includeSubdomains: false,
       }),
     asked,
   }

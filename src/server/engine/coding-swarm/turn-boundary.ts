@@ -12,9 +12,12 @@ import type { TurnProgress } from '../../core/budgets/turn-gate.ts'
 import { parseVariantOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { BoardLeadHost, BoardLeadRow } from './board-lead-lifecycle.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
+import { leadStateLabel } from './lead-state-machine.ts'
+import { formatLeadSealNotices, type LeadSealNotice } from './policy-seal-facts.ts'
 import * as role from './root-session.ts'
 import type { RootFrontier } from './root-surface-facts.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
+import type { RouteLedgerTally } from './surface-rows.ts'
 import { renderSwarmBoardEvent, type SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmResponse } from './swarm-llm-types.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
@@ -60,6 +63,8 @@ interface WireFeedbackState {
   readonly pending: WireAnswers
   /** In the current conversation already. */
   readonly shown: WireAnswers
+  /** `<lead>:<round>` of every seal shown beside a lead in the current conversation. */
+  readonly shownSeals: Set<string>
 }
 
 /** What a session was already shown, carried from one boundary to the next. */
@@ -68,8 +73,6 @@ export interface TurnBoundaryState {
   seenResets: number
   /** The role facts the current conversation was shown. */
   roleProgress: role.RoleProgressState
-  /** The worker-event batch the current conversation holds and no turn has acted on. */
-  pushedBatch: string | null
   /** Frontier as of the last worker-event push in this conversation. */
   pushedFrontier: RootFrontier | null
   readonly wire: WireFeedbackState
@@ -78,9 +81,11 @@ export interface TurnBoundaryState {
 export const freshTurnBoundary = (): TurnBoundaryState => ({
   seenResets: 0,
   roleProgress: role.FRESH_ROLE_PROGRESS,
-  pushedBatch: null,
   pushedFrontier: null,
-  wire: { cursor: 0, head: 0, leadRevision: 0, pending: new Map(), shown: new Map() },
+  wire: {
+    ...{ cursor: 0, head: 0, leadRevision: 0 },
+    ...{ pending: new Map(), shown: new Map(), shownSeals: new Set() },
+  },
 })
 
 /** Ask the model, or end the session. */
@@ -100,14 +105,14 @@ export async function runRootTurnBoundary(
   await session.checkpointIfOverflowing()
   if (session.checkpointResets !== state.seenResets) await appendResumeFacts(d, state)
   if (!o.admitTurn()) return { kind: 'stop', reason: 'budget' }
-  await pushWorkerEvents(d, state)
-  await appendProgress(d, state)
+  const surface = await pushWorkerEvents(d, state)
+  await appendProgress(d, state, surface)
   return { kind: 'ask' }
 }
 
 /**
  * Append the role's unseen board events (one `user` message) and advance the session's board cursor, then the answers other
- * workers drew on the routes of the leads it follows (one more).
+ * workers drew on the routes of the leads it follows (one more), then what anyone sealed there (one more).
  */
 export async function deliverBoardDelta(
   d: Pick<TurnBoundaryDeps, 'o' | 'session' | 'swarmCounter' | 'readWire'>,
@@ -126,6 +131,12 @@ export async function deliverBoardDelta(
   if (content !== null) {
     swarmCounter('board.wire_feedback_delivered', answers.length)
     await session.append({ role: 'user', content })
+  }
+  const notices = unseenLeadSeals(o, wire.shownSeals)
+  const sealed = formatLeadSealNotices(notices)
+  if (sealed !== null) {
+    swarmCounter('board.seal_feedback_delivered', notices.length)
+    await session.append({ role: 'user', content: sealed })
   }
   return events
 }
@@ -191,6 +202,29 @@ function unseenWireAnswers(
 }
 
 /**
+ * The access-control seals on the routes of the leads this session holds or posted, its own included, each once per lead and
+ * conversation: a claimed lead stays with its holder, who decides what is left to prove. The Root reads every seal as a
+ * foothold, so it is told beside its own leads alone.
+ */
+function unseenLeadSeals(
+  { board: { leads }, role: session, workerId }: TurnBoundaryDeps['o'],
+  shown: Set<string>,
+): readonly LeadSealNotice[] {
+  if (!role.followsWireAnswers(session) || leads.sealedFootholds.length === 0) return []
+  return leads.rows().flatMap(({ lead, state }) => {
+    const isHeld = state.kind === 'claimed' && state.workerId === workerId
+    const isOwn =
+      lead.workerId === workerId &&
+      (state.kind === 'open' || state.kind === 'claimed' || state.kind === 'settled_policy_sealed')
+    if (!isHeld && !isOwn) return []
+    const keyOf = (roundId: string) => `${lead.seq}:${roundId}`
+    const seals = leads.seals.onLead(lead).filter(s => !shown.has(keyOf(s.roundId)))
+    for (const s of seals) shown.add(keyOf(s.roundId))
+    return seals.length === 0 ? [] : [{ seq: lead.seq, state: leadStateLabel(state), seals }]
+  })
+}
+
+/**
  * The recorded answers as raw facts, one line each (`null`: none): the exact route, who sent it, the status, the round. The
  * host adds no reading of its own, so one persona's 403 never stands for another route, persona or object.
  */
@@ -205,31 +239,30 @@ export function formatHostWireFeedbackTuples(
 }
 
 /**
- * A turn was served with the pushed batch in context. An empty glitch acknowledges nothing: its retries may end in a
- * fresh conversation, which must be given the batch again.
+ * A turn was served with the pushed batch in context. An empty glitch (no thinking either) acknowledges nothing: its
+ * retries may end in a fresh conversation, which must be given the batch again.
  */
 export function acknowledgeWorkerEvents(
   session: role.SwarmSessionRole,
-  state: TurnBoundaryState,
-  res: Pick<SwarmLlmResponse, 'text' | 'toolCalls'>,
+  { text, thinking = '', toolCalls }: Pick<SwarmLlmResponse, 'text' | 'thinking' | 'toolCalls'>,
 ): void {
-  if (state.pushedBatch === null || (res.toolCalls.length === 0 && res.text.trim() === '')) return
-  role.workerEventsOf(session)?.ackEvents(state.pushedBatch)
-  state.pushedBatch = null
+  if (toolCalls.length === 0 && text.trim() === '' && thinking.trim() === '') return
+  role.workerEventsOf(session)?.eventsRead()
 }
 
 /** A fresh `<worker>.r<N>` conversation's resume facts; it was shown no role facts and no worker events yet. */
 async function appendResumeFacts(
-  { session, latestRound }: TurnBoundaryDeps,
+  { o, session, latestRound }: TurnBoundaryDeps,
   state: TurnBoundaryState,
 ): Promise<void> {
   state.seenResets = session.checkpointResets
   state.roleProgress = role.FRESH_ROLE_PROGRESS
-  state.pushedBatch = null
+  role.workerEventsOf(o.role)?.conversationOpened()
   state.pushedFrontier = null
-  const { pending, shown } = state.wire
+  const { pending, shown, shownSeals } = state.wire
   for (const [key, row] of shown) pending.set(key, row)
   shown.clear()
+  shownSeals.clear()
   state.wire.head = 0
   const content = renderCheckpointResumeFacts({
     reset: state.seenResets,
@@ -238,27 +271,30 @@ async function appendResumeFacts(
   await session.append({ role: 'user', content }, { metadata: { checkpointResumeFacts: true } })
 }
 
-/** Append the unacknowledged worker events, once per conversation. */
+/** Append the worker events the conversation does not hold yet; the surface tally they were read off (`null`: none pushed). */
 async function pushWorkerEvents(
   { o, session, swarmCounter }: TurnBoundaryDeps,
   state: TurnBoundaryState,
-): Promise<void> {
-  const batch = role.workerEventsOf(o.role)?.peekEvents() ?? null
-  if (batch === null || batch.batchId === state.pushedBatch) return
+): Promise<RouteLedgerTally | null> {
+  const events = role.workerEventsOf(o.role)
+  const batch = events?.peekEvents() ?? null
+  if (batch === null) return null
   swarmCounter('root.events.pushed')
   const content = role.renderWorkerEvents(batch, state.pushedFrontier)
   await session.append({ role: 'user', content }, { metadata: { workerEvents: batch.batchId } })
-  state.pushedBatch = batch.batchId
+  events?.eventsShown()
   state.pushedFrontier = batch.frontier
+  return batch.surface
 }
 
 /** The append-only host progress line. A conversation opens with its brief; an unbounded run has only role facts. */
 async function appendProgress(
   { o, session, progress, swarmCounter, turns }: TurnBoundaryDeps,
   state: TurnBoundaryState,
+  surface: RouteLedgerTally | null,
 ): Promise<void> {
   if (session.sessionTurns === 0) return
-  const facts = role.roleProgressFacts(o.role, swarmCounter, state.roleProgress)
+  const facts = role.roleProgressFacts(o.role, swarmCounter, state.roleProgress, surface)
   state.roleProgress = facts.state
   if (o.runway.kind !== 'bounded' && facts.text === '') return
   const content = `${progress.line(turns())}${facts.text}`

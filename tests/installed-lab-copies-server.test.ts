@@ -255,7 +255,6 @@ test('the rows of a copy tell its readers what a client in its container would',
         ],
         personas,
         never,
-        'one',
       ),
     ])
   const [ofCopy, ofClient] = [await answers(copy), await answers(client)]
@@ -335,11 +334,10 @@ test('the report says in plain words why a scan got no copy, once for each reaso
   const { storage } = host
   const project = storage.createProject({
     ...{ requestId: 'request-project-1', name: 'shop', seeds: [LAB_ORIGIN] },
-    environment: 'local-lab',
   } as Parameters<typeof storage.createProject>[0])
   const run = storage.createRun({
     ...{ requestId: 'request-run-1', projectId: project.id, goal: 'test the shop' },
-    ...{ sourceMode: 'public', capabilityTier: 2 },
+    ...{ capabilityTier: 2 },
   } as Parameters<typeof storage.createRun>[0])
   const stop = recordRunForkLaunches(run.id, (kind, message, detail) =>
     storage.event(run.id, kind, message, detail),

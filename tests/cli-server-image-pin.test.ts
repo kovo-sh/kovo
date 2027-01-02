@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { parseAgentEnvelope } from '../src/shared/agent-contract/envelope.ts'
+import { releasedPackage } from './helpers/released-package.ts'
 
 const PKG_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
@@ -94,11 +95,12 @@ async function up(
   source: unknown,
   labels: Record<string, string> | null,
   env = {},
+  start = cmdUp,
 ) {
   const home = tempHome(t)
   const docker = fakeDocker(labels)
   const { ctx, output } = context(source, docker, env)
-  const code = await cmdUp(ctx, { dir: home, json: true, wait: false })
+  const code = await start(ctx, { dir: home, json: true, wait: false })
   return {
     code,
     out: parseAgentEnvelope(JSON.parse(output())) as any,
@@ -404,4 +406,36 @@ test('release pin: a final release promoted by digest from its prerelease keeps 
     { [VERSION]: 'v0.0.1-rc.1', [REVISION]: OTHER_COMMIT },
   )
   assert.equal(unrelated.code, 1)
+})
+
+test('a package with its commit accepts a preview label only on the build it was promoted from', async t => {
+  const final = releasedPackage(t, { version: '0.0.7', releaseCommit: CLI_COMMIT })
+  const { checkServer } = await final.load('packages/cli/src/server-pin.mjs')
+  const verdict = (tag: string, label: string, revision: string | null) =>
+    checkServer({ kind: 'release', tag }, { kind: 'labeled', version: label, revision }).kind
+  assert.equal(verdict('v0.0.7', 'v0.0.7-rc.4', CLI_COMMIT), 'match')
+  assert.equal(verdict('v0.0.7', 'v0.0.7-rc.4', OTHER_COMMIT), 'mismatch')
+  assert.equal(verdict('v0.0.7', 'v0.0.7-rc.4', null), 'mismatch')
+  assert.equal(verdict('v0.0.7', 'v0.0.7', OTHER_COMMIT), 'match', 'its own label is enough')
+  assert.equal(verdict('v0.0.7', 'v0.0.8-rc.1', CLI_COMMIT), 'mismatch')
+  // The way back asks about the server of an earlier final version, whose commit this package does not know.
+  assert.equal(verdict('v0.0.6', 'v0.0.6-rc.2', OTHER_COMMIT), 'match')
+
+  // The pulled image of the final tag has the label of the preview.
+  const { cmdUp: upFinal } = await final.load('packages/cli/src/stack-up.mjs')
+  const image = (revision: string) => ({ [VERSION]: 'v0.0.7-rc.4', [REVISION]: revision })
+  const promoted = await up(t, { kind: 'package' }, image(CLI_COMMIT), {}, upFinal)
+  assert.deepEqual([promoted.code, promoted.out.data.tag], [0, 'v0.0.7'])
+  const wrong = await up(t, { kind: 'package' }, image(OTHER_COMMIT), {}, upFinal)
+  assert.equal(wrong.code, 1)
+  assert.match(wrong.out.data.message, /^Kovo was not started: the server image \S+:v0\.0\.7 is v0/)
+  assert.ok(!wrong.calls.some(c => c.args[0] === 'compose' && c.args.includes('up')))
+
+  // From one preview to the next, as before: only its own label.
+  const preview = releasedPackage(t, { version: '0.0.7-rc.4', releaseCommit: CLI_COMMIT })
+  const next = await preview.load('packages/cli/src/server-pin.mjs')
+  const pin = { kind: 'release', tag: 'v0.0.7-rc.4' }
+  const labeled = (label: string) => ({ kind: 'labeled', version: label, revision: CLI_COMMIT })
+  assert.equal(next.checkServer(pin, labeled('v0.0.7-rc.4')).kind, 'match')
+  assert.equal(next.checkServer(pin, labeled('v0.0.7-rc.3')).kind, 'mismatch')
 })

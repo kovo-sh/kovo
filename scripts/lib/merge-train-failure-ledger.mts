@@ -4,8 +4,7 @@
  * pre-enqueue selection (gate-failure-history.mts).
  *
  * A leaf (node builtins only) on purpose: the writer's import graph reaches the dispatcher and merge-batch modules, and
- * gate-failure-history.mts sits in the gate selector's static closure (`gateSelectorFiles`), so importing the writer
- * there would make every one of those modules selector code.
+ * the test selection that reads this (gate-failure-history.mts) needs none of them.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

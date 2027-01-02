@@ -2,7 +2,10 @@
  * What one recorded answer says about a lead, and which answers rule one out (`kovo-board acquit --basis wire`). The host
  * reads statuses, personas and paths only; what a body means stays the model's to judge. An access-control lead falls to a
  * refusal of someone the same request never served; a lead on an input that executes needs the input served, since a
- * request refused before its handler ran says nothing about the sink. A lead that names an input but no oracle may be
+ * request refused before its handler ran says nothing about the sink. A served answer that showed its sender another
+ * persona's planted data is no refutation of such a lead but the disclosure itself (`reproduced`). A flaw stored by a write
+ * shows where the field is served, so the write's own answer never rules it out alone: the round must also hold a later
+ * served read (`storedEffectRefutationOf`). A lead that names an input but no oracle may be
  * either, so no status rules it out.
  */
 import { CANONICAL_UNIVERSE, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
@@ -10,10 +13,19 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import {
+  oracleRefSettles,
+  parseOracleRef,
+  proofFamiliesOf,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
-import { mutatedInputLabel, type LeadInput, type SettleableLead } from './worker-prefix-fork.ts'
+import {
+  leadOracleRefOf,
+  mutatedInputLabel,
+  type LeadInput,
+  type SettleableLead,
+} from './worker-prefix-fork.ts'
 
 /** How the target answered: only the first four arms are its decision, and `input_refused` is one about the request's shape. */
 export interface LeadWireAnswer {
@@ -62,6 +74,8 @@ export interface LeadWireRow {
   readonly persona: string
   readonly universe: LeadWireUniverse
   readonly answer: LeadWireAnswer
+  /** The personas whose planted canary the answer's full body showed its sender (`[]`: the host attests none). */
+  readonly attestedOwners: readonly string[]
 }
 
 /** The path an exchange was sent on; `null` once it holds a folded segment, which may stand for any object. */
@@ -107,6 +121,8 @@ export function enforcedControlWireOf(
         path: sentPathOf(x.wireRoute),
         universe: { kind: 'unattested' },
         answer: leadWireAnswerOf(x.status),
+        // A timeline carries no canary reading: the kernel judged the round's answers itself.
+        attestedOwners: [],
       },
     ]
   })
@@ -115,6 +131,8 @@ export function enforcedControlWireOf(
 
 type WireRefutation =
   | { readonly kind: 'refuted'; readonly exchanges: readonly LeadWireRow[] }
+  /** The cited round served the disclosure the lead claims. */
+  | { readonly kind: 'reproduced'; readonly exchanges: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
 
 /** One acquittal's exchanges: `cited` are the round's on the lead's route, `round` all of it, `recorded` the whole run's. */
@@ -182,6 +200,35 @@ function accessRefutationOf({ cited, round, recorded }: CitedWire): readonly Lea
   return reads.length === 0 ? null : [...new Set([...cited, ...reads])]
 }
 
+/** Whether the lead's one proof family is an input that executes. */
+const isInputExecution = (oracle: string | null): boolean => {
+  const families = oracle === null ? [] : proofFamiliesOf(oracle)
+  return families.length === 1 && families[0] === 'input_execution'
+}
+
+/** The registry's stored-render class; its reflected and DOM siblings show in the answer to the request itself. */
+const STORED_RENDER = parseOracleRef('xss_stored')
+
+const isStoredEffect = (oracle: string): boolean =>
+  oracleRefSettles(leadOracleRefOf(oracle), STORED_RENDER)
+
+/**
+ * The exchanges that rule out a stored effect: the cited write and every served `GET` the round recorded after it on the
+ * same attested copy of the target, whatever its route or origin (what it shows is the model's to judge). A lead whose cited
+ * answers are themselves served `GET`s is on the serving route already.
+ */
+function storedEffectRefutationOf({ cited, round }: CitedWire): readonly LeadWireRow[] | null {
+  const isServedGet = (r: LeadWireRow) => r.answer.kind === 'served' && r.op.startsWith('GET ')
+  const writes = cited.filter(r => r.answer.kind === 'served' && !isServedGet(r))
+  if (writes.length === 0) return cited.some(isServedGet) ? cited : null
+  const readbacks = round.filter((r, at) => {
+    const universe = universeIdOf(r.universe)
+    if (universe === null || !isServedGet(r)) return false
+    return writes.some(w => universeIdOf(w.universe) === universe && round.indexOf(w) < at)
+  })
+  return readbacks.length === 0 ? null : [...new Set([...cited, ...readbacks])]
+}
+
 const RESEND = 'send the probe again with kovo-run and cite the [r<N>] it answers'
 
 /** What rules out a lead of one class, in words, and the round's exchanges that do (`null`: none does). */
@@ -216,10 +263,19 @@ function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRul
         "another persona's 2xx GET of the same path in that round",
       exchanges: accessRefutationOf(wire),
     }
+  if (family === 'input_execution' && isStoredEffect(oracle))
+    return {
+      takes:
+        'a stored-effect lead takes a serving readback: after the 2xx write, a 2xx GET, in the same explore round, of the ' +
+        'page or API that serves the stored field. The answer to the write does not show how the field is served later ' +
+        '(a flaw in that answer itself is --oracle xss_reflected)',
+      exchanges: storedEffectRefutationOf(wire),
+    }
   if (family === 'input_execution')
     return {
       takes:
-        'a lead on an input that executes takes a 2xx answer to a request that carried the input',
+        'a lead on an input that executes takes a 2xx answer to a request that carried the input ' +
+        "and showed no other persona's planted data",
       exchanges: citedIf('served'),
     }
   return {
@@ -263,6 +319,9 @@ export function wireRefutationOf(
       `the target decided nothing on ${route} in round ${roundId} (${drawn}), so that ` +
         `round rules nothing out: ${RESEND}`,
     )
+  const disclosed = cited.filter(r => r.answer.kind === 'served' && r.attestedOwners.length > 0)
+  if (disclosed.length > 0 && isInputExecution(oracle))
+    return { kind: 'reproduced', exchanges: disclosed }
   const rule = refutationRuleOf(oracle, wire)
   if (rule === null)
     return refuse(

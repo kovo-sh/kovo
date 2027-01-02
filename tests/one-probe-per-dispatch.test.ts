@@ -1,7 +1,7 @@
 /**
  * All waiting jobs of one dispatch share one look at the pool (scripts/lib/shared-pool-probe.mts), over a scripted `ssh`
  * that logs every start (tests/helpers/waiting-dispatch.ts):
- *  - the real `kovo-dispatch.mjs --dag` with 20 waiting jobs: a release costs one ssh per node, not per job;
+ *  - the real `kovo-dispatch.mjs --dag`, run in this process, with 20 waiting jobs: a release costs one ssh per node, not per job;
  *  - batches sharing one ledger and one cache as `--dag` runs them: a freed node goes to the most urgent waiter, one
  *    freed slot starts one job, a release during a running look is not lost, and a node that hangs holds up nobody who
  *    cannot run on it;
@@ -27,10 +27,26 @@ import { test, type TestContext } from 'node:test'
 import { poolConfigPath, withCurrentLifecycle } from '../scripts/lib/pool-registry.mts'
 import { DEFAULT_SSH_TIMEOUT_MS } from '../scripts/lib/pool-ssh-exec.mts'
 import { createPoolProbeCache, type Probe } from '../scripts/lib/shared-pool-probe.mts'
+import { exactEnv, runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { startForTest } from './helpers/spawn-async.ts'
+import { spawnFromSmallParent } from './helpers/spawn-from-small-parent.ts'
 import { dispatchArgs, waitingPool, type WaitingPool } from './helpers/waiting-dispatch.ts'
 
-const REPO_ROOT = join(import.meta.dirname, '..')
+// Loaded before the first test is declared: one that exists already runs during an await here.
+// @ts-expect-error TS7016: untyped .mjs
+const dispatcher: unknown = await import('../scripts/kovo-dispatch.mjs')
+const { main: dispatch } = dispatcher as { main(argv: string[], host: object): Promise<number> }
+
+type Batch = Promise<{ exitCode: number }>
+// A literal import, so the test graph sees it; the declarations of run-batch.mjs do not cover these.
+const runBatchModule: unknown = await import('../scripts/run-batch.mjs')
+const { createInflightLedger, parseArgs, runBatch } = runBatchModule as {
+  createInflightLedger(o: object): object
+  parseArgs(argv: string[], o: object): object
+  runBatch(opts: object, deps: object): Batch
+}
+
+const DISPATCHER = join(import.meta.dirname, '..', 'scripts', 'kovo-dispatch.mjs')
 const RELEASE = `${JSON.stringify({ v: 1, ts: 1, type: 'release', node: 'node-0' })}\n`
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -52,37 +68,32 @@ const announceRelease = (pool: WaitingPool) =>
   appendFileSync(pool.env.KOVO_POOL_EVENTS_PATH!, RELEASE)
 
 test('a real dispatch with 20 waiting jobs: a release costs one ssh per node, not per job', async t => {
+  const signalTarget = new EventEmitter()
+  t.after(() => signalTarget.emit('SIGTERM')) // a failed check leaves nothing running
   const root = scratch(t)
   const pool = waitingPool(root, 3)
   const { repo, argv } = dispatchArgs(root, pool.env, 20)
-  const dispatcher = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
-  const run = startForTest(t, process.execPath, [dispatcher, ...argv, '--verbose'], {
-    cwd: repo,
-    env: pool.env,
-  })
-  const waiting = () => count(run.output(), 'POOL_WAIT ') === 20
-  await until('20 jobs wait', 90_000, waiting, run.output)
+  t.after(spawnFromSmallParent())
+  let out = ''
+  const sink = { write: (c: string) => ((out += c), true) }
+  const host = { env: pool.env, cwd: repo, stdout: sink, stderr: sink, signalTarget }
+  const own = { cwd: repo, env: exactEnv(pool.env), script: DISPATCHER }
+  const run = runCliInProcess(a => dispatch(a, host), [...argv, '--verbose'], own)
+  const log = () => out
+  await until('20 jobs wait', 90_000, () => count(out, 'POOL_WAIT ') === 20, log)
   for (const probes of [1, 2]) {
-    await sleep(500)
     const before = pool.sshStarts().length
     announceRelease(pool)
-    const looked = () => count(run.output(), `probes=${probes} `) === 20
-    await until(`every job looked again (${probes})`, 15_000, looked, run.output)
+    const looked = () => count(out, `probes=${probes} `) === 20
+    await until(`every job looked again (${probes})`, 15_000, looked, log)
     const looks = (pool.sshStarts().length - before) / pool.nodes.length
     // One look for the release; a second one only when a job's own timed re-check falls into this round.
     assert.ok(looks >= 1 && looks <= 2, `${looks} looks for one release`)
   }
   assert.deepEqual(pool.placed(), [])
+  signalTarget.emit('SIGTERM')
+  await run
 })
-
-type Batch = Promise<{ exitCode: number }>
-// A literal import, so the test graph sees it; the declarations of run-batch.mjs do not cover these.
-const runBatchModule: unknown = await import('../scripts/run-batch.mjs')
-const { createInflightLedger, parseArgs, runBatch } = runBatchModule as {
-  createInflightLedger(o: object): object
-  parseArgs(argv: string[], o: object): object
-  runBatch(opts: object, deps: object): Batch
-}
 
 /** One batch per job over one ledger and one probe cache, as `kovo-dispatch --dag` runs its nodes. */
 function batches(t: TestContext, root: string, pool: WaitingPool, jobs: readonly object[]) {
@@ -134,11 +145,12 @@ test('a freed node goes to the most urgent waiter, and one freed slot starts one
   pool.free('node-1')
   await until('the critical job runs', 10_000, () => run.started().length > 0, run.log)
   assert.deepEqual(run.started(), ['j13 node-1'])
-  await sleep(1_000) // every other waiter has judged the same look by now
+  const judged = (probes: number) => count(run.log(), `probes=${probes} `)
+  await until('the others judged the same look', 10_000, () => judged(1) === 19, run.log)
   assert.deepEqual(run.started(), ['j13 node-1'], 'no second job on the slot')
   pool.free('node-2')
   await until('a second job runs', 10_000, () => run.started().length > 1, run.log)
-  await sleep(1_000)
+  await until('the others judged again', 10_000, () => judged(2) >= 18, run.log)
   assert.equal(run.started().length, 2, run.started().join(', '))
   assert.match(run.started()[1]!, / node-2$/)
   assert.equal(pool.placed().length, 2)
@@ -146,7 +158,7 @@ test('a freed node goes to the most urgent waiter, and one freed slot starts one
 
 test('a release during a running look is looked at again, once for everyone', async t => {
   const root = scratch(t)
-  const pool = waitingPool(root, 2, 1_000)
+  const pool = waitingPool(root, 2)
   const run = batches(
     t,
     root,
@@ -155,10 +167,11 @@ test('a release during a running look is looked at again, once for everyone', as
   )
   await run.allWait()
   const before = pool.sshStarts().length
+  pool.hold()
   announceRelease(pool)
   await until('a look runs', 5_000, () => pool.sshStarts().length === before + 2, run.log)
-  await sleep(300) // both nodes have read their load: this look cannot see what is freed now
-  pool.free('node-1')
+  pool.free('node-1') // both nodes have read their load: this look cannot see it
+  pool.answer()
   await until('placed', 5_000, () => run.started().length === 1, run.log)
   assert.match(run.started()[0]!, / node-1$/)
   assert.equal(pool.sshStarts().length, before + 4, 'the running look and one more')
@@ -270,23 +283,18 @@ test('a machine drained while a job waits gets nothing, and gets the job once it
     )
   setState('online')
   const { repo, argv } = dispatchArgs(root, env, 1)
-  const run = startForTest(
-    t,
-    process.execPath,
-    [join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs'), ...argv, '--verbose'],
-    {
-      cwd: repo,
-      env,
-    },
-  )
+  const run = startForTest(t, process.execPath, [DISPATCHER, ...argv, '--verbose'], {
+    cwd: repo,
+    env,
+  })
   const looks = () => pool.sshStarts().filter(h => h === 'node-1').length
   await until('the job waits', 90_000, () => run.output().includes('POOL_WAIT '), run.output)
 
   setState('draining')
   const before = looks()
   pool.free('node-1') // room and a wake-up: only its lifecycle keeps the job away
-  await until('the job looked again', 15_000, () => looks() > before, run.output)
-  await sleep(1_500)
+  const judged = () => looks() > before && run.output().includes('probes=1 ')
+  await until('the job looked again', 15_000, judged, run.output)
   assert.deepEqual(pool.placed(), [], 'a draining machine takes no new job')
 
   setState('online')

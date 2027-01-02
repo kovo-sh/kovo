@@ -3,6 +3,7 @@
  * and the concrete live paths through the `route-coverage.json` it points at. The KV prefix is pinned by
  * `swarm-prompt-kv-prefix.test.ts`; none of these facts is rendered into a prompt.
  */
+import { NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -77,9 +78,14 @@ test('one engine run delivers the live route count and the file holding the path
     / max_children=0 .* live_routes=4 .* route_coverage=\S*route-coverage\.json$/,
   )
   const served = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/:id', '/ctx/api/users']
-    .map(path => `GET ${path} (authz,input_execution,header_contract) untested=anonymous`)
+    .map(
+      path =>
+        `GET ${path} (authz,input_execution,header_contract) ` +
+        'coverage=single_persona_2xx served=bob untested=anonymous proves=0',
+    )
     .join('; ')
   assert.deepEqual(facts, [
+    NO_PROVES_LINE,
     `[host facts] unproved_served_claims=4 [${served}]`,
     '[host facts] unsent_mutating_ops=1 [POST /ctx/api/items/:id/share]',
     '[host facts] unvisited_source_dirs=1 [src/]',

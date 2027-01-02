@@ -14,7 +14,8 @@
  *  - `train_queued`: a claimable ticket (`queued`, or `in_flight` under a dead claimant: the next claim reclaims it)
  *    could claim a gate now: fewer than `TRAIN_PIPELINE_DEPTH` live claim groups are in flight (the head and its one
  *    speculative candidate, merge-train-pipeline-depth.mts), or the ticket is an emergency critical one (the critical
- *    lane claims it beside a busy pipeline, merge-train-critical-scope.mts `inCriticalScope`), or
+ *    lane claims it beside a busy pipeline, merge-train-critical-scope.mts `inCriticalScope`). A `queued` ticket under a
+ *    live operator hold (merge-train-operator.mts `heldBranches`) is not claimable: no claim takes it, or
  *  - `slots_unknown`: claimable tickets wait while a live `in_flight` ticket carries no `claimedAt` to group it by
  *    (fail closed: a claim group that cannot be counted is never read as a busy slot), or
  *  - `queue_unreadable`: the queue file is missing or cannot be read or parsed (fail closed to the reserving
@@ -26,9 +27,8 @@
  * `POOL_GATE_CORE_RESERVE_IDLE ... reason=<why>` or `POOL_GATE_CORE_RESERVE_KEEP ... why=<why>`.
  * Every other lower class (`coding-worker` and the rest) keeps the reservation whatever the train holds: a long-lived
  * worker parked on a gate node would still be there when the next gate lands. Merge-gate picks never see the
- * reservation either way (pool-gate-core-reserve `respectsGateCores`); a `merge_checks_first` node (kovo-worker-3)
- * running a gate holds a pre-enqueue check back by role whatever the train holds, before any headroom is read
- * (pool-profiles `partitionByNodeRole`).
+ * reservation either way (pool-gate-core-reserve `respectsGateCores`); a pre-enqueue check on the
+ * `merge_checks_first` node (kovo-worker-3) follows the same rule as on every other node.
  */
 
 import { readFileSync } from 'node:fs'
@@ -36,6 +36,7 @@ import { join } from 'node:path'
 import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
+import { type HoldView, heldBranches } from './merge-train-operator.mts'
 import { TRAIN_PIPELINE_DEPTH } from './merge-train-pipeline-depth.mts'
 import type { WorkloadClass } from './pool-admission-order.mts'
 import { respectsGateCores } from './pool-gate-core-reserve.mts'
@@ -54,7 +55,7 @@ type TrainSlots =
 type TrainQueueView =
   | {
       readonly kind: 'read'
-      /** `queued` tickets plus `in_flight` tickets of a dead claimant (merge-train-queue.mjs `claimable`). */
+      /** `queued` tickets no operator holds, plus `in_flight` ones of a dead claimant (merge-train-queue.mjs `claimable`). */
       readonly claimable: number
       /** Claimable emergency critical tickets: the critical lane claims one beside a running head. */
       readonly emergency: number
@@ -87,13 +88,16 @@ type QueueEntry = {
 const claimAlive = (e: QueueEntry): boolean =>
   ownerAlive(e.claimedBy, parseBootIdentity(e.claimOwner))
 
-/** Fold queue entries into a train view: claimable tickets and the live claim groups (claimant + `claimedAt`). */
-function trainView(entries: readonly QueueEntry[]): TrainQueueView {
+/**
+ * Fold queue entries into a train view: claimable tickets and the live claim groups (claimant + `claimedAt`). `held`:
+ * the branches an operator holds in the queue.
+ */
+function trainView(entries: readonly QueueEntry[], held: ReadonlySet<unknown>): TrainQueueView {
   const claimable: QueueEntry[] = []
   const groups = new Set<string>()
   let ungrouped: string | null = null
   for (const e of entries) {
-    if (e?.state === 'queued') claimable.push(e)
+    if (e?.state === 'queued' && !held.has(e.branch)) claimable.push(e)
     if (e?.state !== 'in_flight') continue
     if (!claimAlive(e)) claimable.push(e)
     else if (typeof e.claimedAt === 'string' && e.claimedAt)
@@ -118,7 +122,7 @@ function readTrainQueue(env: Readonly<Record<string, string | undefined>>): Trai
     const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
     const entries = (data as { entries?: unknown } | null)?.entries
     if (!Array.isArray(entries)) return { kind: 'unreadable', error: 'no entries array' }
-    return trainView(entries as QueueEntry[])
+    return trainView(entries as QueueEntry[], heldBranches(data as HoldView))
   } catch (err) {
     return { kind: 'unreadable', error: err instanceof Error ? err.message : String(err) }
   }

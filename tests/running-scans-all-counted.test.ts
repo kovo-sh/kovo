@@ -32,6 +32,8 @@ import { projectsRpc } from '../src/server/app/rpc/projects.ts'
 import { Execution } from '../src/server/execution.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const PLAIN = 'http://api:3001'
 /** More than the dashboard lists. */
@@ -51,18 +53,18 @@ function server(t: TestContext) {
   })
   const projectOf = (name: string, origin: string) =>
     store.createProject({
-      ...{ requestId: randomUUID(), name, seeds: [origin], environment: 'local-lab' as const },
+      ...{ requestId: randomUUID(), name, seeds: [origin] },
     }).id
   const scanned = projectOf('app-a', PLAIN)
   const starting = projectOf('app-b', 'http://127.0.0.1:9')
   type Run = ReturnType<typeof store.run>
   const run = (projectId: string, state: Pick<Run, 'status' | 'phase'>) => {
     const { id } = store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public' as const },
+      ...{ requestId: randomUUID(), projectId, goal: 'g' },
       ...{ capabilityTier: 2 as const, budgetUsd: 5, budgetRequests: 50, maxRpsPerOrigin: 10 },
       ...{ workerConcurrency: 1, workerMaxTurns: 5, approvedPersonaIds: [] },
     })
-    store.updateRun(id, state)
+    placeRun(store, id, state)
     return id
   }
   /** Newer runs that have ended, so that the dashboard's lists do not hold an older one. */
@@ -144,7 +146,7 @@ for (const status of ['complete', 'paused'] as const)
     kovo.buryUnder(kovo.scanned)
     const retest = kovo.queueRetest(runId)
     for (const state of ['queued', 'running'] as const) {
-      kovo.store.updateWorker(retest.id, { status: state })
+      placeWorker(kovo.store, retest.id, { status: state })
       const check = await startLab(t, kovo.starting, kovo.rpc)
       assert.ok(check.kind === 'refused', `${state}: ${JSON.stringify(check)}`)
       assert.ok(check.reason.includes(PLAIN), check.reason)
@@ -155,7 +157,7 @@ for (const status of ['complete', 'paused'] as const)
         commands,
       )
     }
-    kovo.store.updateWorker(retest.id, { status: 'complete' })
+    placeWorker(kovo.store, retest.id, { status: 'complete' })
     assert.deepEqual(await startLab(t, kovo.starting, kovo.rpc), { kind: 'free' })
   })
 
@@ -215,6 +217,121 @@ test('before a restart, the CLI counts every open run, however old', async t => 
   )
 })
 
+const WORDS = {
+  ...{ verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', keeps: true },
+}
+
+/** What `kovo upgrade` and `kovo upgrade --back` say about the scans of this server before they change anything. */
+function commandsAt(t: TestContext, workspace: () => unknown) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-open-runs-cli-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const url = 'http://127.0.0.1:8000'
+  writeSession(home, { url, origin: url, token: 'a'.repeat(64) })
+  const said = async (words: object, flags: object): Promise<string> => {
+    const text = JSON.stringify(encodePayload({ result: workspace() }).t)
+    const ctx = createContext({
+      ...{ env: {}, homedir: home, platform: 'linux' },
+      request: async () => ({ status: 200, headers: {}, text }),
+    })
+    const config = resolveStackConfig(ctx, home)
+    return refuseWhileScanning(ctx, config, flags, { ...words, say: () => {} }).then(
+      ({ active, kept }: { active: unknown[]; kept: { message: string }[] }) =>
+        [`goes on, ${active.length} cut off.`, ...kept.map(({ message }) => message)].join(' '),
+      (error: Error & { hint: string }) => `refused: ${error.message}. ${error.hint}`,
+    )
+  }
+  return {
+    upgrade: (flags = {}) => said(WORDS, flags),
+    back: (flags = {}) => said({ ...WORDS, verb: 'go back', keeps: false }, flags),
+  }
+}
+
+test('an upgrade keeps each scan that only waits for a person, as the next server finds it, and going back asks for --force', async t => {
+  const kovo = server(t)
+  const waits = {
+    paused: ['investigation', 'runs resume ID'],
+    budget_paused: ['investigation', 'runs inspect ID'],
+    waiting: ['review', 'login --run ID'],
+  } as const
+  const ids = Object.entries(waits).map(([status, [phase, way]]) => {
+    const id = kovo.run(kovo.scanned, { status: status as keyof typeof waits, phase })
+    return { id, status, line: `${id} (${status}) with \`kovo ${way.replace('ID', id)}\`` }
+  })
+  const { upgrade, back } = commandsAt(t, kovo.workspace)
+  const said = await upgrade()
+  assert.match(said, /^goes on, 0 cut off\. Kovo keeps each scan that only waits/)
+  for (const { line } of ids) assert.ok(said.includes(line), said)
+  kovo.store.recover()
+  for (const { id, status } of ids) assert.equal(kovo.store.run(id).status, status)
+
+  const refused = await back()
+  assert.match(
+    refused,
+    /^refused: Unfinished scan\(s\) — to go back all the same, .*--force\. 3 run/,
+  )
+  for (const { id } of ids) assert.ok(refused.includes(`without what ${id} did since`), refused)
+  assert.match(await back({ force: true }), /^goes on, 3 cut off\.$/)
+})
+
+test('a scan that an older Kovo left as queued only waits too, and a state that nobody knows counts as work', async t => {
+  let status = 'queued'
+  const openRuns = () => [{ id: 'run-7', status, sendsRequests: false }]
+  const { upgrade } = commandsAt(t, () => ({ projects: [], recentRuns: [], openRuns: openRuns() }))
+  assert.match(await upgrade(), /^goes on, .*`kovo login --run run-7`/)
+  status = 'dreaming'
+  assert.match(await upgrade(), /^refused: Active scan/)
+})
+
+test('of two scans an upgrade names only the one at work, with the command that waits for it, and --force keeps the other', async t => {
+  const kovo = server(t)
+  const paused = kovo.run(kovo.scanned, { status: 'paused', phase: 'investigation' })
+  const running = kovo.run(kovo.scanned, { status: 'running', phase: 'investigation' })
+  const { upgrade } = commandsAt(t, kovo.workspace)
+  const refused = await upgrade({ dir: '/k' })
+  assert.match(
+    refused,
+    /^refused: Active scan\(s\) in progress .*--force, which interrupts them\. 1 run/,
+  )
+  assert.ok(
+    refused.includes(`\`kovo wait ${running} --dir /k\``) && !refused.includes(paused),
+    refused,
+  )
+  const forced = await upgrade({ force: true })
+  assert.match(forced, /^goes on, 1 cut off\./)
+  assert.ok(forced.includes(`kovo runs resume ${paused}`) && !forced.includes(running), forced)
+})
+
+test('the last work of a paused scan stops an upgrade until it has ended', async t => {
+  const kovo = server(t)
+  const id = kovo.run(kovo.scanned, { status: 'paused', phase: 'investigation' })
+  const proof = Promise.withResolvers<void>()
+  const task = kovo.execution.spawnRunTask(id, 'proof', () => proof.promise)
+  const { upgrade } = commandsAt(t, kovo.workspace)
+  const refused = await upgrade()
+  proof.resolve()
+  await task.promise
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(
+    refused,
+    /^refused: Active scan\(s\) in progress .* ends by itself: try again in a moment/,
+  )
+  assert.match(await upgrade(), /^goes on, 0 cut off\./)
+})
+
+test('an older server does not say whether a paused scan still works, so an upgrade asks for --force', async t => {
+  const kovo = server(t)
+  kovo.run(kovo.scanned, { status: 'paused', phase: 'investigation' })
+  const { upgrade } = commandsAt(t, () => {
+    const { openRuns: _unknown, ...rest } = kovo.workspace()
+    return rest
+  })
+  assert.match(
+    await upgrade(),
+    /^refused: Active scan\(s\) .* does not say whether .* still has work/,
+  )
+  assert.match(await upgrade({ force: true }), /^goes on, 1 cut off\.$/)
+})
+
 const NO_ANSWER = (code: string) => () => {
   throw Object.assign(new Error(code), { code })
 }
@@ -246,7 +363,6 @@ const SERVERS: Record<string, Server> = {
     },
   },
 }
-const WORDS = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo' }
 
 for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.entries(SERVERS))
   test(`a server that ${what}: no command ends a scan of it without a question`, async t => {
@@ -287,7 +403,7 @@ for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.e
       (await interruptedScans(ctx, home)).kind,
     ]
     if (isOff) {
-      assert.deepEqual(await upgrade(), { checked: true, active: [] })
+      assert.deepEqual(await upgrade(), { checked: true, active: [], kept: [] })
       // The second one cannot ask Docker, which is what does not work there.
       assert.deepEqual(kinds, ['none', 'unknown'])
       return

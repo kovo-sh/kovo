@@ -30,7 +30,6 @@ export function coordinatorPrompt(input: {
   facts?: number
   confirmedFindings?: number
   pendingFindings?: number
-  pendingApprovals?: number
   spentUsd?: number
   budgetUsd?: number
   spentRequests?: number

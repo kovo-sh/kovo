@@ -1,7 +1,7 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): one oversized page, or one broken review, never costs a run its settled verdicts.
  *   1. recorded bodies over the inline length are cut and marked `cut` in the span-claim check's message; a probe of
- *      short bodies stays verbatim, and a real close over the real provider transport judges such a lead;
+ *      short bodies stays verbatim, and the real check over the real provider transport settles such a claim;
  *   2. a lead whose review faults is named on the pass's end event, and its siblings' verdicts are kept.
  */
 import assert from 'node:assert/strict'
@@ -14,7 +14,6 @@ import { defaultMaxRequestBytes } from '../src/server/runtime/llm/provider-core-
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
-  SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimProbeOf,
   type SpanClaimCheckInput,
@@ -22,14 +21,8 @@ import {
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
-import {
-  close,
-  CONVICTS,
-  liveBinder,
-  modelServer,
-  scripted,
-  type Scan,
-} from './helpers/post-loop-close.ts'
+import { close, CONVICTS, modelServer, scripted, type Scan } from './helpers/post-loop-close.ts'
+import { checkLive, DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 /** Quotes, newlines and multi-byte text: the request's escaped form is far larger than the page. */
@@ -62,29 +55,25 @@ function probeOf(snapshot: KernelInputSnapshotV1): SpanClaimProbe {
   return probe
 }
 
-const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckInput => ({
-  ...{ review: { kind: 'sealed_effect', probe } },
-  ...{ violationCase: 'Served without a check.', steelmanDefense: 'It may be intended.' },
-  ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
-  ...{ executedBranchPolicy: 'restricted_or_bypassed' },
-  ...{ restrictionBasis: 'same_entity_read_restricted' },
-  requirementBasis: 'executable_production_code',
-  kind: 'conviction',
-  effectDataClass: 'metadata',
-  citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: cited }],
-})
+const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckInput =>
+  disclaimerInputOf({
+    review: { kind: 'sealed_effect', probe },
+    citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, text: cited }],
+  })
 
 /** The probe without the host's own list of planted values, which the check never sees. */
 const listed = ({
   hostMints: _own,
   credentialSignIn,
   mintedCredential,
+  gatedCredential,
   authorityGain,
   ...rest
 }: SpanClaimProbe) => ({
   ...rest,
   ...(credentialSignIn === 'none' ? {} : { credentialSignIn }),
   ...(mintedCredential === 'none' ? {} : { mintedCredential }),
+  ...(gatedCredential === 'none' ? {} : { gatedCredential }),
   ...(authorityGain === 'none' ? {} : { authorityGain }),
 })
 
@@ -95,7 +84,7 @@ function askedOf(input: SpanClaimCheckInput) {
   return {
     user: messages.user,
     shown: JSON.parse(messages.user.slice(at + '\nPROBE\n'.length)) as SpanClaimProbe,
-    bytes: Buffer.byteLength(JSON.stringify({ ...messages, tools: [SPAN_CLAIM_TOOL] })),
+    bytes: Buffer.byteLength(JSON.stringify(messages)),
   }
 }
 
@@ -158,8 +147,7 @@ const leadIdOn = (s: Scan, path: string): string => {
   return lead.id
 }
 
-test('a live close judges a lead whose whole probe is over the provider limit', async t => {
-  // The reviewer's own case file shows the probe's page and names the prior one as a file, so it fits; the probe holds both.
+test('the live check settles a claim whose whole probe is over the provider limit', async t => {
   const page = pageOf(1.6 * 1024 * 1024)
   const answered = answering(page)
   const sealed: KernelInputSnapshotV1 = {
@@ -176,73 +164,37 @@ test('a live close judges a lead whose whole probe is over the provider limit', 
   }
   const whole = JSON.stringify(probeOf(sealed), null, 2)
   assert.ok(Buffer.byteLength(JSON.stringify(whole)) > defaultMaxRequestBytes)
-  const s = await closeScan(t)
-  s.seal(sealed)
-  assert.ok(CONVICTS.kind === 'submitted')
   const { bodies, profile } = await modelServer(t, [
-    {
-      text: '',
-      calls: [{ name: 'submit_verdict', arguments: CONVICTS.args as Record<string, unknown> }],
-    },
-    {
-      text: '',
-      calls: [
-        { name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } },
-      ],
-    },
+    { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }] },
   ])
-  await close(s, liveBinder(profile))
-  const [end, ...more] = endsOf(s)
-  assert.equal(end?.kind, TIER2_JUDGED_EVENT.settled, JSON.stringify(end?.detail))
-  assert.deepEqual([more, end.detail['judged'], end.detail['faultedLeads']], [[], 1, []])
-  assert.equal(bodies.length, 2, 'the check was sent, once')
-  assert.ok(Buffer.byteLength(bodies[1]!) < defaultMaxRequestBytes)
-  assert.equal(judgedLeadsOf(s).length, 1)
+  const finding = await checkLive(await closeScan(t), profile, { snapshot: sealed })
+  assert.deepEqual([finding, bodies.length], [DISCLAIMED, 1], 'the check was sent, once')
+  assert.ok(Buffer.byteLength(bodies[0]!) < defaultMaxRequestBytes)
 })
 
-for (const [name, stage, error] of [
-  [
-    'a refused request size',
-    'span_claim',
-    new ProviderFailureError('request too large', { kind: 'request_size_limit' }),
-  ],
-  ['a network error', 'attorney', new TypeError('fetch failed')],
+for (const [name, error] of [
+  ['a refused request size', new ProviderFailureError('too large', { kind: 'request_size_limit' })],
+  ['a network error', new TypeError('fetch failed')],
 ] as const)
   test(`${name} on one lead keeps its sibling's verdict, and the pass settles`, async t => {
     const s = await closeScan(t)
     s.seal(stripped())
     s.seal(onPath(stripped(), REVOKE))
-    // The first lead convicts at once; the second one's fault comes only after that verdict is stored.
-    const stored = async (): Promise<void> => {
-      while (judgedLeadsOf(s).length === 0) await new Promise(resolve => setImmediate(resolve))
-    }
-    const faultsIn = async (here: typeof stage, isFaulty: boolean): Promise<void> => {
-      if (here !== stage || !isFaulty) return
-      await stored()
-      throw error
-    }
     await close(
       s,
-      scripted(
-        async ({ caseFile }) => {
-          await faultsIn('attorney', caseFile.includes(REVOKE))
-          return CONVICTS
-        },
-        {
-          verify: async ({ review }) => {
-            assert.ok(review.kind === 'sealed_effect')
-            await faultsIn('span_claim', review.probe.path === REVOKE)
-            return { kind: 'consistent' }
-          },
-        },
-      ),
+      scripted(async ({ caseFile }) => {
+        if (!caseFile.includes(REVOKE)) return CONVICTS
+        // The first lead convicts at once; this one's fault comes only after that verdict is stored.
+        while (judgedLeadsOf(s).length === 0) await new Promise(resolve => setImmediate(resolve))
+        throw error
+      }),
     )
     assert.deepEqual(judgedLeadsOf(s), [leadIdOn(s, ROTATE)])
     const [end, ...more] = endsOf(s)
     assert.deepEqual([end?.kind, more], [TIER2_JUDGED_EVENT.settled, []])
     assert.deepEqual(end?.detail['outcomes'], { judged: 1, 'faulted.lead_fault': 1 })
     assert.deepEqual(end?.detail['faultedLeads'], [
-      { leadId: leadIdOn(s, REVOKE), stage, detail: error.message },
+      { leadId: leadIdOn(s, REVOKE), stage: 'attorney', detail: error.message },
     ])
   })
 

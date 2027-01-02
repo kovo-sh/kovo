@@ -6,6 +6,8 @@
  *   (c) AIMD recovery steps `+1 req/s` once per window (never per response), capped by a declared `quota / window`;
  *   (d) `retryAfterMs` survives from the `BROKER_THROTTLED` deferral into the script-visible prove error.
  */
+import { heldBackError } from '../src/server/boundary/transport/broker-errors.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -20,6 +22,7 @@ import {
   stepThrottleRecovery,
 } from '../src/server/target-load-policy.ts'
 import {
+  noAnswerError,
   ProveHttpTransportError,
   proveSendFailureOf,
   settlementTransportRejection,
@@ -31,21 +34,18 @@ const audit: Grant['audit'] = () => undefined
 
 class ClockBroker extends RequestBroker {
   status(status: number, headers?: Record<string, string>): void {
-    this.recordStatus(ORIGIN, status, audit, { configuredRps: 10, ...(headers ? { headers } : {}) })
+    this.recordStatus(ORIGIN, status, audit, {
+      lane: ORIGIN,
+      configuredRps: 10,
+      ...(headers ? { headers } : {}),
+    })
   }
-  slot(admissionBudgetMs: number): Promise<() => void> {
-    return this.acquireSlot(
-      ORIGIN,
-      10,
-      AbortSignal.timeout(2_000),
-      false,
-      undefined,
-      false,
-      undefined,
-      {
-        admissionBudgetMs,
-      },
-    )
+  async slot(admissionBudgetMs: number): Promise<() => void> {
+    const signal = AbortSignal.timeout(2_000)
+    const slot = await this.acquireSlot(ORIGIN, 10, signal, false, undefined, undefined, {
+      admissionBudgetMs,
+    })
+    return unwrapOrThrow(slot, refusal => heldBackError({ refusal, wire: 'unsent' }))
   }
 }
 
@@ -227,7 +227,7 @@ test('(d) BROKER_THROTTLED retryAfterMs surfaces on the script-visible prove err
   assert.equal(plain.reasonCode, 'transport_error')
   assert.equal(plain.retryAfterMs, null, 'only a throttle deferral declares a wait')
 
-  const rejection = settlementTransportRejection(direct, '/api/items', undefined)
+  const rejection = settlementTransportRejection(noAnswerError(direct), '/api/items', undefined)
   assert.match(rejection.hint, /retryAfterMs=1500/)
   assert.ok(new ProveHttpTransportError('off scope', 'off_scope_origin').retryAfterMs === null)
 })

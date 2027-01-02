@@ -19,6 +19,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { applySeedRecipe, createSeedExploreSession } from '../src/server/runtime/lab/seed-apply.ts'
 import { verifySeededState } from '../src/server/runtime/lab/seed-verify.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -132,7 +133,7 @@ const meAssert = (id: string) => ({
 
 function probe(step: Record<string, unknown>) {
   const draft = { boot: { env: {} }, personas: [persona(null)], objects: [] }
-  const recipe = parseSeedRecipe({ version: 1, pin: PIN, ...draft, steps: [step] })
+  const recipe = seedOk(parseSeedRecipe({ version: 1, pin: PIN, ...draft, steps: [step] }))
   const { boot, personas, objects } = recipe
   return { step: recipe.steps[0] as SeedRecipeStep, draft: { boot, personas, objects } }
 }
@@ -147,7 +148,7 @@ async function replay(origin: string, recipe: unknown) {
     baseOrigin: origin,
     signal,
   })
-  return verifySeededState(state)
+  return seedOk(await verifySeededState(seedOk(state)))
 }
 
 describe('C57 rung-3 clean-replay whoami', () => {
@@ -258,6 +259,7 @@ describe('C57 rung-3 stack-private volumes under the substituted non-root user',
       pidsLimit: 256,
       user,
       readOnly: true,
+      extraLabels: { 'dev.kovo.owner-pid': '4242' },
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
       networkIdentity: { kind: 'service_aliases' },
       writableTmpfs: [],

@@ -1,6 +1,5 @@
 /**
- * `setInputFiles` session step over the bound scoped-browser grant: a `RuntimeBrowserStep` of kind `setInputFiles`
- * rides the one `runSession` path into the screened in-memory `set_input_files` action. The hermetic port fake runs
+ * The screened in-memory `set_input_files` action of an isolated visit, over the real bounded lease pool. The port fake runs
  * the REAL pre-flight `validateVisitActions` and the REAL interactive runner against a recording page, so the tests
  * pin in-memory payload custody (exact bytes, no path form), media-type / basename / byte-budget rejections, the
  * destructive-content screen, and that every session — accepted or rejected — closes its browser lease.
@@ -8,13 +7,13 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 
-import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
+import { createBoundedBrowserPort, createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import type { BrowserScope } from '../src/server/boundary/browser/port.ts'
 import { SetInputFilesRejectedError } from '../src/server/boundary/browser/scoped-browser-file-inputs.ts'
 import type { SetInputFilesRejectReason } from '../src/server/boundary/browser/scoped-browser-file-inputs.ts'
-import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { runInteractiveActions } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
 import type {
+  BrowserInteractiveAction,
   BrowserVisitRequest,
   BrowserVisitResult,
   PlaywrightFilePayload,
@@ -24,10 +23,7 @@ import { validateVisitActions } from '../src/server/boundary/browser/scoped-brow
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { MAX_JSON_PARSE_CHARS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
-import type {
-  RuntimeBrowserInputFile,
-  RuntimeBrowserStep,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RuntimeBrowserInputFile } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -49,23 +45,19 @@ interface Harness {
   /** The origin of every denial the run has stored. */
   denied(): unknown[]
   readonly leases: { opened: number; closed: number }
-  run(
-    steps: readonly RuntimeBrowserStep[],
-  ): ReturnType<ReturnType<typeof bindScopedBrowserGrant>['runSession']>
+  run(actions: BrowserInteractiveAction[]): Promise<BrowserVisitResult>
 }
 
 function recordingPage(uploads: UploadCall[]): PlaywrightPage {
-  const page = {
+  const other = (): never => assert.fail('a file step uses no other call of the page')
+  return {
     url: () => `${ORIGIN}/upload`,
-    setInputFiles: async (
-      selector: string,
-      files: PlaywrightFilePayload[],
-      options: { strict: true; timeout: number },
-    ) => {
+    setInputFiles: async (selector, files, options) => {
       uploads.push({ selector, files, options })
     },
+    ...{ on: other, goto: other, waitForTimeout: other, title: other, evaluate: other },
+    close: other,
   }
-  return page as unknown as PlaywrightPage
 }
 
 function visitResult(actionResults: BrowserVisitResult['actionResults']): BrowserVisitResult {
@@ -122,21 +114,23 @@ function harness(
     },
   })
   const { grant, stored } = realGrant(t, { origins: [ORIGIN], capabilityTier: 2 })
-  const runtime = bindScopedBrowserGrant({
-    port,
-    grant,
-    allowedOrigins: [ORIGIN],
-    maxConcurrent: 1,
-  })
+  const pool = createBoundedBrowserPort(port, 1)
   return {
     uploads,
     denied: () => stored.events('broker.denied').map(({ detail }) => detail.origin),
     leases,
-    run: steps =>
-      runtime.runSession('anonymous', `${ORIGIN}/upload`, steps, {
-        requestGuard: UNGUARDED_REQUESTS,
-        signal: undefined,
-      }),
+    run: async actions => {
+      const { scopePolicy } = grant
+      await using lease = await pool.open({ allowedOrigins: [ORIGIN], scopePolicy })
+      return await lease.browser.visitPage(
+        {
+          ...{ runId: scopePolicy?.runId ?? null, origin: ORIGIN, pathAndQuery: '/upload' },
+          ...{ requestGuard: UNGUARDED_REQUESTS, actions },
+        },
+        grant,
+        lease.signal,
+      )
+    },
   }
 }
 
@@ -145,8 +139,8 @@ function svgFile(encoding: RuntimeBrowserInputFile['encoding']): RuntimeBrowserI
   return { name: 'canary.svg', mimeType: 'image/svg+xml', content, encoding }
 }
 
-function uploadStep(files: readonly RuntimeBrowserInputFile[]): RuntimeBrowserStep {
-  return { kind: 'setInputFiles', selector: '#upload', files }
+function uploadStep(files: readonly RuntimeBrowserInputFile[]): BrowserInteractiveAction {
+  return { type: 'set_input_files', selector: '#upload', files }
 }
 
 async function assertSessionRejected(
@@ -168,8 +162,8 @@ describe('setInputFiles session step uploads in-memory screened payloads', () =>
     const h = harness(t)
     const result = await h.run([uploadStep([svgFile('utf8'), svgFile('base64')])])
     assert.deepEqual(
-      result.steps.map(s => [s.kind, s.ok]),
-      [['setInputFiles', true]],
+      result.actionResults?.map(a => [a.type, a.ok]),
+      [['set_input_files', true]],
     )
     assert.equal(h.uploads.length, 1)
     const call = h.uploads[0]
@@ -234,7 +228,7 @@ describe('setInputFiles session step fails closed before any upload', () => {
     const h = harness(t)
     await assertSessionRejected(h, [{ ...svgFile('utf8'), mimeType: 'nope' }], 'invalid_mime_type')
     const result = await h.run([uploadStep([svgFile('utf8')])])
-    assert.equal(result.steps[0]?.ok, true)
+    assert.equal(result.actionResults?.[0]?.ok, true)
     assert.equal(h.uploads.length, 1)
     assert.deepEqual(h.leases, { opened: 2, closed: 2 })
   })

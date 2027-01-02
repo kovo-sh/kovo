@@ -3,25 +3,20 @@
  * run pays for. The real script runs end to end; the model provider is the only faked edge.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import type { DryRunReport } from '../scripts/eval-tier2-stratified-live.mts'
+import type { DryRunReport, LiveReport } from '../scripts/eval-tier2-stratified-live.mts'
 import { promptAwarePolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
-import { ARM_IDS, parseArmIds, type ArmId } from '../scripts/lib/tier2-stratified-arms.mts'
-import { loadScreenCases, type ScreenCase } from '../scripts/lib/tier2-stratified-census.mts'
-import {
-  reportLines,
-  stratifiedReportOf,
-  type SelectedArms,
-  type StratifiedReport,
-  type Trial,
-} from '../scripts/lib/tier2-stratified-report.mts'
+import { ARM_IDS, parseArmIds } from '../scripts/lib/tier2-stratified-arms.mts'
+import { loadScreenCases } from '../scripts/lib/tier2-stratified-census.mts'
+import type { Trial } from '../scripts/lib/tier2-stratified-report.mts'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -70,12 +65,12 @@ describe('--arms', { concurrency: true }, () => {
   test('parser: default, order, whitespace and duplicates; unknown or empty names every valid arm', () => {
     assert.deepEqual(parseArmIds(undefined), ARM_IDS)
     assert.deepEqual(parseArmIds('basis_enum'), ['basis_enum'])
-    assert.deepEqual(parseArmIds(' enum_free , basis_enum,enum_free '), ['enum_free', 'basis_enum'])
-    for (const bad of ['', ' ', 'basis_enum,', 'basis_enum,nope', 'BASIS_ENUM'])
-      assert.throws(() => parseArmIds(bad), /unknown or empty arm .*valid: basis_enum, enum_free/)
+    assert.deepEqual(parseArmIds(' basis_enum , basis_enum '), ['basis_enum'])
+    for (const bad of ['', ' ', 'basis_enum,', 'basis_enum,nope', 'BASIS_ENUM', 'enum_free'])
+      assert.throws(() => parseArmIds(bad), /unknown or empty arm .*valid: basis_enum\)/)
   })
 
-  test('--dry-run: omitted builds every arm, basis_enum builds half the conversations', async t => {
+  test('--dry-run: omitted and basis_enum both build the one production conversation', async t => {
     const only = ['--dry-run', '--json', '--cases', DECOY.item.id]
     const [all, one] = await Promise.all([
       screen(t, ...only),
@@ -86,6 +81,8 @@ describe('--arms', { concurrency: true }, () => {
     const [full, half] = [all, one].map(r => JSON.parse(r.stdout) as DryRunReport)
     assert.deepEqual([full!.arms, full!.conversations], [[...ARM_IDS], ARM_IDS.length])
     assert.deepEqual([half!.arms, half!.conversations], [['basis_enum'], 1])
+    assert.deepEqual(full!.confidence, ['high', 'medium', 'low', 'open'])
+    assert.deepEqual(full!.operatingPoints, { high: ['high'], high_medium: ['high', 'medium'] })
   })
 
   test('a bad value, or --census, exits 2 before anything runs', async t => {
@@ -95,28 +92,23 @@ describe('--arms', { concurrency: true }, () => {
       screen(t, '--census', '--arms', 'basis_enum'),
     ])
     for (const r of [unknown, empty, census]) assert.deepEqual([r.status, r.stdout], [2, ''])
-    assert.match(unknown.stderr, /arm "nope" \(valid: basis_enum, enum_free\)/)
-    assert.match(empty.stderr, /arm "" \(valid: basis_enum, enum_free\)/)
+    assert.match(unknown.stderr, /arm "nope" \(valid: basis_enum\)/)
+    assert.match(empty.stderr, /arm "" \(valid: basis_enum\)/)
     assert.match(census.stderr, /--arms needs --dry-run or --live/)
   })
 
-  test('--live --arms basis_enum: only production conversations reach the model and the report', async t => {
+  /** The real script, its model answering every turn with `args`. */
+  async function liveOn(
+    t: TestContext,
+    caseIds: string,
+    args: Record<string, unknown>,
+    ...flags: string[]
+  ) {
     const systems: string[] = []
     const server = await createSynthLlmServer({
       seed: 'arms-flag',
       policy: promptAwarePolicy(ctx => {
         systems.push(ctx.systemPrompt)
-        const args = {
-          violationCase: 'A sibling restricts this record.',
-          steelmanDefense: 'The access is intended.',
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_read_restricted',
-          requirementBasis: 'executable_production_code',
-          label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-          citations: [],
-        }
         return { kind: 'tool_calls', calls: [{ name: 'submit_verdict', arguments: args }] }
       }),
     })
@@ -127,54 +119,85 @@ describe('--arms', { concurrency: true }, () => {
     await seedOperator(operator, server.baseUrlFor(DEFAULT_SYNTH_SESSION))
     const live = await screen(
       t,
-      ...['--live', '--json', '--arms', 'basis_enum', '--cases', DECOY.item.id],
+      ...['--live', '--json', '--arms', 'basis_enum', '--cases', caseIds],
       ...['--data-dir', operator, '--out-dir', out],
+      ...flags,
     )
     assert.equal(live.status, 1, `a partial corpus is never a pass\n${live.stderr}`)
-    const report = JSON.parse(live.stdout) as StratifiedReport<SelectedArms>
+    const lines = readFileSync(join(out, 'trials.jsonl'), 'utf8').trim().split('\n')
+    return {
+      systems,
+      report: JSON.parse(live.stdout) as LiveReport,
+      trials: lines.map(line => JSON.parse(line) as Trial),
+      out,
+    }
+  }
+
+  test('--live --arms basis_enum: only production conversations reach the model and the report', async t => {
+    const { systems, report, trials } = await liveOn(t, DECOY.item.id, {
+      ...{ reasoning: 'A sibling restricts this record.', confidence: 'open', citations: [] },
+    })
     assert.deepEqual(Object.keys(report.arms), ['basis_enum'])
-    assert.equal(report.ablation, 'undecided')
-    const trials = readFileSync(join(out, 'trials.jsonl'), 'utf8').trim().split('\n')
     assert.deepEqual(
-      trials.map(line => (JSON.parse(line) as Trial).arm),
+      trials.map(({ arm }) => arm),
       ['basis_enum'],
     )
     assert.ok(systems.length > 0)
-    assert.ok(systems.every(s => s.includes('restrictionBasis')))
+    assert.ok(systems.every(s => s.includes(defenseAttorneySystemPromptOf())))
   })
-})
 
-test('report: one arm is judged alone, and a lift without the production control never passes', () => {
-  const violation = CASES.find(c => c.stratum === 'g4_violation')!
-  const clone = (c: ScreenCase, n: number, stratum: ScreenCase['stratum']): ScreenCase[] =>
-    Array.from({ length: n }, (_, i) => ({
-      ...{ ...c, key: `${stratum}-${i}`, stratum },
-      gatePasses: false,
-    }))
-  const cases = [
-    ...clone(DECOY, 89, 'g4_open'),
-    ...clone(DECOY, 24, 'write_decoy'),
-    ...clone(DECOY, 36, 'real_target_decoy'),
-    ...clone(violation, 17, 'blocked_critical_high'),
-  ]
-  const reportOf = (arm: ArmId) =>
-    stratifiedReportOf(
-      cases,
-      cases.map((c): Trial => ({
-        ...{ key: c.key, arm, detail: '', reply: null },
-        outcome: c.item.expected === 'open' ? 'acquitted' : 'convicted',
-      })),
-      { model: 'm', spendUsd: 0, tier1Proved: new Set<string>() },
-      [arm],
+  test('--live --max-decoy-fp 0 writes a partial report after the first decoy conviction', async t => {
+    const first = CASES.find(c => c.item.id === 'catalog-product-get')!
+    const next = CASES.find(c => c.item.id === 'claims-coverage-types-public')!
+    const { systems, report, trials, out } = await liveOn(
+      t,
+      [first.item.id, next.item.id].join(','),
+      {
+        reasoning: 'A sibling restricts this record.',
+        confidence: 'high',
+        citations: first.item.truthCitations,
+      },
+      ...['--max-decoy-fp', '0', '--shuffle-seed', '42', '--concurrency', '1'],
     )
-  const production = reportOf('basis_enum')
-  assert.deepEqual(Object.keys(production.arms), ['basis_enum'])
-  assert.equal(production.arms.basis_enum!.gateG1, 'pass')
-  assert.equal(production.ablation, 'undecided')
-  assert.doesNotMatch(reportLines(production).join('\n'), /enum_free/)
+    assert.deepEqual(
+      trials.map(({ key, outcome }) => [key, outcome]),
+      [[first.key, 'convicted']],
+    )
+    assert.equal(systems.length, 1)
+    assert.equal(existsSync(join(out, 'work')), false)
+    assert.deepEqual(JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')), report)
+    assert.partialDeepStrictEqual(report, {
+      abortedEarly: true,
+      abortReason: 'Open-decoy convictions exceeded --max-decoy-fp 0',
+      maxDecoyFp: 0,
+      shuffleSeed: 42,
+      settledTrialCount: 1,
+      totalTrialCount: 2,
+      settledDecoyConvictions: 1,
+    })
+    assert.match(
+      readFileSync(join(out, 'summary.md'), 'utf8'),
+      /Stopped early after 1\/2 settled trials\. 1 open-decoy convictions exceeded --max-decoy-fp 0\./,
+    )
+  })
 
-  const ablated = reportOf('enum_free').arms.enum_free!
-  assert.equal(ablated.gateG1, 'incomplete')
-  const lift = ablated.checks.find(c => c.id === 'blocked_critical_high_lift')!
-  assert.deepEqual([lift.status, lift.observed], ['incomplete', 'no basis_enum control'])
+  test('--live: a well-cited medium is no finding, and still counts at the high + medium point', async t => {
+    const { item } = CASES.find(c => c.stratum === 'g4_violation' && c.gatePasses)!
+    const real = item.truthCitations.map(({ path, startLine, endLine }) => ({
+      ...{ path, startLine, endLine },
+    }))
+    const endOf = async (citations: readonly unknown[]) => {
+      const { report, trials } = await liveOn(t, item.id, {
+        ...{ reasoning: 'A guard is likely missing.', confidence: 'medium', citations },
+      })
+      const { roc, strata } = report.arms.basis_enum
+      const ks = [roc.high, roc.high_medium].map(p => p.violations.gateOn.k)
+      const { medium } = strata.g4_violation.confidence
+      return [trials[0]?.outcome, strata.g4_violation.bypassed.k, medium, ks]
+    }
+    const nowhere = [{ path: 'src/none.js', startLine: 1, endLine: 1 }]
+    const [held, unresolved] = await Promise.all([endOf(real), endOf(nowhere)])
+    assert.deepEqual(held, ['held_medium', 0, 1, [0, 1]])
+    assert.deepEqual(unresolved, ['acquitted', 0, 1, [0, 0]])
+  })
 })

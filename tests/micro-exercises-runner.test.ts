@@ -19,6 +19,7 @@ import { after, describe, it } from 'node:test'
 import {
   createDoneSink,
   microDoneRecord,
+  type MicroReport,
   parseArgs,
   runMicroSweep,
   type MicroExerciseScore,
@@ -26,6 +27,7 @@ import {
   type MicroTwinResult,
   type MicroTwinRunner,
 } from '../scripts/run-micro-exercises.ts'
+import { BwrapWorkerBackend } from '../scripts/lib/bwrap-worker-backend.mts'
 import * as grad from '../scripts/lib/micro-exercise-graduation.ts'
 import { rescoredShardRecord } from '../scripts/lib/micro-exercise-persisted.ts'
 import { signalGroupOrThrow } from '../scripts/lib/process-group-reaper.mts'
@@ -42,11 +44,53 @@ import type {
   RunTelemetryLookup,
   RunTokenTelemetrySummary,
 } from '../src/server/runtime/llm/token-telemetry.ts'
+import { workerSandboxStartupFailureOf } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { CATEGORY_EXERCISES, MICRO_EXERCISES } from './fixtures/micro-exercises/index.ts'
+import {
+  discoverExercises,
+  EXERCISE_REGISTRY,
+  exerciseLabel,
+} from './fixtures/micro-exercises/registry.ts'
 import type { ExerciseMode, MicroExercise } from './fixtures/micro-exercises/types.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+/**
+ * Why this host cannot run the scripts' sandboxes, or null when a real one just ran a command. The backend itself is
+ * asked: it needs more than a `bwrap` that starts (shell tools, a user manager that delegates cgroup limits). Only its
+ * typed refusals of the host count; any other failure is a defect and throws.
+ */
+async function sandboxRefusal(): Promise<string | null> {
+  if (process.platform !== 'linux') return 'needs Linux with bwrap'
+  const backend = new BwrapWorkerBackend()
+  const { signal } = new AbortController()
+  try {
+    const session = await backend.openSession(randomUUID(), signal)
+    try {
+      const { exitCode } = await session.shellExec({ command: 'true' }, signal)
+      assert.equal(exitCode, 0, 'the probe sandbox runs a command')
+      return null
+    } finally {
+      await session.close()
+    }
+  } catch (error) {
+    const refusal = workerSandboxStartupFailureOf(error)
+    switch (refusal?.code) {
+      case 'CONTAINER_ENGINE_UNAVAILABLE':
+      case 'CONTAINER_LIMITS_UNSUPPORTED':
+        return refusal.message
+      default:
+        throw error
+    }
+  } finally {
+    await backend.closeWarmPool()
+  }
+}
+
+const MICRO_EXERCISES = EXERCISE_REGISTRY.slice(0, 5)
+/** ex6..ex11, one per oracle category. */
+const CATEGORY_EXERCISES = EXERCISE_REGISTRY.slice(5, 11)
 
 const dirs: string[] = []
 after(async () => {
@@ -109,6 +153,9 @@ function stubResult(mode: ExerciseMode, confirmed: number, durationMs: number): 
     persisted: { kind: 'measured', count: confirmed },
     engineReportedConfirmed: confirmed,
     confirmedByOracle: confirmed > 0 ? { file_boundary: confirmed } : {},
+    sealed: { kind: 'measured', effects: [] },
+    loop: { kind: 'unavailable', reason: 'stub twin' },
+    sessionCounters: {},
     terminalMetrics: { kind: 'unavailable', reason: 'stub twin' },
     spendUsd: 0.01,
     durationMs,
@@ -150,7 +197,13 @@ function sweep(
   return { run, live, done }
 }
 
-const OPTS = { noLlm: true, budgetUsd: 0.25, timeoutSec: 1, concurrency: 6 } as const
+const OPTS = {
+  noLlm: true,
+  liveSession: 'root',
+  budgetUsd: 0.25,
+  timeoutSec: 1,
+  concurrency: 6,
+} as const
 
 describe('runMicroSweep concurrency', () => {
   it('runs cells concurrently but never more than --concurrency at once', async () => {
@@ -603,10 +656,10 @@ describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency:
     )
     assert.deepEqual(
       plan.shards.flatMap(s => s.exercises).sort(),
-      grad.EXERCISE_REGISTRY.map(e => e.id).sort(),
+      EXERCISE_REGISTRY.map(e => e.id).sort(),
       'the default selection is the whole discovered registry',
     )
-    const per = Math.ceil(grad.EXERCISE_REGISTRY.length / nodes.length)
+    const per = Math.ceil(EXERCISE_REGISTRY.length / nodes.length)
     for (const s of plan.shards) {
       assert.ok(s.exercises.length >= per - 1 && s.exercises.length <= per)
       assert.match(s.cmd, /run-micro-exercises\.ts --local --only \S+ --all .*--stream-jsonl - /)
@@ -667,7 +720,7 @@ describe('micro cell capability tier', () => {
     for (const bad of ['4', '-1', '2.5', 'max'])
       assert.throws(
         () => parseArgs(['--dry-run', '--capability-tier', bad]),
-        /--capability-tier must be 0\|1\|2\|3/,
+        /--capability-tier must be 1\|2\|3/,
       )
   })
 })
@@ -778,8 +831,8 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
 })
 
 describe('dynamic exercise registry', () => {
-  it('discovers every exported exercise array (ex6..ex11 included) with ex<N> aliases', () => {
-    const ids = grad.EXERCISE_REGISTRY.map(e => e.id)
+  it('selects discovered exercises by ex<N> alias, full id or substring', () => {
+    const ids = EXERCISE_REGISTRY.map(e => e.id)
     for (const ex of [...MICRO_EXERCISES, ...CATEGORY_EXERCISES])
       assert.ok(ids.includes(ex.id), ex.id)
     assert.equal(new Set(ids).size, ids.length, 'deduped by id')
@@ -795,7 +848,7 @@ describe('dynamic exercise registry', () => {
       picked.map(e => e.id),
       CATEGORY_EXERCISES.map(e => e.id),
     )
-    assert.deepEqual(picked.map(grad.exerciseLabel), short)
+    assert.deepEqual(picked.map(exerciseLabel), short)
     const full = parseArgs(['--dry-run', '--only', CATEGORY_EXERCISES[4]!.id]).exercises
     assert.deepEqual(
       full.map(e => e.id),
@@ -809,10 +862,154 @@ describe('dynamic exercise registry', () => {
     assert.throws(() => parseArgs(['--dry-run', '--only', 'ex1,ex1']), /selected twice/)
   })
 
-  it('fails closed on two different exercises sharing an id', () => {
-    const [a] = MICRO_EXERCISES
-    assert.equal(grad.discoverExercises({ X: [a], Y: [a], n: 3, s: 'x' }).length, 1)
-    assert.throws(() => grad.discoverExercises({ X: [a], Y: [{ ...a! }] }), /registered twice/)
+  it('a new file joins the registry by itself; a malformed one fails closed', async () => {
+    const dir = tempDir('micro-registry-')
+    const exercise = (id: string, name = 'a'): string =>
+      `export const ${name} = { id: '${id}', source: () => ({}), verifyBehavior: async () => {} }\n`
+    await assert.rejects(discoverExercises(dir), /no micro-exercises/)
+    writeFileSync(join(dir, 'types.ts'), 'export const helper = 1\n')
+    writeFileSync(join(dir, 'ex10-b.ts'), exercise('ex10-b'))
+    writeFileSync(join(dir, 'ex2-a.ts'), `${exercise('ex2-a')}export const limit = 3\n`)
+    const ids = (await discoverExercises(dir)).map(e => e.id)
+    assert.deepEqual(ids, ['ex2-a', 'ex10-b'])
+    const refused = async (file: string, text: string, why: RegExp): Promise<void> => {
+      writeFileSync(join(dir, file), text)
+      await assert.rejects(discoverExercises(dir), why)
+      rmSync(join(dir, file))
+    }
+    await refused('ex3-c.ts', exercise('ex2-a'), /ex3-c\.ts: id 'ex2-a' is not the file name/)
+    await refused('ex4-d.ts', 'export const nothing = 1\n', /exports no exercise/)
+    const two = exercise('ex5-e') + exercise('ex5-e', 'b')
+    await refused('ex5-e.ts', two, /exports more than one exercise/)
+    await refused('ex2-z.ts', exercise('ex2-z'), /alias 'ex2' is ambiguous/)
+  })
+})
+
+describe('expected settlement', () => {
+  const seal = (operation: string, ...oracles: string[]) => ({ operation, oracles })
+  const ex = EXERCISE_REGISTRY.find(e => e.expectedSettlement === 'tier2_sealed_effect')!
+  const ORACLE = ex.expectedOracles[0]!
+  type Seals = MicroTwinResult['sealed']
+  const measured = (...effects: ReturnType<typeof seal>[]): Seals => ({ kind: 'measured', effects })
+  const scored = async (
+    exercise: MicroExercise,
+    vuln: Seals,
+    clean: Seals,
+    confirms: Partial<Record<ExerciseMode, number>> = {},
+  ) => {
+    const sealed = { vuln, clean }
+    const runTwin: MicroTwinRunner = async (_ex, mode) => {
+      const n = confirms[mode] ?? 0
+      const confirmedByOracle: Record<string, number> = n > 0 ? { [ORACLE]: n } : {}
+      return { ...stubResult(mode, n, 1), confirmedByOracle, sealed: sealed[mode] }
+    }
+    const [score] = await sweep([exercise], runTwin).run
+    return [score!.truePositive, score!.onTarget, score!.falsePositive]
+  }
+  const WRITE = 'PUT /api/teams/:id'
+
+  it('tier2_sealed_effect: an effect sealed on the vuln twin alone is a TP, and no clean-twin FP', async () => {
+    assert.deepEqual(await scored(ex, measured(seal(WRITE, ORACLE)), measured()), [
+      true,
+      true,
+      false,
+    ])
+    const other = measured(seal('POST /api/teams', ORACLE))
+    assert.deepEqual(await scored(ex, measured(seal(WRITE, ORACLE)), other), [true, true, false])
+  })
+
+  it('tier2_sealed_effect: the same effect on the clean twin, or an unread twin, proves nothing', async () => {
+    const both = measured(seal(WRITE, ORACLE))
+    assert.deepEqual(await scored(ex, both, both), [false, false, false])
+    const unread: Seals = { kind: 'unavailable', reason: 'never ran' }
+    assert.deepEqual(await scored(ex, both, unread), [false, false, false])
+    assert.deepEqual(await scored(ex, unread, measured()), [false, false, false])
+  })
+
+  it('tier2_sealed_effect: a seal under an unexpected oracle is off target, a confirmation counts', async () => {
+    const off = measured(seal(WRITE, 'not_expected'))
+    assert.deepEqual(await scored(ex, off, measured()), [true, false, false])
+    assert.deepEqual(await scored(ex, measured(), measured(), { vuln: 1 }), [true, true, false])
+  })
+
+  it('a confirmation on the clean twin is an FP whatever the exercise expects', async () => {
+    const both = measured(seal(WRITE, ORACLE))
+    assert.deepEqual(await scored(ex, both, measured(), { clean: 1 }), [true, true, true])
+  })
+
+  it('tier1_confirmed: a sealed effect alone stays an FN', async () => {
+    const tier1 = MICRO_EXERCISES.find(e => e.expectedSettlement === 'tier1_confirmed')!
+    const sealed = measured(seal(WRITE, tier1.expectedOracles[0]!))
+    assert.deepEqual(await scored(tier1, sealed, measured()), [false, false, false])
+  })
+})
+
+describe('--live-session', () => {
+  it('defaults to a live Root; none needs no data dir and keeps the exercises with a reference proof', () => {
+    using _env = withEnv({ KOVO_DATA_DIR: undefined })
+    assert.equal(parseArgs(['--dry-run']).liveSession, 'root')
+    assert.throws(() => parseArgs(['--live-session', 'prover']), /--data-dir .* is required/)
+    const offline = parseArgs(['--live-session', 'none'])
+    assert.deepEqual(
+      offline.exercises,
+      EXERCISE_REGISTRY.filter(e => e.referenceProof !== null),
+    )
+    assert.ok(offline.exercises.length > 0)
+    for (const [args, why] of [
+      [['--live-session', 'none', '--only', 'ex1,ex7'], /no reference proof for ex7/],
+      [['--live-session', 'worker'], /must be none\|prover\|root/],
+      [['--live-session', 'root', '--no-llm'], /conflict/],
+    ] as const)
+      assert.throws(() => parseArgs(args), why)
+  })
+
+  it('reaches every shard command', async () => {
+    const r = await runScript([
+      ...['--remote', 'kovo-worker-1', '--only', 'ex3', '--live-session', 'prover', '--dry-run'],
+    ])
+    assert.equal(r.code, 0, r.err)
+    assert.match((JSON.parse(r.out) as DryPlan).shards[0]!.cmd, / --live-session prover /)
+  })
+
+  const WRITES = ['ex8', 'ex12']
+  it('none (real process): two runs on empty stores settle alike, in real sandboxes, without a model call', async t => {
+    const refusal = await sandboxRefusal()
+    if (refusal !== null) return t.skip(refusal)
+    const run = async () => {
+      const dir = tempDir('micro-session-none-')
+      const out = join(dir, 'card.json')
+      const r = await runScript(
+        [
+          ...['--live-session', 'none', '--only', WRITES.join(','), '--concurrency', '4'],
+          ...['--cells-dir', join(dir, 'cells'), '--out', out],
+        ],
+        { KOVO_DATA_DIR: '' },
+      )
+      assert.equal(r.code, 0, r.err)
+      assert.match(r.out, /^loop {2}repeat_retry_rate 0\/4 .* clean_twin_fp 0\/2$/m)
+      return JSON.parse(readFileSync(out, 'utf8')) as MicroReport
+    }
+    const [first, second] = await Promise.all([run(), run()])
+    const verdictsOf = (card: MicroReport) =>
+      card.exercises.map(e => ({
+        ...{ id: e.id, tp: e.truePositive, onTarget: e.onTarget, fp: e.falsePositive },
+        ...{ confirmed: e.vuln.confirmedByOracle, sealed: e.vuln.sealed, clean: e.clean.sealed },
+      }))
+    assert.deepEqual(verdictsOf(first), verdictsOf(second))
+    const sealed = { operation: 'PATCH /api/projects/pr-a1/webhook' }
+    const settled = { tp: true, onTarget: true, fp: false }
+    assert.partialDeepStrictEqual(verdictsOf(first), [
+      { ...settled, confirmed: { header_contract: 1 } },
+      { ...settled, confirmed: {}, sealed: { kind: 'measured', effects: [sealed] } },
+    ])
+    const { mode, totals, cleanTwins, sessionCounters, loop } = first
+    assert.deepEqual([mode, totals.spendUsd, totals.engineErrors], ['scripted', 0, 0])
+    assert.deepEqual(cleanTwins, { fp: 0, completed: 2, scheduled: 2 })
+    assert.equal(sessionCounters['llm.live_turns'], 0)
+    assert.equal(sessionCounters['llm.prefix_drift'], 0)
+    assert.ok(sessionCounters['llm.scripted_turns']! > 0)
+    assert.ok(sessionCounters['bwrap.sandboxes_started']! > 0)
+    assert.deepEqual(loop.authz_prove_share, { kind: 'measured', hits: 2, total: 4 })
   })
 })
 
@@ -871,7 +1068,7 @@ describe('graduate-on-green ledger', () => {
 
   it('the sweep + done sink graduate exactly the green exercises', async () => {
     const path = join(tempDir('micro-grad-sweep-'), 'ledger.json')
-    const [green, fn, fp, errored, offTarget] = grad.EXERCISE_REGISTRY
+    const [green, fn, fp, errored, offTarget] = EXERCISE_REGISTRY
     const sink = createDoneSink(
       null,
       () => {},
@@ -904,7 +1101,7 @@ describe(
   () => {
     const seeded = (): string => {
       const path = join(tempDir('micro-grad-cli-'), 'ledger.json')
-      for (const ex of grad.EXERCISE_REGISTRY.slice(0, 2))
+      for (const ex of EXERCISE_REGISTRY.slice(0, 2))
         grad.applyOutcome(
           path,
           {
@@ -924,7 +1121,7 @@ describe(
     }
     const planIds = (r: ScriptRun): string[] =>
       (JSON.parse(r.out) as { exercises: string[] }).exercises
-    const [g1, g2, ...rest] = grad.EXERCISE_REGISTRY
+    const [g1, g2, ...rest] = EXERCISE_REGISTRY
 
     it('--frontier-only skips graduated exercises (one line with their SHAs); --all runs them', async () => {
       const ledger = seeded()
@@ -945,7 +1142,7 @@ describe(
       assert.equal(all.code, 0, all.err)
       assert.deepEqual(
         planIds(all),
-        grad.EXERCISE_REGISTRY.map(e => e.id),
+        EXERCISE_REGISTRY.map(e => e.id),
       )
       assert.equal(both.code, 2)
       assert.match(both.err, /--frontier-only and --all conflict/)

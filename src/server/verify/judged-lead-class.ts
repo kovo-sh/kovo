@@ -70,7 +70,6 @@ export function settledClassOf(vulnClass: string): string | null {
     case 'tenancy_numeric_delta':
     case 'flow_canary':
     case 'matrix_sweep':
-    case 'stream_wire_event':
       return 'bola'
     case 'same_tenant_refused_then_done':
     case 'self_role_grant':
@@ -95,6 +94,10 @@ export function settledClassOf(vulnClass: string): string | null {
       return registeredClassOf(stored)
   }
 }
+
+/** Whether `vulnClass` reports as access to another user's object: a class the actor's own record rules out. */
+export const isCrossUserClass = (vulnClass: string): boolean =>
+  cweOfJudgedClass(vulnClass) === cweOfJudgedClass('bola')
 
 /** Canonical CWE of `vulnClass`; a name no registry knows takes the CWE of the question its review argued. */
 export const cweOfJudgedClass = (vulnClass: string): string =>

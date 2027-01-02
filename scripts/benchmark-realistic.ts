@@ -22,12 +22,12 @@
 // (>= 16 chars). The salt is read from the environment only and is never written
 // to an artifact.
 //
-// Model usage: a fresh per-cell data directory has no provider profile, so the
-// run is deterministic/Zero-LLM (`Execution` stops after threat model because it
-// has no investigator). Point `--data-dir` at a Kovo data directory that has
-// an enabled model profile to run the full agentic loop. `--no-llm` refuses to
-// run when such a profile is present. The selected model mode is always recorded
-// in the artifact metadata; results are never simulated.
+// Model usage: point `--data-dir` at a Kovo data directory that has an enabled model
+// profile. A cell that loads none exits 2 before the app boots. The selected model mode is
+// always recorded in the artifact metadata; results are never simulated.
+//
+// Exit code: non-zero when any cell threw, was inert, or its run ended `failed`. Scorecards of
+// such runs are still written for diagnosis, but they do not measure recall.
 
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -72,7 +72,7 @@ import {
 } from './benchmark-realistic-data-dir.ts'
 import {
   assertAgenticPreflight, collectRunEvents, concurrencyMeta, countTableRows, describeModelMode, detectWorkerSessions,
-  isInertAgenticRun, openCellStore, runWorkerConcurrency, summarizeAssignments, summarizeLeadFunnel,
+  invalidCellErrors, isInertAgenticRun, openCellStore, runWorkerConcurrency, summarizeAssignments, summarizeLeadFunnel,
   summarizeRequestBudgets,
 } from './benchmark-realistic-diagnostics.ts'
 import { buildFalsePositiveEvidence, buildTelemetry, translateFindings } from './benchmark-realistic-findings.ts'
@@ -248,7 +248,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       requestId: randomUUID(),
       name: `realistic-bench ${app} seed ${seed} (${args.mode})`,
       seeds: [briefing.origin],
-      environment: 'local-lab',
     })
     projectId = project.id
 
@@ -293,7 +292,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       requestId: randomUUID(),
       projectId,
       goal: plan.mission,
-      sourceMode: 'public',
       capabilityTier: plan.capabilityTier,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: personaIds,
@@ -668,13 +666,9 @@ async function main(): Promise<void> {
     process.stderr.write(`error: ${failure.item.app} seed=${failure.item.seed}: ${failure.error.message}\n`)
     exitCode = Math.max(exitCode, Number((failure.error as { exitCode?: number }).exitCode ?? 1))
   }
-  const inert = ok.filter(result => result.meta.inert)
-  if (inert.length) {
-    process.stderr.write(
-      `error: ${inert.length} agentic cell(s) were inert (no facts, no findings, no completed investigation); `
-      + 'their scorecards are not investigation evidence\n',
-    )
-    exitCode = Math.max(exitCode, 2)
+  for (const invalid of invalidCellErrors(ok.map(result => result.meta))) {
+    process.stderr.write(`error: ${invalid.message}\n`)
+    exitCode = Math.max(exitCode, invalid.exitCode)
   }
   if (exitCode) process.exitCode = exitCode
 }

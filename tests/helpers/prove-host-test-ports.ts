@@ -44,6 +44,7 @@ import type {
   HostOrderFields,
   WitnessDispatchOrder,
 } from '../../src/server/verify/coding-prove/prove-host-order.ts'
+import { TEST_SOURCE_REPO } from './source-repo.ts'
 
 /** Round-end jar disposal of a test host whose transport keeps no round jars. */
 export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
@@ -208,7 +209,7 @@ export function proveHostTestPorts(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
     declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
@@ -246,6 +247,7 @@ export function boundRoleWitnessTestPort(
   return {
     kind: 'bound',
     witnesses,
+    vetoWitnesses: () => [],
     dispatchOrderOf,
     sameOriginExchanges,
   }

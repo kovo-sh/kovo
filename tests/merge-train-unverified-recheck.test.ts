@@ -8,7 +8,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,7 +18,9 @@ import { ORPHAN_REPAIR_STATUSES } from '../scripts/lib/merge-train-orphan-sweep.
 import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {
+  containersLeftResult,
   deferredResult,
+  preEnqueueStanding,
   recordFlakeRecheckOutcome,
   recordPreEnqueueVerdict,
 } from '../scripts/lib/pre-enqueue-deferral.mts'
@@ -47,6 +49,7 @@ const PASS: PreEnqueueResult = {
   selection: 'test',
 }
 const NO_HOST = deferredResult('setup', 'pre-enqueue unplaced: local_disabled', 0)
+const CONTAINERS_LEFT = containersLeftResult('docker suites: a landing goes first', 0, MAIN)
 const FAIL: PreEnqueueResult = {
   ok: false,
   reason: 'fast-test',
@@ -82,7 +85,12 @@ function queueOf(t: TestContext, results: readonly PreEnqueueResult[]) {
   const file = join(dir, 'merge-train-queue.json')
   const branches = results.map((r, i) => {
     const branch = `agents/t${i}`
-    recordPreEnqueueVerdict(dir, { branch, sha: shaOf(i + 1), result: r })
+    recordPreEnqueueVerdict(dir, {
+      branch,
+      sha: shaOf(i + 1),
+      result: r,
+      askedAt: new Date().toISOString(),
+    })
     const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()
     q.enqueueBranch({ branch, sha: shaOf(i + 1), nonKernel: true }, { file, now })
     return branch
@@ -157,6 +165,187 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone, th
     branches.slice(1),
     'the verified tickets claim beside the unverified gate',
   )
+})
+
+test('re-checks run by queue priority, then oldest first, whatever the list order', async t => {
+  const { file } = queueOf(t, [])
+  const enqueue = (name: string, priority: string | undefined, minute: number) => {
+    const now = () => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString()
+    const ticket = { branch: `agents/${name}`, sha: shaOf(minute + 1), nonKernel: true, priority }
+    // An operator reason other than main-red: a critical ticket the emergency lane leaves to the re-check.
+    const reason = priority === 'critical' ? { criticalReason: 'merge-infra' } : {}
+    recordPreEnqueueVerdict(dirname(file), { ...ticket, result: NO_HOST, askedAt: now() })
+    q.enqueueBranch({ ...ticket, ...reason }, { file, now })
+  }
+  enqueue('low-old', 'low', 0)
+  enqueue('low-new', 'low', 1)
+  enqueue('normal', undefined, 2)
+  enqueue('high-new', 'high', 5)
+  enqueue('high-old', 'high', 3)
+  enqueue('critical', 'critical', 6)
+  const checked: string[] = []
+  await recheckUnverifiedTickets({
+    ...{ file, mainHealth: GREEN_MAIN, mainSha: MAIN, say: () => {}, flake: NO_FLAKE },
+    check: h => (checked.push(h.branch.slice('agents/'.length)), NO_HOST),
+  })
+  assert.deepEqual(checked, ['critical', 'high-old', 'high-new', 'normal', 'low-old', 'low-new'])
+})
+
+test('a ticket whose container suites alone gave way is never re-checked, and a re-check may end so', async t => {
+  const { dir, file, branches } = queueOf(t, [CONTAINERS_LEFT, NO_HOST, PASS])
+  assert.equal(factOf(file, branches[0]!), 'containers_left')
+  const pass = async () => {
+    const checked: string[] = []
+    const check = ({ branch }: { readonly branch: string }) => (
+      checked.push(branch),
+      CONTAINERS_LEFT
+    )
+    const at = { file, mainHealth: GREEN_MAIN, mainSha: MAIN, say: () => {}, flake: NO_FLAKE }
+    return { tally: await recheckUnverifiedTickets({ ...at, check }), checked }
+  }
+  const first = await pass()
+  assert.deepEqual(first.checked, [branches[1]])
+  assert.deepEqual([first.tally.containersLeft, first.tally.stillUnverified], [1, 0])
+  assert.equal(factOf(file, branches[1]!), 'containers_left')
+  assert.deepEqual((await pass()).checked, [], 'nor by the next pass')
+  assert.deepEqual(claim(file), branches, 'they batch with the verified ticket')
+
+  // It clears no failure of the same head against the same main, and a row it cannot be read from re-checks.
+  const sha = shaOf(9)
+  const branch = 'agents/red'
+  for (const result of [{ ...FAIL, testedMain: MAIN }, CONTAINERS_LEFT])
+    recordPreEnqueueVerdict(dir, { branch, sha, result, askedAt: new Date().toISOString() })
+  const row = join(dir, 'pre-enqueue-verdicts', `${encodeURIComponent(branch)}@${sha}.json`)
+  const { verdict, ...rest } = JSON.parse(readFileSync(row, 'utf8'))
+  assert.equal(verdict.kind, 'failed')
+  writeFileSync(row, JSON.stringify({ ...rest, verdict: { kind: 'containers_left' } }))
+  const standing = preEnqueueStanding(dir, branch, sha)
+  assert.equal(standing.kind === 'admitted' && standing.fact.kind, 'unverified')
+})
+
+const X = 'agents/x'
+const DOCKER_FAIL: PreEnqueueResult = {
+  ...{ ...FAIL, reason: 'docker-suite', failedFiles: ['tests/s-docker.test.ts'] },
+  testedMain: 'e'.repeat(40), // an older main: the head is not refused
+}
+/** One background re-check in which every check ends with `result`. */
+const recheck = (file: string, result: PreEnqueueResult, lines: string[] = []) =>
+  recheckUnverifiedTickets({
+    ...{ file, mainHealth: GREEN_MAIN, mainSha: MAIN, flake: NO_FLAKE },
+    ...{ say: (l: string) => void lines.push(l), check: () => result },
+  })
+
+test('a container failure outlives checks that gave way, new heads and the pass of another head', async t => {
+  const { dir, file } = queueOf(t, [])
+  const record = (i: number, result: PreEnqueueResult) =>
+    recordPreEnqueueVerdict(dir, {
+      branch: X,
+      sha: shaOf(i),
+      result,
+      askedAt: new Date().toISOString(),
+    })
+  const enqueue = (i: number) => {
+    q.enqueueBranch({ branch: X, sha: shaOf(i), nonKernel: true }, { file })
+    return factOf(file, X)
+  }
+  record(1, DOCKER_FAIL)
+  record(1, CONTAINERS_LEFT)
+  assert.equal(enqueue(1), 'unverified')
+  record(1, CONTAINERS_LEFT)
+  assert.equal(enqueue(1), 'unverified', 'a second check that gave way')
+  record(2, CONTAINERS_LEFT)
+  assert.equal(enqueue(2), 'unverified', 'a new head')
+  // A failure on other tests, and its flake retry, never came to the containers.
+  const head = { branch: X, sha: shaOf(3) }
+  record(3, { ...FAIL, testedMain: 'e'.repeat(40) })
+  const flake = recordFlakeRecheckOutcome(dir, head, { files: FILES }, { kind: 'passed' })
+  assert.equal(flake.kind, 'ledgered')
+  record(3, CONTAINERS_LEFT)
+  assert.equal(enqueue(3), 'unverified')
+  const lines: string[] = []
+  const again = await recheck(file, CONTAINERS_LEFT, lines)
+  assert.deepEqual([again.stillUnverified, again.containersLeft], [1, 0], lines.join('\n'))
+  assert.equal(factOf(file, X), 'unverified')
+  assert.equal((await recheck(file, PASS)).verified, 1)
+  record(4, CONTAINERS_LEFT)
+  assert.equal(enqueue(4), 'unverified', 'head 3 passed, this one did not')
+})
+
+test('no landing or drop closes a container failure; one that cannot be read stands', t => {
+  const fact = (then: (dir: string, file: string) => void) => {
+    const { dir, file } = queueOf(t, [])
+    recordPreEnqueueVerdict(dir, {
+      branch: X,
+      sha: shaOf(1),
+      result: DOCKER_FAIL,
+      askedAt: new Date().toISOString(),
+    })
+    then(dir, file)
+    recordPreEnqueueVerdict(dir, {
+      branch: X,
+      sha: shaOf(2),
+      result: CONTAINERS_LEFT,
+      askedAt: new Date().toISOString(),
+    })
+    const standing = preEnqueueStanding(dir, X, shaOf(2))
+    return standing.kind === 'admitted' && standing.fact.kind
+  }
+  const landed = (updatedAt: string) => (_dir: string, file: string) => {
+    const ticket = { branch: X, sha: shaOf(1), state: 'landed', updatedAt }
+    writeFileSync(file, JSON.stringify({ entries: [ticket] }))
+  }
+  assert.equal(
+    fact(() => {}),
+    'unverified',
+  )
+  assert.equal(fact(landed(new Date(Date.now() + 60_000).toISOString())), 'unverified')
+  assert.equal(fact(landed('2026-01-01T00:00:00.000Z')), 'unverified', 'it landed before')
+  assert.equal(
+    fact((_dir, file) => q.dropBranch(X, 'not needed', file)),
+    'unverified',
+  )
+  const damaged = (dir: string) => {
+    const at = join(dir, 'pre-enqueue-open-container-failures')
+    mkdirSync(at, { recursive: true })
+    writeFileSync(join(at, `${encodeURIComponent(X)}.json`), '{"at":')
+  }
+  assert.equal(fact(damaged), 'unverified')
+})
+
+test('after a gate failure of an earlier head, containers that gave way stay unverified until they pass', async t => {
+  for (const conflictBetween of [false, true]) {
+    const { dir, file } = queueOf(t, [PASS])
+    const branch = 'agents/t0'
+    const enqueue = (i: number, result: PreEnqueueResult) => {
+      recordPreEnqueueVerdict(dir, {
+        branch,
+        sha: shaOf(i),
+        result,
+        askedAt: new Date().toISOString(),
+      })
+      q.enqueueBranch({ branch, sha: shaOf(i), nonKernel: true }, { file })
+      return factOf(file, branch)
+    }
+    const settle = (status: string) =>
+      q.applyBatchResults(q.dequeueReadyBatch({ file, soloSlots: 4 }), [{ branch, status }], {
+        ...{ file, mainSha: MAIN },
+      })
+    settle('GATE_FAILED')
+    if (conflictBetween) {
+      enqueue(11, PASS)
+      // A conflict replaces the ticket's record of the gate failure.
+      assert.equal(
+        q.markFailed(branch, shaOf(11), { file, mainSha: MAIN, status: 'CONFLICT_DEFERRED' }),
+        true,
+      )
+    }
+    assert.equal(enqueue(12, CONTAINERS_LEFT), 'unverified')
+    assert.equal(enqueue(12, CONTAINERS_LEFT), 'unverified', 'the same head enqueued again')
+    assert.equal((await recheck(file, CONTAINERS_LEFT)).stillUnverified, 1)
+    assert.equal(factOf(file, branch), 'unverified')
+    assert.equal((await recheck(file, PASS)).verified, 1)
+    assert.equal(factOf(file, branch), 'verified')
+  }
 })
 
 test('(d) a re-check FAIL refuses the ticket with a --status ledger row', async t => {
@@ -324,8 +513,18 @@ function supersededFixture(t: TestContext, oldHead: PreEnqueueResult) {
     claimed.map((e: Entry) => e.branch),
     [a],
   )
-  recordPreEnqueueVerdict(dir, { branch: 'agents/b', sha: shaOf(9), result: PASS })
-  recordPreEnqueueVerdict(dir, { branch: a, sha: shaOf(8), result: PASS })
+  recordPreEnqueueVerdict(dir, {
+    branch: 'agents/b',
+    sha: shaOf(9),
+    result: PASS,
+    askedAt: new Date().toISOString(),
+  })
+  recordPreEnqueueVerdict(dir, {
+    branch: a,
+    sha: shaOf(8),
+    result: PASS,
+    askedAt: new Date().toISOString(),
+  })
   q.enqueueBranch({ branch: 'agents/b', sha: shaOf(9), nonKernel: true }, { file })
   assert.equal(
     q.enqueueBranch({ branch: a, sha: shaOf(8), nonKernel: true }, { file }).enqueued,

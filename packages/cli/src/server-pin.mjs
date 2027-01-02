@@ -4,10 +4,11 @@
 // main and release image) must name the image this CLI pins (`serverPin` in version.mjs); anything else stops with
 // both versions and the exact fix. A container whose labels cannot be read is a mismatch too (fail closed).
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { checkHealth } from './rpc.mjs'
 import { compose, runStackDocker } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, readState } from './util.mjs'
-import { CLI_VERSION, KOVO_IMAGE_REPOSITORY, installSource, serverPin } from './version.mjs'
+import { CLI_VERSION, DEFAULT_IMAGE_TAG, KOVO_IMAGE_REPOSITORY, PACKAGE_COMMIT, installSource, serverPin } from './version.mjs'
 
 const REVISION_LABEL = 'org.opencontainers.image.revision'
 const VERSION_LABEL = 'org.opencontainers.image.version'
@@ -28,8 +29,7 @@ const PRERELEASE_SUFFIX_RE = /^-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/
 /**
  * A release pin accepts its own version label, or, for a final release, a prerelease of that same version: release.yml
  * promotes a final version by re-tagging the smoked prerelease manifest by digest, so `v0.0.6` keeps the
- * `v0.0.6-rc.1` label. The CLI release records no image revision or digest, so the version stem is the bound; the
- * image itself is the one GHCR serves under the pinned tag. Never an unrelated version.
+ * `v0.0.6-rc.1` label. Which of its prereleases that was, only the commit tells ({@link isOtherBuild}). Never an unrelated version.
  * @param {string} tag @param {string | null} label
  */
 export function releaseVersionMatches(tag, label) {
@@ -37,6 +37,14 @@ export function releaseVersionMatches(tag, label) {
   if (label === tag) return true
   return !tag.includes('-') && label.startsWith(tag) && PRERELEASE_SUFFIX_RE.test(label.slice(tag.length))
 }
+
+/**
+ * A prerelease of this CLI's version that is not the one it was promoted from: another commit than the package records. Without a record
+ * nothing tells. The pin of another version, which the way back asks about, has a commit that this package does not know.
+ * @param {string} tag @param {Extract<RunningServer, { kind: 'labeled' }>} running
+ */
+const isOtherBuild = (tag, { version, revision }) =>
+  PACKAGE_COMMIT.kind === 'recorded' && tag === DEFAULT_IMAGE_TAG && version !== tag && revision !== PACKAGE_COMMIT.commit
 
 /** @param {unknown} labels a container's `.Config.Labels` @returns {RunningServer} */
 export function runningFromLabels(labels) {
@@ -46,7 +54,8 @@ export function runningFromLabels(labels) {
 }
 
 /**
- * Pure comparison: exact and nearest_image pins match the image's git revision; a release pin matches its version.
+ * Pure comparison: exact and nearest_image pins match the image's git revision; a release pin matches its version,
+ * and a prerelease label only on the build that this release was promoted from.
  * @param {ServerPin} pin @param {RunningServer} running @returns {ServerCheck}
  */
 export function checkServer(pin, running) {
@@ -54,7 +63,7 @@ export function checkServer(pin, running) {
   let matches
   switch (pin.kind) {
     case 'release':
-      matches = releaseVersionMatches(pin.tag, running.version)
+      matches = releaseVersionMatches(pin.tag, running.version) && !isOtherBuild(pin.tag, running)
       break
     case 'exact':
       matches = running.revision === pin.commit
@@ -197,6 +206,13 @@ export async function assertServerPin(ctx, config, flags) {
   const check = checkServer(config.pin, await readRunningServer(ctx, config))
   if (check.kind === 'match') return check
   throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
+}
+
+/** Is the server of a pin the one that runs now, as its labels say, and healthy? @returns {Promise<(pin: ServerPin) => boolean>} */
+export async function healthyServer(ctx, config) {
+  if (!(await checkHealth(ctx, { url: config.url, origin: config.origin })).ok) return () => false
+  const running = await readRunningServer(ctx, config)
+  return pin => checkServer(pin, running).kind === 'match'
 }
 
 /**

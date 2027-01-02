@@ -1,5 +1,5 @@
 // Shared run-view formatting helpers that must stay consistent across the
-// workflow list, graph, inspector and queue reader:
+// workflow list, graph, and inspector:
 //  - `fmtTurns`: how many turns a worker used.
 //  - `useHydrated` / `LocalTime` / `localTimeText`: hydration-safe local-time
 //    rendering. The server renders in its own time zone while the browser

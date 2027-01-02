@@ -31,7 +31,8 @@ import {
 } from '../../provider-runtime-policy.ts'
 import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
-import type { LlmCallRates, LlmHostLookup } from '../../core/ports/llm-spend.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
+import type { LlmCallOverBudget, LlmCallRates, LlmHostLookup } from '../../core/ports/llm-spend.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
@@ -146,9 +147,12 @@ function resolveAttemptPolicy(
   const thinking = connection
     ? 'off'
     : (options.thinkingLevel ?? settings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel)
-  const policy = resolveProviderRuntimePolicy(settings, {
-    role: options.roleAffinity,
-    purpose: connection ? 'connection' : options.purpose,
+  const purpose = connection ? 'connection' : options.purpose
+  const { id, ...unnamed } = settings
+  const profile = { ...unnamed, ...(id !== undefined ? { id } : {}) }
+  const policy = resolveProviderRuntimePolicy(profile, {
+    ...(options.roleAffinity !== undefined ? { role: options.roleAffinity } : {}),
+    ...(purpose !== undefined ? { purpose } : {}),
     thinkingLevel: thinking,
   })
   return { thinking, policy }
@@ -180,7 +184,7 @@ export function buildProviderModel(
       cacheRead: candidatePolicy.pricing.cachedInputCostPerMtok,
       cacheWrite: resolveCacheWriteCostPerMtok(settings, candidatePolicy.pricing),
     },
-    compat: buildModelCompat(settings) as Model<Protocol>['compat'],
+    compat: buildModelCompat(settings) as NonNullable<Model<Protocol>['compat']>,
   }
 }
 
@@ -230,14 +234,15 @@ async function reserveAttempt(
   options: ProviderOptions,
   listed: LlmCallRates | null,
   transcript: ProfileStreamCall['transcript'],
-): Promise<ProviderAttemptState['budget']> {
-  if (!options.spend) return null
+): Promise<Result<ProviderAttemptState['budget'], LlmCallOverBudget>> {
+  if (!options.spend) return ok(null)
   const { policy } = resolveAttemptPolicy(settings, scenario, options)
   const { counted } = options.spend
   const input = new CallInput(counted, transcriptPartsOf(settings, transcript, WIRE_FRAMING_BYTES))
   const purpose = options.purpose ?? 'worker'
   const ask = callAskOf(settings, purpose, input.mostAsked(), policy.maxTokens, listed)
-  return { hold: await options.spend.reserve(ask, options.signal), listed, input }
+  const reserved = await options.spend.reserve(ask, options.signal)
+  return mapResult(reserved, hold => ({ hold, listed, input }))
 }
 
 /**
@@ -263,6 +268,7 @@ export async function pricesRoseSince(
 /**
  * Open exactly one attempt on `profile`, where its region puts it: its money, the run-limit check, one AIMD permit, one
  * upstream request. It never retries or fails over; `attempt` carries what the transport typed once the stream settles.
+ * Refused when the run's budget cannot pay for it; a stopped run throws.
  */
 export async function openProfileStream(
   profile: ProviderConfig,
@@ -270,11 +276,13 @@ export async function openProfileStream(
   options: ProviderOptions,
   testSeams: ProviderTestSeams,
   call: ProfileStreamCall,
-): Promise<OpenProfileStream> {
+): Promise<Result<OpenProfileStream, LlmCallOverBudget>> {
   const settings = inItsRegion(profile)
   const lookup = await hostsOf(settings, options, testSeams)
   const listed = lookup.kind === 'listed' ? lookup.hosts : null
-  const budget = await reserveAttempt(settings, scenario, options, listed, call.transcript)
+  const reserved = await reserveAttempt(settings, scenario, options, listed, call.transcript)
+  if (isErr(reserved)) return reserved
+  const budget = reserved.value
   const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
   const now = (options.runtime ?? liveHostRuntime).monotonicNow
   let releasePermit: () => void
@@ -299,6 +307,8 @@ export async function openProfileStream(
   try {
     options.onPermitGranted?.(permit)
     const attempt: ProviderAttemptState = {
+      failure: null,
+      egressDenied: null,
       streamAccepted: false,
       outputStarted: false,
       telemetryRecorded: false,
@@ -309,7 +319,7 @@ export async function openProfileStream(
     const ceiling = budget === null ? null : callCeilingRates(settings, listed)
     const route = routeOf(settings, lookup, ceiling)
     const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt, route)
-    return { stream, attempt, governor, release }
+    return ok({ stream, attempt, governor, release })
   } catch (error) {
     release()
     throw error
@@ -329,11 +339,12 @@ function startProtocolStream(
   const connection = scenario === 'connection'
   const simple = method === 'streamSimple'
   // Transport hooks run exactly once per attempt; `makeFetch` stamps the same resolved affinity on the wire.
+  const callerSessionId = streamOptions?.sessionId ?? options.sessionId
   const hooked = runProviderBeforeRequestHooks({
     endpoint: settings.endpoint,
     model: settings.model,
-    sessionId: streamOptions?.sessionId ?? options.sessionId,
-    runId: options.runId,
+    ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
+    ...(options.runId !== undefined ? { runId: options.runId } : {}),
     scenario,
   })
   const sessionId = compactWireSessionKey(hooked.sessionId)
@@ -357,40 +368,37 @@ function startProtocolStream(
     apiKey: settings.key,
   }
   const model = buildProviderModel(settings, scenario, options)
-  const effort = thinking === 'off' ? undefined : thinking
+  const effort = thinking === 'off' ? null : thinking
+  const reasoning = effort === null ? {} : { reasoning: effort }
+  const reasoningEffort = effort === null ? {} : { reasoningEffort: effort }
 
   const open = (): ReturnType<ProviderStreams['stream']> => {
     switch (settings.protocol) {
       case 'responses': {
         const selected = model as Model<'openai-responses'>
-        if (simple)
-          return simpleResponses(selected, transcript, { ...wireOptions, reasoning: effort })
+        if (simple) return simpleResponses(selected, transcript, { ...wireOptions, ...reasoning })
         return responses(selected, transcript, {
           ...wireOptions,
-          reasoningEffort: effort,
+          ...reasoningEffort,
           ...(connection ? { toolChoice: 'required' as const } : {}),
         })
       }
       case 'chat-completions': {
         const selected = model as Model<'openai-completions'>
         if (simple)
-          return simpleChatCompletions(selected, transcript, { ...wireOptions, reasoning: effort })
+          return simpleChatCompletions(selected, transcript, { ...wireOptions, ...reasoning })
         return chatCompletions(selected, transcript, {
           ...wireOptions,
-          reasoningEffort: effort,
+          ...reasoningEffort,
           ...(connection ? { toolChoice: 'required' as const } : {}),
         })
       }
       case 'messages': {
         const selected = model as Model<'anthropic-messages'>
-        if (simple)
-          return simpleMessages(selected, transcript, {
-            ...wireOptions,
-            ...(effort ? { reasoning: effort } : {}),
-          })
+        if (simple) return simpleMessages(selected, transcript, { ...wireOptions, ...reasoning })
         return messages(selected, transcript, {
           ...wireOptions,
-          thinkingEnabled: effort !== undefined,
+          thinkingEnabled: effort !== null,
           ...(effort ? { effort } : {}),
           ...(connection ? { toolChoice: { type: 'tool' as const, name: 'kovo_connection' } } : {}),
         })

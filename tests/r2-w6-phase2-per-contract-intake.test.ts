@@ -36,6 +36,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** What the run's ledger holds after confirming each class on the operation. */
 const proved = (...classes: readonly string[]) => {
@@ -106,7 +107,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
     ['commit', '-qm', 'fixture'],
   ])
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,
@@ -178,7 +179,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
       tier: 'judged',
       ciExitPolicy: 0,
       label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      steelmanDefense: 'none',
+      reasoning: 'none',
       citedSpans: [
         {
           ...{ spanId: 's1', path: 'src/docs.js', startLine: 1, endLine: 1 },

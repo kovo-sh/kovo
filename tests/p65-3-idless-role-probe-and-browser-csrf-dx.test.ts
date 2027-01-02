@@ -132,6 +132,8 @@ describe('a search route proved as a tenancy read', () => {
       {
         ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
         sealedClaims: ['tenancy_canary'],
+        // The probe varied no id of this round: another premise than the refusal is missing.
+        tier1Reach: null,
       },
       why,
     )
@@ -201,7 +203,7 @@ async function proveForgedPost(t: TestContext, issued: boolean, probeUser: 'owne
   const unused = async (): Promise<never> => assert.fail('only cross-site pages open')
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
@@ -246,13 +248,6 @@ describe('a forged request whose victim holds no attested session cookie', () =>
   const UNSEALED = /browser_csrf_custody_unsealed$/
   for (const { name, issued, user, fact, says } of [
     {
-      name: 'the host never saw the cookie issued',
-      issued: false,
-      user: 'owner',
-      fact: { probeSignedIn: true, attestedCookies: 0 },
-      says: /saw no Set-Cookie that issued a session cookie of this user.*do not retry browser_csrf/,
-    },
-    {
       name: 'the probe page was opened signed out',
       issued: true,
       user: 'anon',
@@ -272,6 +267,20 @@ describe('a forged request whose victim holds no attested session cookie', () =>
       const example = REJECT_EXAMPLES.stored_form_script.split('\n').map(l => `  ${l}`)
       assert.ok(textOf(out).includes(['example: stored_form_script', ...example].join('\n')))
     })
+
+  it('is refused before its page opens: the host never saw the cookie issued', async t => {
+    if (browserGap !== null) return t.skip(browserGap)
+    const out = await proveForgedPost(t, false, 'owner')
+    const dump = JSON.stringify(out)
+    assert.equal(out.confirmed, false, dump)
+    assert.match(
+      out.hint ?? '',
+      /cross_site_cookie_samesite_unattested: .*\bsid of "principal_a"/,
+      dump,
+    )
+    assert.match(out.hint ?? '', /do not retry as this one/, dump)
+    assert.equal(dump.includes(SESSION), false, 'the refusal names the cookie, never its value')
+  })
 
   it('TP twin: the same request with an attested cookie confirms, with no diagnosis', async t => {
     if (browserGap !== null) return t.skip(browserGap)

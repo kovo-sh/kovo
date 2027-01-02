@@ -12,6 +12,7 @@
  *   changes the `postgres` password, while the live server keeps exactly its row, its database and its password; the
  *   live network's names and every spelling of the live address are unreachable from the bridge; the clone admits the
  *   live password and refuses a wrong or absent one exactly as live does (same roles, same hashes, same pg_hba.conf),
+ *   a LATIN1 database keeps its bytes, and a dump that would lose a byte (`SQL_ASCII`) fails the freeze,
  *   and a non-superuser live identity's clone admits only its own attested password; the relay forwards
  *   live network -> clone and refuses connections on its bridge address; a non-PostgreSQL sibling (`cache`) attested
  *   bridgeable is dual-homed onto the bridge (the fork dials it by its live alias while every live server spelling stays
@@ -61,10 +62,11 @@ import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 /** The engine's id of `network`, by which a closed stack names it. */
 const networkIdOf = async (docker: DockerRunner, network: string, signal: AbortSignal) =>
-  (await docker(['network', 'inspect', '--format', '{{.Id}}', network], signal)).trim()
+  (await docker(['network', 'inspect', '--format', '{{.ID}}', network], signal)).trim()
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -76,7 +78,7 @@ const inspectPgServerSpec = (
     readonly signal: AbortSignal
   },
 ) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
-const freezePgServerS0 = (
+const freezePgServerS0 = async (
   io: ForkIo,
   input: {
     readonly runId: string
@@ -84,7 +86,7 @@ const freezePgServerS0 = (
     readonly identities: readonly PgLiveConnection[]
     readonly signal: AbortSignal
   },
-) => freezeServerS0(PG_ADAPTER, io, input)
+) => clonedOrThrow(await freezeServerS0(PG_ADAPTER, io, input))
 
 const execFileAsync = promisify(execFile)
 /** An isolated fork on the engine resolver (no run sinkhole). */
@@ -141,18 +143,20 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   })
   const s0 = await freezePgServerS0(io, { runId: 'run-topo', spec, identities: [live], signal })
   const ledger: ForkLedger = { runId: 'run-topo', created: [] }
-  const iso = await startForkIsolation(
-    io,
-    {
-      runId: 'run-topo',
-      servers: [s0],
-      peers: [],
-      resolver: ENGINE,
-      ...noSiblings(liveNet),
-      readyTimeoutMs: 1_000,
-      signal,
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      io,
+      {
+        runId: 'run-topo',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE,
+        ...noSiblings(liveNet),
+        readyTimeoutMs: 1_000,
+        signal,
+      },
+      ledger,
+    ),
   )
   const app = 'kovo-lab-fork-0011aabbccdd'
   const appHardening = [
@@ -295,10 +299,17 @@ test(
       ],
       signal,
     )
-    const liveSql = async (sql: string): Promise<string> =>
+    const liveSql = async (sql: string, db = 'app'): Promise<string> =>
       (
-        await docker(['exec', liveDb, 'psql', '-U', 'postgres', '-d', 'app', '-Atc', sql], signal)
+        await docker(['exec', liveDb, 'psql', '-U', 'postgres', '-d', db, '-Atc', sql], signal)
       ).trim()
+    /** A live database in `encoding` whose one row ends in the single byte 0xE9. */
+    const createEncoded = async (db: string, encoding: string): Promise<void> => {
+      const locale = "TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'"
+      await liveSql(`CREATE DATABASE ${db} ENCODING '${encoding}' ${locale}`)
+      const value = `convert_from('\\x636166e9', '${encoding}')`
+      await liveSql(`CREATE TABLE t (v varchar(4)); INSERT INTO t VALUES (${value})`, db)
+    }
     for (let ready = false; !ready;) {
       signal.throwIfAborted()
       ready = await docker(
@@ -315,6 +326,7 @@ test(
       await new Promise(resolve => setTimeout(resolve, 250))
     }
     await liveSql("CREATE TABLE t (v text); INSERT INTO t VALUES ('live-only')")
+    await createEncoded('legacy', 'LATIN1')
     const liveIp = JSON.parse(
       await docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', liveDb], signal),
     )[liveNet].IPAddress as string
@@ -381,18 +393,20 @@ test(
       [[sibling, ['cache']]],
     )
     const ledger: ForkLedger = { runId, created: [] }
-    const iso = await startForkIsolation(
-      io,
-      {
-        runId,
-        servers: [s0],
-        peers: survey.peers,
-        resolver: ENGINE,
-        ...noSiblings(networkId),
-        readyTimeoutMs: 60_000,
-        signal,
-      },
-      ledger,
+    const iso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [s0],
+          peers: survey.peers,
+          resolver: ENGINE,
+          ...noSiblings(networkId),
+          readyTimeoutMs: 60_000,
+          signal,
+        },
+        ledger,
+      ),
     )
     const dialCache = (): Promise<string> =>
       docker(
@@ -466,6 +480,9 @@ test(
 
     // 1. The fork's `db` is the clone: live data, fork-only writes.
     assert.equal(await fork('SELECT v FROM t ORDER BY v'), 'live-only')
+    const legacyBytes =
+      "SELECT encode(convert_to(v, 'LATIN1'), 'hex'), getdatabaseencoding() FROM t"
+    assert.equal(await fork(legacyBytes, 'legacy'), '636166e9|LATIN1')
     await fork("INSERT INTO t VALUES ('fork-only')")
     assert.equal(await fork("SELECT string_agg(v, ',' ORDER BY v) FROM t"), 'fork-only,live-only')
     assert.equal(await liveSql("SELECT string_agg(v, ',' ORDER BY v) FROM t"), 'live-only')
@@ -589,6 +606,7 @@ test(
     //    its own attested password is set; every other role admits no password on the clone (never wider than live).
     await liveSql("CREATE ROLE app_rw LOGIN PASSWORD 'rw_pw'; GRANT pg_read_all_settings TO app_rw")
     await liveSql('GRANT ALL ON t TO app_rw')
+    await liveSql('GRANT ALL ON t TO app_rw', 'legacy')
     const rw: PgLiveConnection = {
       ...live,
       user: 'app_rw',
@@ -606,18 +624,20 @@ test(
     assert.equal(buffers.length, 1, rwSpec.passthroughArgs.join(' '))
     const rwS0 = await freezePgServerS0(io, { runId, spec: rwSpec, identities: [rw], signal })
     const rwLedger: ForkLedger = { runId, created: [] }
-    const rwIso = await startForkIsolation(
-      io,
-      {
-        runId,
-        servers: [rwS0],
-        peers: [],
-        resolver: ENGINE,
-        ...noSiblings(liveNet),
-        readyTimeoutMs: 60_000,
-        signal,
-      },
-      rwLedger,
+    const rwIso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [rwS0],
+          peers: [],
+          resolver: ENGINE,
+          ...noSiblings(liveNet),
+          readyTimeoutMs: 60_000,
+          signal,
+        },
+        rwLedger,
+      ),
     )
     assert.equal(
       await probe(
@@ -635,5 +655,12 @@ test(
       await assert.rejects(probe(rwIso.network, conninfo, 'SELECT 1'), conninfo)
     await stopForkIsolation(io, rwLedger)
     assert.deepEqual(rwLedger.created, [])
+
+    // 6. A byte with no known encoding cannot be converted: the live server fails the dump, never a corrupted clone.
+    await createEncoded('raw_bytes', 'SQL_ASCII')
+    await assert.rejects(
+      freezePgServerS0(io, { runId, spec, identities: [live], signal }),
+      /invalid byte sequence for encoding "UTF8": 0xe9/,
+    )
   },
 )

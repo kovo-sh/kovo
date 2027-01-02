@@ -1,5 +1,5 @@
 /**
- * The Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a: the Root owns the full loop), no
+ * The Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a: a solo Root owns the full loop), no
  * inlined orientation card, and never points at a retired `/kovo-shared/repo-map.json` (hermetic, `$0`).
  */
 import assert from 'node:assert/strict'
@@ -9,26 +9,20 @@ import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-p
 describe('Root brief class balance', () => {
   test('the Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a)', () => {
     const origin = 'http://127.0.0.1:9'
-    const brief = (whitebox: boolean) =>
-      renderRootBrief({
+    for (const maxChildren of [4, 0]) {
+      const brief = renderRootBrief({
         target: origin,
-        targetMode: whitebox
-          ? { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: origin }
-          : { kind: 'blackbox', liveBaseUrl: origin },
-        maxChildren: 4,
+        maxChildren,
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       })
-    const white = brief(true)
-    const black = brief(false)
-    for (const b of [white, black]) {
-      assert.doesNotMatch(b, /balance the first spawn_worker lanes|Lane roles:|audit lanes/)
-      assert.doesNotMatch(b, /Prefer fewer, deeper workers/)
-      assert.doesNotMatch(b, /\b(must|required|mandatory)\b/i)
-      assert.match(b, /own the full loop/)
-      assert.doesNotMatch(b, /orientation card/)
-      assert.match(b, /^Shared plane pointers: .*\/kovo-shared\/observed-surface\.jsonl/m)
+      assert.doesNotMatch(brief, /balance the first spawn_worker lanes|Lane roles:|audit lanes/)
+      assert.doesNotMatch(brief, /Prefer fewer, deeper workers/)
+      assert.doesNotMatch(brief, /\b(must|required|mandatory)\b/i)
+      assert.equal(/own the full loop/.test(brief), maxChildren === 0)
+      assert.doesNotMatch(brief, /orientation card/)
+      assert.match(brief, /^Shared plane pointers: .*\/kovo-shared\/observed-surface\.jsonl/m)
+      assert.equal(brief.includes('Audit workers (mode=audit)'), false)
+      assert.equal(brief.includes('repo-map.json'), false)
     }
-    for (const b of [white, black]) assert.equal(b.includes('Audit workers (mode=audit)'), false)
-    for (const b of [white, black]) assert.equal(b.includes('repo-map.json'), false)
   })
 })

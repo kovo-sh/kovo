@@ -4,25 +4,28 @@
  *   - a tag or server an older CLI saved never wins over the pin, and is never called an override;
  *   - an explicit `--tag` still wins;
  *   - setup and `kovo lab boot` move a healthy server that is not the pin before they use it, once;
- *   - when the pinned image is refused, `remediation[].command` carries the command that fixes it.
+ *   - setup also moves one that an older CLI started in vain on the database of a newer server;
+ *   - when the pinned image is refused, `remediation[].command` carries the command that fixes it;
+ *   - a final release moves the server of a preview of its version, unless that is the very build it was promoted from.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import {
-  enableLocalLab,
+  restartServer,
   readState,
   resolveStackConfig,
   startStack,
   writeState,
 } from '../packages/cli/src/stack.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import {
   DEFAULT_IMAGE_TAG,
   DEFAULT_KOVO_IMAGE,
   KOVO_IMAGE_REPOSITORY,
 } from '../packages/cli/src/version.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { releasedPackage } from './helpers/released-package.ts'
 
 const OLD_TAG = 'sha-a7af711'
 const OLD_REVISION = 'a7af711'.padEnd(40, '0')
@@ -30,26 +33,43 @@ const VERSION_LABEL = 'org.opencontainers.image.version'
 const REVISION_LABEL = 'org.opencontainers.image.revision'
 const labFileMissing = async () => ({ kind: 'lab_file_missing', path: '.kovo/lab.compose.yml' })
 
-/** Setup got as far as writing the lab file with an older CLI, whose server still runs; then the CLI was reinstalled. */
-async function reinstalled(t) {
-  const h = harness(t)
+const OLD = {
+  tag: OLD_TAG,
+  pinned: { kind: 'exact', tag: OLD_TAG, commit: OLD_REVISION },
+  labels: { [REVISION_LABEL]: OLD_REVISION },
+}
+const HERE = {
+  kovo: { harness, restartServer },
+  pin: { image: DEFAULT_KOVO_IMAGE, labels: { [VERSION_LABEL]: DEFAULT_IMAGE_TAG } },
+}
+
+/**
+ * Setup got as far as writing the lab file with an older CLI, whose server still runs; then the CLI was reinstalled. `kovo`: the new
+ * CLI; `pin`: the image it pins.
+ */
+async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
+  const h = kovo.harness(t)
   const labThatBoots = h.setup.labBoot
   h.setup.labBoot = labFileMissing
   const first = await h.cli(['setup', '--json', '--app-current'])
   assert.equal(first.envelope.status, 'lab_file_needed', first.stdout)
-  const pinned = { kind: 'exact', tag: OLD_TAG, commit: OLD_REVISION }
-  const running = { kind: 'labeled', version: null, revision: OLD_REVISION }
-  const old = { tag: OLD_TAG, server: { pinned, running } }
+  const running = {
+    kind: 'labeled',
+    version: before.labels[VERSION_LABEL] ?? null,
+    revision: before.labels[REVISION_LABEL],
+  }
+  const old = { tag: before.tag, server: { pinned: before.pinned, running } }
   writeState(h.home, old)
 
-  const docker = { image: `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`, ups: 0, mislabeled: false }
-  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-  const labels = image => {
-    const isPin = image === DEFAULT_KOVO_IMAGE && !docker.mislabeled
-    return JSON.stringify(
-      isPin ? { [VERSION_LABEL]: DEFAULT_IMAGE_TAG } : { [REVISION_LABEL]: OLD_REVISION },
-    )
+  const docker = {
+    image: `${KOVO_IMAGE_REPOSITORY}:${before.tag}`,
+    ups: 0,
+    mislabeled: false,
+    oldFails: false,
   }
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+  const labels = image =>
+    JSON.stringify(image === pin.image && !docker.mislabeled ? pin.labels : before.labels)
   const runner = async (_command, args, options) => {
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }))
@@ -68,7 +88,11 @@ async function reinstalled(t) {
   }
   const host = {
     runner,
-    request: async () => ({ status: 200, headers: {}, text: 'ok' }),
+    request: async () => {
+      if (docker.oldFails && docker.image !== DEFAULT_KOVO_IMAGE)
+        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+      return { status: 200, headers: {}, text: 'ok' }
+    },
     readTextFile: path => {
       throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
     },
@@ -78,7 +102,7 @@ async function reinstalled(t) {
   const withEngine = ctx => ({ ...ctx, stackRuntime: h.readyRuntime })
   const setup = {
     startStack: undefined,
-    enableLocalLab: (ctx, home) => enableLocalLab(withEngine(ctx), home),
+    restartServer: (ctx, home) => kovo.restartServer(withEngine(ctx), home),
     loadImages: async () => {},
   }
   const cli = (args, more = {}) => h.cli(args, { ...host, setup: { ...setup, ...more } })
@@ -118,6 +142,23 @@ test("setup's start step moves a healthy server an older CLI started, before the
   assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 2])
 })
 
+test('setup of a newer CLI gets out of a start that an older one tried in vain, on a database that a newer server had changed', async t => {
+  const r = await reinstalled(t)
+  r.docker.oldFails = true
+  const failure = 'Kovo did not become healthy within 180s'
+  const startStack = async () => {
+    throw new CliError(failure)
+  }
+  const stuck = await r.cli(['setup', '--json'], { startStack })
+  assert.equal(stuck.envelope.status, 'error', stuck.stdout)
+  assert.ok(stuck.envelope.data.message.includes(failure), stuck.stdout)
+  writeState(r.home, r.old)
+
+  const out = await r.cli(['setup', '--json'], { labBoot: labFileMissing })
+  assert.equal(out.envelope.status, 'lab_file_needed', out.stdout)
+  assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 1])
+})
+
 test('a lab boot run first after the reinstall restarts Kovo on the pin, whatever tag was saved', async t => {
   const r = await reinstalled(t)
   let restarted = null
@@ -142,7 +183,7 @@ test('a refused server image names no override, and its fix is the first remedia
   assert.equal(refused.envelope.remediation[0].command, 'kovo up --pull --json')
 
   // The restart a lab boot asks for (its command names the temp home, so it is read before the envelope).
-  const restart = await enableLocalLab(r.ctx, r.home)
+  const restart = await restartServer(r.ctx, r.home)
   assert.equal(restart.kind, 'failed')
   assert.doesNotMatch(restart.reason, /overrides the pin|--tag/)
   assert.deepEqual(
@@ -164,7 +205,50 @@ test('an explicit --tag still wins over the pin and the saved tag', async t => {
 test('a lab boot that cannot start the engine carries the setup command, not only a retry', async t => {
   const r = await reinstalled(t)
   // No engine is injected: the sandbox was removed, so the restart asks for setup.
-  const stopped = await r.cli(['lab', 'boot', '--json'], { enableLocalLab: undefined })
+  const stopped = await r.cli(['lab', 'boot', '--json'], { restartServer: undefined })
   assert.equal(stopped.envelope.status, 'lab_boot_failed')
   assert.equal(stopped.envelope.remediation[0].command, 'kovo setup --json')
+})
+
+test('a final release moves the server of an earlier preview, and keeps the one it was promoted from', async t => {
+  const [commit, other] = ['a'.repeat(40), 'b'.repeat(40)]
+  const { load } = releasedPackage(t, { version: '0.0.7', releaseCommit: commit })
+  const kovo = {
+    ...(await load('tests/helpers/cli-setup-harness.ts')),
+    ...(await load('packages/cli/src/stack.mjs')),
+  }
+  // The images of the final version are those of its last preview, with the label of that one.
+  const image = `${KOVO_IMAGE_REPOSITORY}:v0.0.7`
+  const labels = { [VERSION_LABEL]: 'v0.0.7-rc.4', [REVISION_LABEL]: commit }
+  const after = (tag, revision) =>
+    reinstalled(
+      t,
+      {
+        tag,
+        pinned: { kind: 'release', tag },
+        labels: { [VERSION_LABEL]: tag, [REVISION_LABEL]: revision },
+      },
+      { kovo, pin: { image, labels } },
+    )
+
+  for (const command of [['setup'], ['lab', 'boot']]) {
+    const earlier = await after('v0.0.7-rc.3', other)
+    const atBoot = []
+    const labBoot = async () => {
+      atBoot.push(earlier.docker.image)
+      return labFileMissing()
+    }
+    for (const time of ['first', 'second']) {
+      const { envelope, stdout } = await earlier.cli([...command, '--json'], { labBoot })
+      assert.equal(envelope.status, 'lab_file_needed', stdout)
+      assert.equal(earlier.docker.ups, 1, `${command.join(' ')}, ${time} time`)
+    }
+    assert.deepEqual(atBoot, [image, image])
+    assert.equal(readState(earlier.home).server.running.revision, commit)
+
+    const same = await after('v0.0.7-rc.4', commit)
+    const kept = await same.cli([...command, '--json'], { labBoot: labFileMissing })
+    assert.equal(kept.envelope.status, 'lab_file_needed', kept.stdout)
+    assert.equal(same.docker.ups, 0, `${command.join(' ')} leaves the build of this release alone`)
+  }
 })

@@ -21,6 +21,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import type {
+  AcceptedWriteWitness,
   CredentialTakeoverWitness,
   MintedCredentialReachWitness,
   MintedReachCarrier,
@@ -37,14 +38,24 @@ import {
   crossPrincipalStoredExecutionOf,
   type StoredExecutionRefs,
 } from '../leads/stored-sink-outranked-writer.ts'
+import {
+  crossSiteRedirectExchangesOf,
+  decodeKisCrossSiteRedirect,
+  type CallbackDelivery,
+} from '../replay/kis-cross-site-redirect-codec.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { ranOnForeignFork, stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import { exchangesOfGain, type AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
+import type { GatedCredentialRefs } from './gated-credential.ts'
 import { unfetchedListingOf } from './case-unfetched-listing.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
-import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
+import {
+  replayHeadersOf,
+  shownResponseHeadersOf,
+  type RecordedHeader,
+} from './replay-provenance.ts'
 import { decodedRequestOf, isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
@@ -129,7 +140,10 @@ export interface ReviewerFact {
   readonly response: CaseBody
   readonly requestContentType: string | null
   readonly responseContentType: string | null
-  /** The recorded idempotency and cache-status headers alone (`replayHeadersOf`): no other header is ever shown. */
+  /**
+   * The recorded idempotency and cache-status headers (`replayHeadersOf`), and on the response of a `3xx` its `Location`
+   * (`shownResponseHeadersOf`): no other header is ever shown.
+   */
   readonly requestReplayHeaders: readonly RecordedHeader[]
   readonly responseReplayHeaders: readonly RecordedHeader[]
   readonly actorPersona: string | null
@@ -191,6 +205,64 @@ export interface MintedReachRefs {
   readonly changedRecord: { readonly before: string; readonly after: string } | null
 }
 
+/** What both kinds of cross-site round hold, each exchange named by `X`: a capsule's id, or a case file's token and status. */
+type RedirectedRequest<X> = {
+  readonly redirected: X
+  /** The `Location` of that answer, resolved against its request. */
+  readonly location: string
+  /** What the same signed-out caller was then served at that address; `null`: no such exchange was recorded. */
+  readonly landing: X | null
+}
+
+/**
+ * The redirect a signed-out request of a cross-site round was answered with, beside the exchanges the round rests on. Raw
+ * facts alone: nothing here says what the address is.
+ */
+export type CrossSiteRedirectFacts<X> = RedirectedRequest<X> &
+  (
+    | { readonly kind: 'framed_load'; readonly framed: X }
+    | {
+        readonly kind: 'callback_redemption'
+        readonly senderOrigin: string
+        readonly delivery: CallbackDelivery
+        readonly redeem: X
+        readonly derived: { readonly baselineRead: X; readonly followUpRead: X } | null
+      }
+  )
+
+/** `facts` with every exchange renamed by `name` and its address by `text`. */
+export function renamedRedirectOf<X, Y>(
+  facts: CrossSiteRedirectFacts<X>,
+  name: (x: X) => Y,
+  text: (location: string) => string = location => location,
+): CrossSiteRedirectFacts<Y> {
+  const { landing } = facts
+  const shared = {
+    redirected: name(facts.redirected),
+    location: text(facts.location),
+    landing: landing === null ? null : name(landing),
+  }
+  switch (facts.kind) {
+    case 'framed_load':
+      return { kind: facts.kind, framed: name(facts.framed), ...shared }
+    case 'callback_redemption': {
+      const { kind, senderOrigin, delivery, derived } = facts
+      return {
+        ...{ kind, senderOrigin, delivery, redeem: name(facts.redeem), ...shared },
+        derived:
+          derived === null
+            ? null
+            : {
+                baselineRead: name(derived.baselineRead),
+                followUpRead: name(derived.followUpRead),
+              },
+      }
+    }
+    default:
+      return assertNever(facts, 'CrossSiteRedirectFacts')
+  }
+}
+
 /** Everything of a sealed capsule the case-file renderer may read. */
 export type ReviewerFacts = {
   /** The claim's exchanges, without the run-wide siblings nothing ties to the probe. */
@@ -215,6 +287,8 @@ export type ReviewerFacts = {
   readonly presentedValueSources: readonly string[]
   /** The access change the host settled from same-fork comparisons. */
   readonly authorityGain: AuthorityGain | 'none'
+  /** The write under review, where the record shows only that it was accepted. */
+  readonly acceptedWrite: AcceptedWriteWitness | 'none'
   /** The stored script the host saw run (`null`: none): its three exchanges alone, never who outranks whom. */
   readonly storedExecution: StoredExecutionRefs | null
   /** What a request without credentials changed for a signed-in reader (`null`: nothing sealed): its exchanges alone. */
@@ -223,10 +297,14 @@ export type ReviewerFacts = {
   readonly credentialSignIn: CredentialSignInRefs | null
   /** `null`: the host attests no mint of a token the probe carried. */
   readonly mintedCredential: MintedCredentialRefs | null
+  /** `null`: no value the probe presented is known to have let it in. */
+  readonly gatedCredential: GatedCredentialRefs | null
   /** `null`: no read that a credential issued by the probe opened is under review. */
   readonly mintedReach: MintedReachRefs | null
   /** The route template of the parent collection the host chose not to read as the actor (`null`: none). */
   readonly unfetchedListing: string | null
+  /** `null`: the capsule seals no open redirect of a cross-site round. */
+  readonly crossSiteRedirect: CrossSiteRedirectFacts<string> | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -301,7 +379,7 @@ function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
     requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
     responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
     requestReplayHeaders: replayHeadersOf(f.requestHeaders),
-    responseReplayHeaders: replayHeadersOf(f.responseHeaders),
+    responseReplayHeaders: shownResponseHeadersOf(f),
     actorPersona: f.actorPersona,
     actorTenant: f.actorTenant,
     isAnonymous: isAnonymousKisFact(snapshot, f),
@@ -415,6 +493,20 @@ function mintedReachOf(
   }
 }
 
+function crossSiteRedirectFactsOf(
+  snapshot: KernelInputSnapshotV1,
+): CrossSiteRedirectFacts<string> | null {
+  const read = decodeKisCrossSiteRedirect(snapshot)
+  if (read.kind !== 'recorded') return null
+  const { redirect, location } = read
+  const { landing } = redirect
+  const shared = { redirected: redirect.redirected.exchangeId, location, landing }
+  if ('framed' in redirect) return { kind: 'framed_load', framed: redirect.framed, ...shared }
+  const { callback, redeem, derived } = redirect
+  const { senderOrigin, delivery } = callback
+  return { kind: 'callback_redemption', senderOrigin, delivery, redeem, derived, ...shared }
+}
+
 function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRefs | null {
   const minted = probeMintOf(snapshot)
   if (minted === null) return null
@@ -431,7 +523,9 @@ function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRe
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
  * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution, and the mint of
- * the token the probe rode. `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
+ * the token the probe rode, and both refusals beside a gated credential.
+ * `preWriteId`: the exchange that states whose record the probe wrote, shown even when only the run-wide timeline holds it.
+ * `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -440,10 +534,14 @@ export function reviewerFactsOf(
   {
     authorityGain,
     presentedValueSources,
-  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+    acceptedWrite,
+  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources' | 'acceptedWrite'> = {
     authorityGain: 'none',
     presentedValueSources: [],
+    acceptedWrite: 'none',
   },
+  gatedCredential: GatedCredentialRefs | null = null,
+  preWriteId: string | null = null,
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
@@ -458,13 +556,21 @@ export function reviewerFactsOf(
       ? mintedReachOf(snapshot, credential)
       : null
   const mintedCredential = mintedCredentialOf(snapshot)
+  const crossSiteRedirect = crossSiteRedirectFactsOf(snapshot)
   const withheld = new Set(signedIn?.withheldValues)
   const shown = new Set([
     ...suspectedGrants,
     ...presentedValueSources,
+    ...(preWriteId === null ? [] : [preWriteId]),
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
+    ...(snapshot.crossSiteRedirect && crossSiteRedirect !== null
+      ? crossSiteRedirectExchangesOf(snapshot.crossSiteRedirect)
+      : []),
+    ...(gatedCredential === null
+      ? []
+      : [gatedCredential.withoutValue, gatedCredential.withOtherValue]),
     ...(mintedReach === null
       ? []
       : [
@@ -504,11 +610,14 @@ export function reviewerFactsOf(
     suspectedGrants,
     presentedValueSources,
     authorityGain,
+    acceptedWrite,
     storedExecution,
     anonymousWrite: anonymousWriteRefsOf(snapshot),
     credentialSignIn: signedIn,
     mintedCredential,
+    gatedCredential,
     mintedReach,
     unfetchedListing: unfetchedListingOf(snapshot),
+    crossSiteRedirect,
   }
 }

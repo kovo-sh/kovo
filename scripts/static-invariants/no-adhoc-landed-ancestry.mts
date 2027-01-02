@@ -228,6 +228,14 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('reviewed range: its head must descend from its base before a revert in it is ignored'),
   ],
   [
+    'scripts/lib/post-job-remote-session.mts#attachWorktree',
+    not('re-attach safety: a detached HEAD is left only when the job branch already holds it'),
+  ],
+  [
+    'scripts/lib/post-job-remote-session.mts#fastForwardPulled',
+    not('pull-back of a sha the job branch already holds is a no-op'),
+  ],
+  [
     'scripts/lib/pre-enqueue-merged-commit.mts#mergedCommit',
     not('merge preview: a tip already containing main is its own merged commit'),
   ],
@@ -302,16 +310,16 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review lineage: re-review only the delta since a prior BLOCK head'),
   ],
   [
-    'scripts/lib/pool-exec-remote.mts#shipBundleIfNeeded',
-    not('bundle shipping: the remote HEAD as an incremental prerequisite'),
-  ],
-  [
     'scripts/lib/pool-remote-script.mts#buildRemoteJobScript',
     not('bundle shipping: a thin out.bundle when the output descends from base'),
   ],
   [
     'scripts/lib/pool-remote-ship.mts#prepareAndShipBundle',
     not('bundle shipping: which prerequisites / extra refs the node already has'),
+  ],
+  [
+    'scripts/lib/pool-remote-ship.mts#remoteHeadPrerequisite',
+    not('bundle shipping: the remote HEAD as an incremental prerequisite'),
   ],
   [
     'scripts/release-resolve-candidate.sh#<top-level>',

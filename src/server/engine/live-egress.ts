@@ -2,7 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
-import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
+import { tryStore } from '../core/fx/try-store.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import { feedDisposableObjects } from './live-egress-disposable.ts'
@@ -18,7 +18,6 @@ import {
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
-import { brokerHeaderFields } from '../boundary/transport/broker-types.ts'
 import {
   HostQuarantinedError,
   sendThroughHostBreaker,
@@ -42,7 +41,11 @@ import {
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
 import { egressUniverseOf, exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
-import { asRawCallerHeaders, asScrubbedOutboundHeaders } from '../core/http/header-planes.ts'
+import {
+  asRawCallerHeaders,
+  asScrubbedOutboundHeaders,
+  sentHeaderFields,
+} from '../core/http/header-planes.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -50,23 +53,16 @@ import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
 } from '../protocol/wire-target.ts'
-import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import { runLimitErrorOf } from './run-limit-error.ts'
 import type { Run } from '../store.ts'
-import {
-  liveExchangeWallClock,
-  ownScopeOfRecorded,
-  registerBaselineIdsFromExchange,
-  type HostCanaryMintRecord,
-} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
+import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,
   isPersonaOwnedHeader,
   personaVaultHeaderNames,
   stripNamedSecrets,
-  type HostExchangeCustodyMeta,
 } from './exchange-custody-helpers.ts'
 import {
   normalizeHttpMethod,
@@ -80,7 +76,6 @@ import {
   attachRawCapture,
   type EngineHttpRequest,
   type EngineHttpResponse,
-  type NonProbeArm,
   type RawResponseCapture,
 } from './engine-contracts.ts'
 import {
@@ -97,10 +92,12 @@ import {
 import { projectExactScrubbedWireView } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
-import { hostCookieCustodyBrokerFields } from '../boundary/transport/broker-host-cookie-custody.ts'
+import {
+  hostCookieCustodyBrokerFields,
+  hostCustodyFactStamps,
+} from '../boundary/transport/broker-host-cookie-custody.ts'
 import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
-import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
 import {
@@ -186,14 +183,10 @@ export interface V9EgressCtx {
   readonly secrets: readonly NamedSecret[]
   readonly metrics: V9LiveMetrics
   readonly recordedExchanges: RecordedRequestExchange[]
-  readonly exchangeMeta: Map<string, HostExchangeCustodyMeta>
-  readonly principalTiers: ReadonlyMap<string, GridPrincipal['privilegeTier']>
   readonly deadlineMs: RunDeadline
   readonly breaker: OriginBudgetBreaker
   readonly factLog?: HostFactLog
   readonly wireCatalog?: WireTemplateCatalog
-  readonly hostMintLedger?: HostCanaryMintRecord[]
-  readonly nonProbeArms?: Map<string, NonProbeArm>
   /** Same-tenant live role-denial store: fed every fact-logged exchange. */
   readonly liveRoleDenial?: LiveRoleDenialSink
   readonly disposableObjects: RunDisposableObjectPort // P24-BS1b: run-created object custody
@@ -202,19 +195,27 @@ export interface V9EgressCtx {
 /**
  * GraphQL opId -> transport mount observed on this origin's captured wire exemplars (`POST /metadata#gql:query:x` was
  * served at `/metadata`). An opId seen on two mounts is ambiguous and never re-routes (the caller's base path wins).
+ * The catalog holds the live target's traffic (Phase 0 included); the fact log adds the hops to a fork, where GraphQL
+ * documents are explored. Only the mount is read off a fork hop, never an id of its answer.
  */
 function graphqlMountIndexOf(
-  catalog: WireTemplateCatalog | undefined,
-  origin: string,
+  { wireCatalog, factLog }: Pick<V9EgressCtx, 'wireCatalog' | 'factLog'>,
+  rawOrigin: string,
 ): ReadonlyMap<string, string> | undefined {
-  if (!catalog || !URL.canParse(origin)) return undefined
+  if (!URL.canParse(rawOrigin)) return undefined
+  const { origin } = new URL(rawOrigin)
+  const served = [
+    ...(wireCatalog?.list({ origin }) ?? []).map(ex => ({ key: ex.operationKey, path: ex.path })),
+    ...(factLog?.orderedExchanges() ?? [])
+      .filter(f => f.origin === origin && f.status !== null && f.status >= 200 && f.status < 400)
+      .map(f => ({ key: f.operation.operationKey, path: f.pathAndQuery })),
+  ]
   const index = new Map<string, string>()
   const ambiguous = new Set<string>()
-  for (const ex of catalog.list({ origin: new URL(origin).origin })) {
-    const key = ex.operationKey ?? ''
+  for (const { key = '', path } of served) {
     const split = stripSyntheticOperationFragment(key.slice(key.indexOf(' ') + 1))
     if (!split.ok || split.suffix?.protocol !== 'gql') continue
-    const mount = ex.path.split('?', 1)[0] ?? ''
+    const mount = path.split('?', 1)[0] ?? ''
     const opId = split.suffix.opId
     for (const k of new Set([opId, opId.slice(opId.indexOf(':') + 1)])) {
       if (ambiguous.has(k)) continue
@@ -285,7 +286,7 @@ export function assertRunLimit(
 }
 
 export function toBrokerRequest(
-  e: Pick<V9EgressCtx, 'run' | 'assignmentId' | 'grant' | 'secrets' | 'wireCatalog'>,
+  e: Pick<V9EgressCtx, 'run' | 'assignmentId' | 'grant' | 'secrets' | 'wireCatalog' | 'factLog'>,
   req: V9EngineHttpRequest,
   onRaw: (raw: RawResponseCapture) => void,
   timeoutMs?: number,
@@ -295,9 +296,7 @@ export function toBrokerRequest(
   const method = normalizeHttpMethod(req.method)
   // Synthetic opKey suffixes (`#gql:` / `#next-action:` / ...) never reach the wire, with or without a query record.
   const rawPath = typeof req.path === 'string' ? req.path : ''
-  const mounts = rawPath.includes('#gql:')
-    ? graphqlMountIndexOf(e.wireCatalog, req.origin)
-    : undefined
+  const mounts = rawPath.includes('#gql:') ? graphqlMountIndexOf(e, req.origin) : undefined
   const wire = translateSyntheticWireTarget({
     method,
     path: rawPath,
@@ -399,11 +398,12 @@ const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
 const viaHostBreaker = async <T>(
   e: V9EgressCtx,
   rawOrigin: string,
+  forkDial: RuntimeForkDial | null,
   send: () => Promise<T>,
 ): Promise<T> => {
-  const origin = toCanonicalOrigin(rawOrigin)
-  if (origin === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
-  return sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
+  const scope = e.breaker.dialScope(rawOrigin, forkDial)
+  if (scope === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
+  return sendThroughHostBreaker(e.breaker, scope, hostBreakerHooks(e), send)
 }
 
 /** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
@@ -441,7 +441,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         wsConversationCustody(e, actor, exchangeId, forkDial),
         { ...req, originHeader: req.originHeader ?? req.origin },
         sent =>
-          viaHostBreaker(e, sent.origin, () =>
+          viaHostBreaker(e, sent.origin, forkDial, () =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
               ...{ runId: e.run.id, round },
               // The jar key `toBrokerRequest` gives the round's HTTP hops: the held lease's worker, else the caller's.
@@ -506,6 +506,7 @@ function recordV9Exchange(
   dispatch: OriginDispatch | null,
 ): EngineHttpResponse {
   const { host, run, assignmentId, secrets } = e
+  const universe = egressUniverseOf(req.forkDial)
   const actorPersona = usePersona ? (wire.personaHandle ?? req.principalId ?? null) : null
   const pRec = actorPersona ? e.grant.personas?.get(actorPersona) : undefined
   // The broker's scrubbed outbound plane plus the actor's vault routing attestation. Every custody plane below reads
@@ -518,13 +519,13 @@ function recordV9Exchange(
   const { credentialFingerprint: _unvalidated, ...wireRest } = wire
   const res: BrokerExchangeResult = {
     ...wireRest,
-    reqHeaders: brokerHeaderFields(plane.headers),
+    reqHeaders: plane.headers,
     ...(plane.credentialFingerprint !== null
       ? { credentialFingerprint: plane.credentialFingerprint }
       : {}),
   }
   const callerHeaders = asRawCallerHeaders(sent.headers ?? {})
-  const sentBody = recordedRequestBody(req, plane.headers)
+  const sentBody = recordedRequestBody(req, sentHeaderFields(plane.headers))
   // The fact keeps a binary wire body as a digest only: attest its carried canaries while the sent bytes are in hand.
   const binaryUploadCanariesCarried = attestBinaryUpload(
     requestBinaryPayloads(req),
@@ -532,6 +533,7 @@ function recordV9Exchange(
   )
   // Read the host clock once, as the response lands: the fact log's startedAt/endedAt is the clock OOB custody binds to.
   const clock = liveExchangeWallClock({ sentAtMs: sent0.atMs, durationMs: res.durationMs })
+  const runOrder = dispatch?.landed()
   e.metrics.probesSent += 1
   const saved = host.exchangeRecorder.record({
     assignmentId,
@@ -541,20 +543,23 @@ function recordV9Exchange(
     // The hop's per-worker broker assignment (`toBrokerRequest`): concurrent swarm workers never share one `worker_id`.
     attribution: {
       workerId: sent.assignmentId,
-      forkId: exchangeUniverseIdOf(egressUniverseOf(req.forkDial)),
+      forkId: exchangeUniverseIdOf(universe),
     },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
-  host.storage.noteEndpointProbe({
-    runId: run.id,
-    scopeRevision: run.scopeRevision,
-    origin: res.origin,
-    method: res.method,
-    pathAndQuery: res.pathAndQuery,
-    testedClass: 'v9_option7',
-    source: 'surface_probe',
-    status: res.status,
-  })
+  // The exchange is on the wire and recorded: a route the inventory refused is logged, never a failed send.
+  tryStore('endpoint_not_stored', `${res.method} ${res.origin}`, () =>
+    host.storage.noteEndpointProbe({
+      runId: run.id,
+      scopeRevision: run.scopeRevision,
+      origin: res.origin,
+      method: res.method,
+      pathAndQuery: res.pathAndQuery,
+      testedClass: 'v9_option7',
+      source: 'surface_probe',
+      status: res.status,
+    }),
+  )
   // A broker-cut body carries the reserved `x-kovo-truncated` mark on every custody plane (fact log, recorded exchange,
   // role-denial ledger) and is never decoded as complete JSON: the seal reads it as a cut capture (fail closed).
   const traceBody = raw?.body ?? res.body,
@@ -564,14 +569,11 @@ function recordV9Exchange(
   const respJson = res.bodyTruncated
     ? undefined
     : decodeRecordedResponseJson(tryJson(traceBody), traceHeaders, traceBody, res.origin)
-  const principalTier =
-    e.principalTiers.get((req.principalId ?? 'anon').trim().toLowerCase()) ?? null
-  const { recorded, meta } = captureV9ExchangeCustody({
+  const { recorded } = captureV9ExchangeCustody({
     exchangeId: saved.id,
     usePersona,
     principalId: req.principalId ?? null,
-    principalTier,
-    sentRequestHeaders: callerHeaders,
+    callerRequestHeaders: callerHeaders,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
     requestBody: sentBody,
@@ -582,8 +584,6 @@ function recordV9Exchange(
     timestampMs: clock.endedAt,
     brokerResult: res,
   })
-  e.exchangeMeta.set(saved.id, meta)
-  if (req.arm) e.nonProbeArms?.set(saved.id, req.arm)
   e.recordedExchanges.push(recorded)
   feedDisposableObjects(e.disposableObjects, req, res, respJson, saved.id)
   const custody = req.hostCustody?.({
@@ -592,7 +592,7 @@ function recordV9Exchange(
     method: res.method,
     pathAndQuery: sent.pathAndQuery,
     requestBody: sentBody ?? null,
-    requestHeaders: { ...callerHeaders },
+    requestHeaders: { ...callerHeaders }, // the body's framing, as the fact below records it
   })
   const fact = e.factLog?.recordExchange({
     ...custody,
@@ -602,10 +602,15 @@ function recordV9Exchange(
     pathAndQuery: sent.pathAndQuery,
     status: res.status,
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
-    requestHeaders: factRequestHeadersWithRawCookie(
-      factWireRequestHeaders(req, callerHeaders, plane),
-      raw?.requestCookie,
-      req.hostCookieCustody !== undefined,
+    ...hostCustodyFactStamps(
+      req.hostCookieCustody,
+      factRequestHeadersWithRawCookie(
+        factWireRequestHeaders(req, callerHeaders, plane),
+        raw?.requestCookie,
+        req.hostCookieCustody !== undefined,
+      ),
+      // The answer as the wire spelled it: a binary body's `factBody` masks what looks like a credential.
+      { status: res.status, body: res.bodyTruncated ? '' : traceBody },
     ),
     rawRequestBody: sentBody ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
@@ -621,6 +626,8 @@ function recordV9Exchange(
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,
+    ...runOrder,
+    ...responseEgressAttestationOf(res),
     timestampMs: clock.startedAt, // hop start (the recorder path's stamp): rate-limit custody reads it verbatim
   })
   if (fact) {
@@ -631,7 +638,7 @@ function recordV9Exchange(
     )
   }
   if (fact && e.liveRoleDenial)
-    recordLiveRoleDenialWitness(e.liveRoleDenial, egressUniverseOf(req.forkDial), host.trace, {
+    recordLiveRoleDenialWitness(e.liveRoleDenial, universe, host.trace, {
       factLogSeq: fact.seq,
       exchangeId: saved.id,
       res,
@@ -645,38 +652,20 @@ function recordV9Exchange(
       responseBody: factBody,
       traceBody,
     })
-  if (res.status >= 200 && res.status < 400) {
-    const ownerPersona = res.personaHandle ?? req.principalId ?? 'anon',
-      ownerRec = e.grant.personas?.get(ownerPersona)
+  // The catalog is canonical-universe custody: a fork hop records the canonical origin, yet its ids exist only there.
+  if (universe.kind === 'canonical' && res.status >= 200 && res.status < 400) {
     e.wireCatalog?.record({
       origin: res.origin,
       method: res.method,
       path: res.pathAndQuery,
-      requestHeaders: sent.headers ?? {},
+      requestHeaders: callerHeaders, // a template to send again: the broker adds its own each time
       ...(req.body !== undefined ? { requestBody: req.body } : {}),
       responseStatus: res.status,
       responseHeaders: res.respHeaders,
       responseBody: res.body,
-      personaLabel: ownerPersona,
+      personaLabel: res.personaHandle ?? req.principalId ?? 'anon',
       hostExchangeId: saved.id,
       secrets,
-    })
-    registerBaselineIdsFromExchange(e.hostMintLedger, {
-      exchangeId: saved.id,
-      seq: e.recordedExchanges.length,
-      method: res.method,
-      status: res.status,
-      pathAndQuery: res.pathAndQuery,
-      requestHeaders: sent.headers,
-      requestBody: req.body,
-      responseJson: respJson,
-      actorPersona: ownerPersona,
-      actorTenant:
-        ownerRec?.tenantRef ?? (ownerRec ? classifyPersonaMetadata(ownerRec).tenants[0] : null),
-      ownScope: () =>
-        e.grant.personas
-          ? ownScopeOfRecorded(e.grant.personas, e.recordedExchanges)(ownerPersona)
-          : undefined,
     })
   }
   // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials and vault cookies the target
@@ -765,7 +754,9 @@ export const createV9BrokerTransport =
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {
-      const res = await viaHostBreaker(e, req.origin, () => sendEgressDispatch(e, brokerReq, slot))
+      const res = await viaHostBreaker(e, req.origin, req.forkDial ?? null, () =>
+        sendEgressDispatch(e, brokerReq, slot),
+      )
       return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sent0, slot.dispatch)
     } finally {
       slot.dispatch?.settle()

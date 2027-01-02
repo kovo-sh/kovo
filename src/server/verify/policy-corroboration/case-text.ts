@@ -7,7 +7,8 @@
  *   operation: <METHOD> <pathTemplate[#opId]>
  *   actor: persona=P1 config_tenant=T1
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
- *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain)
+ *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain;
+ *     `before this request` where nobody saw the request change anything)
  *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
  *   stored browser execution (host-witnessed): ... (whose stored input ran as script in whose browser; omitted when none)
  *   state change after a request without credentials (host-recorded): ... (whose read changed; omitted when none)
@@ -15,9 +16,12 @@
  *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
  *   account sign-in with a value the probe wrote (host-recorded): ... (whose account; never the value; omitted when none)
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
+ *   framed page load / cross-site callback (host-recorded): ... (the signed-out request of a cross-site round that was
+ *     answered a redirect, its address and what was served there; omitted when none)
+ *   answer with no observed change (host-recorded): ... (a request that may or may not write; omitted when a change was seen)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
- *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had;
+ *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), the idempotency and cache-status headers it had, and a `3xx` answer's `Location`;
  *     beside a stored browser execution, each response also states its recorded `Content-Type`
  *   Parent collection listing GET <template> was not fetched by the host (omitted when the host skipped none)
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded the
@@ -31,6 +35,10 @@
  *   owner identity reads (host-shuffled order; omitted when none): the same for another recorded persona whose own account
  *     record states an id the probed record held (before the write, for a write probe), with the references that state it.
  *     Raw facts alone: that a record has such an owner, or no group, restricts nothing by itself
+ *   counterparty identity reads (host-shuffled order; omitted when none): the same for the party the capsule itself attests
+ *     on the other side of the probed object, when no reference names it (`probed-object-owner.ts`)
+ *   other account identity reads (host-shuffled order; omitted when none): the same for every other recorded account, only
+ *     when neither section above shows anybody. Nothing recorded ties these accounts to the probed object
  *   committed source locations (sorted; a second review's alone): what every first review of the resource cited, whatever
  *     it concluded (`sibling-policy-reopen.ts`)
  */
@@ -87,7 +95,7 @@ function bodyLine(side: string, b: CaseBody): string {
   }
 }
 
-/** The recorded idempotency and cache-status headers of one side; nothing when it had none. */
+/** The recorded idempotency and cache-status headers of one side, and a redirect's `Location`; nothing when it had none. */
 const replayHeaderLines = (
   side: 'request' | 'response',
   headers: readonly RecordedHeader[],
@@ -169,8 +177,22 @@ const identityLines = (reads: readonly CaseIdentityRead[]): readonly string[] =>
 const referenceText = (references: readonly OwnerReference[]): string =>
   references.map(({ name, value }) => `${name}=${JSON.stringify(value)}`).join(' ')
 
+/** What it answered the party the host attests on the other side of the probed object, when no reference names it. */
+const counterpartyIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
+  reads.length === 0
+    ? []
+    : [
+        '',
+        'counterparty identity reads (host-recorded wire, same origin; raw application responses, on reads that name no object or',
+        'their own account, to the party the host recorded setting up or creating the probed object, or whose planted value it',
+        'holds; host-shuffled order):',
+        'a role or group stated here is a recorded fact, never a restriction: only production code restricts a record.',
+        ...identityFilesGuideOf(reads),
+        ...reads.flatMap(r => [`  counterparty: ${partyLine(r.party)}`, ...identityRowLines(r)]),
+      ]
+
 /** What it answered another persona the probed record's references name: recorded facts, with no rule attached to them. */
-const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
+const referencedIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
   reads.length === 0
     ? []
     : [
@@ -186,33 +208,71 @@ const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly s
         ]),
       ]
 
-/** Whose record a write changed: the ids it held before, apart from whoever the write or its answer names. */
-const preWriteLines = (owner: DefenseCaseDoc['preWriteOwner']): readonly string[] =>
+/** What it answered the run's other accounts, when nobody is known on the other side of the probed object. */
+const otherAccountIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
+  reads.length === 0
+    ? []
+    : [
+        '',
+        'other account identity reads (host-recorded wire, same origin; raw application responses, on reads that name no object',
+        'or their own account, to recorded personas other than the actor; host-shuffled order):',
+        'nothing recorded ties these accounts to the probed object: none is stated to be its owner or its creator. A role or',
+        'group stated here is a recorded fact, never a restriction: only production code restricts a record.',
+        ...identityFilesGuideOf(reads),
+        ...reads.flatMap(r => [`  other account: ${partyLine(r.party)}`, ...identityRowLines(r)]),
+      ]
+
+const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] => {
+  const tied = reads.filter(r => r.relationToProbedObject === undefined)
+  return [
+    ...referencedIdentityLines(tied.filter(r => r.references.length > 0)),
+    ...counterpartyIdentityLines(tied.filter(r => r.references.length === 0)),
+    ...otherAccountIdentityLines(reads.filter(r => r.relationToProbedObject === 'none_recorded')),
+  ]
+}
+
+/** What the host may call the probe: a request nobody saw change anything is never called a write. */
+type ProbeNoun = 'write' | 'request'
+
+const probeNounOf = ({ acceptedWrite }: Pick<DefenseCaseDoc, 'acceptedWrite'>): ProbeNoun =>
+  acceptedWrite === 'none' ? 'write' : 'request'
+
+/** Whose record the probe acted on: the ids it held before, apart from whoever the probe or its answer names. */
+const preWriteLines = (
+  owner: DefenseCaseDoc['preWriteOwner'],
+  noun: ProbeNoun,
+): readonly string[] =>
   owner === 'none'
     ? []
     : [
-        `probed record before this write (host-recorded, exchange ${owner.exchangeId}): ${referenceText(owner.references)}`,
-        '  read its pre-write owner from these ids, never from who sent the write or from what the write set.',
-        ...actorOwnerLines(owner.actor),
+        `probed record before this ${noun} (host-recorded, exchange ${owner.exchangeId}): ${referenceText(owner.references)}`,
+        `  read its pre-write owner from these ids, never from who sent the ${noun} or from what the ${noun} ` +
+          `${noun === 'write' ? 'set' : 'names'}.`,
+        ...actorOwnerLines(owner.actor, noun),
       ]
 
 /** The host's own reading of those ids beside the actor's; nothing when they settle neither side. */
-function actorOwnerLines(actor: ActorOwnerRelation): readonly string[] {
+function actorOwnerLines(actor: ActorOwnerRelation, noun: ProbeNoun): readonly string[] {
   switch (actor) {
     case 'is_owner':
       return [
-        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated).',
+        `  actor is pre-write owner: before the ${noun}, this record named the actor itself (host-stated).`,
       ]
     case 'is_owner_refused_read':
       return [
-        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The application still',
+        `  actor is pre-write owner: before the ${noun}, this record named the actor itself (host-stated). The application still`,
         "  refused the actor's own read of this record (403) and served the identical read to another persona (host-recorded).",
       ]
     case 'is_owner_moving_record':
-      return [
-        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The write sets a',
-        '  reference the record did not hold: judge who may move it there.',
-      ]
+      return noun === 'write'
+        ? [
+            '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The write sets a',
+            '  reference the record did not hold: judge who may move it there.',
+          ]
+        : [
+            '  actor is pre-write owner: before the request, this record named the actor itself (host-stated).',
+            '  The request names a reference the record did not hold: if it moves the record there, judge who may.',
+          ]
     case 'may_be_owner':
       return [
         "  actor may be pre-write owner: one of these ids equals the actor's own primary id (host-stated). It is the owner when",
@@ -220,7 +280,7 @@ function actorOwnerLines(actor: ActorOwnerRelation): readonly string[] {
       ]
     case 'is_not_owner':
       return [
-        '  actor is not pre-write owner: before the write, this record named another recorded persona, and never the actor',
+        `  actor is not pre-write owner: before the ${noun}, this record named another recorded persona, and never the actor`,
         '  (host-stated).',
       ]
     case 'unstated':
@@ -342,6 +402,17 @@ const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): read
           : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
       ]
 
+/** What the operation checked. Where the value comes from is the reviewer's question: the source alone can tell. */
+const gatedCredentialLines = (gated: DefenseCaseDoc['gatedCredential']): readonly string[] =>
+  gated === 'none'
+    ? []
+    : [
+        `gated credential (host-recorded): ${gated.probe} (probe) was served because of one value it presented in ${gated.carrier};`,
+        `  the same request was refused without it (${gated.withoutValue.status} in ${gated.withoutValue.exchangeId}) and with ` +
+          `another value in its place (${gated.withOtherValue.status} in ${gated.withOtherValue.exchangeId}).`,
+        '  The value is withheld here. It belongs to no persona of the test harness; read where the guard takes it from.',
+      ]
+
 type ReachedDoc = NonNullable<DefenseCaseDoc['mintedReach']>
 type ReachRefusal = ReachedDoc['refused']
 
@@ -402,6 +473,67 @@ const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly stri
           'other recorded write may have landed between these requests.',
       ]
 
+type RedirectDoc = NonNullable<DefenseCaseDoc['crossSiteRedirect']>
+
+/** What the signed-out caller was served at the address, and how much of that page was recorded. */
+function landingText({ landing }: RedirectDoc, rows: readonly CaseExchangeRow[]): string {
+  if (landing === null) return 'no recorded exchange shows what that address answered this caller'
+  const { kind } = rows.find(r => `x${r.step}` === landing.exchangeId)?.response ?? { kind: 'none' }
+  const served = `that address answered this caller ${landing.status} in ${landing.exchangeId}`
+  switch (kind) {
+    case 'full':
+      return `${served}, with the response body recorded there`
+    case 'cut':
+      return `${served}; its response body was cut, and only the prefix recorded there is known`
+    case 'binary':
+    case 'none':
+      return `${served}; no text of its response body was recorded`
+    default:
+      return assertNever(kind, 'CaseBody')
+  }
+}
+
+/** Where a request without the session or the delivered value was sent: what that address is, only the source can tell. */
+function crossSiteRedirectLines(
+  turned: DefenseCaseDoc['crossSiteRedirect'],
+  rows: readonly CaseExchangeRow[],
+): readonly string[] {
+  if (turned === undefined) return []
+  const { redirected } = turned
+  const answer = ({ exchangeId, status }: typeof redirected): string => `${status} in ${exchangeId}`
+  const sentTo = `was answered ${answer(redirected)}, with Location ${JSON.stringify(turned.location)}`
+  const landing = `  ${landingText(turned, rows)}.`
+  switch (turned.kind) {
+    case 'framed_load':
+      return [
+        `framed page load (host-recorded): in a frame of another site's page, a browser that held a session was answered ` +
+          `${answer(turned.framed)} (probe);`,
+        `  the same load by a browser without credentials ${sentTo};`,
+        landing,
+      ]
+    case 'callback_redemption': {
+      const { redeem, derived } = turned
+      const how = turned.delivery === 'post_message' ? 'a browser message' : 'a browser navigation'
+      const disclosing =
+        derived === null
+          ? [`  the same request with that value was answered ${answer(redeem)} (probe);`]
+          : [
+              `  the same request with that value was answered ${answer(redeem)};`,
+              `  a read that carried the credential issued there was answered ${answer(derived.followUpRead)} (probe);`,
+              `  the same read before the callback was answered ${answer(derived.baselineRead)};`,
+            ]
+      return [
+        `cross-site callback (host-witnessed): ${turned.senderOrigin} delivered a value to another site's page by ${how};`,
+        `  an anonymous request without that value ${sentTo};`,
+        ...disclosing,
+        landing,
+      ]
+    }
+    default:
+      return assertNever(turned, 'CrossSiteRedirectFacts')
+  }
+}
+
 type OpenedAccess = Extract<DefenseCaseDoc['authorityGain'], { readonly grantee: unknown }>
 
 function granteeText(grantee: OpenedAccess['grantee']): string {
@@ -456,6 +588,20 @@ function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly str
   }
 }
 
+/**
+ * What the record leaves open about the request, and where the answer stands: never a claim that it changed anything, nor that
+ * it is a write at all. A search may be sent and accepted exactly like one.
+ */
+const acceptedWriteLines = (write: DefenseCaseDoc['acceptedWrite']): readonly string[] =>
+  write === 'none'
+    ? []
+    : [
+        `answer with no observed change (host-recorded): ${write.exchangeId} (probe) was answered ${write.status}; no recorded ` +
+          'exchange shows that server state changed, and the host does not know whether this endpoint mutates server state.',
+        '  For high, verify in the handler it called, and cite, the executable code that changes server state: a read, search, lookup',
+        '  or no-op changes none, and a guarded sibling handler shows nothing about this one.',
+      ]
+
 const presentedValueSourceLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
     ? []
@@ -468,7 +614,7 @@ const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
     : [
         '',
         `state changes that may be active grants (host-recorded, none provably after the probe): ${steps.join(', ')}`,
-        '  read each of these exchanges, and state in steelmanDefense whether production code makes it admit this actor to what',
+        '  read each of these exchanges, and state in your reasoning whether production code makes it admit this actor to what',
         '  the probe obtained. If it does, it is an active runtime grant; if it concerns other records or principals, it is not.',
       ]
 
@@ -495,7 +641,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     `operation: ${doc.operation}`,
     `actor: ${partyLine(doc.actor)}`,
     `counterparty: ${partyLine(doc.counterparty)}`,
-    ...preWriteLines(doc.preWriteOwner),
+    ...preWriteLines(doc.preWriteOwner, probeNounOf(doc)),
     ...actorOrderLines(doc.actorOrder),
     ...storedExecutionLines(doc.storedExecution),
     ...anonymousWriteLines(doc.anonymousWrite),
@@ -503,8 +649,11 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...vaultMatchLines(doc.vaultMatch),
     ...credentialSignInLines(doc.credentialSignIn),
     ...mintedCredentialLines(doc.mintedCredential),
+    ...gatedCredentialLines(doc.gatedCredential),
     ...mintedReachLines(doc.mintedReach),
+    ...crossSiteRedirectLines(doc.crossSiteRedirect, doc.exchanges),
     ...authorityGainLines(doc.authorityGain),
+    ...acceptedWriteLines(doc.acceptedWrite),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

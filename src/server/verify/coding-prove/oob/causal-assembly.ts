@@ -10,7 +10,7 @@
  */
 import { createHmac } from 'node:crypto'
 import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
-import type { HostExchangeFact } from '../../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../../host-fact-log.ts'
 import {
   LISTENER_DROPPED_RECEIPT_KIND,
   type OobAddressClass,
@@ -21,6 +21,7 @@ import {
   type OobTriggerEvidence,
 } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
+import { factHostPersonaOf } from '../prove-host-persona-attribution.ts'
 import {
   factEndMs,
   factStartMs,
@@ -386,13 +387,63 @@ function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm
 
 /**
  * The carrier writer's host-attested privilege: ONLY the auth-custody `actorPrivilege` stamp (`null` = unattested),
- * never the label-tolerant `actorRole`. THE one writer-custody read for both the legacy `oob_custody` arm and the
- * causal `oob_custody` ledger row (`prove-causal-oob-producer.ts`), so a role parsed from a persona label never
- * passes the Tier B internal-service writer gate on either path.
+ * never the label-tolerant `actorRole`, so a role parsed from a persona label never passes the Tier B internal-service
+ * writer gate. The causal ledger row, the only one the kernel judges, also reads {@link mintedJarOobWriterPrivilegeOf}
+ * for a hop with no stamp of its own.
  */
 export const writerPrivilegeOf = (
   f: Readonly<HostExchangeFact> | undefined,
 ): OobCarrierArm['carrierWriterPrivilege'] => f?.actorPrivilege ?? null
+
+/** A carrier writer's host-attested privilege (`null`: unattested, which the kernel's writer gate rejects). */
+export type OobWriterPrivilege = 'viewer' | 'member' | 'admin' | 'owner' | null
+
+/**
+ * The privilege of a `kovo.jar({ bearer, from })` hop, which travels as `anonymous` and so has no stamp of its own: that
+ * of the persona whose session minted the token. A privileged minter is always named, so the kernel rejects it as
+ * such. A viewer or member is named only when all of these hold, else `null`:
+ *  - every credential the hop carried is that one token;
+ *  - the minting request carried its persona's vault credentials and nothing else: a cookie its jar picked up may be
+ *    another account's session;
+ *  - the target refused the same request without them (`mintAnonRefused`). A login that reads the account from its body
+ *    answers anyone, so its token may be an admin's, whoever sent it.
+ */
+export function mintedJarOobWriterPrivilegeOf(
+  fact: Readonly<HostExchangeFact>,
+  factLog: HostFactLog,
+  mintAnonRefused: (mintExchangeId: string) => boolean,
+): OobWriterPrivilege {
+  const minted = factHostPersonaOf(fact)?.incarnation.mintedBearer
+  if (minted?.kind !== 'minted_bearer') return null
+  const carried = fact.wireAuthCustody?.wireCredentialAtoms ?? []
+  if (carried.length === 0 || carried.some(a => a.valueHmac !== minted.tokenHmac)) return null
+  const mint = factLog.getExchange(minted.mintExchangeId)
+  const privilege = mint?.actorPrivilege
+  switch (privilege) {
+    case 'admin':
+    case 'owner':
+      return privilege
+    case 'viewer':
+    case 'member':
+      return sentOnVaultCustodyAlone(mint) && mintAnonRefused(minted.mintExchangeId)
+        ? privilege
+        : null
+    default:
+      return null
+  }
+}
+
+/** Whether every credential of `mint` is its persona's own: a vault value, or a proven renewal of one. */
+function sentOnVaultCustodyAlone(mint: Readonly<HostExchangeFact> | undefined): boolean {
+  const provenance = mint?.wireCredentialProvenance
+  const custody = mint?.wireAuthCustody
+  if (provenance?.authenticated !== true || custody?.hostPersonaBinding.kind !== 'persona')
+    return false
+  if (provenance.source !== 'persona_vault' && provenance.source !== 'persona_and_jar') return false
+  const { atomHmacs, companionRenewal } = custody.hostPersonaBinding
+  const own = new Set([...atomHmacs, ...(companionRenewal?.atomHmacs ?? [])])
+  return custody.wireCredentialAtoms.every(a => own.has(a.valueHmac))
+}
 
 /**
  * Live `ctx.prove.oob` sends the inert control strictly before the probe, and collector custody over it closes at

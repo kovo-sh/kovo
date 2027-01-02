@@ -215,7 +215,7 @@ export function branchHead(git: Git, repoRoot: string, branch: string): string |
  * The pin-only fast check's test list for a reviewer delta: each parity corpus / pin-signature path's test-impact
  * data route (`dataFileRoute`, the gate's own corpus -> pin-suite edges) plus the touched top-level tests (deleted
  * ones are not run). Null (full re-run) when the delta is empty, unreadable, touches any path outside
- * PIN_ONLY_PATH_RE, routes a path FULL, or selects no test (e.g. only deleted tests).
+ * PIN_ONLY_PATH_RE, or selects no test (e.g. only deleted tests).
  */
 export function pinOnlyReviewDelta(delta: readonly ReviewDeltaEntry[] | null): string[] | null {
   if (!delta?.length) return null
@@ -228,7 +228,6 @@ export function pinOnlyReviewDelta(delta: readonly ReviewDeltaEntry[] | null): s
       continue
     }
     const route = dataFileRoute(e.path)
-    if (route?.mode === 'full') return null // a full-suite data file is never narrowed
     if (route?.mode === 'scoped' || route?.mode === 'kernel-metadata')
       for (const t of route.tests) tests.add(t)
   }
@@ -542,7 +541,8 @@ export async function runKernelReviewOverlap(
         const { sha, main: testedMain, firstError } = retried
         const result = { ...failure, firstError, testedMain }
         const queueDir = resolveMergeTrainQueueDir(deps.env)
-        recordPreEnqueueVerdict(queueDir, { branch: job.branch, sha, result })
+        const askedAt = new Date(started).toISOString()
+        recordPreEnqueueVerdict(queueDir, { branch: job.branch, sha, result, askedAt })
       }
       for (const line of held) say(line)
       const end = cancelled ? 'cancelled' : 'had ended'
@@ -819,6 +819,43 @@ function isAncestor(git: Git, repoRoot: string, from: string, to: string): boole
   return git(repoRoot, ['merge-base', '--is-ancestor', from, to]).code === 0
 }
 
+/** The child entries by flag, on the process's own folder and environment. Returns the exit code; no flag of ours: 0. */
+export function main(
+  argv: readonly string[],
+  { stdout }: { readonly stdout: { write(text: string): unknown } },
+): number {
+  const [flag, input = ''] = argv
+  if (flag === FAST_GUARD_CHILD_FLAG) {
+    const at = argv.indexOf('--base')
+    const base = at >= 0 ? argv[at + 1] : undefined
+    if (!base) {
+      process.stderr.write(`${FAST_GUARD_CHILD_FLAG}: --base <ref> is required\n`)
+      return 2
+    }
+    const v = runKernelFastGuard(process.cwd(), base, process.env, nodeSpawnSync)
+    stdout.write(`${JSON.stringify(v)}\n`)
+  }
+  if (flag === PRE_REVIEW_GUARD_CHILD_FLAG) {
+    const { job, repoRoot, head } = JSON.parse(input) as {
+      job: OverlapJob
+      repoRoot: string
+      head: string | null
+    }
+    const say = (line: string) => void process.stderr.write(`${line}\n`)
+    const deps = { git: defaultGit, repoRoot, say, env: process.env, scheduler: spawnPoolScheduler }
+    stdout.write(JSON.stringify(preReviewKernelGuard(job, deps, head)))
+  }
+  if (flag === PRE_ENQUEUE_CHILD_FLAG) {
+    try {
+      runPreEnqueueChildMain(input)
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
+      return 1
+    }
+  }
+  return 0
+}
+
 /**
  * Entry-point check on real paths: node resolves the main module's symlinks for `import.meta.url`, so a symlinked
  * script path (a remote snapshot under a linked dir) must be resolved too, or the child entry silently never runs.
@@ -827,32 +864,4 @@ const isMain =
   process.argv[1] !== undefined &&
   existsSync(process.argv[1]) &&
   pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
-if (isMain && process.argv[2] === FAST_GUARD_CHILD_FLAG) {
-  const at = process.argv.indexOf('--base')
-  const base = at > 0 ? process.argv[at + 1] : undefined
-  if (!base) {
-    process.stderr.write(`${FAST_GUARD_CHILD_FLAG}: --base <ref> is required\n`)
-    process.exitCode = 2
-  } else {
-    const v = runKernelFastGuard(process.cwd(), base, process.env, nodeSpawnSync)
-    process.stdout.write(`${JSON.stringify(v)}\n`)
-  }
-}
-if (isMain && process.argv[2] === PRE_REVIEW_GUARD_CHILD_FLAG) {
-  const { job, repoRoot, head } = JSON.parse(process.argv[3] ?? '') as {
-    job: OverlapJob
-    repoRoot: string
-    head: string | null
-  }
-  const say = (line: string) => void process.stderr.write(`${line}\n`)
-  const deps = { git: defaultGit, repoRoot, say, env: process.env, scheduler: spawnPoolScheduler }
-  process.stdout.write(JSON.stringify(preReviewKernelGuard(job, deps, head)))
-}
-if (isMain && process.argv[2] === PRE_ENQUEUE_CHILD_FLAG) {
-  try {
-    runPreEnqueueChildMain(process.argv[3] ?? '')
-  } catch (err) {
-    process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
-    process.exitCode = 1
-  }
-}
+if (isMain) process.exitCode = main(process.argv.slice(2), process)

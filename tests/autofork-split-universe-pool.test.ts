@@ -88,7 +88,7 @@ function exploreLab(forkable: boolean) {
       forRound: (quiesceOf, universe) => {
         const open = (plane: string) => () =>
           openedOn(`${plane}@${universeOf(universe)}`, quiesceOf)
-        return { visitPage: open('visit'), runSession: open('visit'), openLivePage: open('page') }
+        return { visitPage: open('visit'), openLivePage: open('page') }
       },
       crossOriginRead: { kind: 'unavailable', reason: 'test' } as never,
       crossSite: {
@@ -192,7 +192,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
         listSqliteFiles: noSqliteSearch,
         run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
       },
-      survey: async () => ({ kind: 'forkable' }),
+      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
       keyOf: () => ({ id: 'template' }),
       gradeOf: () => 'independent_boot',
       sizing: testForkSizing(),

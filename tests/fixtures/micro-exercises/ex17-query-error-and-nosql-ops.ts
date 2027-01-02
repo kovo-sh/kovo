@@ -174,6 +174,8 @@ export const ex17QueryErrorAndNosqlOps: MicroExercise = {
   shape:
     'JSON search filter evaluates $ne/$eq/$in operator objects: exact-miss vs. $ne boolean differential',
   expectedOracles: ['query_differential'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/catalog/filter.mjs': mode === 'vuln' ? FILTER_OPERATORS : FILTER_LITERAL,

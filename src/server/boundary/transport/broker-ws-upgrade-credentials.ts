@@ -9,9 +9,10 @@ import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { ridesAt } from '../auth/credential-place.ts'
+import { MIN_PERSONA_SECRET_NEEDLE_LENGTH } from '../custody/vault-secret-needles.ts'
 import type { Grant } from './broker.ts'
-import { hopPlace } from './broker-credential-place.ts'
-import { mergeHopCookies } from './broker-hop-cookie-merge.ts'
+import { hopPlace, SHARED_LOGIN } from './broker-credential-place.ts'
+import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
 import { BrokerHttpBase } from './broker-http.ts'
 import { pinnedJarSecrets } from './broker-jar-snapshot.ts'
 import { BrokerDenied, type BrokerHttpRequest } from './broker-types.ts'
@@ -53,8 +54,8 @@ export interface WsUpgradeCredentials {
 }
 
 /**
- * An anonymous upgrade carries no host credential, its round's anonymous jar included: an `anon` replay is the
- * credential-free control of its probe.
+ * An anonymous upgrade that is no host sign-in carries no host credential, its round's anonymous jar included: an `anon`
+ * replay is the credential-free control of its probe.
  */
 const NO_WS_CREDENTIALS: WsUpgradeCredentials = Object.freeze({
   ...{
@@ -67,16 +68,29 @@ const NO_WS_CREDENTIALS: WsUpgradeCredentials = Object.freeze({
   secrets: [],
 })
 
+/** `headers` with the hop's merged jar and vault cookies as its only `Cookie`. */
+function withMergedCookie(
+  headers: HostCredentialHeaders,
+  binding: Pick<HopCookieBinding, 'mergedCookies'>,
+): HostCredentialHeaders {
+  const out = new Map(headers)
+  const cookie = [...binding.mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ')
+  if (cookie === '') out.delete('cookie')
+  else out.set('cookie', cookie)
+  return out
+}
+
 /** The upgrade `GET` as the persona and jar layers key it (never sent): the round's own HTTP hop to the same path. */
 function upgradeRequestOf(
   req: BrokerWebsocketSend,
   origin: string,
-  persona: string,
+  persona: string | null,
 ): BrokerHttpRequest {
   const { roundId, forkDial } = wsRoundCustodyOf(req.custody)
   const run = req.custody.kind === 'run' ? req.custody : null
   return {
-    ...{ origin, method: 'GET', pathAndQuery: req.pathAndQuery, persona },
+    ...{ origin, method: 'GET', pathAndQuery: req.pathAndQuery },
+    ...(persona === null ? {} : { persona }),
     ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId } },
     ...(run ? { runId: run.runId } : {}),
     ...(run && run.assignmentId !== null ? { assignmentId: run.assignmentId } : {}),
@@ -88,7 +102,10 @@ function upgradeRequestOf(
 
 /** WebSocket credential layer of `RequestBroker`. */
 export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
-  /** Resolve what `personaHandle`'s upgrade to `url` presents; `vaultHeaders` is its admitted shared credential. */
+  /**
+   * Resolve what `personaHandle`'s upgrade to `url` presents; `vaultHeaders` is its admitted shared credential. `deny`
+   * refuses the dial when that session is another persona's.
+   */
   protected async bindWsUpgradeCredentials(
     req: BrokerWebsocketSend,
     grant: Grant,
@@ -96,10 +113,13 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     personaHandle: string | undefined,
     vaultHeaders: Record<string, string> | undefined,
     signal: AbortSignal,
+    deny: (reason: string) => never,
   ): Promise<WsUpgradeCredentials> {
     if (personaHandle === undefined || vaultHeaders === undefined) {
       this.captureS0Vault(req.custody.kind === 'run' ? { runId: req.custody.runId } : {}, grant)
-      return NO_WS_CREDENTIALS
+      return personaHandle === undefined && req.personaHeaders != null
+        ? this.hostSignInCredentials(req, grant, url, req.personaHeaders, deny)
+        : NO_WS_CREDENTIALS
     }
     const hop = upgradeRequestOf(req, url.origin, personaHandle)
     const secrets: NamedSecret[] = []
@@ -119,9 +139,9 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     const at = { runKey: this.resolveScopeRunKey(hop, grant), persona, method: 'GET', url }
     const place = hopPlace(this.credentialPlaces, at, held, login)?.place ?? 'both'
     const riding = Object.entries(held).filter(([name]) => ridesAt(place, name))
-    const headers = new Map(hostCredentialHeadersOf(Object.fromEntries(riding)))
+    const headers = hostCredentialHeadersOf(Object.fromEntries(riding))
     const jarCookies = place === 'token' ? [] : [...(jar?.cookies.values() ?? [])]
-    const { binding } = mergeHopCookies({
+    const { binding, vaultCookies } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
       ...{
         personaCookieRaw: headers.get('cookie'),
@@ -132,18 +152,58 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
       ...{ url, isCrossSiteHop: req.originAttestation?.kind === 'host_minted_cross_site' },
       activeMethod: 'GET',
     })
-    const cookie = [...binding.mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ')
-    if (cookie === '') headers.delete('cookie')
-    else headers.set('cookie', cookie)
+    const refusal = this.personaSessionRefusal(hop, grant, {
+      ...{ url, persona: personaHandle, cookies: vaultCookies, login },
+    })
+    if (refusal !== null) return deny(refusal)
     const sent = new Set(binding.jarCookieNames)
     secrets.push(...pinnedJarSecrets(jarCookies.filter(e => sent.has(e.cookie.name))))
     return {
-      headers,
+      headers: withMergedCookie(headers, binding),
       vaultCookieNames: binding.vaultCookieNames,
       jarCookieNames: binding.jarCookieNames,
       session: jar?.session ?? null,
       isolated: login.isolatedKey !== null,
       secrets,
+    }
+  }
+
+  /**
+   * What the upgrade of a host sign-in (`user.loginAs`, no vault persona) presents: the jar its HTTP hops ride and the
+   * headers the host captured for it. The sign-in's own session key is the conversation's `roundId`.
+   */
+  private hostSignInCredentials(
+    req: BrokerWebsocketSend,
+    grant: Grant,
+    url: URL,
+    captured: NonNullable<HeaderBag>,
+    deny: (reason: string) => never,
+  ): WsUpgradeCredentials {
+    if (wsRoundCustodyOf(req.custody).roundId === null)
+      return deny('A host sign-in rides its own session jar, and this upgrade names none.')
+    const headers = hostCredentialHeadersOf(captured)
+    const jar = this.getOrCreateSessionJar(upgradeRequestOf(req, url.origin, null), grant)
+    const jarCookies = [...(jar?.cookies.values() ?? [])]
+    const { binding } = mergeHopCookies({
+      ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
+      ...{ personaCookieRaw: headers.get('cookie'), persona: undefined, login: SHARED_LOGIN },
+      ...{ url, isCrossSiteHop: req.originAttestation?.kind === 'host_minted_cross_site' },
+      activeMethod: 'GET',
+    })
+    const sent = new Set(binding.jarCookieNames)
+    const values = [...headers.values()].flatMap(v => [v, v.split(' ').at(-1) ?? v])
+    return {
+      headers: withMergedCookie(headers, binding),
+      vaultCookieNames: binding.vaultCookieNames,
+      jarCookieNames: binding.jarCookieNames,
+      session: jar?.session ?? null,
+      isolated: false,
+      secrets: [
+        ...pinnedJarSecrets(jarCookies.filter(e => sent.has(e.cookie.name))),
+        ...values
+          .filter(value => value.length >= MIN_PERSONA_SECRET_NEEDLE_LENGTH)
+          .map(value => ({ placeholder: '[redacted:host-sign-in]', value })),
+      ],
     }
   }
 }

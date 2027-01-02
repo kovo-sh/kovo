@@ -4,7 +4,7 @@ import { normalizeContext } from '@earendil-works/pi-ai'
 import { DEFAULT_PROVIDER } from '../src/domain.ts'
 import type { ProviderConfig } from '../src/server/runtime/llm/provider-core-options.ts'
 import { openProfileStream } from '../src/server/runtime/llm/provider-core-stream.ts'
-import { unlimitedSpend } from './helpers/unlimited-spend.ts'
+import { granted, unlimitedSpend } from './helpers/unlimited-spend.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
@@ -19,13 +19,14 @@ async function captureWireBody(settings: ProviderConfig): Promise<Record<string,
     })
   }
   const transcript = normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 0 }] })
-  const { stream, release } = await openProfileStream(
+  const opened = await openProfileStream(
     settings,
     'test',
     { timeouts: { kind: 'policy' } },
     { fetch: refuse },
     { method: 'stream', transcript, streamOptions: {} },
   )
+  const { stream, release } = granted(opened)
   for await (const _event of stream) {
     // drain until the stub's HTTP 400 ends the stream
   }
@@ -59,7 +60,7 @@ async function meteredCall(offline: '1' | undefined): Promise<{ sent: string[]; 
       headers: { 'content-type': 'application/json' },
     })
   }
-  const { stream, release } = await openProfileStream(
+  const opened = await openProfileStream(
     { endpoint: OPENROUTER, protocol: 'responses', model: 'vendor/model', key: 'sk-test' },
     'test',
     { timeouts: { kind: 'policy' }, spend: unlimitedSpend() },
@@ -70,6 +71,7 @@ async function meteredCall(offline: '1' | undefined): Promise<{ sent: string[]; 
       streamOptions: {},
     },
   )
+  const { stream, release } = granted(opened)
   let error = ''
   for await (const event of stream) {
     if (event.type === 'error') error = event.error.errorMessage ?? ''

@@ -51,6 +51,7 @@ import { FRESH_OPEN_WORK, renderRootOpenWork, type RootOpenWork } from './root-o
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
+import type { RouteLedgerTally } from './surface-rows.ts'
 import {
   BASH_TOOL,
   CODING_SWARM_CHILD_TOOLS,
@@ -60,6 +61,7 @@ import {
   type ToolCallScheduling,
 } from './tool-surface.ts'
 import type { WorkerContext } from './worker-context-fork.ts'
+import type { WorkerTurnShape } from './worker-turn-shape.ts'
 import { dutyRefusal, type DutyCall, type SubWorkerDuty } from './worker-mode.ts'
 
 /** What one session is: the run's Root (control tools + direct work) or a Root-spawned sub-worker. */
@@ -122,15 +124,16 @@ interface BoardReader {
 }
 
 /**
- * Whether a board event reaches the running Root as a board line. Only a worker's lifecycle would repeat another channel
- * (the `spawn_worker` answer, then its pushed report; `active_children` in between). A lead arrives as it is posted, so
- * the Root can spawn a prover on it while its poster still reads source.
+ * Whether a board event reaches the running Root as a board line. A worker's lifecycle and a seal would repeat another
+ * channel (the `spawn_worker` answer, then its pushed report, `active_children` in between; `policy_sealed_footholds`). A
+ * lead arrives as it is posted, so the Root can spawn a prover on it while its poster still reads source.
  */
 function isRootDelta(e: SwarmBoardEvent): boolean {
   switch (e.kind) {
     case 'confirmed':
       return true
     case 'lifecycle':
+    case 'policy_sealed':
       return false
     case 'note':
       switch (e.audience) {
@@ -157,6 +160,7 @@ function isAuditorDelta(e: SwarmBoardEvent): boolean {
   switch (e.kind) {
     case 'confirmed':
     case 'lifecycle':
+    case 'policy_sealed':
       return false
     case 'note':
       return true
@@ -306,31 +310,29 @@ export function sessionCallScheduling(
     : codingSwarmCallScheduling(call)
 }
 
-/** One Root control call's tool output; `finished` once `finish_scan` was accepted. */
-export interface RootControlResult {
-  readonly output: CodingSwarmToolOutput
-  readonly finished: boolean
-}
-
 /** Dispatch a Root control call to the run's orchestrator; `null` = not a control call (the bash surface serves it). */
 export async function dispatchRootControl(
   role: SwarmSessionRole,
   call: SwarmLlmToolCall,
   decided: RootDecisionSink,
-): Promise<RootControlResult | null> {
+): Promise<CodingSwarmToolOutput | null> {
   if (role.kind !== 'root' || !isRootControl(role, call)) return null
   const out = await role.orchestrator.dispatch(call, decided)
   switch (out.kind) {
     case 'output':
-      return { output: { exitCode: 0, text: out.text }, finished: false }
+      return { exitCode: 0, text: out.text }
     case 'finished': {
       const text = `finish_scan accepted: disposition=${out.disposition}\n${out.summary}`
-      return { output: { exitCode: 0, text }, finished: true }
+      return { exitCode: 0, text }
     }
     default:
       return assertNever(out, 'RootToolOutcome')
   }
 }
+
+/** The Root's `finish_scan` was accepted. */
+export const isScanFinished = (role: SwarmSessionRole): boolean =>
+  role.kind === 'root' && role.orchestrator.disposition !== null
 
 /** `kovo-run` telemetry (never a refusal): the Root's own runs count `root.direct_kovo_run`. */
 export function countKovoRun(role: SwarmSessionRole, counter: SwarmCounter): void {
@@ -370,18 +372,22 @@ export const FRESH_ROLE_PROGRESS: RoleProgressState = {
 /**
  * Role facts appended to the `[host progress]` line, against what the session was already shown (`state`) and returned
  * with the next one: the Root's footer delta (`renderRootFooterDelta`) and, under it, its named open work
- * (`renderRootOpenWork`); `''` for a sub-worker.
+ * (`renderRootOpenWork`), both off one surface tally: the one this turn's worker events were read off (`pushed`), else a
+ * new one; `''` for a sub-worker.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
   counter: SwarmCounter,
   state: RoleProgressState,
+  pushed: RouteLedgerTally | null,
 ): { readonly text: string; readonly state: RoleProgressState } {
   switch (role.kind) {
     case 'root': {
       counter('root.host_facts_injected')
-      const footer = renderRootFooterDelta(role.orchestrator.footerSegments(), state.footer)
-      const openWork = role.orchestrator.openWork()
+      const { orchestrator } = role
+      const surface = pushed ?? orchestrator.surfaceTally()
+      const footer = renderRootFooterDelta(orchestrator.footerSegments(surface), state.footer)
+      const openWork = orchestrator.openWork(surface)
       const named = renderRootOpenWork(openWork, state.openWork)
       return {
         text: `${footer.text === '' ? '' : ` · ${footer.text}`}${named}`,
@@ -416,7 +422,7 @@ function childNarrationNotice(duty: SubWorkerDuty, board: SwarmBoard): string {
 export function narrationNotice(role: SwarmSessionRole, board: SwarmBoard): string {
   switch (role.kind) {
     case 'root':
-      return `${role.orchestrator.narrationOnly().notice} The scan stays open until finish_scan.`
+      return role.orchestrator.narrationOnly()
     case 'subworker':
       return childNarrationNotice(role.duty, board)
     default:
@@ -454,6 +460,22 @@ export function afterReply(role: SwarmSessionRole, board: SwarmBoard): AfterRepl
   return { kind: 'notice', text: narrationNotice(role, board) }
 }
 
+/**
+ * Whether a thinking-only turn yields to the running workers like a prose-only one. Not with a report still unread, nor
+ * with nobody running: nothing would wake the Root then, so it is asked again.
+ */
+export function parksOnThought(
+  role: SwarmSessionRole,
+  shape: Pick<WorkerTurnShape, 'parkedOnThought'>,
+): boolean {
+  if (role.kind !== 'root') return false
+  const { workerEvents } = role.orchestrator
+  if (!workerEvents.hasActiveChildren() || workerEvents.hasUncollectedEvents()) return false
+  role.orchestrator.yieldToWorkers()
+  shape.parkedOnThought()
+  return true
+}
+
 /** Park a Root whose last turn yielded to its workers until they have something for it (`$0`: no model call). */
 export async function parkIfYielded(role: SwarmSessionRole, signal: AbortSignal): Promise<void> {
   if (role.kind === 'root' && role.orchestrator.takeYield())
@@ -461,7 +483,10 @@ export async function parkIfYielded(role: SwarmSessionRole, signal: AbortSignal)
 }
 
 /** One push as the Root reads it: whole reports, changed frontier entries, and the full coverage pointer. */
-export function renderWorkerEvents(b: RootEventPush, prior: RootFrontier | null = null): string {
+export function renderWorkerEvents(
+  b: Omit<RootEventPush, 'surface'>,
+  prior: RootFrontier | null = null,
+): string {
   const added = new Map<keyof RootFrontier, readonly string[]>()
   const removed = new Map<keyof RootFrontier, readonly string[]>()
   for (const key of Object.keys(b.frontier) as (keyof RootFrontier)[]) {

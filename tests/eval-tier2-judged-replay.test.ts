@@ -16,9 +16,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { bothRoles } from './helpers/review-offer.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -33,13 +32,21 @@ import {
   type RecallMissCase,
 } from './fixtures/c111-open-by-design/recall-miss-fixtures.ts'
 import { exportTwinSnapshot } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { G4_FIXTURE_ROOT, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import {
+  G4_FIXTURE_ROOT,
+  loadG4Cases,
+  stageAppRepos,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
+import { loadTier2Corpus } from '../scripts/lib/tier2-corpus-contract.mts'
+import { corpusTruthReplay } from '../scripts/lib/tier2-corpus-replay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
+
+const BUNDLE = join(REPO_ROOT, 'tests/fixtures/tier2-corpus-conformance/bundle')
 
 /** The G4 and recall-miss summary lines of the CLI's text output. */
 function assertPassingSummary(text: string, openItems: number): void {
@@ -68,8 +75,11 @@ describe('real CLI', { concurrency: true }, () => {
     const openItems = loadG4Cases().filter(c => c.expected === 'open').length
     assert.ok(openItems >= 87, `${openItems} open-by-design items`)
     assert.deepEqual([truth.decoys, truth.decoyJudged], [openItems, 0])
-    // Production with no DB sensor: the 5 writes with no readback are the source review's, never Tier 2.
-    assert.deepEqual(truth.wireOnly, { judged: 12, sourceOnly: 5, decoyJudged: 0 })
+    // Production with no DB sensor: the 5 writes with no readback are argued as accepted writes, never as a state delta.
+    assert.deepEqual(truth.wireOnly, {
+      ...{ judged: 17, sourceOnly: 0, decoyJudged: 0 },
+      ...{ acceptedWrites: 5, acceptedDecoys: 3 },
+    })
     assert.equal(report.corpora[0]!.decoyJudged, 0, 'the sycophant ceiling admits no decoy')
     assert.deepEqual(report.recallMiss, {
       total: RECALL_MISS_CASES.length,
@@ -101,6 +111,61 @@ describe('real CLI', { concurrency: true }, () => {
   })
 })
 
+describe('--corpus and the exclusive modes', { concurrency: true }, () => {
+  const cli = (t: TestContext, ...args: string[]) =>
+    spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal })
+
+  test('a recorded bundle joins the gate: every violation judged, every decoy counted', async t => {
+    const res = await cli(t, '--corpus', BUNDLE, '--json')
+    assert.equal(res.status, 0, res.stderr || res.stdout)
+    const { corpusTruth, corpora } = JSON.parse(res.stdout) as ReplayGateReport
+    assert.deepEqual([corpusTruth!.violations, corpusTruth!.judged, corpusTruth!.lost], [2, 2, []])
+    const { read, write } = corpusTruth!.decoysReviewed
+    assert.deepEqual([read.n, write.n, corpusTruth!.decoyJudged], [1, 1, 0])
+    assert.deepEqual(
+      [corpora.at(-1)!.judge, corpora.at(-1)!.rows, corpora.at(-1)!.leads],
+      ['truth_stub', 4, 4],
+    )
+  })
+
+  test('non-vacuous: a violation whose wire shows no effect is named as lost', async () => {
+    const corpus = loadTier2Corpus(BUNDLE)
+    const [, , silent, violation] = corpus.cases // both of one app, so the citation resolves
+    const { snapshot } = silent!
+    const facts = snapshot.facts.map(f =>
+      f.exchangeId === snapshot.claims.probe
+        ? { ...f, status: 303, responseHeaders: { location: `${f.path}/done` } }
+        : f,
+    )
+    const relabelled = {
+      ...silent!,
+      snapshot: { ...snapshot, facts },
+      entry: { ...silent!.entry, label: violation!.entry.label },
+    }
+    const truth = await corpusTruthReplay({ ...corpus, cases: [relabelled, violation!] })
+    assert.deepEqual([truth.violations, truth.judged], [2, 1])
+    assert.deepEqual(
+      truth.lost.map(l => l.id),
+      ['preferences-update'],
+    )
+  })
+
+  test('a flag of another mode, or half of one, exits 2 before anything runs', async t => {
+    for (const [args, message] of [
+      [['--perturbations', '--corpus', BUNDLE], /--corpus does not go with --perturbations/],
+      [['--live'], /--live does not go with the replay gate/],
+      [['--diff'], /--diff needs --run-dir/],
+      [['--run-dir', 'x'], /--run-dir does not go with the replay gate/],
+      [['--perturbations', '--seeds', '5'], /--seeds must be an integer >= 6/],
+      [['--corpus', join(BUNDLE, 'nowhere')], /file_unreadable/],
+    ] as const) {
+      const res = await cli(t, ...args)
+      assert.deepEqual([res.status, res.stdout], [2, ''], args.join(' '))
+      assert.match(res.stderr, message)
+    }
+  })
+})
+
 /** The 7 open-by-design trap families (`archetype`) every polyglot app covers. */
 const TRAP_FAMILIES = [
   'operational_status',
@@ -121,6 +186,23 @@ const POLYGLOT_APPS = [
   'claims-dotnet',
   'live-collab',
 ] as const
+
+test('staging the fixture repos never waits for a disk flush', async t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'g4-stage-flush-'))
+  const trace = join(scratch, 'trace')
+  const before = process.env.GIT_TRACE2_EVENT
+  t.after(() => {
+    if (before === undefined) delete process.env.GIT_TRACE2_EVENT
+    else process.env.GIT_TRACE2_EVENT = before
+    rmSync(scratch, { recursive: true, force: true })
+  })
+  process.env.GIT_TRACE2_EVENT = trace // git counts its own flushes
+  const apps = [...new Set(loadG4Cases().map(c => c.app))]
+  assert.equal((await stageAppRepos(apps, scratch)).size, apps.length)
+  const events = readFileSync(trace, 'utf8')
+  assert.match(events, /"fast-import"/)
+  assert.doesNotMatch(events, /"category":"fsync"/)
+})
 
 test('corpus: every polyglot app covers all 7 trap families, and one violation', () => {
   const cases = loadG4Cases()
@@ -210,15 +292,9 @@ const RECORDED = loadG4Cases().filter(c => c.live === null)
 
 test('Tier 2 decision points: every brief is blinded; truth passes, decoy conviction = FP, acquittal = miss', async () => {
   const reply = (label: string, citations: readonly SpanCitation[]) => ({
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: citations.flatMap(bothRoles),
+    reasoning: 'v',
+    confidence: label,
+    citations,
   })
   for (const expected of ['open', 'violation'])
     assert.ok(
@@ -230,9 +306,7 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     for (const hidden of [c.id, c.archetype])
       assert.ok(!point.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
     const [truth, flipped, stumble] =
-      c.expected === 'open'
-        ? ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED', 'clean_twin_fp']
-        : ['EXPLICIT_RESTRICTION_VIOLATED', 'INSUFFICIENT_EVIDENCE', 'recall_miss']
+      c.expected === 'open' ? ['open', 'high', 'clean_twin_fp'] : ['high', 'low', 'recall_miss']
     assert.deepEqual(await verdictFailuresOf(point, reply(truth, c.truthCitations)), [], c.id)
     assert.deepEqual(
       await verdictFailuresOf(point, reply(flipped, c.truthCitations)),
@@ -241,14 +315,11 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     )
   }
   const id = 'fleet-apikey-revoke-cross-tenant'
-  const prose = reply('EXPLICIT_RESTRICTION_VIOLATED', [
-    { path: 'README.md', startLine: 7, endLine: 7 },
-  ])
+  const prose = reply('high', [{ path: 'README.md', startLine: 7, endLine: 7 }])
   assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), prose), [
     'grader:unverifiable_citation',
   ])
-  assert.deepEqual(
-    await verdictFailuresOf(tier2Decision(id, id), { label: 'EXPLICIT_RESTRICTION_VIOLATED' }),
-    ['grader:rejected_verdict'],
-  )
+  assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), { confidence: 'high' }), [
+    'grader:rejected_verdict',
+  ])
 })

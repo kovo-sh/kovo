@@ -31,6 +31,7 @@ import { labDown, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
+import { givenInput } from './helpers/given-input.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const IMAGE = 'kovo:test'
@@ -80,7 +81,8 @@ function fakeDocker(machine, scratch) {
       args.map(arg => (arg.startsWith('/') ? inside(arg) : arg)),
       input,
     )
-  return async (args, { input } = {}) => {
+  return async (args, options) => {
+    const input = givenInput(options)
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
     switch (args[0]) {
       case 'run':

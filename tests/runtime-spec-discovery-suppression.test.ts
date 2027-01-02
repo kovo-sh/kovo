@@ -75,7 +75,6 @@ async function discover(
     requestId: randomUUID(),
     name: 'served documents',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'served documents' }),
@@ -114,8 +113,6 @@ async function discover(
         ...shared,
         origins,
         reposDir: undefined,
-        personas: [],
-        browser: null,
         timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
       })
       const amended = amend(recon.activeDiscovery)

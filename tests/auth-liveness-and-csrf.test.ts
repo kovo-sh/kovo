@@ -23,7 +23,6 @@ import {
   observeWireBearer,
   selectLoginWireTruthBearers,
   selectWireTruthCredential,
-  SessionLivenessError,
   verifySessionLiveness,
   wireTruthStorageBearer,
   type AuthLivenessSignature,
@@ -37,6 +36,7 @@ import type {
 import { startInteractiveLoginCapture } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { calibrationForRequest, detectSessionExpiry } from '../src/server/boundary/auth/session-liveness.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -214,21 +214,18 @@ test('refreshBrowserSession never returns refreshed for login redirect / login s
   ]
   for (const [nav, reason] of dead) {
     await assert.rejects(refresh(mockBrowser(nav)), (err: unknown) => {
-      assert.ok(err instanceof SessionLivenessError, reason)
-      assert.equal(err.code, 'SESSION_DEAD')
-      assert.deepEqual(err.verdict, {
-        status: 'dead', reason,
-      })
+      assert.ok(err instanceof SignInFailed && err.failure.kind === 'session_ended', reason)
+      assert.equal(err.failure.reason, reason)
       return true
     })
   }
   await assert.rejects(
     refresh(mockBrowser({ status: 200, finalUrl: `${APP}/account/mfa`, html: '{"ok":false,"code":"mfa_required"}' })),
-    (err: unknown) => err instanceof SessionLivenessError &&
-      err.code === 'SESSION_INCONCLUSIVE' && err.verdict.reason === 'unexpected_status',
+    (err: unknown) => err instanceof SignInFailed &&
+      err.failure.kind === 'session_undecided' && err.failure.reason === 'unexpected_status',
   )
   await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), { isRevoked: () => true }), (err: unknown) =>
-    err instanceof SessionLivenessError && err.verdict.reason === 'revoked')
+    err instanceof SignInFailed && err.failure.kind === 'session_ended' && err.failure.reason === 'revoked')
   const alive = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }))
   assert.equal(alive.cookiesCount, 1)
 })
@@ -241,13 +238,13 @@ test('scoped refresh consumes the paired status and body evidence only for the c
   }
   await assert.rejects(
     refresh(mockBrowser({ status: 403, finalUrl: `${APP}/dashboard`, html: '' }), { livenessCalibration: compared }),
-    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_DEAD',
+    (err: unknown) => err instanceof SignInFailed && err.failure.kind === 'session_ended',
   )
   await assert.rejects(
     refresh(mockBrowser({ status: 403, finalUrl: `${APP}/settings`, html: '' }), {
       verifyPath: '/settings', livenessCalibration: compared,
     }),
-    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_INCONCLUSIVE',
+    (err: unknown) => err instanceof SignInFailed && err.failure.kind === 'session_undecided',
   )
   const refreshed = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), {
     livenessCalibration: { ...compared, loginShellFp: compared.authenticatedBodyFp },
@@ -268,7 +265,8 @@ test('uncalibrated refresh refuses a different route or a replaced document duri
     },
   ]
   for (const nav of cases) {
-    await assert.rejects(refresh(mockBrowser(nav), options), { code: 'SESSION_INCONCLUSIVE' })
+    await assert.rejects(refresh(mockBrowser(nav), options), (err: unknown) =>
+      err instanceof SignInFailed && err.failure.kind === 'session_undecided')
   }
 })
 
@@ -327,7 +325,7 @@ test('interactive capture produces an exact-route calibration used by scoped ref
       refresh(mockBrowser({ status: 200, finalUrl: `${APP}/`, html: LOGIN_SHELL_HTML }), {
         verifyPath: '/', livenessCalibration: bundle.livenessCalibration!,
       }),
-      (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_DEAD',
+      (err: unknown) => err instanceof SignInFailed && err.failure.kind === 'session_ended',
     )
     const http = detectSessionExpiry({
       status: 200, body: LOGIN_SHELL_HTML, requestOrigin: APP, request: { pathAndQuery: '/' },

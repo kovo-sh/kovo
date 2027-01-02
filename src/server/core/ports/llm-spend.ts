@@ -2,6 +2,8 @@
  * The run's money meter as the provider transport sees it. Every model call of a run sets aside the most it can cost
  * before it is sent (`reserve`), and gives back only what is known not to be charged once it ended (`settle`).
  */
+import type { Result } from '../fx/result.ts'
+import type { UsageCostSource } from './llm-judge.ts'
 
 /** Run event: the main part of the scan ended because only the money kept back for judging was left. */
 export const MAIN_PART_STOPPED_AT_BUDGET_EVENT = 'run.main_part_stopped_at_budget'
@@ -14,6 +16,20 @@ export const PRICE_LOOKUP_FAILED_EVENT = 'llm.price_lookup_failed'
 /** Run event: the budget no longer paid for a call's full output ceiling, so it went with a lower one. */
 export const OUTPUT_CEILING_LOWERED_EVENT = 'llm.output_ceiling_lowered'
 
+/** Who served a charged call, and where its figures came from. */
+export interface LlmChargeOrigin {
+  /** The upstream a router named; `null` while none is known. */
+  readonly upstreamProvider: string | null
+  readonly costSource: UsageCostSource
+  readonly cachedInputTokens: number
+}
+
+/** Calls of one origin, as they are added to the run's stored costs; a negative share takes calls back out. */
+export interface LlmCostShare extends LlmChargeOrigin {
+  readonly calls: number
+  readonly usd: number
+}
+
 /** What is known about the charge of a call that ended. */
 export type LlmCharge =
   /** The provider never got the request, or answered with an error instead of a reply. */
@@ -25,9 +41,15 @@ export type LlmCharge =
       readonly tokens: number
       /** Part of `tokens`. */
       readonly outputTokens: number
+      readonly origin: LlmChargeOrigin
     }
   /** Cut off, or ended without a count: `usd` is the best estimate, the rest of the hold stays set aside. */
-  | { readonly kind: 'unknown'; readonly usd: number; readonly tokens: number }
+  | {
+      readonly kind: 'unknown'
+      readonly usd: number
+      readonly tokens: number
+      readonly origin: LlmChargeOrigin
+    }
 
 /** What a model call is for. */
 export type ProviderCallPurpose =
@@ -46,16 +68,25 @@ export interface LlmCallAsk {
   readonly usdPerOutputToken: number
 }
 
+/** What is left of the run's budget cannot pay for the most one call may cost; a smaller call may still fit. */
+export interface LlmCallOverBudget {
+  readonly kind: 'over_budget'
+  /** The sums, in words for people. */
+  readonly message: string
+}
+
 /** The money set aside for one call. */
 export interface LlmCallHold {
   /** The output ceiling the money pays for: the one asked for, or less when the budget is nearly spent. */
   readonly outputTokens: number
-  /** Set the hold to the exact request's most; throws `LlmCallOverBudgetError` when it grew past what is left. */
-  resize(maxUsd: number): void
+  /** Set the hold to the exact request's most; refused, and left as it was, when that grew past what is left. */
+  resize(maxUsd: number): Result<void, LlmCallOverBudget>
   /** The request is about to leave: from here on only `settle` ends the hold. */
   sent(): void
   /** The first settlement counts; later ones do nothing. */
   settle(charge: LlmCharge): void
+  /** The upstream's name, learned only after the call was settled without one. What the run was charged stays. */
+  servedBy(upstreamProvider: string): void
   /** The attempt is over: a hold whose request never left goes back in full. */
   release(): void
 }
@@ -124,10 +155,13 @@ export interface LlmSpendMeter {
   /**
    * Set the most the call can cost aside. While calls under way may still give enough back, it waits for them (`signal`
    * ends the wait). A call that cannot fit any more gets the output ceiling that what is left pays for, unless that is less
-   * than calls like it needed: then it throws `LlmCallOverBudgetError`. A call of the main part leaves the money kept
+   * than calls like it needed: then it is refused. A call of the main part leaves the money kept
    * back for judging, and also waits for judgings under way, which give back what they did not need.
    */
-  reserve(ask: LlmCallAsk, signal: AbortSignal | undefined): Promise<LlmCallHold>
+  reserve(
+    ask: LlmCallAsk,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<LlmCallHold, LlmCallOverBudget>>
   readonly prices: LlmPriceList
   /** What providers counted of the run's requests, shared by all its calls. */
   readonly counted: Map<string, CountedInput>

@@ -32,7 +32,10 @@ import type { TestContext } from 'node:test'
 import { LAB_PROXY_SCRIPT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, LabRunner, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import {
+  buildLabForkRunArgs,
+  labForkTemplateOf,
+} from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
@@ -41,6 +44,7 @@ import {
   writeLabForkTarget,
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabExtHostPlaneCaptures } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
@@ -57,10 +61,7 @@ import {
 } from './helpers/fork-ingress-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
-import {
-  labForkTemplateOf,
-  newLabLaunchProfile,
-} from '../src/server/runtime/lab/lab-launch-profile.ts'
+import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
@@ -634,10 +635,11 @@ test('bootedLabForks still refuses a fork whose bridge can never carry a peer or
 test('LabRunWireSensors.frontsOf names a started tap only for the DB container it dials', async t => {
   const sensorDir = scratchDir(t, 'kfw-')
   const docker: DockerRunner = async () => ''
+  const lab = 'run-tap' as LabRunId
   const sensors = new LabRunWireSensors(async () => undefined)
   t.after(() => sensors.releaseAll())
   const common = {
-    runId: 'run-tap',
+    runId: lab,
     ownerLabels: { 'dev.kovo.owner-pid': '4242' },
     signal: AbortSignal.timeout(5_000),
     onContainerNamed: () => undefined,
@@ -652,7 +654,7 @@ test('LabRunWireSensors.frontsOf names a started tap only for the DB container i
     user: '10001:10001',
     emit: () => undefined,
   })
-  const plan = sensors.launchPlanFor('run-tap', { kind: 'postgres', isPrimary: false })
+  const plan = sensors.launchPlanFor(lab, { kind: 'postgres', isPrimary: false })
   assert.equal(plan.tap.kind, 'tapped')
   if (plan.tap.kind !== 'tapped') return
   await sensors.startTap(docker, {
@@ -663,13 +665,13 @@ test('LabRunWireSensors.frontsOf names a started tap only for the DB container i
     port: 5432,
     upstreamContainer: LIVE_PG.container,
   })
-  const fronts = sensors.frontsOf('run-tap', ['db', LIVE_PG.container])
+  const fronts = sensors.frontsOf(lab, ['db', LIVE_PG.container])
   assert.equal(fronts.length, 1)
   assert.match(fronts[0] ?? '', /^kovo-lab-dbtap-[0-9a-f]{12}$/)
-  assert.deepEqual(sensors.frontsOf('run-tap', ['kovo-lab-db2-0011aabbcc']), [])
-  assert.deepEqual(sensors.frontsOf('run-other', [LIVE_PG.container]), [])
-  await sensors.release('run-tap')
-  assert.deepEqual(sensors.frontsOf('run-tap', [LIVE_PG.container]), [], 'released with the run')
+  assert.deepEqual(sensors.frontsOf(lab, ['kovo-lab-db2-0011aabbcc']), [])
+  assert.deepEqual(sensors.frontsOf('run-other' as LabRunId, [LIVE_PG.container]), [])
+  await sensors.release(lab)
+  assert.deepEqual(sensors.frontsOf(lab, [LIVE_PG.container]), [], 'released with the run')
 })
 
 test('labForkTemplateOf is undefined until the primary launched and the proxy is live', () => {

@@ -7,7 +7,10 @@ import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { asRawCallerHeaders } from '../../src/server/core/http/header-planes.ts'
 import type { BrokerExchangeResult } from '../../src/server/boundary/transport/broker.ts'
 import type { ScopedBrowserVisitOptions } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
-import type { RuntimeBrowserVisitResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserSubresources,
+  RuntimeBrowserVisitResult,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import {
   mintBrowserExecNonce,
@@ -39,6 +42,8 @@ export interface PagePlantOptions {
   readonly reads?: readonly string[]
   /** `starved`: every visit waits out its whole timeout for a browser slot, on a clock that jumps by it. */
   readonly browser?: 'free' | 'starved'
+  /** What every visit reports of its page's passive subresources (absent: nothing). */
+  readonly subresources?: RuntimeBrowserSubresources
 }
 
 export function pagePlantRound(opts: PagePlantOptions) {
@@ -72,6 +77,7 @@ export function pagePlantRound(opts: PagePlantOptions) {
       },
       ...{ exchangesOmitted: 0, exchanges: [], console: [], steps: [], c8Attested: fired },
       hydration: QUIESCED_HYDRATION,
+      ...(opts.subresources === undefined ? {} : { subresources: opts.subresources }),
       c8Attestation: {
         verified: fired,
         callbackCount: fired ? 1 : 0,
@@ -93,7 +99,6 @@ export function pagePlantRound(opts: PagePlantOptions) {
   const browser = {
     openLivePage: unexpectedRuntimeLivePage,
     visitPage,
-    runSession: () => Promise.reject(new Error('page-plant: no session is driven')),
   }
   const core = testProveHostCore({
     runId: 'run-page-plant',

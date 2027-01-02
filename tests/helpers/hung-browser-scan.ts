@@ -18,6 +18,7 @@ import { findings } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { advisoryRun, ORIGIN, OUTSIDER, SEARCH, type AdvisoryFixture } from './advisory-run.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+import { placeRun } from './place-run.ts'
 
 /** The run is over: each finding cites the exchange that showed it, the report is saved, and the row is terminal. */
 export function settle({ store, runId, ids }: AdvisoryFixture, status: 'complete' | 'stopped') {
@@ -35,17 +36,17 @@ export function settle({ store, runId, ids }: AdvisoryFixture, status: 'complete
     store.db.update(findings).set({ finding }).where(eq(findings.id, id)).run()
   }
   store.writeReport(store.run(runId), false)
-  store.updateRun(runId, { phase: 'complete', status })
-  return store.run(runId)
+  placeRun(store, runId, { phase: 'complete', status })
 }
 
-export function scanOf(
-  { store, runId, outDir }: AdvisoryFixture,
-  finalRun: CliScanFinish['finalRun'],
-): Omit<CliScanFinish, 'stopEngine'> {
+export function scanOf({
+  store,
+  runId,
+  outDir,
+}: Pick<AdvisoryFixture, 'store' | 'runId' | 'outDir'>): Omit<CliScanFinish, 'stopEngine'> {
   mkdirSync(outDir, { recursive: true })
   return {
-    ...{ storage: store, finalRun, diffScopes: [], modelProfiles: null },
+    ...{ storage: store, runId, diffScopes: [], modelProfiles: null },
     opts: { outputDir: outDir, sarifPath: undefined, failOn: 'high' },
     emit: (kind, message, detail) => void store.event(runId, kind, message, detail),
     certifyAdvisories: async () => null,
@@ -100,7 +101,7 @@ function isRunning(pid: number): boolean {
 export async function visit(engine: Execution, origin: string, signal: AbortSignal): Promise<void> {
   await engine.browser.visitPage(
     {
-      ...{ requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
+      ...{ runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
       canaryToken: 'kovo-canary-teardown',
     },
     {
@@ -120,7 +121,7 @@ export async function assertHungCloseCostsNoFile(
   openBrowser: (engine: Execution, signal: AbortSignal) => Promise<void>,
   hang: (pid: number) => void,
 ): Promise<void> {
-  const fixture = await advisoryRun(t, [SEARCH])
+  const fixture = await advisoryRun(t, [SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
   const engine = new Execution(store)
   t.after(async () => {
@@ -139,14 +140,14 @@ export async function assertHungCloseCostsNoFile(
   assert.deepEqual(opened, 'open')
   const [chromium, ...others] = browserPids()
   assert.ok(chromium !== undefined && others.length === 0, 'the pool keeps one warm Chromium')
-  const finalRun = settle(fixture, 'complete')
+  settle(fixture, 'complete')
 
   hang(chromium)
   t.mock.method(console, 'log', () => {})
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let exitCode: number | null = null
   const finished = finishCliScan({
-    ...scanOf(fixture, finalRun),
+    ...scanOf(fixture),
     stopEngine: () => engine.stop(),
   }).then(code => {
     exitCode = code
@@ -159,6 +160,7 @@ export async function assertHungCloseCostsNoFile(
   assert.ok(sarif.includes(fixture.ids[0]!))
   assert.equal(leads['runId'], runId)
   assert.deepEqual([summary['confirmedCount'], summary['exitCode']], [1, 2])
+  assert.deepEqual(summary['unfinishedChecks'], { kind: 'none' })
   assert.deepEqual(
     teardownSteps(store, runId).map(({ step, state }) => [step, state]),
     [

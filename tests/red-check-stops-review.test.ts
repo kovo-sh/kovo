@@ -24,12 +24,16 @@ import {
 const FOREVER = ['never']
 const PASSES = { says: verdict('pass'), commits: REVIEWER_COMMIT }
 const REPAIRS = { writes: 'src/server/kernel/a.ts', commits: 'fix: the counterexample' }
+/** No step of the case is stopped, so none needs a process of its own; the other cases stop real ones. */
+const HERE = { here: 'all' } as const
 const count = (events: readonly string[], prefix: string) =>
   events.filter(e => e.startsWith(prefix)).length
 
 for (const reason of ['fast-test', 'tsc', 'conflict', 'verdict-flip'] as const)
   test(`a check that fails (${reason}) while the review hangs ends it, and the row is the check's`, async t => {
-    const rig = kernelStepsRig(t, { session: [{ after: FOREVER, writes: 'stray.txt' }] })
+    // The review is stopped as a process each time, with its fuzzers once: the reason changes nothing for them.
+    const plan = { session: [{ after: FOREVER, writes: 'stray.txt' }] }
+    const rig = kernelStepsRig(t, plan, reason === 'fast-test' ? {} : { here: 'checks' })
     const head = rig.tip()
     let redAt = 0
     const pre = async () => {
@@ -66,7 +70,7 @@ test('a real check that fails ends the review, the fuzzers and the guard that st
 
 for (const recheck of ['recovered', 'load-flake'] as const)
   test(`a failed check whose recheck says ${recheck} leaves the review alone`, async t => {
-    const rig = kernelStepsRig(t, { session: [{ ...PASSES, after: ['rechecked'] }] })
+    const rig = kernelStepsRig(t, { session: [{ ...PASSES, after: ['rechecked'] }] }, HERE)
     const rechecking = async () => rig.note('rechecked')
     // Only the first run fails: the reviewer's commit moves the head, which is then checked as today.
     const { result, log, events } = await rig.jobDone({ preFails: [1], recheck, rechecking })
@@ -76,7 +80,7 @@ for (const recheck of ['recovered', 'load-flake'] as const)
   })
 
 test('a check without a verdict leaves the review alone', async t => {
-  const rig = kernelStepsRig(t, { session: [{ ...PASSES, after: ['crashed'] }] })
+  const rig = kernelStepsRig(t, { session: [{ ...PASSES, after: ['crashed'] }] }, HERE)
   const pre = async (n: number) => {
     if (n > 1) return
     rig.note('crashed')
@@ -88,7 +92,7 @@ test('a check without a verdict leaves the review alone', async t => {
 
 test('a review that has passed when the check fails is recorded, and the row is the check’s', async t => {
   // The range gate runs after the session's approval was taken and before the pass is recorded.
-  const rig = kernelStepsRig(t, { session: [PASSES], gate: [{ after: ['red'] }] })
+  const rig = kernelStepsRig(t, { session: [PASSES], gate: [{ after: ['red'] }] }, HERE)
   const pre = () => rig.until('gate:start:1')
   const rechecking = async () => rig.note('red')
   const { result, log, checks } = await rig.jobDone({ preFails: true, pre, rechecking })
@@ -106,7 +110,7 @@ test('a review that has passed when the check fails is recorded, and the row is 
 })
 
 test('a review that ended before the check failed keeps its verdict, and its head is checked', async t => {
-  const rig = kernelStepsRig(t, { session: [PASSES] })
+  const rig = kernelStepsRig(t, { session: [PASSES] }, HERE)
   const pre = async (n: number) => {
     if (n === 1) while (!/^review: note/m.test(rig.git('log', '-1', '--format=%s'))) await tick()
   }
@@ -117,9 +121,8 @@ test('a review that ended before the check failed keeps its verdict, and its hea
 const tick = () => new Promise(r => setTimeout(r, 20))
 
 test('a rejection repaired while the check has failed: one brief names both', async t => {
-  const rig = kernelStepsRig(t, {
-    session: [{ says: REPRODUCED_REJECT, after: ['red'] }, REPAIRS, PASSES],
-  })
+  const session = [{ says: REPRODUCED_REJECT, after: ['red'] }, REPAIRS, PASSES]
+  const rig = kernelStepsRig(t, { session }, HERE)
   // The recheck is still out when the repair starts: whatever it says of the replaced head no longer counts.
   const rechecking = async () => {
     rig.note('red')
@@ -138,10 +141,11 @@ test('a rejection repaired while the check has failed: one brief names both', as
 })
 
 test('a failure the recheck has cleared is not in the repair brief', async t => {
-  const rig = kernelStepsRig(t, {
+  const plan = {
     fuzz: [{ after: ['session:start:1', 'recovered'], exit: 1, says: COUNTEREXAMPLE }],
     session: [{ after: FOREVER }, REPAIRS, PASSES],
-  })
+  }
+  const rig = kernelStepsRig(t, plan, { here: 'checks' })
   // The answer is taken in the same turn of this process as the line is written, before it can hear of the fuzzer's end.
   const rechecking = async () => rig.note('recovered')
   const { result, log } = await rig.jobDone({ preFails: [1], recheck: 'recovered', rechecking })
@@ -151,7 +155,7 @@ test('a failure the recheck has cleared is not in the repair brief', async t => 
 })
 
 test('a check that never ends is cancelled when a repair replaces its head', async t => {
-  const rig = kernelStepsRig(t, { session: [{ says: REPRODUCED_REJECT }, REPAIRS, PASSES] })
+  const rig = kernelStepsRig(t, { session: [{ says: REPRODUCED_REJECT }, REPAIRS, PASSES] }, HERE)
   const pre = (n: number) => (n === 1 ? new Promise<never>(() => {}) : Promise.resolve())
   const { result, log, checks } = await rig.jobDone({ pre })
   assert.equal(result.mergePending, true, log)
@@ -160,10 +164,11 @@ test('a check that never ends is cancelled when a repair replaces its head', asy
 })
 
 test('a red commit-trailer check of the guard keeps its reason and ends the review', async t => {
-  const rig = kernelStepsRig(t, {
+  const plan = {
     flip: [{ exit: 1, says: 'verdict-flip guard: FAIL' }],
     session: [{ after: FOREVER }],
-  })
+  }
+  const rig = kernelStepsRig(t, plan, { here: 'checks' })
   const pre = () => rig.until('flip:end:1', 'session:start:1')
   const { result, log } = await rig.jobDone({ preFails: true, reason: 'verdict-flip', pre })
   assert.match(log, /KERNEL_REVIEW_PRE_GUARD job=feat \S+ ok=0 reason=verdict-flip/)

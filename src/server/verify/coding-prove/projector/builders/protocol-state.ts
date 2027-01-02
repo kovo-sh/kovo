@@ -42,7 +42,7 @@ import {
   type RoundRejectFacts,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
-import { unadjudicated } from '../../prove-round-probe.ts'
+import { adjudicateRoundProbe, unadjudicated } from '../../prove-round-probe.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
@@ -125,6 +125,15 @@ function relayCausal(
   })
 }
 
+/**
+ * The untagged arm a sub-oracle judges: a race's first `parallel` arm, a prerequisite round's `omission` terminal
+ * (`undefined`: the round's marked `probe`, which anchors it without an adjudication, or no decisive arm at all).
+ */
+const decisiveArmOf = (exchanges: readonly RecordedRoundExchange[]) =>
+  exchanges.some(e => e.roleTag === 'probe')
+    ? undefined
+    : exchanges.find(e => e.roleTag === 'parallel' || e.roleTag === 'omission')
+
 /** The round's shaped sub-oracle request -> the untouched kernel -> its verdict, vetoed or relayed. */
 export function settleProtocolState(
   core: ProveHostCore,
@@ -138,6 +147,8 @@ export function settleProtocolState(
   // Only a route of this settlement reaches it, and each one is a sub-oracle.
   if (oracle === null)
     throw new TypeError(`protocol-state settlement: ${input.oracle} names no sub-oracle`)
+  const decisive = decisiveArmOf(state.exchanges)
+  if (decisive !== undefined) adjudicateRoundProbe(state, decisive, state.exchanges)
   const variant = VARIANTS[oracle]
   const custody = (g: ResolvedProtocolCustodySubGap | null | undefined) =>
     protocolCustodyFactsOf(oracle, g ?? null)
@@ -164,7 +175,7 @@ export function settleProtocolState(
   if ('causal' in shaped) return relayCausal(oracle, shaped, pathTemplate)
   const { input: request } = shaped.request
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
-  const probe = roundProbeOf(unadjudicated(cited))
+  const probe = decisive ?? roundProbeOf(unadjudicated(cited))
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const judged = judgeKernelWithKis(core, {
     family: 'protocol_state',
@@ -190,22 +201,22 @@ export function settleProtocolState(
   const targetGap = shaped.targetGap ? `${shaped.targetGap}. ` : ''
   const targetMismatch = kernelRejected(out, 'target_mismatch')
   const mismatch = targetMismatch ? ` ${citedArmsOf(cited)}${targetGap}` : ' '
-  const premiseHint =
-    shaped.premiseGap && kernelRejected(out, 'restricted_premise_missing')
-      ? `${shaped.premiseGap}. `
-      : ''
+  const premiseGap = kernelRejected(out, 'restricted_premise_missing')
+    ? shaped.premiseGap
+    : undefined
+  const premiseHint = premiseGap ? `${premiseGap.gap}. ` : ''
   const tokenHint =
     shaped.tokenGap && kernelRejected(out, 'probe_token_not_bypassed') ? `${shaped.tokenGap}. ` : ''
   const rejectionHint = out.confirmed
     ? out.reason
     : `${out.reason}${mismatch}${premiseHint}${tokenHint}${armHintOf(oracle)}`
-  // The kernel's obligation diff stays its own; the control-vs-probe operation (or the hint's arm gap) rides beside it.
+  // The kernel's obligation diff stays its own; the unfilled premise slot or the control-vs-probe operation (or the hint's arm gap) rides beside it.
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
     : null
   return withRejectFacts(
     relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
-    custody(targetFacts ?? armGap()),
+    custody(premiseGap?.subGap ?? targetFacts ?? armGap()),
   )
 }
 

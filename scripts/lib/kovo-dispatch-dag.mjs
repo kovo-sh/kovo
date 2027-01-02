@@ -17,7 +17,7 @@
  *
  * Leases: a job may declare `lease: string[]` (repo-relative file globs), a SOFT HINT (kovo-dispatch-optimistic-lease.mts):
  * concurrent overlapping leases launch at once (SOFT_LEASE_OVERLAP_HINT) unless a side sets `"exclusive": true`, which
- * chains the pair by a `leaseWait` edge and takes a per-node cross-process claim released when the node terminates.
+ * chains the pair by a `leaseWait` edge and takes a per-node cross-process claim until nothing of the node can land.
  * After a green implement node, `auditNodeLease` fails the node (dependents skipped) only for a kernel-boundary or
  * train-owned generated file; other out-of-hint files log SOFT_LEASE_WIDENED. Files a landing gate of the run
  * admitted are judged by that verdict: an admitted, landed node never becomes a failed row.
@@ -50,10 +50,8 @@ import {
 } from './kovo-dispatch-results.mjs'
 import { TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { defaultSalvageGit } from './kovo-dispatch-velocity.mjs'
-import {
-  QUEUE_WAIT_TIMEOUT_EXIT_CODE,
-  withNodeExclusiveGate,
-} from './kovo-dispatch-lease-queue.mts'
+import { withNodeExclusiveGate } from './kovo-dispatch-exclusive-gate.mts'
+import { QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './kovo-dispatch-lease-queue.mts'
 import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
 import { killCmdGroup, runDagCmd } from './kovo-dispatch-dag-cmd.mts'
 import { retryStreamLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
@@ -140,8 +138,8 @@ export const MAX_AUTO_REPAIR = 10
 export { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 
 /**
- * `--dag` CLI body. Host callbacks: `planFor(opts)` -> dispatch plan at the CURRENT HEAD (so downstream
- * jobs start from the merged upstream), `executePlan(plan, opts, { signalTarget, overrun })`, `poolOk()`.
+ * `--dag` CLI body. Host callbacks: `planFor(opts, { onRefused })` -> dispatch plan at the CURRENT HEAD (so downstream
+ * jobs start from the merged upstream; `onRefused` gets a job whose branch cannot be planned, without it that throws), `executePlan(plan, opts, { signalTarget, overrun })`, `poolOk()`.
  * `checkoutRoot()` names the checkout a dry run (which makes no plan) reads the kernel manifest from.
  * `onPlan(plan)` optionally reports the validated plan before dispatch; `onUnlanded(ids)` the settled run's unlanded jobs.
  */
@@ -154,8 +152,13 @@ export async function runDagDispatch(opts, host) {
     return 0
   }
   let plan
+  const refusals = new Map() // stream -> why its job is not in the plan: that node fails, the others run
+  const onRefused = (stream, refusal) => {
+    refusals.set(stream, refusal)
+    stderr.write(`[kovo-dispatch] error: ${refusal.message}\n`)
+  }
   try {
-    plan = planFor(opts) // fail fast: repo + every prompt readable and within limits
+    plan = planFor(opts, { onRefused }) // fail fast: repo + every prompt readable and within limits
   } catch (err) {
     if (!(err instanceof KovoDispatchUsageError)) throw err
     stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
@@ -206,6 +209,8 @@ export async function runDagDispatch(opts, host) {
     now: Date.now,
   })
   const runNode = async (node, start) => {
+    const refusal = refusals.get(node.job?.stream)
+    if (refusal) throw refusal // runDag ends the node failed with this message
     nodeSignals.setMaxListeners(Math.max(nodeSignals.getMaxListeners(), opts.dag.length))
     if (node.afterBranches?.length) {
       if (!host.queueWait) return { exit: 1, detail: 'queue-wait-unwired' } // fail closed: never skip the edge
@@ -213,9 +218,18 @@ export async function runDagDispatch(opts, host) {
       const exit = q.reason === 'aborted' ? ABORT_EXIT_CODE : QUEUE_WAIT_TIMEOUT_EXIT_CODE
       if (!q.ok) return { exit, detail: `queue-wait-${q.reason}` }
     }
-    // OPTIMISTIC-GIT-CONCURRENCY: an exclusive node holds its per-node claim exactly until it terminates.
+    // Before the exclusive gate: a run that looks at our files from here on must find this node `active`.
+    const shown = start.working()
+    if (!shown.ok && node.lease?.length) return { exit: 1, detail: 'active-not-published' }
+    // OPTIMISTIC-GIT-CONCURRENCY: an exclusive node holds its per-node claim through the retry of a failed landing.
     const gate = { wait: host.exclusiveWait, signal: abortCtl.signal, abortExit: ABORT_EXIT_CODE }
-    const { early, ...r } = await withNodeExclusiveGate(node, gate, () => runNodeBody(node, start))
+    const out = await withNodeExclusiveGate(node, gate, async () =>
+      retryOnce(node, await runNodeBody(node, start)),
+    )
+    return 'refused' in out ? retryOnce(node, out.refused) : out
+  }
+  /** The result of a node after the early alert and the one salvage of a failed one. */
+  const retryOnce = async (node, { early, ...r }) => {
     if (r.exit === 0 || r.exit === ABORT_EXIT_CODE || abort.aborted) return r
     // RECALL-GT-TURBO C: alert + one bounded salvage the moment a node with waiters fails (dag-runner.mts).
     const f = {
@@ -355,7 +369,7 @@ export async function runDagDispatch(opts, host) {
     const promoteOwn = async landed => {
       if (!ownTarget || !nodeOpts.promoteMain) return landed
       // promoteTargetToMain relays a red node's code unchanged; a changed code is the promotion's own outcome
-      const exit = await host.nodeTarget.promote(nodeOpts, landed.exit)
+      const exit = await host.nodeTarget.promote(nodeOpts, landed.exit, abort)
       return exit === landed.exit ? landed : { exit, detail: 'promote-main-unsettled' }
     }
     ;({ exit: exitCode, detail } = await promoteOwn({ exit: exitCode, detail }))

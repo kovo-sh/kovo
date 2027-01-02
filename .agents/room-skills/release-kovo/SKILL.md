@@ -22,6 +22,7 @@ Constants:
 - **Daily rehearsal (`.github/workflows/release-rehearsal.yml`):** runs the release checks on the newest `main` commit green on both `Verify Kovo` and `Candidate Container Smoke`, and publishes nothing. Fix a red rehearsal before the next cut. It does not test whether npm accepts the publish.
 - **Approvers (GitHub accounts):** `wwwillchen`, `wwwillchen-root` or `RyanGroch` for a prerelease; only `wwwillchen` or `wwwillchen-root` for a final or a promotion. Agents never approve either.
 - Images: `ghcr.io/kovo-sh/kovo:<version>` and `ghcr.io/kovo-sh/kovo-worker:<version>`.
+- **Quiet machine:** release scans that need one run on a burst Azure VM; ask `@pino` for it. Never drain or exclude a pool worker for a release, and never ask another room to.
 
 ## Security hygiene (applies to every stage)
 
@@ -57,7 +58,7 @@ Constants:
      ```bash
      node scripts/check-post-merge-review.mts --fail-on-open --commit "$TARGET_SHA" --snapshot-pending-wait || echo "BLOCKED: open post-merge review P0(s)"
      ```
-     Always pass `--commit` and `--snapshot-pending-wait`. The check waits for the reviews already running when it starts and ignores later ones, so landings go on. It still blocks on a closed P0 whose fix is missing from the commit, anything git cannot place, review errors, and a running review that never finishes.
+     Always pass `--commit` and `--snapshot-pending-wait`. The check waits for the reviews already running when it starts and ignores later ones, so landings go on. It still blocks on a closed P0 whose fix is missing from the commit, a landed commit that has no review row (`UNREVIEWED`), a P0 that only the coordinator backlog names, anything git cannot place, review errors, and a running review that never finishes. For a closed P0 that blocks as `restored_by_revert`, `--prove-absent <id> --commit <sha> --control <test name>` can prove the fault is not in this release. Record `--except <id> --commit <full sha> --decision <tag> --by <name> --reason <text>` only after the owner has decided to ship that exact commit with that P0; never decide it yourself.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.
@@ -76,8 +77,8 @@ Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`)
 git checkout -b release/vX.Y <pinned-sha-or-released-tag>
 git cherry-pick -x --keep-redundant-commits <fix-sha-already-on-main>
 node scripts/check-kernel-review.ts --base <pinned-sha-or-released-tag>
-# Only after the user says yes:
-git push origin release/vX.Y
+# Only after the user says yes (kovo-devbox only; takes the full commit):
+kovo-release-push "$(git rev-parse HEAD)" release/vX.Y
 ```
 
 Land the fix on `main` first, then cherry-pick it. The branch name is `release/v…` with no further slash. Its tip becomes `TARGET_SHA` once `Verify Kovo` is green on it, and every other Stage 1 check still applies. Start `release.yml` from `main` as usual, with `publish_latest=false` when a newer version is already out.

@@ -20,6 +20,7 @@ import { artifactShardFile } from '../src/server/storage/store-session-files.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const ORIGIN = 'http://127.0.0.1:4319'
 const OTHER = 'http://127.0.0.1:4320'
@@ -218,8 +219,8 @@ async function accessReview(t: TestContext) {
         ],
       }),
     )
-  storage.updateWorker(analysis.id, { status: 'complete' })
-  storage.updateWorker(worker.id, {
+  placeWorker(storage, analysis.id, { status: 'complete' })
+  placeWorker(storage, worker.id, {
     status: 'complete',
     checks: [
       { ...check, title: 'Case 1', observed: 'allow', expected: 'deny', reason: 'synthetic' },
@@ -324,7 +325,7 @@ test('a stored judged assessment reads only with complete, non-empty cited spans
   }
   const judged = {
     ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    ...{ steelmanDefense: 'none', citedSpans: [span], packetSha256: DIGEST },
+    ...{ reasoning: 'none', citedSpans: [span], packetSha256: DIGEST },
   } as unknown as JudgedAssessmentRecord
   const lead = storage.upsertVerificationLead(leadInput(runId, '/docs'))
   const row = storage.recordPolicyCorroboratedAssessment(runId, lead, judged, null)

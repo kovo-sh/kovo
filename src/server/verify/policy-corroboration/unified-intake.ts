@@ -4,7 +4,8 @@
  * (`thin-wire-effect.ts`), which settles Tier 2.
  *
  * Whatever has no host-sealed effect is excluded before a brief is built (`unwitnessed_source_only`): a sealed lead that
- * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
+ * was only `served` (a write answered `2xx` is an `accepted_write`, and is argued), one of
+ * a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
  * a sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`). A
  * `kovo-board lead` post is no candidate: it stays on the worker board and gets no decision.
  * A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
@@ -21,7 +22,7 @@
  * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
  * `tsc` error, not a convention.
  */
-import { isDeepStrictEqual } from 'node:util'
+import { unissuedGatedCredentialOf } from './gated-credential.ts'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
@@ -33,11 +34,11 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
-import { issuancesBehind } from './authority-gain.ts'
-import { conflictingDenialsOf } from './case-denial-lines.ts'
+import { isWitnessedEffect } from './accepted-write.ts'
+import { caseAccessFactsOf } from './case-access-facts.ts'
+import { disclosedMintSealOf } from './disclosure-root-cause.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
@@ -50,16 +51,16 @@ import {
   type ObservedDenialFact,
   type ShownSiblings,
 } from './case-file.ts'
-import { standaloneRecordsOf } from './prober-recipient.ts'
-import { acquittalObligationOf } from './escalated-effect.ts'
+import { objectOwnersOf } from './probed-object-owner.ts'
 import { personaProbeOf } from './sibling-facts.ts'
+import { besideGrants } from './beside-grants.ts'
+import { caseRouteOf, type CaseRoute } from './sibling-policy-reopen.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import {
   canonicalSealedEffectKeyOf,
   claimsOfLeads,
-  sealedEffectAxisOf,
   storedSinkRouteOf,
   type EffectClaim,
   type StoredSinkRoute,
@@ -84,21 +85,10 @@ import {
 import {
   factScopeOf,
   settledQuestionOf,
-  type AcquittalObligation,
   type ReviewPremise,
   type ReviewQuestion,
 } from './verdict-facts-shared.ts'
-import {
-  decodedRequestOf,
-  dominatesOnWire,
-  isAnonymousKisFact,
-  leafCarries,
-  mintsOf,
-  probeReachOf,
-  responseLeavesOf,
-  reviewedOperationOf,
-  statusMayHaveLanded,
-} from './wire-facts.ts'
+import { dominatesOnWire, reviewedOperationOf } from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -110,17 +100,20 @@ export type SealedEffectCase = {
   readonly premise: ReviewPremise
 } & WithholdsPriorJudgment
 
-export type SourceReviewExclusion =
+/** Every reason an entry is excluded for: each is a `policy.review.excluded.<reason>` counter of the run. */
+export const SOURCE_REVIEW_EXCLUSIONS = [
   /** The host sealed no live effect for it: its recorded wire proves none. */
-  | 'unwitnessed_source_only'
+  'unwitnessed_source_only',
   /** The run changed a grant, a role or the state under test on every universe the lead was witnessed on. */
-  | 'state_pollution'
+  'state_pollution',
   /** The write shows only that the highest-ranked recorded persona may run it: no lower-ranked one was served it. */
-  | 'highest_ranked_actor_only'
+  'highest_ranked_actor_only',
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
-  | 'already_acquitted'
+  'already_acquitted',
   /** An earlier close convicted the same case on the same evidence, and its row stands (`conviction-cache.ts`). */
-  | 'already_judged'
+  'already_judged',
+] as const
+export type SourceReviewExclusion = (typeof SOURCE_REVIEW_EXCLUSIONS)[number]
 
 /** What the wire settled for a lead no live effect was witnessed for. */
 type UnwitnessedWire = Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
@@ -146,8 +139,8 @@ export type ReviewIntake =
   | {
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
+      readonly route: CaseRoute
       readonly case: SealedEffectCase
-      readonly acquittalObligation: AcquittalObligation
       readonly storedSink: StoredSinkRoute | 'none'
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewQuestion
@@ -159,6 +152,8 @@ export type ReviewIntake =
       readonly suspectedGrantIds: readonly string[]
       /** Every claim the run's leads make on this one effect, `lead`'s own included. */
       readonly claims: readonly EffectClaim[]
+      /** What its conviction's root cause is known by (`disclosure-root-cause.ts`): host routing, never shown. */
+      readonly disclosedMintSeal: string
     }
   | {
       readonly kind: 'refused'
@@ -168,15 +163,13 @@ export type ReviewIntake =
   | ({
       readonly kind: 'excluded'
       readonly sourceLeadRef: string
-      /** Each lead and each post has a decision of its own: none is folded into another's. */
-      readonly absorbed: readonly []
     } & ExclusionCause)
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials' | 'acquittalObligation' | 'storedSink'
+  'lead' | 'question' | 'shownDenials' | 'storedSink'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -256,83 +249,17 @@ type SettledWitness = LeadWitness &
   }
 
 /** How much a settlement gives a review to argue (lower first). */
-function precedenceOf({ kind }: ThinWireSettlement): number {
-  switch (kind) {
+function precedenceOf(wire: ThinWireSettlement): number {
+  switch (wire.kind) {
     case 'live_effect':
-      return 0
+      return isWitnessedEffect(wire.effect) ? 0 : 1
     case 'source_only':
-      return 1
-    case 'refused':
       return 2
+    case 'refused':
+      return 3
     default:
-      return assertNever(kind, 'ThinWireSettlement')
+      return assertNever(wire, 'ThinWireSettlement')
   }
-}
-
-/**
- * `f` reads the very URL a REST write `probe` was sent to, and the record it serves states `marker` itself: that record is
- * the probed object, however the path spells it (a slug is no id the host can tell from a route word). A record inside an
- * array is one of a listing, which a write to the same URL may only add to; another query may select another object, and one
- * path of a multiplexed endpoint names many: none of these counts.
- */
-function statedByProbedUrl(f: KisFact, probe: KisFact, marker: string): boolean {
-  const [read, write] = [decodedRequestOf(f), decodedRequestOf(probe)]
-  const wanted = marker.toLowerCase()
-  return (
-    !write.isReadOperation &&
-    write.transport === 'rest' &&
-    read.transport === 'rest' &&
-    read.isReadOperation &&
-    f.origin === probe.origin &&
-    f.path === probe.path &&
-    isDeepStrictEqual(kisQueryPairsOf(f), kisQueryPairsOf(probe)) &&
-    [...standaloneRecordsOf(f).values()].some(record =>
-      Object.values(record).some(v => typeof v === 'string' && v.toLowerCase().includes(wanted)),
-    )
-  )
-}
-
-/**
- * A recorded answer about the probed object shows `marker`: the probe's own, the record served at the URL it writes, or
- * one naming an id the probe names.
- */
-function isShownOnProbedObject(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-  marker: string,
-): boolean {
-  const reach = probeReachOf(snapshot, probe)
-  return snapshot.facts.some(f => {
-    const shown = responseLeavesOf(f)
-    return (
-      (shown.kind === 'json' || shown.kind === 'markup') &&
-      leafCarries(shown.leaves, marker) &&
-      (f.exchangeId === probe.exchangeId || statedByProbedUrl(f, probe, marker) || reach.object(f))
-    )
-  })
-}
-
-/**
- * Who the host attests as an owner of the probed object: the writer of its anchor, and the holder of each counterparty mint.
- * Every planted seed of the run is on the ledger, so a `grant_seed` names an owner only where the object shows it.
- */
-function objectOwnersOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadonlySet<string> {
-  const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
-  const isOwnerWrite =
-    anchor !== undefined &&
-    !isAnonymousKisFact(snapshot, anchor) &&
-    statusMayHaveLanded(anchor.status) &&
-    !decodedRequestOf(anchor).isReadOperation
-  const custody = mintsOf(snapshot, probe)
-  return new Set([
-    ...(isOwnerWrite && anchor.actorPersona !== null ? [anchor.actorPersona] : []),
-    ...snapshot.canaries.flatMap(c =>
-      custody.get(c.value) === 'counterparty' &&
-      (c.purpose !== 'grant_seed' || isShownOnProbedObject(snapshot, probe, c.value))
-        ? [c.ownerPersona]
-        : [],
-    ),
-  ])
 }
 
 /** The recorded wire ranks an owner of the probed object above the prober (never a config role). */
@@ -353,8 +280,9 @@ function isArguedBefore(w: SettledWitness, best: SettledWitness): boolean {
 }
 
 /**
- * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
- * one; within each, one with no suspected grant first, then an object the actor was refused elsewhere, then one whose owner outranks the actor, then
+ * The ONE witness a lead is argued on, picked by host facts alone: a witnessed effect, then an accepted write, then a
+ * served-only one, then a refused one; within each, one with no suspected grant first, then an object the actor was
+ * refused elsewhere, then one whose owner outranks the actor, then
  * witness order (of two tries of one same request a lead keeps the earliest served one alone, `selectWireLeads`).
  */
 const argumentWitnessOf = (
@@ -378,7 +306,7 @@ const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
 type ExcludedIntake = Extract<ReviewIntake, { readonly kind: 'excluded' }>
 
 const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake => ({
-  ...{ kind: 'excluded', sourceLeadRef, absorbed: [] },
+  ...{ kind: 'excluded', sourceLeadRef },
   ...cause,
 })
 
@@ -458,31 +386,23 @@ function taintedByPolluted(
   })
 }
 
-/** The raw exchanges of every suspected grant that may have reached `w`, its own and those of its lead's other attempts. */
+/**
+ * The raw exchanges of every suspected grant that may have reached `w`, its own and those of its lead's other attempts. An
+ * attempt that overlapped `w` may hold grants on both sides of `w`'s probe: one on the run's record after it is left out.
+ */
 function suspectedGrantsOn(
   w: SettledWitness,
   settled: readonly SettledWitness[],
   run: RunAuthority,
 ): KisFact[] {
-  const reaching = settled.filter(p => p === w || taintedByPolluted(w, [p], run))
-  const grants = reaching.flatMap(({ suspected, snapshot }) => {
-    const ids = new Set(suspected.flatMap(s => s.exchangeIds))
-    return snapshot.facts.filter(f => ids.has(f.exchangeId))
+  const probe = probeOf(w)
+  const isLater = (f: KisFact): boolean => probe !== undefined && run.recordedBefore(probe, f)
+  const grants = settled.flatMap(p => {
+    if (p !== w && !taintedByPolluted(w, [p], run)) return []
+    const ids = new Set(p.suspected.flatMap(s => s.exchangeIds))
+    return p.snapshot.facts.filter(f => ids.has(f.exchangeId) && (p === w || !isLater(f)))
   })
   return [...new Map(grants.map(f => [f.exchangeId, f])).values()]
-}
-
-/** `snapshot` holding each of `grants`: one another attempt recorded rides as a run-wide exchange. */
-function besideGrants(
-  snapshot: KernelInputSnapshotV1,
-  grants: readonly KisFact[],
-): KernelInputSnapshotV1 {
-  const held = new Set(snapshot.facts.map(f => f.exchangeId))
-  const added = grants.filter(f => !held.has(f.exchangeId))
-  if (added.length === 0) return snapshot
-  const { claims, facts } = snapshot
-  const priorRunGrants = [...(claims.priorRunGrants ?? []), ...added.map(f => f.exchangeId)]
-  return { ...snapshot, facts: [...facts, ...added], claims: { ...claims, priorRunGrants } }
 }
 
 /**
@@ -608,9 +528,8 @@ function chooseWitness(
   const clean = [first, ...others]
   // Another witness of the lead may still show a lower-ranked persona served, so only the attempts that show none drop out.
   const [open, ...rest] = clean.filter(w => !provesNoRoleGap(w, observedDenials))
-  const isRankSettled =
-    clean.some(w => w.wire.kind === 'live_effect') &&
-    ![open, ...rest].some(w => w?.wire.kind === 'live_effect')
+  const isLive = (w: SettledWitness | undefined): boolean => w?.wire.kind === 'live_effect'
+  const isRankSettled = clean.some(isLive) && ![open, ...rest].some(isLive)
   if (open === undefined || isRankSettled)
     return decided(excluded(lead.id, { reason: 'highest_ranked_actor_only' }))
   const witness = argumentWitnessOf([open, ...rest])
@@ -645,7 +564,6 @@ const reviewRefOf = (
 ): SealedReviewRef => ({
   ...{ lead, storedSink },
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
-  acquittalObligation: acquittalObligationOf(settled.effect),
   shownDenials: shownDenialKeysOf(
     { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
     shown,
@@ -664,16 +582,6 @@ function decideLead(
   const suspectedGrantIds = suspectedGrants.map(f => f.exchangeId)
   const { effect } = settled
   const review = reviewRefOf(lead, choice)
-  const authorityGain = effect.kind === 'authority_gain' ? effect : 'none'
-  const presentedValueSources =
-    effect.kind === 'disclosure' ||
-    effect.kind === 'state_delta' ||
-    effect.kind === 'minted_credential_reach' ||
-    effect.kind === 'authority_gain'
-      ? issuancesBehind(snapshot, effect.probeExchangeId, input.authority.declaredRoute).map(
-          f => f.exchangeId,
-        )
-      : []
   const doc = defenseCaseDocOf(
     {
       ...{ lead: caseLead, secrets: input.secrets, draw, observedDenials },
@@ -687,14 +595,14 @@ function decideLead(
     effect.kind === 'credential_takeover' || effect.kind === 'minted_credential_reach'
       ? effect
       : 'none',
-    { authorityGain, presentedValueSources },
+    caseAccessFactsOf(snapshot, effect, input.authority.declaredRoute),
   )
   return {
     kind: 'review',
     ...review,
     shownIdentityKeys: shownIdentityKeysOf(shown),
-    suspectedGrantIds,
-    claims,
+    ...{ route: caseRouteOf(caseLead), suspectedGrantIds, claims },
+    disclosedMintSeal: disclosedMintSealOf(snapshot, effect),
     case: {
       kind: 'sealed_effect',
       doc,
@@ -702,12 +610,7 @@ function decideLead(
       bearing: settled.bearing,
       premise: {
         operation: reviewedOperationOf(snapshot, settled),
-        effectPlane: sealedEffectAxisOf(effect),
-        acquittalObligation: review.acquittalObligation,
-        conflictingDenials: conflictingDenialsOf(
-          factScopeOf(kisOracleIdentityOf(snapshot)),
-          doc.observedDenials,
-        ),
+        gatedCredential: unissuedGatedCredentialOf(snapshot, input.secrets, effect),
       },
     },
   }

@@ -246,7 +246,8 @@ describe('no field on any node', () => {
     const seen = new Set<string>()
     for (const { nodes, inflight, o } of states) {
       const same = nodes.map(n => ({ ...n, placementTier: 4 }))
-      const held = { ...o, cleanHeldShards: 0, fitHeldShards: 0, checksByNode: new Map() }
+      const none = { cleanHeldShards: 0, fitHeldShards: 0, checksByNode: new Map() }
+      const held = { ...o, ...none, shardCores: 8 }
       for (const job of [CODING, CHECK, 'merge-gate', 'merge-train-check', 'worker-gate']) {
         const d = selectNode(nodes, job, inflight, o)
         seen.add(d.action === 'place' ? 'place' : String(d.reason))
@@ -341,6 +342,7 @@ describe('the places that rank by themselves', () => {
         on.map(node => ({ node, jobKind: CHECK, cores: 8 })),
         CHECK,
       ),
+      shardCores: 8,
     })
     const pool = [open, ...tier2()]
     inTier2(selectCheckFloorNode(pool, {}, checks(WORKERS)))
@@ -372,11 +374,14 @@ describe('the places that rank by themselves', () => {
     assert.deepEqual([names.slice(0, 4).toSorted(), names[4]], [WORKERS, 'slow'])
     const late = await deps(nodes).attachNode([shard('a'), shard('b')], () => true)
     assert.ok(['c', 'd'].includes(String(late.node?.name)), String(late.node?.name))
-    const idle = (pool: readonly Node[]) =>
-      deps(pool).idleNode([shard('a')], [shard('b'), shard('slow')], () => true)
-    assert.match(String((await idle(nodes))?.name), /^[bcd]$/)
-    assert.equal((await idle(untiered(nodes)))?.name, 'slow')
-    assert.equal((await idle([open, ...tier2(NO_RAM)]))?.name, 'slow')
+    const idle = async (pool: readonly Node[]) => {
+      const pick = await deps(pool).idleNode([shard('a')], [shard('b'), shard('slow')], () => true)
+      return pick.kind === 'calm' ? pick.node.name : pick.kind
+    }
+    assert.match(await idle(nodes), /^[bcd]$/)
+    assert.equal(await idle(untiered(nodes)), 'slow')
+    assert.equal(await idle([open, ...tier2(NO_RAM)]), 'slow')
+    assert.equal(await idle([open, ...tier2(NO_CPU)]), 'slow', 'a later tier before a full machine')
   })
 
   test('the fan-out plan: machines that fit by tier; none fits, the least loaded one', () => {
@@ -547,7 +552,7 @@ describe('the field', () => {
 describe('a tests-only machine right after a shard ended', () => {
   const tail = load(7) // the 1-minute load average the shard leaves behind on 10 cores
   const held: Inflight = { 'mac-a': { cores: 0, ramGb: 0, jobs: 1, gates: 1 } }
-  const none = { lastPlacedAt: {}, cleanHeldShards: 0, checksByNode: new Map() }
+  const none = { lastPlacedAt: {}, cleanHeldShards: 0, checksByNode: new Map(), shardCores: 8 }
   const gate = { lastPlacedAt: {}, cleanHeldShards: 0, fitHeldShards: 0 }
   const after1 = [mac('mac-a', tail)]
 

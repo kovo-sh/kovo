@@ -2,8 +2,9 @@
  * Test-Suite v2 Move 2a — UI tier split guard.
  *
  * Real Playwright/Chromium suites live in `tests/ui/*.test.ts` and run only via
- * `scripts/run-fast-tests.sh --ui-only` / `--include-ui` (CI: the `e2e-ui` job). The backend fast gate
- * (top-level `tests/*.test.ts` + `tests/{sim,kernel-prop,chaos}/*.test.ts`) launches zero Chromium.
+ * `scripts/run-fast-tests.sh --ui-only` / `--include-ui` (CI: the `e2e-ui` job). Backend suites
+ * (top-level `tests/*.test.ts` + `tests/{sim,kernel-prop,chaos}/*.test.ts`) start Chromium only through
+ * Kovo's own code, and skip those cases where there is none: in the merge gate, which hides it.
  *
  *  1. Static: no backend fast suite loads Playwright or calls a Chromium launch API unless it is on
  *     the explicit allowlist below (with a reason) or categorized in run-fast-tests.sh (EXCLUDE_SPECS /
@@ -12,9 +13,9 @@
  *     in the UI tier to dodge the fast gate), and the allowlist has no stale entries.
  *  3. Behavioral: the runner selects backend-only by default, tests/ui-only with `--ui-only`, both
  *     with `--include-ui`, never runs more than KOVO_UI_TEST_JOBS UI suites at once, and hides the
- *     Playwright browsers from backend suites (a leaked Chromium launch fails, as in CI).
- *  4. Static: CI `fast-tests` installs no Playwright/Chromium and runs no `npm run build`; the
- *     `e2e-ui` job (4 shards) builds, installs Chromium, and together runs the whole tests/ui tier.
+ *     Playwright browsers from backend suites unless the run allows or requires one.
+ *  4. Static: CI `fast-tests` runs the backend suites only and no `npm run build`; the `e2e-ui` job
+ *     (4 shards) builds and together runs the whole tests/ui tier. Both install Chromium.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -268,7 +269,7 @@ test('t2-ui-tier: runner selects backend by default, tests/ui with --ui-only, bo
   }
 })
 
-test('t2-ui-tier: CI fast-tests is Chromium/build-free and e2e-ui runs the whole tests/ui tier', () => {
+test('t2-ui-tier: CI fast-tests is build-free and leaves the tests/ui tier to e2e-ui, which runs all of it', () => {
   const raw = readFileSync(VERIFY_YML, 'utf8')
   const py = spawnSync(
     'python3',
@@ -294,21 +295,19 @@ test('t2-ui-tier: CI fast-tests is Chromium/build-free and e2e-ui runs the whole
       .join('\n')
 
   const fast = stepText('fast-tests')
-  assert.doesNotMatch(
-    fast,
-    /playwright/i,
-    'fast-tests must not install or cache Playwright/Chromium',
-  )
+  assert.match(fast, /\.\/\.github\/actions\/install-chromium/)
+  assert.doesNotMatch(fast, /--ui-only|--include-ui/, 'the tests/ui tier belongs to e2e-ui')
   assert.doesNotMatch(fast, /npm run build/, 'fast-tests must not run npm run build')
-  assert.deepEqual(doc.jobs['fast-tests']?.strategy?.matrix?.shard, [1, 2, 3, 4, 5, 6, 7])
+  const parts = Array.from({ length: 14 }, (_, i) => i + 1)
+  assert.deepEqual(doc.jobs['fast-tests']?.strategy?.matrix?.shard, parts)
   assert.match(
     fast,
-    /run-fast-tests\.sh --suites-only --quarantine tests\/QUARANTINE\.json --jobs 2 --shard \$\{\{ matrix\.shard \}\}\/7/,
+    /run-fast-tests\.sh --suites-only --quarantine tests\/QUARANTINE\.json --jobs 2 --shard \$\{\{ matrix\.shard \}\}\/14/,
   )
 
   const ui = stepText('e2e-ui')
   assert.match(ui, /npm run build/)
-  assert.match(ui, /npx playwright install chromium/)
+  assert.match(ui, /\.\/\.github\/actions\/install-chromium/)
   assert.match(
     ui,
     /run-fast-tests\.sh --suites-only --ui-only --quarantine tests\/QUARANTINE\.json/,

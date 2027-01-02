@@ -6,6 +6,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { tryRecordEvent } from '../core/fx/try-store.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
@@ -66,7 +67,6 @@ import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts
 import { shareScanDispatches } from '../verify/scan-dispatch-feed.ts'
 import { listSignIns } from '../verify/scan-sign-in-marks.ts'
 import { deferRunCleanup } from '../run-disposers.ts'
-import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
 import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
   bootstrapV9Routes,
@@ -97,11 +97,10 @@ import {
   type V9WebSocketTransport,
 } from './live-egress.ts'
 import { createV9TurnDriver } from './live-turn-driver.ts'
-import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
+import type { Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
-import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
@@ -130,7 +129,6 @@ export {
   effectiveV9DurationMs,
   executeV9BrokerWebSocket,
   projectV9Principals,
-  resolveV9RepoDir,
   toBrokerRequest,
 }
 export type {
@@ -260,11 +258,7 @@ export function buildV9LiveSeam(
   const { wireCatalog, findingSink, approvedOrigins, routes, repoDir: v9RepoDir } = session
   const onEvent: SeamEventSink = (kind, message, detail) => {
     if (isSeamCounter(kind)) host.trace.count(kind)
-    try {
-      host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail })
-    } catch {
-      /* ignore */
-    }
+    tryRecordEvent(host.storage, run.id, kind, message, { assignmentId: assignment.id, ...detail })
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
   // Capped only inside a hard stop the run's driver armed (CLI `--timeout-sec`); an arena cell clamps in `armedCellConfig`.
@@ -278,10 +272,9 @@ export function buildV9LiveSeam(
   })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
-  const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
-  const nonProbeArms = new Map<string, NonProbeArm>()
-  const seedLedger = seedHostMintLedgerFromGrant(grant.personas)
-  const { mints: hostMintLedger, dropped: droppedSeedMarkers, labelFallbacks } = seedLedger
+  const { dropped: droppedSeedMarkers, labelFallbacks } = seedHostMintLedgerFromGrant(
+    grant.personas,
+  )
   // Persona tenants still parsed from role-label text (no typed tenantRef): counted, never silent.
   if (labelFallbacks.length > 0)
     onEvent('v9.persona_tenancy.label_fallback', 'Persona tenants parsed from role labels.', {
@@ -312,9 +305,6 @@ export function buildV9LiveSeam(
   deferRunCleanup(run.id, `sign_in_marks:${randomUUID()}`, listSignIns(run.id, grant, factLog))
   deferRunCleanup(run.id, `scan_dispatches:${randomUUID()}`, shareScanDispatches(run.id, factLog))
   const breaker = host.originBudgetBreaker
-  const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
-    principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),
-  )
   const egress: V9EgressCtx = {
     host,
     run,
@@ -323,13 +313,9 @@ export function buildV9LiveSeam(
     secrets,
     metrics,
     recordedExchanges,
-    exchangeMeta,
-    nonProbeArms,
-    principalTiers,
     breaker,
     factLog,
     wireCatalog,
-    hostMintLedger,
     liveRoleDenial: { ledger: session.liveRoleDenialLedger },
     disposableObjects: session.disposableObjects,
     // live: broker run-limit checks honor the stall credit; in-flight proof hops keep the stop gate's settle grace
@@ -343,7 +329,7 @@ export function buildV9LiveSeam(
         backend: host.backend,
         assignmentId: assignment.id,
         runId: run.id,
-        reposDir: v9RepoDir ?? null,
+        reposDir: v9RepoDir,
         // One lazily-opened warm slot per agent the Root topology can run (operator env override still wins).
         capacity: resolveLiveSandboxReplCapacity(),
         onCloseFailed: err =>
@@ -552,10 +538,7 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
-      mountedRepos: phase0MountedRepos(
-        projectReposDir(host.storage.directory, run.projectId),
-        undefined,
-      ),
+      mountedRepos: phase0MountedRepos(projectReposDir(host.storage.directory, run.projectId)),
     },
     principals,
     signal: host.signal,

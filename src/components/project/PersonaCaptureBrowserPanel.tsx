@@ -17,24 +17,17 @@ export function PersonaCaptureBrowserPanel({
   roleLabel: string
 }) {
   const {
-    captureUrlInput,
-    setCaptureUrlInput,
-    currentRemoteUrl,
+    history,
+    tellHistory,
     hasReceivedFrame,
-    navFlags,
     captureBusy,
     captureError,
-    browserNavError,
-    setBrowserNavError,
     canvasRef,
     addressInputRef,
-    isEditingUrlRef,
-    lastSyncedRemoteUrlRef,
     cancelActiveCaptureSession,
     handleCompleteInteractiveCapture,
     handleAddressBarNavigate,
     handleHistoryStep,
-    handleBrowserReload,
     handleCanvasMouse,
     handleCanvasWheel,
     handleCanvasKeyDown,
@@ -42,7 +35,7 @@ export function PersonaCaptureBrowserPanel({
     handleCanvasPaste,
   } = capture
   const captureVp = activeCapture?.viewport ?? { width: 1280, height: 800 }
-  const isSecureRemoteUrl = currentRemoteUrl.startsWith('https://')
+  const isSecureRemoteUrl = history.address.startsWith('https://')
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-panel transition-opacity duration-150 ease-kovo starting:opacity-0 motion-reduce:transition-none">
@@ -95,8 +88,8 @@ export function PersonaCaptureBrowserPanel({
             variant="ghost"
             size="icon"
             className="size-[28px] rounded-full"
-            disabled={captureBusy || !navFlags.canBack}
-            onClick={() => handleHistoryStep(-1)}
+            disabled={captureBusy || !history.canBack}
+            onClick={() => handleHistoryStep('back')}
             aria-label="Back"
             title="Back"
           >
@@ -107,8 +100,8 @@ export function PersonaCaptureBrowserPanel({
             variant="ghost"
             size="icon"
             className="size-[28px] rounded-full"
-            disabled={captureBusy || !navFlags.canForward}
-            onClick={() => handleHistoryStep(1)}
+            disabled={captureBusy || !history.canForward}
+            onClick={() => handleHistoryStep('forward')}
             aria-label="Forward"
             title="Forward"
           >
@@ -120,7 +113,7 @@ export function PersonaCaptureBrowserPanel({
             size="icon"
             className="size-[28px] rounded-full"
             disabled={captureBusy}
-            onClick={handleBrowserReload}
+            onClick={() => handleHistoryStep('reload')}
             aria-label="Reload"
             title="Reload"
           >
@@ -145,33 +138,25 @@ export function PersonaCaptureBrowserPanel({
             autoComplete="off"
             spellCheck={false}
             className="h-full min-w-0 flex-1 border-0 bg-transparent px-1 font-mono text-[12px] text-fg shadow-none focus:shadow-none focus:outline-none"
-            value={captureUrlInput}
-            onFocus={() => {
-              isEditingUrlRef.current = true
-            }}
-            onBlur={() => {
-              isEditingUrlRef.current = false
-            }}
-            onChange={e => {
-              isEditingUrlRef.current = true
-              setCaptureUrlInput(e.target.value)
-            }}
+            value={history.barText}
+            onFocus={() => tellHistory({ kind: 'edited', text: history.barText })}
+            onBlur={() => tellHistory({ kind: 'left_bar' })}
+            onChange={e => tellHistory({ kind: 'edited', text: e.target.value })}
             onKeyDown={e => {
               if (e.key === 'Enter') {
                 e.preventDefault()
-                handleAddressBarNavigate(captureUrlInput)
+                handleAddressBarNavigate(history.barText)
                 return
               }
               if (e.key === 'Escape') {
                 e.preventDefault()
-                isEditingUrlRef.current = false
-                setCaptureUrlInput(lastSyncedRemoteUrlRef.current || activeCapture.targetOrigin)
+                tellHistory({ kind: 'gave_up_edit' })
                 addressInputRef.current?.blur()
               }
             }}
             placeholder="Enter URL (e.g. https://app.example.com/login)"
           />
-          {captureUrlInput.length > 0 && (
+          {history.barText.length > 0 && (
             <Button
               type="button"
               variant="ghost"
@@ -181,9 +166,8 @@ export function PersonaCaptureBrowserPanel({
               title="Clear URL"
               onMouseDown={e => e.preventDefault()}
               onClick={() => {
-                isEditingUrlRef.current = true
-                setCaptureUrlInput('')
                 addressInputRef.current?.focus()
+                tellHistory({ kind: 'edited', text: '' })
               }}
             >
               <Icon name="close" size={11} />
@@ -195,15 +179,15 @@ export function PersonaCaptureBrowserPanel({
           type="button"
           variant="outline"
           className="h-[30px] shrink-0 rounded-full px-3"
-          disabled={captureBusy || !captureUrlInput.trim()}
+          disabled={captureBusy || !history.barText.trim()}
           onMouseDown={e => e.preventDefault()}
-          onClick={() => handleAddressBarNavigate(captureUrlInput)}
+          onClick={() => handleAddressBarNavigate(history.barText)}
         >
           Go
         </Button>
       </div>
 
-      {browserNavError && (
+      {history.problem && (
         <div
           role="alert"
           data-testid="capture-nav-error"
@@ -212,7 +196,7 @@ export function PersonaCaptureBrowserPanel({
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Icon name="alert" size={14} className="shrink-0 text-danger" />
             <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
-              {browserNavError}
+              {history.problem}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -221,7 +205,7 @@ export function PersonaCaptureBrowserPanel({
               variant="outline"
               className="h-[24px] px-2 text-[11.5px]"
               disabled={captureBusy}
-              onClick={handleBrowserReload}
+              onClick={() => handleHistoryStep('reload')}
             >
               Retry
             </Button>
@@ -231,7 +215,7 @@ export function PersonaCaptureBrowserPanel({
               size="icon"
               className="size-[24px]"
               aria-label="Dismiss navigation error"
-              onClick={() => setBrowserNavError('')}
+              onClick={() => tellHistory({ kind: 'reported', message: '' })}
             >
               <Icon name="close" size={12} />
             </Button>
@@ -264,7 +248,7 @@ export function PersonaCaptureBrowserPanel({
           onPaste={handleCanvasPaste}
           onContextMenu={e => e.preventDefault()}
         />
-        {!hasReceivedFrame && !browserNavError && (
+        {!hasReceivedFrame && !history.problem && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-sunk/90 px-4 text-center text-[12.5px] text-fg-muted">
             <span className="font-medium text-fg">Connecting to live sign-in browser…</span>
             <span className="font-mono text-[11.5px] text-fg-subtle">

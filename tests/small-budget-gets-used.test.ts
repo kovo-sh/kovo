@@ -35,12 +35,13 @@ import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { CallInput, mostInputTokens, wirePartsOf } from '../src/server/runtime/llm/counted-input.ts'
 import type { Store } from '../src/server/store.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { driverOn, DUST_USD, profile, runWith } from './helpers/billing-provider.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { backendOf, CONVICTS, modelServer } from './helpers/post-loop-close.ts'
+import { granted } from './helpers/unlimited-spend.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 /** The prices and ceilings of the model scans run on. */
 const FLASH = {
@@ -312,13 +313,17 @@ describe('the last calls', () => {
       outputTokens: 20_000,
       usdPerOutputToken: 1e-6,
     }
-    const settled = { kind: 'known', usd: 0.0001, tokens: 100, outputTokens: 100 } as const
-    ;(await meter.reserve(ask, never)).settle(settled)
-    const underWay = await meter.reserve(ask, never)
+    const settled = {
+      kind: 'known',
+      ...{ usd: 0.0001, tokens: 100, outputTokens: 100 },
+      origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+    } as const
+    granted(await meter.reserve(ask, never)).settle(settled)
+    const underWay = granted(await meter.reserve(ask, never))
     const waiting = meter.reserve(ask, never)
     await new Promise(resolve => setTimeout(resolve, 20))
     underWay.settle(settled)
-    assert.equal((await waiting).outputTokens, 20_000)
+    assert.equal(granted(await waiting).outputTokens, 20_000)
   })
 })
 
@@ -391,6 +396,7 @@ describe('what is kept for judging is what judgings use', () => {
         // It would wait for an open case to give money back.
         const hold = await main
           .reserve({ ...ask, inputUsd }, AbortSignal.timeout(20))
+          .then(granted)
           .catch(() => null)
         assert.equal(hold !== null, fits, `$${wantUsd} kept`)
         hold?.release()
@@ -401,9 +407,12 @@ describe('what is kept for judging is what judgings use', () => {
 
     const charge = async (part: JudgingConversation, usd: number): Promise<void> => {
       const meter = runSpendMeter(storage, runId, { part, turnsPerCall: 1 })
-      const hold = await meter.reserve({ ...ask, inputUsd: usd }, never)
+      const hold = granted(await meter.reserve({ ...ask, inputUsd: usd }, never))
       hold.sent()
-      hold.settle({ kind: 'known', usd, tokens: 1, outputTokens: 1 })
+      hold.settle({
+        ...{ kind: 'known', usd, tokens: 1, outputTokens: 1 },
+        origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+      })
     }
     for (const [caseId, usd] of [
       ['a', 0.03],
@@ -425,16 +434,14 @@ describe('what is kept for judging is what judgings use', () => {
     await isKept(0.04 + 0.02 + 0.02 + 0.02 / 3)
   })
 
-  test('a case found when the main part is over is judged and its claims are checked, at $0.15', async t => {
+  test('a case found when the main part is over is judged, at $0.15', async t => {
     const s = await closeScan(t)
     const budgetUsd = 0.15
     s.storage.client.prepare('UPDATE runs SET budget_usd = ? WHERE id = ?').run(budgetUsd, s.runId)
     assert.ok(CONVICTS.kind === 'submitted')
     const verdict = CONVICTS.args as Record<string, unknown>
-    const consistent = { contradictions: [], verdict: 'consistent' }
     const { profile: loopback, bodies } = await modelServer(t, [
       { text: '', calls: [{ name: 'submit_verdict', arguments: verdict }] },
-      { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: consistent }] },
     ])
     const judgeProfile = flash({ endpoint: loopback.endpoint, key: loopback.key })
     const graph = s.compose('ahead', undefined, {
@@ -458,7 +465,7 @@ describe('what is kept for judging is what judgings use', () => {
     assert.ok(main.bill.usd > 0.1, `the main part spent $${main.bill.usd} of $${budgetUsd}`)
     const end = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(end?.detail['outcomes'], { judged: 1 })
-    assert.equal(bodies.length, 2, 'the judging and its check')
+    assert.equal(bodies.length, 1, 'the judging alone')
     assert.equal(s.storage.run(s.runId).status, 'complete')
     assert.ok(totalOf(s.storage, s.runId) <= budgetUsd + DUST_USD)
   })
@@ -563,13 +570,13 @@ describe('the Root plans with what the main part may still spend', () => {
 
       const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 1 })
       const heldUsd = wantUsd > UNDER_WAY_USD ? UNDER_WAY_USD : 0
-      const hold = await meter.reserve(callOf(heldUsd), never).catch(() => null)
-      assert.equal(hold !== null, wantUsd > 0, 'where the number is 0, no call is let go')
+      const hold = await meter.reserve(callOf(heldUsd), never)
+      assert.equal(!isErr(hold), wantUsd > 0, 'where the number is 0, no call is let go')
       near(wantUsd - heldUsd)
       const { root } = rootOn(storage, runId)
       assert.equal(root.topology.maxChildren, wave)
       assert.equal(root.hostFacts().split(' active_children=')[0], `left=${line} / 600s`)
-      hold?.release()
+      if (!isErr(hold)) hold.value.release()
       near(wantUsd)
     })
 
@@ -582,7 +589,6 @@ describe('the Root plans with what the main part may still spend', () => {
     const { root } = rootOn(storage, runId)
     assert.equal(root.topology.maxChildren, 128, '64 GiB free beside the running Root')
     assert.match(root.hostFacts(), /^left=unbounded \/ 600s /)
-    assert.match(root.narrationOnly().notice, / spend=\$3\.00\/unbounded elapsed=30s\/630s\.$/)
   })
 
   for (const [width, topology] of [
@@ -598,7 +604,10 @@ describe('the Root plans with what the main part may still spend', () => {
 
       assert.equal(leftOf(storage, runId), 0)
       const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 1 })
-      await assert.rejects(meter.reserve(callOf(0.0001), never), /kept back to judge/)
+      const refused = await meter.reserve(callOf(0.0001), never)
+      assert.ok(isErr(refused))
+      assert.equal(refused.error.kind, 'over_budget')
+      assert.match(refused.error.message, /kept back to judge/)
       assert.match(await early.spawn(), /spawn_worker refused: active_children=1 max_children=0$/)
       assert.match(early.root.hostFacts(), /^left=\$0\.00 \(0%\) \/ 600s /)
       const late = rootOn(storage, runId, topology)
@@ -635,7 +644,7 @@ describe('a budget that is too small is named before the scan spends anything', 
   ])[] = [
     ['vendor/standard', STANDARD, '$0.06', [0.05]],
     [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.68', [0.05, 0.15, 1]],
+    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.73', [0.05, 0.15, 1]],
     ['vendor/without-a-price', null, null, []],
     ['vendor/free', [0, 0, 0], null, []],
   ]

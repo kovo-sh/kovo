@@ -104,6 +104,10 @@ On Windows and Mac, Kovo uses a Docker that is already running at the first setu
 
 Run `kovo status`: it says what to do next.
 
+:::details Your coding agent declines
+Some AI models decline security tools, also for your own app. Choose another model in your agent and paste the line again, or [install by hand](#install-hand): `kovo setup` leads through the rest without an agent.
+:::
+
 :::details The terminal does not know `kovo`
 Open a new terminal.
 :::

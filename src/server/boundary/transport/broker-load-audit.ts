@@ -2,10 +2,12 @@
  * Load-event publication and denial-audit scrubbing of the request broker (split out of `broker-recording.ts`,
  * behavior-preserving). Plain functions: the broker passes its options, its clock reading and the run's secrets.
  */
+import { tryRecordEvent } from '../../core/fx/try-store.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { type BrokerAuditMeta, type BrokerLoadEvent, normalizeRunKey } from './broker-types.ts'
 import type { BrokerOptions, Grant } from './broker.ts'
+import { forkLaneDetail } from './broker-fork-admission.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { brokerLoadEventFeed } from './run-keyed-feed.ts'
 
@@ -22,29 +24,24 @@ export function publishBrokerLoadEvent(
   } catch {
     /* telemetry callback is best-effort */
   }
-  try {
-    const store = storage ?? options.storage
-    const detail: Record<string, unknown> = {
-      origin: fullEvent.origin,
-      targetClass: fullEvent.targetClass,
-      ...(fullEvent.status !== undefined ? { status: fullEvent.status } : {}),
-      ...(fullEvent.statusClass !== undefined ? { statusClass: fullEvent.statusClass } : {}),
-      ...(fullEvent.retryAfterSec !== undefined ? { retryAfterSec: fullEvent.retryAfterSec } : {}),
-      ...(fullEvent.adaptiveRps !== undefined ? { adaptiveRps: fullEvent.adaptiveRps } : {}),
-      ...(fullEvent.configuredRps !== undefined ? { configuredRps: fullEvent.configuredRps } : {}),
-      ...(fullEvent.consecutiveOpens !== undefined
-        ? { consecutiveOpens: fullEvent.consecutiveOpens }
-        : {}),
-      ...(fullEvent.backoffMs !== undefined ? { backoffMs: fullEvent.backoffMs } : {}),
-      ...(fullEvent.routeTemplate !== undefined ? { routeTemplate: fullEvent.routeTemplate } : {}),
-      ...(fullEvent.bucketKind !== undefined ? { bucketKind: fullEvent.bucketKind } : {}),
-      ...(fullEvent.bucketKey !== undefined ? { bucketKey: fullEvent.bucketKey } : {}),
-      ...(fullEvent.waitMs !== undefined ? { waitMs: fullEvent.waitMs } : {}),
-    }
-    store?.event(fullEvent.runId, fullEvent.kind, fullEvent.reason, detail)
-  } catch {
-    /* telemetry persistence is best-effort */
+  const store = storage ?? options.storage
+  if (store === undefined) return
+  const detail: Record<string, unknown> = {
+    origin: fullEvent.origin,
+    ...forkLaneDetail(fullEvent.from),
+    ...(fullEvent.status !== undefined ? { status: fullEvent.status } : {}),
+    ...(fullEvent.statusClass !== undefined ? { statusClass: fullEvent.statusClass } : {}),
+    ...(fullEvent.retryAfterSec !== undefined ? { retryAfterSec: fullEvent.retryAfterSec } : {}),
+    ...(fullEvent.adaptiveRps !== undefined ? { adaptiveRps: fullEvent.adaptiveRps } : {}),
+    ...(fullEvent.configuredRps !== undefined ? { configuredRps: fullEvent.configuredRps } : {}),
+    ...(fullEvent.consecutiveOpens !== undefined
+      ? { consecutiveOpens: fullEvent.consecutiveOpens }
+      : {}),
+    ...(fullEvent.backoffMs !== undefined ? { backoffMs: fullEvent.backoffMs } : {}),
+    ...(fullEvent.routeTemplate !== undefined ? { routeTemplate: fullEvent.routeTemplate } : {}),
+    ...(fullEvent.waitMs !== undefined ? { waitMs: fullEvent.waitMs } : {}),
   }
+  tryRecordEvent(store, fullEvent.runId, fullEvent.kind, fullEvent.reason, detail)
 }
 
 /** One denial's audit record, every free-text field scrubbed of the grant's, the request's and the run's secrets. */

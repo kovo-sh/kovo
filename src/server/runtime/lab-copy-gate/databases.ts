@@ -14,13 +14,16 @@ import type { ResolvedClient } from '../lab/db-engine/driver.ts'
 import { DbPlantProtocolError, decodeStreamQuery, textOf } from '../lab/db-engine/stream.ts'
 import type { StreamQuery } from '../lab/db-engine/stream.ts'
 import { selectStatements, tableScanSpec } from '../lab/db-plant-reads.ts'
-import type { QueryRows, SelectSpec } from '../lab/db-plant-reads.ts'
+import type { SelectSpec } from '../lab/db-plant-reads.ts'
 import { buildSchemaGraph } from '../lab/db-plant-schema-graph.ts'
 import type { DbConnection, DbEngine, DbPlantExecutor, DbSchemaGraph } from '../lab/db-plant.ts'
-import { EngineError, isMissing } from './engine.ts'
-import type { Command, Engine, TakePiece } from './engine.ts'
+import { isErr, mapResult, ok, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { Err, Result } from '../../core/fx/result.ts'
+import { engineError, ifThere } from './engine.ts'
+import type { Command, Engine, EngineFault, ExecResult, TakePiece } from './engine.ts'
 import type { Original } from './original.ts'
-import { Refused } from './refusal.ts'
+import { refused } from './refusal.ts'
+import type { Refused, Undone } from './refusal.ts'
 import { RowSums, linesOf, rowsInto } from './row-sums.ts'
 import type { Send } from './row-sums.ts'
 import { tarFiles } from './tar-files.ts'
@@ -106,32 +109,49 @@ export class ClientEnded extends Error {
 
 /** `err` as a log may have it. The code that reads a client's answers quotes them in its errors, so of those only the kind stays. */
 export const withoutRows = (err: unknown): unknown =>
-  err instanceof ClientEnded || err instanceof EngineError
+  err instanceof ClientEnded
     ? err
     : new Error(`${err instanceof Error ? err.name : typeof err} while a database was read`)
 
-/** What a database answers to `ask`; any error but a refusal becomes the refusal `reason`, and its cause goes to the log. */
+/**
+ * What a database answers to `ask`. An answer nobody can use (`ask` throws) becomes the refusal `reason`, and its cause goes to
+ * the log. An engine that did not hand the question over says nothing about the database: that stays a fault of the engine.
+ */
 export async function answering<T>(
-  ask: () => Promise<T>,
+  ask: () => Promise<Result<T, Undone>>,
   reason: string,
   log: (event: string, err: unknown) => void,
   signal: AbortSignal,
-): Promise<T> {
+): Promise<Result<T, Undone>> {
   try {
     return await ask()
   } catch (err) {
     signal.throwIfAborted()
-    if (err instanceof Refused) throw err
     log('database_not_answering', withoutRows(err))
-    throw new Refused('database_not_answering', reason)
+    return refused('database_not_answering', reason)
   }
 }
 
+/**
+ * {@link answering} for a server, which `ask` runs every command in the container of. The engine runs none in a container that
+ * is stopped or paused (409) or gone (404): that server does not answer either.
+ */
+export async function serverAnswering<T>(
+  ...[ask, reason, log, signal]: Parameters<typeof answering<T>>
+): Promise<Result<T, Undone>> {
+  const end = await answering(ask, reason, log, signal)
+  if (!isErr(end)) return end
+  const { error } = end
+  if (error.kind !== 'missing' && !(error.kind === 'said_no' && error.status === 409)) return end
+  log('database_not_answering', error.said)
+  return refused('database_not_answering', reason)
+}
+
 /** A login name or database name that a database client takes as just that, never as a connection string. */
-function plainName(name: string): string {
+function plainName(name: string): Result<string, Refused> {
   const printable = [...name].every(char => char >= ' ' && char !== '\u007f')
-  if (name !== '' && printable && !name.includes('=') && !name.includes('://')) return name
-  throw new Refused('unsafe_name', 'The database has a login or a name Kovo does not use.')
+  if (name !== '' && printable && !name.includes('=') && !name.includes('://')) return ok(name)
+  return refused('unsafe_name', 'The database has a login or a name Kovo does not use.')
 }
 
 /** The small file `path` of a container, null when there is none. */
@@ -140,14 +160,12 @@ async function smallFile(
   container: string,
   path: string,
   signal: AbortSignal,
-): Promise<string | null> {
-  try {
-    for await (const file of tarFiles(await engine.archive(container, path, signal), Infinity))
-      return file.start.toString('utf8')
-  } catch (err) {
-    if (!isMissing(err)) throw err
-  }
-  return null
+): Promise<Result<string | null, EngineFault>> {
+  const tar = ifThere(await engine.archive(container, path, signal))
+  if (isErr(tar)) return tar
+  if (tar.value !== null)
+    for await (const file of tarFiles(tar.value, Infinity)) return ok(file.start.toString('utf8'))
+  return ok(null)
 }
 
 /**
@@ -159,36 +177,51 @@ export async function serverLoginsOf(
   database: Pick<Original, 'id' | 'env'>,
   kind: ServerEngine,
   signal: AbortSignal,
-): Promise<readonly [ServerLogin, ...ServerLogin[]]> {
+): Promise<Result<readonly [ServerLogin, ...ServerLogin[]], Undone>> {
   const { prefixes, databaseKey, defaultUser } = SERVERS[kind]
-  const setting = async (suffix: string): Promise<string | null> => {
+  const setting = async (suffix: string): Promise<Result<string | null, EngineFault>> => {
     for (const prefix of prefixes) {
       const value = database.env.get(`${prefix}_${suffix}`)
-      if (value) return value
+      if (value) return ok(value)
       const file = database.env.get(`${prefix}_${suffix}_FILE`)
-      const text = file ? await smallFile(engine, database.id, file, signal) : null
-      if (text) return text.trimEnd()
+      const text = file ? await smallFile(engine, database.id, file, signal) : ok(null)
+      if (isErr(text)) return text
+      if (text.value) return ok(text.value.trimEnd())
     }
-    return null
+    return ok(null)
   }
-  const name = await setting(databaseKey)
-  const user = (await setting('USER')) ?? defaultUser
-  const password = await setting('PASSWORD')
+  const settings = new Map<string, string | null>()
+  for (const suffix of [
+    ...[databaseKey, 'USER', 'PASSWORD', 'ROOT_PASSWORD'],
+    ...['ALLOW_EMPTY_PASSWORD', 'ALLOW_EMPTY_ROOT_PASSWORD'],
+  ]) {
+    const value = await setting(suffix)
+    if (isErr(value)) return value
+    settings.set(suffix, value.value)
+  }
+  const said = (suffix: string): string | null => settings.get(suffix) ?? null
+  const name = said(databaseKey)
+  const user = said('USER') ?? defaultUser
+  const password = said('PASSWORD')
   const logins: ServerLogin[] = []
   if (user !== null && (password !== null || defaultUser !== null)) {
-    const login = { user: plainName(user), database: plainName(name ?? user) }
-    logins.push({ engine: kind, ...login, password })
+    const [as, database] = [plainName(user), plainName(name ?? user)]
+    if (isErr(as)) return as
+    if (isErr(database)) return database
+    logins.push({ engine: kind, user: as.value, database: database.value, password })
   }
   if (name !== null && !seesAll(kind, user ?? '')) {
-    const mayBeEmpty =
-      (await setting('ALLOW_EMPTY_PASSWORD')) ?? (await setting('ALLOW_EMPTY_ROOT_PASSWORD'))
-    const root = (await setting('ROOT_PASSWORD')) ?? (mayBeEmpty === null ? null : '')
-    if (root !== null)
-      logins.unshift({ engine: kind, user: ROOT, database: plainName(name), password: root })
+    const mayBeEmpty = said('ALLOW_EMPTY_PASSWORD') ?? said('ALLOW_EMPTY_ROOT_PASSWORD')
+    const root = said('ROOT_PASSWORD') ?? (mayBeEmpty === null ? null : '')
+    if (root !== null) {
+      const database = plainName(name)
+      if (isErr(database)) return database
+      logins.unshift({ engine: kind, user: ROOT, database: database.value, password: root })
+    }
   }
   const [first, ...rest] = logins
-  if (first !== undefined) return [first, ...rest]
-  throw new Refused(
+  if (first !== undefined) return ok([first, ...rest])
+  return refused(
     'database_not_answering',
     'The settings of the database name no login and database Kovo could use.',
   )
@@ -204,14 +237,45 @@ function commandIn(container: string, argv: readonly string[]): Command {
   return { cmd: argv.slice(at + 1), env }
 }
 
-/** Runs the readers' `exec` commands through the API. */
-const executorIn = (engine: Engine, container: string): Pick<DbPlantExecutor, 'run'> => ({
-  run: async (argv, signal) => {
-    const done = await engine.exec(container, commandIn(container, argv), signal)
-    if (done.exitCode === 0) return done.stdout
-    throw new ClientEnded(done.exitCode)
-  },
-})
+/** Runs a reader's `exec` command through the API. Throws when the client in the container fails. */
+async function ranIn(
+  engine: Engine,
+  container: string,
+  argv: readonly string[],
+  signal: AbortSignal,
+): Promise<Result<string, EngineFault>> {
+  const done = await engine.exec(container, commandIn(container, argv), signal)
+  if (!isErr(done) && done.value.exitCode !== 0) throw new ClientEnded(done.value.exitCode)
+  return mapResult(done, ({ stdout }) => stdout)
+}
+
+/**
+ * The client of a database. The ladder that looks for it takes an error of any kind for a client that is not there, so what the
+ * engine did not do is kept beside it.
+ */
+async function clientOf(
+  engine: Engine,
+  conn: DbConnection,
+  signal: AbortSignal,
+): Promise<Result<ResolvedClient, EngineFault>> {
+  if (conn.engine === 'sqlite') return ok({ kind: 'node_sqlite' })
+  const faults: Err<EngineFault>[] = []
+  const exec: Pick<DbPlantExecutor, 'run'> = {
+    run: async (argv, within) => {
+      const done = await ranIn(engine, conn.container, argv, within)
+      if (isErr(done)) faults.push(done)
+      return unwrapOrThrow(done, engineError)
+    },
+  }
+  try {
+    return ok(await DRIVERS[conn.engine].wire.resolve(conn, exec, signal))
+  } catch (err) {
+    signal.throwIfAborted()
+    const [fault] = faults
+    if (fault !== undefined) return fault
+    throw err
+  }
+}
 
 const connectionIn = (container: string, login: ServerLogin): DbConnection => ({
   ...{ engine: login.engine, container, user: login.user, database: login.database },
@@ -223,55 +287,64 @@ const connectionIn = (container: string, login: ServerLogin): DbConnection => ({
 
 /** One open database: a statement's plain output, its rows by name, and its output as it comes. */
 async function opened(engine: Engine, conn: DbConnection, signal: AbortSignal) {
-  const exec = executorIn(engine, conn.container)
   const { wire } = DRIVERS[conn.engine]
-  const client: ResolvedClient =
-    conn.engine === 'sqlite' ? { kind: 'node_sqlite' } : await wire.resolve(conn, exec, signal)
-  const run = (sql: string, access: 'read' | 'write' = 'read'): Promise<string> =>
-    exec.run(wire.argv(conn, client, { kind: 'one_shot', access, sql }), signal)
-  const query: QueryRows = async <K extends string>(q: StreamQuery<K>, what: string) =>
-    decodeStreamQuery(q, await run(q.sql), what)
+  const found = await clientOf(engine, conn, signal)
+  if (isErr(found)) return found
+  const client = found.value
+  const run = (sql: string, access: 'read' | 'write' = 'read') => {
+    const argv = wire.argv(conn, client, { kind: 'one_shot', access, sql })
+    return ranIn(engine, conn.container, argv, signal)
+  }
+  const query = async <K extends string>(q: StreamQuery<K>, what: string) =>
+    mapResult(await run(q.sql), said => decodeStreamQuery(q, said, what))
   /** Hands each piece of the output to `into` as it comes, so an answer of any size is never held. */
   const printed = async (
     sql: string,
     into: { readonly add: TakePiece; readonly whole: () => boolean },
-  ): Promise<void> => {
+  ): Promise<Result<void, EngineFault>> => {
     // The client of a SQLite file prints row by row anyway.
     const mode =
       conn.engine === 'sqlite'
         ? ({ kind: 'one_shot', access: 'read', sql } as const)
         : ({ kind: 'row_by_row', sql } as const)
     const command = commandIn(conn.container, wire.argv(conn, client, mode))
-    const { exitCode } = await engine.run(conn.container, command, into.add, signal)
-    if (exitCode !== 0) throw new ClientEnded(exitCode)
+    const ended = await engine.run(conn.container, command, into.add, signal)
+    if (isErr(ended)) return ended
+    if (ended.value.exitCode !== 0) throw new ClientEnded(ended.value.exitCode)
     if (!into.whole()) throw new DbPlantProtocolError('the last row is cut')
+    return ok(undefined)
   }
-  return { run, query, printed }
+  return ok({ run, query, printed })
 }
+type Opened = Extract<Awaited<ReturnType<typeof opened>>, { readonly ok: true }>['value']
 
 /** What the catalog of an open database says. */
-async function catalogOf(
-  engine: DbEngine,
-  { query }: Pick<Awaited<ReturnType<typeof opened>>, 'query'>,
-  signal: AbortSignal,
-) {
+async function catalogOf(engine: DbEngine, { query }: Pick<Opened, 'query'>) {
   const { catalog } = DRIVERS[engine]
-  const ask = <K extends string>(q: StreamQuery<K>, what: string) => query(q, what, signal)
   let reads
   if (catalog.reads.kind === 'any_release') reads = catalog.reads.reads
   else {
-    const [release] = await ask(catalog.reads.probe, 'catalog_version')
+    const asked = await query(catalog.reads.probe, 'catalog_version')
+    if (isErr(asked)) return asked
+    const [release] = asked.value
     if (release === undefined) throw new Error('a database names no release')
     reads = catalog.reads.readsOf(textOf(release, 'version', 'catalog_version'))
   }
   const [columns, primaryKeys, foreignKeys, uniqueKeys] = await Promise.all([
-    ask(reads.columns, 'columns'),
-    ask(reads.primaryKeys, 'primaryKeys'),
-    ask(reads.foreignKeys, 'foreignKeys'),
-    ask(reads.uniqueKeys, 'uniqueKeys'),
+    query(reads.columns, 'columns'),
+    query(reads.primaryKeys, 'primaryKeys'),
+    query(reads.foreignKeys, 'foreignKeys'),
+    query(reads.uniqueKeys, 'uniqueKeys'),
   ])
-  const answers = { columns, primaryKeys, foreignKeys, uniqueKeys }
-  return { answers, graph: buildSchemaGraph(engine, answers) }
+  if (isErr(columns)) return columns
+  if (isErr(primaryKeys)) return primaryKeys
+  if (isErr(foreignKeys)) return foreignKeys
+  if (isErr(uniqueKeys)) return uniqueKeys
+  const answers = {
+    ...{ columns: columns.value, primaryKeys: primaryKeys.value },
+    ...{ foreignKeys: foreignKeys.value, uniqueKeys: uniqueKeys.value },
+  }
+  return ok({ answers, graph: buildSchemaGraph(engine, answers) })
 }
 
 /** The read of every row of a table: `columns` of it, or none when there is no column to read. */
@@ -290,11 +363,14 @@ async function sendDatabase(
   name: string,
   send: Send,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<Result<void, EngineFault>> {
   const line = (said: LabCopyReadLine): Promise<void> =>
     send(Buffer.from(`${JSON.stringify(said)}\n`))
   const database = await opened(engine, conn, signal)
-  const { answers, graph } = await catalogOf(conn.engine, database, signal)
+  if (isErr(database)) return database
+  const catalog = await catalogOf(conn.engine, database.value)
+  if (isErr(catalog)) return catalog
+  const { answers, graph } = catalog.value
   await line({
     ...{ kind: 'database', engine: conn.engine, name, catalog: answers },
     unreadable: [...graph.unreadableTables].sort(),
@@ -307,8 +383,10 @@ async function sendDatabase(
   for (const { query, parts } of statements) {
     const tables = parts.map(({ spec }) => ({ name: spec.table, columns: spec.columns }))
     await line({ kind: 'rows_of', tables, cells: cellKeys.length })
-    await database.printed(query.sql, rowsInto(send))
+    const sent = await database.value.printed(query.sql, rowsInto(send))
+    if (isErr(sent)) return sent
   }
+  return ok(undefined)
 }
 
 /** The login's own database and every other one the login sees on a server. */
@@ -317,12 +395,20 @@ async function databaseNames(
   container: string,
   login: ServerLogin,
   signal: AbortSignal,
-): Promise<string[]> {
+): Promise<Result<string[], Undone>> {
   const { databases } = DRIVERS[login.engine].catalog
   if (databases.kind === 'file_scoped') throw new Error('a server database lives in one file')
-  const { query } = await opened(engine, connectionIn(container, login), signal)
-  const others = await query(databases.others, 'databases', signal)
-  return [login.database, ...others.map(row => plainName(textOf(row, 'n', 'databases')))]
+  const database = await opened(engine, connectionIn(container, login), signal)
+  if (isErr(database)) return database
+  const others = await database.value.query(databases.others, 'databases')
+  if (isErr(others)) return others
+  const names = [login.database]
+  for (const row of others.value) {
+    const name = plainName(textOf(row, 'n', 'databases'))
+    if (isErr(name)) return name
+    names.push(name.value)
+  }
+  return ok(names)
 }
 
 /** Sends every row of every database the login sees on a server. */
@@ -332,11 +418,15 @@ export async function serverRows(
   login: ServerLogin,
   send: Send,
   signal: AbortSignal,
-): Promise<void> {
-  for (const database of await databaseNames(engine, container, login, signal)) {
+): Promise<Result<void, Undone>> {
+  const names = await databaseNames(engine, container, login, signal)
+  if (isErr(names)) return names
+  for (const database of names.value) {
     const conn = connectionIn(container, { ...login, database })
-    await sendDatabase(engine, conn, database, send, signal)
+    const sent = await sendDatabase(engine, conn, database, send, signal)
+    if (isErr(sent)) return sent
   }
+  return ok(undefined)
 }
 
 /**
@@ -348,25 +438,31 @@ export async function unlessLocked<T>(
   container: string,
   login: ServerLogin,
   signal: AbortSignal,
-  work: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
+  work: (signal: AbortSignal) => Promise<Result<T, Undone>>,
+): Promise<Result<T, Undone>> {
   const over = new AbortController()
   const either = AbortSignal.any([signal, over.signal])
-  const { run } = await opened(engine, connectionIn(container, login), either)
-  const look = async (): Promise<void> => {
-    if ((await run(SERVERS[login.engine].locks)).trim() !== '0')
-      throw new Refused(
-        'data_locked',
-        'The app was in the middle of a change that locks a table, so its rows could not be read. Try again.',
-      )
+  const database = await opened(engine, connectionIn(container, login), either)
+  if (isErr(database)) return database
+  const look = async (): Promise<Result<void, Undone>> => {
+    const locks = await database.value.run(SERVERS[login.engine].locks)
+    if (isErr(locks)) return locks
+    return locks.value.trim() === '0'
+      ? ok(undefined)
+      : refused(
+          'data_locked',
+          'The app was in the middle of a change that locks a table, so its rows could not be read. Try again.',
+        )
   }
-  const looking = async (): Promise<never> => {
+  const looking = async (): Promise<Err<Undone>> => {
     for (;;) {
       await delay(ASK_AGAIN_MS, undefined, { signal: either })
-      await look()
+      const seen = await look()
+      if (isErr(seen)) return seen
     }
   }
-  await look()
+  const before = await look()
+  if (isErr(before)) return before
   const steps = [work(either), looking()]
   try {
     return await Promise.race(steps)
@@ -385,14 +481,19 @@ export async function serverDigest(
   container: string,
   login: ServerLogin,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<Result<string, Undone>> {
   const digest = createHash('sha256')
-  for (const name of (await databaseNames(engine, container, login, signal)).sort()) {
+  const names = await databaseNames(engine, container, login, signal)
+  if (isErr(names)) return names
+  for (const name of names.value.sort()) {
     const conn = connectionIn(container, { ...login, database: name })
     const database = await opened(engine, conn, signal)
-    const { graph } = await catalogOf(conn.engine, database, signal)
+    if (isErr(database)) return database
+    const catalog = await catalogOf(conn.engine, database.value)
+    if (isErr(catalog)) return catalog
+    const { graph } = catalog.value
     if (graph.unreadableTables.size > 0)
-      throw new Refused(
+      return refused(
         'data_not_all_visible',
         'The database does not let the login of the lab read every table, so Kovo cannot check a copy of it.',
       )
@@ -407,14 +508,15 @@ export async function serverDigest(
     const { sql } = DRIVERS[conn.engine]
     for (const { query } of selectStatements(sql, graph, tables, 'digest').statements) {
       const sums = new RowSums()
-      await database.printed(
+      const counted = await database.value.printed(
         query.sql,
         linesOf(row => sums.add(row)),
       )
+      if (isErr(counted)) return counted
       digest.update(JSON.stringify([query.sql, sums.result()]))
     }
   }
-  return digest.digest('hex')
+  return ok(digest.digest('hex'))
 }
 
 /** Has a server write down what it holds in memory, where its kind has a command for it. */
@@ -423,11 +525,11 @@ export async function flushServer(
   container: string,
   login: ServerLogin,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<Result<unknown, EngineFault>> {
   const { flush } = SERVERS[login.engine]
-  if (flush === null) return
-  const { run } = await opened(engine, connectionIn(container, login), signal)
-  await run(flush, 'write')
+  if (flush === null) return ok(null)
+  const database = await opened(engine, connectionIn(container, login), signal)
+  return isErr(database) ? database : database.value.run(flush, 'write')
 }
 
 /** The folder a server says it keeps its data in. */
@@ -436,9 +538,10 @@ export async function serverDataFolder(
   container: string,
   login: ServerLogin,
   signal: AbortSignal,
-): Promise<string> {
-  const { run } = await opened(engine, connectionIn(container, login), signal)
-  return (await run(SERVERS[login.engine].dataFolder)).trim()
+): Promise<Result<string, EngineFault>> {
+  const database = await opened(engine, connectionIn(container, login), signal)
+  if (isErr(database)) return database
+  return mapResult(await database.value.run(SERVERS[login.engine].dataFolder), said => said.trim())
 }
 
 /** What SQLite keeps beside a database while it is open: committed rows may be in no other place. */
@@ -450,19 +553,6 @@ export const SQLITE_SIDE_FILES = ['-wal', '-journal'] as const
  */
 const SETTLE = 'SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE'
 
-/** The SQLite database at `file` in a reader container, settled ({@link SETTLE}). */
-async function settledSqlite(
-  engine: Engine,
-  reader: string,
-  file: string,
-  signal: AbortSignal,
-): Promise<{ readonly conn: DbConnection; readonly run: (sql: string) => Promise<string> }> {
-  const conn: DbConnection = { engine: 'sqlite', container: reader, file }
-  const { run } = await opened(engine, conn, signal)
-  await run(SETTLE, 'write')
-  return { conn, run }
-}
-
 /** Sends every row of the SQLite database at `file` in a reader container, for the database the lab knows as `name`. */
 export async function sqliteRows(
   engine: Engine,
@@ -471,9 +561,12 @@ export async function sqliteRows(
   name: string,
   send: Send,
   signal: AbortSignal,
-): Promise<void> {
-  const { conn } = await settledSqlite(engine, reader, file, signal)
-  await sendDatabase(engine, conn, name, send, signal)
+): Promise<Result<void, EngineFault>> {
+  const conn: DbConnection = { engine: 'sqlite', container: reader, file }
+  const database = await opened(engine, conn, signal)
+  if (isErr(database)) return database
+  const settled = await database.value.run(SETTLE, 'write')
+  return isErr(settled) ? settled : sendDatabase(engine, conn, name, send, signal)
 }
 
 /**
@@ -485,9 +578,9 @@ const isSqliteCheck = (said: string): said is SqliteCheck =>
   said === 'whole' || said === 'damaged' || said === 'not_checked'
 
 /**
- * Prints the {@link SqliteCheck} of the file named by its argument. SQLite's codes: 11 and 26 say that the file itself is
- * broken or none of SQLite's, 1 that a statement cannot be run. Any other is a fault of the reader and ends it. Where the check
- * of the whole file cannot be run, each table is checked for itself.
+ * Prints the {@link SqliteCheck} of the file named by `KOVO_SQLITE_FILE`, or by its argument (which Bun's `-e` drops).
+ * SQLite's codes: 11 and 26 say that the file itself is broken or none of SQLite's, 1 that a statement cannot be run. Any
+ * other is a fault of the reader and ends it. Where the check of the whole file cannot be run, each table is checked for itself.
  */
 const CHECK = `
 const { DatabaseSync } = require('node:sqlite')
@@ -518,17 +611,20 @@ const checked = file => {
   const each = tables.map(({ name }) => check(db, '("' + name.replaceAll('"', '""') + '")'))
   return each.includes('damaged') ? 'damaged' : 'not_checked'
 }
-console.log(checked(process.argv[1]))`
+const { env, argv } = process
+console.log(checked(env.KOVO_SQLITE_FILE || argv[1]))`
 
-/** What SQLite says of the database at `file` in a reader container. */
-export async function sqliteCheckOf(
-  engine: Pick<Engine, 'exec'>,
-  reader: string,
-  file: string,
-  signal: AbortSignal,
-): Promise<SqliteCheck> {
-  const cmd = ['node', '--experimental-sqlite', '-e', CHECK, '--', file]
-  const { exitCode, stdout } = await engine.exec(reader, { cmd, env: ['NODE_OPTIONS='] }, signal)
+/** Asks SQLite in a reader container about the database at `file`. {@link sqliteCheckIn} reads the answer. */
+export const sqliteCheckCommand = (file: string): Command => ({
+  cmd: ['node', '--experimental-sqlite', '-e', CHECK, '--', file],
+  env: ['NODE_OPTIONS=', `KOVO_SQLITE_FILE=${file}`],
+})
+
+/** What SQLite said of a database. Throws when it was not asked at all. */
+export function sqliteCheckIn({
+  exitCode,
+  stdout,
+}: Pick<ExecResult, 'exitCode' | 'stdout'>): SqliteCheck {
   if (exitCode !== 0) throw new ClientEnded(exitCode)
   const said = stdout.trim()
   if (isSqliteCheck(said)) return said

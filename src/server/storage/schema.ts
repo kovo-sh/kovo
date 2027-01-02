@@ -7,6 +7,7 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
+import type { Said } from './lead-review-machine.ts'
 import type {
   AssessmentCheckId,
   CallerCompatibility,
@@ -44,23 +45,6 @@ export const threatModels = sqliteTable('threat_models', {
   summary: text('summary').notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('threat_models_run').on(table.runId)])
-
-export {
-  STEP_STATUS,
-  chainStepActiveStatuses,
-  chainStepContinuableStatuses,
-  chainStepLostWorkStatuses,
-  chainStepRetryableStatuses,
-  chainStepStatuses,
-  chainStepTerminalStatuses,
-  type ChainStepActiveStatus,
-  type ChainStepContinuableStatus,
-  type ChainStepLostWorkStatus,
-  type ChainStepRetryableStatus,
-  type ChainStepStatus,
-  type ChainStepTerminalStatus,
-  type StepStatusMeta,
-} from '../../step-status.ts'
 
 export const facts = sqliteTable('facts', {
   id: text('id').primaryKey().notNull(),
@@ -307,6 +291,8 @@ export const patchProposals = sqliteTable('patch_proposals', {
   findingId: text('finding_id').notNull(),
   repo: text('repo').notNull(),
   status: text('status').$type<PatchProposalStatus>().default('draft').notNull(),
+  /** What it goes back to when the operator takes a decision back. */
+  undecidedStatus: text('undecided_status').$type<'draft' | 'withheld'>().default('draft').notNull(),
   callerCompatibility: text('caller_compatibility').$type<CallerCompatibility>().default('attacker_only').notNull(),
   diff: text('diff').notNull(),
   codeLocations: text('code_locations', { mode: 'json' }).$type<CodeLocation[]>().notNull(),
@@ -480,7 +466,7 @@ export const verificationLeads = sqliteTable('verification_leads', {
   evidenceJson: text('evidence_json').default('{}').notNull(),
   attemptCount: integer('attempt_count').default(1).notNull(),
   supersededByFindingId: text('superseded_by_finding_id'),
-  operatorDisposition: text('operator_disposition').default('open').notNull(),
+  operatorDisposition: text('operator_disposition').$type<Said>().default('open').notNull(),
   operatorNote: text('operator_note'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
@@ -505,7 +491,8 @@ export const policyCorroboratedAssessments = sqliteTable('policy_corroborated_as
   pathTemplate: text('path_template').notNull(),
   operationKey: text('operation_key').notNull(),
   label: text('label').notNull(),
-  steelmanDefense: text('steelman_defense').notNull(),
+  /** The column is older than its content: rows from before confidence levels hold the defense the reviewer weighed. */
+  reasoning: text('steelman_defense').notNull(),
   citedSpansJson: text('cited_spans_json').notNull(),
   packetSha256: text('packet_sha256').notNull(),
   ciExitPolicy: integer('ci_exit_policy').default(0).notNull(),

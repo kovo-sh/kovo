@@ -15,7 +15,7 @@ import { ROOTLESS_NETNS_HELPER_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { executableOnPath } from '../sandbox/worker-backend-portability.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
-import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
+import { isPeerBridgeIpv4 } from './sandbox-rule-add-host.ts'
 import { parseDottedQuad } from './sandbox-rule-dns.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { errorText, runHostToolCapture } from './vm/vm-guest-engine.ts'
@@ -82,7 +82,7 @@ export function isPeerAddressOn(
   ip: string,
 ): boolean {
   const [block, address] = [ipv4BlockOf(subnet), parseDottedQuad(ip)]
-  if (block === null || address === null || !isRfc1918Ipv4(ip) || ip === gatewayIp) return false
+  if (block === null || address === null || !isPeerBridgeIpv4(ip) || ip === gatewayIp) return false
   return address > block.first && address < block.last
 }
 
@@ -140,8 +140,8 @@ export async function podmanNetnsRouteOf(input: {
   if (only === undefined || ipv4.length > 1) return refuse('it has not one IPv4 subnet')
   const { subnet, gateway: gatewayIp, block } = only
   const gateway = gatewayIp === undefined ? null : parseDottedQuad(gatewayIp)
-  if (gatewayIp === undefined || gateway === null || !isRfc1918Ipv4(gatewayIp))
-    return refuse('its gateway is no private address')
+  if (gatewayIp === undefined || gateway === null || !isPeerBridgeIpv4(gatewayIp))
+    return refuse('its gateway is no private or TEST-NET address')
   if (gateway <= block.first || gateway >= block.last) refuse('its gateway is not in its subnet')
 
   const probe = [podmanBinary, ...rootlessNetnsArgs(NAMESPACE_PROBE)]

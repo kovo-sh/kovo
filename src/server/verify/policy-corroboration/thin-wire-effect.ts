@@ -20,7 +20,8 @@
  *     route may have ignored the foreign selector and served the actor's own rows. A non-authz claim never rests on
  *     another principal's data;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained (a redirect that is no Post-Redirect-Get counts as
- *     nothing only while neither a readback delta nor a sensor's mutation proves the write landed);
+ *     nothing only while neither a readback delta nor a sensor's mutation proves the write landed; so does an
+ *     access-control read whose `2xx` states a refusal and no data, `disclosesRefusalAlone`);
  *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
  *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
@@ -44,14 +45,17 @@
  *     did (`issued-handle-reach.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
- *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
- *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
- *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
- *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
+ *   - `accepted_write`: an access-control write answered `2xx`, and nothing else (`accepted-write.ts`). A silent zero-row
+ *     `200` / `204` looks exactly like a persisted write, and so does a route that ignores the id it was sent and writes the
+ *     caller's own row: it is reviewed as Tier 2, and the case says that no change was observed. It lifts no refusal;
+ *   - `served_only`: a success status of any other claim or of a read, or a redirect that acknowledges a write. It is never
+ *     reviewed as Tier 2. Only a sensor's `db_row_mutation` upgrades it. A claim on a sink
+ *     (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing. The one
  *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isCrossPrincipalStoredExecution`).
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
- *     never more than this either: a same-site write or read shows no cross-site one.
+ *     never more than this either: a same-site write or read shows no cross-site one. The one exception is
+ *     `cross_site_redirect_open`: a sealed cross-site recording that only an unclassified redirect left unconfirmed.
  *
  * How a `state_delta` is read off HTTP alone: `readback-delta.ts`, and for a write sent with no credential that unlocked or
  * deleted what a signed-in principal reads, `anonymous-write-effect.ts`.
@@ -59,6 +63,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   settleDbEffect,
+  type AcceptedWriteWitness,
   type CredentialTakeoverWitness,
   type DbEffectBearing,
   type DbEffectSettlement,
@@ -77,11 +82,14 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { decodeKisCrossSiteRedirect } from '../replay/kis-cross-site-redirect-codec.ts'
+import { acceptedWriteOf, withAcceptedWrite } from './accepted-write.ts'
 import { isPublicObjectOf } from './anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { changesAuthorityOn, type AuthorityGain } from './authority-gain.ts'
 import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { dbInsertEffectOf } from './db-insert-effect.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import {
   mintedReachClaimOf,
@@ -95,6 +103,7 @@ import {
   acknowledgesProbe,
   anchorNamesProber,
   disclosureAttestationOf,
+  disclosesRefusalAlone,
   disclosureOf,
   leakedMintOf,
   writeInducedDisclosureOf,
@@ -123,7 +132,7 @@ export type ThinWireRefusalReason =
   | 'wire_read_lacks_counterparty_data'
   | 'db_sensor_confirmed_noop'
 
-/** What an access-control claim's probe obtained of another principal's: `served_only` and an own-mint read are not assignable. */
+/** What an access-control claim's probe obtained: `served_only` and an own-mint read are not assignable. */
 type AccessEffect =
   | (Omit<DisclosureWitness, 'bearing'> & {
       readonly bearing:
@@ -136,6 +145,7 @@ type AccessEffect =
   | (AuthorityGain & { readonly probeExchangeId: string })
   | CredentialTakeoverWitness
   | MintedCredentialReachWitness
+  | AcceptedWriteWitness
 /**
  * The live effect a claim of each scope can have. A defect claim has none: its safe twin answers and persists an ordinary
  * request just the same, so no recorded effect tells the two apart.
@@ -151,14 +161,26 @@ export interface StoredSinkExecutionWitness {
   readonly probeExchangeId: string
 }
 /**
+ * A framed-click or SSO redemption round whose every gate held but one: its signed-out arm was redirected to an address no
+ * wire fact classifies (`kis-cross-site-redirect-codec.ts`). Whether that address refuses a visitor is the reviewer's question.
+ */
+export interface CrossSiteRedirectRefusalWitness {
+  readonly kind: 'cross_site_redirect_open'
+  /** The framed target document (clickjacking) or disclosing redemption/follow-up read (SSO 3A). */
+  readonly probeExchangeId: string
+}
+/**
  * The plane is its own axis, whatever the scope: a row or a body shows neither what reached a sink nor what another site's
- * page drove, so a claim on a sink has a live effect only where the host saw the sink itself run.
+ * page drove, so a claim on a sink has a live effect only where the host saw the sink itself run, and a cross-site one only where its
+ * own recording left one redirect open.
  */
 export type LiveEffectOn<S extends FactScope, P extends RouteEffectPlane> = P extends 'state'
   ? LiveEffectByScope[S]
   : P extends 'sink_boundary'
     ? StoredSinkExecutionWitness
-    : never
+    : P extends 'cross_site_boundary'
+      ? CrossSiteRedirectRefusalWitness
+      : never
 /** The witnesses that carry a Tier 2 review. */
 export type LiveEffectWitness = LiveEffectOn<FactScope, RouteEffectPlane>
 export type ServedOnlyWitness = Extract<SealedEffectWitness, { kind: 'served_only' }>
@@ -208,7 +230,7 @@ export type ThinWireSettlement =
 export type ObtainedSettlement =
   | {
       readonly kind: 'obtained'
-      readonly effect: AccessEffect | StoredSinkExecutionWitness
+      readonly effect: AccessEffect | StoredSinkExecutionWitness | CrossSiteRedirectRefusalWitness
       readonly bearing: DbEffectBearing
     }
   | Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
@@ -303,7 +325,8 @@ export function settleWitnessEffect(
   const signedIn = withCredentialTakeover(snapshot, settled, probe, axes)
   const reached = withMintedCredentialReach(snapshot, signedIn, probe, axes)
   const delivered = withSealedDelivery(snapshot, reached, effects)
-  return { wire: settledWireOf(snapshot, delivered, assessment.pollution), ...assessment }
+  const accepted = withAcceptedWrite(delivered, probe, axes)
+  return { wire: settledWireOf(snapshot, accepted, assessment.pollution), ...assessment }
 }
 
 /**
@@ -368,7 +391,7 @@ export function admissibleLiveEffectOf(
     case 'source_only':
       return changesAuthorityOn(snapshot, probe)
         ? { kind: 'authority_gain', probeExchangeId: probe.exchangeId }
-        : null
+        : acceptedWriteOf(settled, probe, axes)
     case 'obtained': {
       const { effect } = settled
       switch (effect.kind) {
@@ -377,7 +400,7 @@ export function admissibleLiveEffectOf(
           const isMintKnown = bearing.kind === 'principal' && bearing.mint === 'counterparty'
           if (carrier.kind === 'later_read_leaves') return effect
           const attested = disclosureAttestationOf(snapshot, probe, isMintKnown)
-          if (attested === null) return null
+          if (attested === null || disclosesRefusalAlone(snapshot, probe, effect)) return null
           const mint = attested === 'mint' ? 'counterparty' : 'none'
           return { ...effect, bearing: { kind: 'principal', mint } }
         }
@@ -385,9 +408,11 @@ export function admissibleLiveEffectOf(
           return isDeletionInDoubt(snapshot, probe) ? null : effect
         case 'credential_takeover':
         case 'minted_credential_reach':
+        case 'accepted_write':
           return effect
         case 'authority_gain':
         case 'stored_sink_execution':
+        case 'cross_site_redirect_open':
           return null
         default:
           return assertNever(effect, 'AccessEffect')
@@ -435,15 +460,16 @@ function settledWireOf(
 }
 
 /**
- * What an obtained effect shows of the claim, and the only place a live effect is minted. No sealed fact ties the effect to
- * another site's page, so a cross-site claim is reviewed from source alone, whatever its scope; so is a defect claim on
+ * What an obtained effect shows of the claim, and the only place a live effect is minted. Only a sealed open redirect ties an
+ * effect to another site's page; any other cross-site claim is reviewed from source alone, whatever its scope. So is a defect claim on
  * state, as its safe twin answers and writes the same. Asked last: neither ever lifts a refusal.
  */
 function claimedEffectOf(
   snapshot: KernelInputSnapshotV1,
   { effect, bearing }: Extract<ObtainedSettlement, { readonly kind: 'obtained' }>,
 ): ThinWireSettlement {
-  if (effect.kind === 'stored_sink_execution') return { kind: 'live_effect', effect, bearing }
+  if (effect.kind === 'stored_sink_execution' || effect.kind === 'cross_site_redirect_open')
+    return { kind: 'live_effect', effect, bearing }
   const { scope, plane } = claimAxesOf(snapshot)
   const { probeExchangeId } = effect
   const status = probeOf(snapshot)?.status
@@ -508,7 +534,8 @@ function isAnchoredByOwnAccount(snapshot: KernelInputSnapshotV1, probe: KisFact)
 }
 
 /**
- * The settlement as it stands, unless it is an access-control / tenancy disclosure with no counterparty mint: that one is
+ * The settlement as it stands, unless it is a disclosure of a refusal's own words (`disclosesRefusalAlone`), which served
+ * nothing whatever the claim, or an access-control / tenancy disclosure with no counterparty mint: that one is
  * refused when no recorded fact ties it to another principal, and names the witness it rests on when two roles do.
  * A non-authz claim (`publicServeRefutes`) never rests on another principal's data, so the floor does not apply to it.
  */
@@ -518,9 +545,14 @@ function witnessedReadOf(
 ): ObtainedSettlement {
   if (settled.kind !== 'obtained' || settled.effect.kind !== 'disclosure') return settled
   const { bearing } = settled.effect
+  const probe = probeOf(snapshot)
+  if (probe !== undefined && disclosesRefusalAlone(snapshot, probe, settled.effect))
+    return refuse(
+      'probe_not_served',
+      `${probe.method} probe was answered ${probe.status} with a refusal and no data`,
+    )
   if (!publicServeRefutes(snapshot) || bearing.kind !== 'principal' || bearing.mint !== 'none')
     return settled
-  const probe = probeOf(snapshot)
   const witness = probe === undefined ? null : counterpartyWitnessOf(snapshot, probe)
   switch (witness) {
     case null:
@@ -554,6 +586,13 @@ function obtainedEffectOf(
 ): ObtainedSettlement {
   const probe = probeOf(snapshot)
   if (probe === undefined) return unrecordedProbe(snapshot)
+  // Asked first: a redemption probe is itself anonymous, and what it presented opened the data, no public door.
+  if (decodeKisCrossSiteRedirect(snapshot).kind === 'recorded')
+    return {
+      kind: 'obtained',
+      effect: { kind: 'cross_site_redirect_open', probeExchangeId: probe.exchangeId },
+      bearing: 'fact_not_decisive',
+    }
   if (isPublicObjectOf(snapshot, probe))
     return refuse(
       'anonymous_public_object',
@@ -593,7 +632,8 @@ function probeEffectOf(
 }
 
 /**
- * `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report.
+ * `witness` beside the DB bracket its own capsule sealed (a changed row, or one a credential-free create left); a capsule
+ * with none is settled by what the run's sensors report.
  * A write that answered with another principal's data still claims its change: an attested mutation is its effect, just as
  * a readback delta outranks its answer in `wireEffectOf`.
  */
@@ -602,7 +642,9 @@ function settledByDb(
   witness: SealedEffectWitness,
   { runId, port }: SealedEffectSource,
 ): DbEffectSettlement {
-  const fact = dbRowEffectOf(snapshot)
+  const probe = probeOf(snapshot)
+  const fact =
+    dbRowEffectOf(snapshot) ?? (probe === undefined ? null : dbInsertEffectOf(snapshot, probe))
   const settle = (w: SealedEffectWitness): DbEffectSettlement =>
     settleDbEffect(
       fact !== null
@@ -613,7 +655,6 @@ function settledByDb(
       runId,
       w,
     )
-  const probe = probeOf(snapshot)
   if (
     witness.kind === 'disclosure' &&
     probe !== undefined &&

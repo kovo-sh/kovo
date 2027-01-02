@@ -3,6 +3,7 @@
  * with an optional single-flight session refresh. Hosted by `PersonaAuthManager`.
  */
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
@@ -10,6 +11,7 @@ import type {
   CredentialTargetScope,
   PersonaAuthStrategyDeps,
   PersonaSessionRenewer,
+  Renewal,
 } from './persona-auth-types.ts'
 import {
   cookieCodec,
@@ -23,7 +25,8 @@ import {
   rotateJsonSession,
 } from './persona-auth-json-bundle.ts'
 import { hiddenValues } from './login-observation.ts'
-import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
+import type { FailedAttempt, FailedRenewal } from './sign-in-failure.ts'
+import { throttledResponse } from './sign-in-rate-limit.ts'
 import { redirectTargetOf } from './sign-in-write-surface.ts'
 import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -206,7 +209,7 @@ function jsonSessionRefresh(
   const flightKey = personaRefreshFlightKey('json', persona)
   recordPersonaRefreshToken(flightKey, refreshToken, runId)
   let currentRefreshToken = refreshToken
-  const doRefresh = (refreshSignal?: AbortSignal): Promise<void> => {
+  const doRefresh = (refreshSignal?: AbortSignal): ReturnType<PersonaSessionRenewer> => {
     deps.killSwitch.assertAllowed(tenantId ?? null)
     if (refreshSignal?.aborted) {
       return Promise.reject(
@@ -217,7 +220,7 @@ function jsonSessionRefresh(
     }
     return joinRunRefreshFlight(
       flightKey,
-      async flight => {
+      async (flight): Promise<Result<Renewal, FailedRenewal>> => {
         currentRefreshToken = latestPersonaRefreshToken(flightKey, currentRefreshToken)
         const refreshTarget = await deps.assertCredentialTarget(
           refreshUrl,
@@ -258,7 +261,9 @@ function jsonSessionRefresh(
         if (!rr.ok) {
           const secrets = [currentRefreshToken ?? '', password]
           const said = sanitizeErrorText(rt, secrets)
-          rejectRateLimitedResponse(rr, said, 'POST', refreshUrl, hiddenValues(secrets, []))
+          const hidden = hiddenValues(secrets, [])
+          const throttled = throttledResponse(rr, said, 'POST', refreshUrl, hidden)
+          if (throttled !== null) return err(throttled)
           // kovo-cap: render:refresh-failure-detail-excerpt
           throw new PersonaAuthError(
             'AUTH_FAILED',
@@ -273,7 +278,7 @@ function jsonSessionRefresh(
         }
         currentRefreshToken = getJsonPath(rb, refreshTokenPath) ?? currentRefreshToken
         // Recorded before the session is judged: the token just sent may already be spent.
-        recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
+        if (currentRefreshToken) flight.rotated(currentRefreshToken)
         const rotated = rotateJsonSession(refreshPersonaSession(persona) ?? session, {
           headers: rr.headers,
           url: refreshTarget.url,
@@ -284,6 +289,7 @@ function jsonSessionRefresh(
         // Who the account is, its login said: a renewal that answers with somebody else's token changes nothing of that.
         const { signedInAs } = session
         commitPersonaSessionSnapshot(persona.sessionPath!, { ...rotated, signedInAs })
+        return ok('renewed')
       },
       { persist: true, runId, signal: refreshSignal },
     )
@@ -303,21 +309,22 @@ interface CsrfDelivery {
  * (`loginInterstitialOf`): never by body wording, so a 2xx login whose page or JSON merely mentions a
  * challenge vendor or an MFA setting proceeds to session minting.
  */
-function rejectBlockedCredentialResponse(
+function blockedCredentialResponse(
   status: number,
   text: string,
   target: string,
   email: string,
   mfaAbortMessage: (email: string) => string,
-): void {
+): FailedAttempt | null {
   const interstitial = loginInterstitialOf(status, text)
+  const blocked = { kind: 'blocked', observation: null } as const
   switch (interstitial) {
     case null:
-      return
+      return null
     case 'captcha':
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(target))
+      return { ...blocked, by: 'captcha', message: captchaAbortMessage(target) }
     case 'mfa':
-      throw new PersonaAuthError('MFA_REQUIRED', mfaAbortMessage(email))
+      return { ...blocked, by: 'second_factor', message: mfaAbortMessage(email) }
     case 'lockout':
       throw new PersonaAuthError(
         'AUTH_FAILED',
@@ -395,7 +402,7 @@ export async function jsonLoginStrategy(
   tenantId?: string | null,
   persist = true,
   runId?: string,
-): Promise<AuthenticateResult> {
+): Promise<Result<AuthenticateResult, FailedAttempt>> {
   const credentialScope = { allowlist: persona.originAllowlist, plaintext }
   const loginUrl = config.loginUrl || `${targetOrigin}/api/auth/login`
   const emailField = config.emailField || 'email'
@@ -445,14 +452,13 @@ export async function jsonLoginStrategy(
       tenantId,
     )
     const csrfText = await csrfRes.text()
-    rejectRateLimitedResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl, hidden)
-    rejectBlockedCredentialResponse(
-      csrfRes.status,
-      csrfText,
-      config.csrfPrefetchUrl,
-      email,
-      deps.mfaAbortMessage,
-    )
+    const refused =
+      throttledResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl, hidden) ??
+      blockedCredentialResponse(
+        ...([csrfRes.status, csrfText, config.csrfPrefetchUrl, email] as const),
+        deps.mfaAbortMessage,
+      )
+    if (refused !== null) return err(refused)
     if (!csrfRes.ok)
       throw new PersonaAuthError('AUTH_FAILED', `CSRF prefetch failed (${csrfRes.status}).`)
 
@@ -500,8 +506,10 @@ export async function jsonLoginStrategy(
 
   const rawText = await res.text()
   rejectUnexpectedRedirect(res, 'JSON login')
-  rejectRateLimitedResponse(res, rawText, 'POST', loginUrl, hidden)
-  rejectBlockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
+  const refused =
+    throttledResponse(res, rawText, 'POST', loginUrl, hidden) ??
+    blockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
+  if (refused !== null) return err(refused)
 
   let body: unknown = null
   try {
@@ -514,10 +522,10 @@ export async function jsonLoginStrategy(
     const rec = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
     // kovo-cap: render:login-failure-detail-excerpt
     const detail = String(rec.error || rec.message || rawText.slice(0, 160) || `HTTP ${res.status}`)
-    throw new PersonaAuthError(
-      res.status === 401 || res.status === 403 ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED',
-      `JSON login failed (${res.status}): ${sanitizeErrorText(detail, [password])}`,
-    )
+    const message = `JSON login failed (${res.status}): ${sanitizeErrorText(detail, [password])}`
+    if (res.status === 401 || res.status === 403)
+      return err({ kind: 'credentials_refused', message, observation: null })
+    throw new PersonaAuthError('AUTH_FAILED', message)
   }
 
   const refreshTokenPath = config.refreshTokenJsonPath || 'refresh_token'
@@ -633,7 +641,7 @@ export async function jsonLoginStrategy(
         }),
       )
     : undefined
-  return {
+  return ok({
     personaId: persona.id,
     handle: persona.handle,
     adapterUsed: 'json',
@@ -642,5 +650,5 @@ export async function jsonLoginStrategy(
     session,
     ...(holdsToken ? { expiresAt } : {}),
     ...(renewer ? { refresh: renewer, refreshIntervalSec } : {}),
-  }
+  })
 }

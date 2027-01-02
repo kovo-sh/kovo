@@ -62,6 +62,7 @@ const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
+  confirmedFootholds: null,
   policySealedFootholds: null,
   transportErrorUnresolved: 0,
   rejectSplit: {
@@ -144,7 +145,7 @@ describe('open operations', () => {
     const first = renderRootFooterDelta(segments(), FRESH_ROOT_FOOTER)
     adapter.declareSource([{ method: 'POST', pathTemplate: '/orders' }])
     const second = renderRootFooterDelta(segments(), first.state)
-    assert.ok(second.text.includes(' unsent_mutating_ops=1 (sibling_2xx=1)'), second.text)
+    assert.ok(second.text.includes(' unsent_mutating_ops=1 '), second.text)
     assert.ok(second.text.includes(' open_work(unsent_mutating_ops=1 '), second.text)
     assert.ok(!second.text.includes('declared_spec_ops'), 'an unchanged count')
   })

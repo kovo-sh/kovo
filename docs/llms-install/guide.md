@@ -192,14 +192,13 @@ When setup reaches the `app` step, it stops with `needs_human` and asks which ap
 
 1. If your working directory is inside a git repo, offer that repo first: "Should Kovo test this repo,
    `<repo name>`?"
-2. If there is no git repo, or the user says no, ask for a folder on this computer, a GitHub URL (Kovo clones it into
-   `~/.kovo/apps/`), or, only as a last resort, the URL of an app that is already running.
+2. If there is no git repo, or the user says no, ask for a folder on this computer or a GitHub URL (Kovo clones it into
+   `~/.kovo/apps/`). Kovo needs the app's code and runs it in a lab: it does not scan a staging or production address.
 3. Always confirm the final choice with the user before you boot it ("Kovo will test `<app>`. OK?"). Never pick an
    app and boot it without that yes.
 
-Pass the choice back with `kovo setup --json` plus `--app-current`, `--app-folder <path>`, `--app-github <url>` or
-`--app-url <url>`. Before you pass `--app-url`, read `kovo guide live-app`
-(a live app is the last resort).
+Pass the choice back with `kovo setup --json` plus `--app-current`, `--app-folder <path>` or
+`--app-github <url>`.
 
 To test another app later, run the same command with the new choice; no reset is needed. The sandbox and the model key
 stay, and the lab of the app before is stopped with its data kept. While a scan runs, Kovo refuses the change.
@@ -291,10 +290,10 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    it as a link of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside
    it. In a remote session it is not this link: see "The dashboard" below.
 
-**When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval` on a
-live app), relay `data.message` to the user word for word and wait for their own answer; never approve a step or raise a
-budget on your own. Show the user each step before you approve it: the commands name the steps of this answer, and one that comes
-later is a new question. Then run the matching `remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo runs inspect <run-id> --json` shows the run.
+**When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused` or `paused`), relay `data.message` to
+the user word for word and wait for their own answer; never raise a budget on your own. Then run the matching
+`remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo runs inspect <run-id> --json`
+shows the run.
 
 **The dashboard.** Setup never opens the dashboard, and you give no link to it before a scan unless the user asks: then
 run `kovo login --json` and give them the link in its `data.message`. After a scan, when the link was used, is too old or

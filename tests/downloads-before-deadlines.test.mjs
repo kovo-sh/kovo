@@ -15,6 +15,7 @@ import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mj
 import { SUPABASE_IMAGES } from '../packages/cli/src/lab-supabase.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/node-image.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { writeState } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { fakeRegistry } from './helpers/fake-registry.mjs'
 import { ENGINE_ROUTES, startsBuildGate, withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -29,12 +30,9 @@ const TIMED_OUT = failed('dial tcp 192.0.2.1:443: i/o timeout')
 /**
  * Boot a lab with one service. `build`: it is built, from {@link BASE_IMAGE}; `slow`: the image whose download takes
  * {@link DOWNLOAD_MS}; `broken`: how many of its downloads end in a broken connection first; `gateIn` and `appIn`: how long the build
- * gate and the app take to start; `consentMs`: how long Kovo takes to turn local labs on, null when they are on.
+ * gate and the app take to start.
  */
-async function boot(
-  t,
-  { build = false, slow = '', broken = 0, gateIn = 0, appIn = 0, consentMs = null },
-) {
+async function boot(t, { build = false, slow = '', broken = 0, gateIn = 0, appIn = 0 }) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-deadlines-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'app-a')
@@ -50,7 +48,7 @@ async function boot(
   }
   const here = new Set(['app-a', BASE_IMAGE, GATE_IMAGE, BUILDKIT_IMAGE])
   here.delete(slow)
-  const state = { now: 0, arrivedAt: 0, gateAt: 0, upAt: 0, consented: consentMs === null, broken }
+  const state = { now: 0, arrivedAt: 0, gateAt: 0, upAt: 0, broken }
   const fakes = withEgressFakes({
     kovoProject: 'kovo',
     compose: async args => {
@@ -63,13 +61,9 @@ async function boot(
     docker: async args => {
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
-      if (cmd.includes('.Config.Env'))
-        return ok(state.consented ? '["KOVO_ALLOW_LOCAL_LAB=1"]\n' : '[]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
       if (args[0] === 'exec' && args[2] === 'node')
-        return state.now - state.upAt - (consentMs ?? 0) >= appIn
-          ? ok('200\n')
-          : failed('ECONNREFUSED')
+        return state.now - state.upAt >= appIn ? ok('200\n') : failed('ECONNREFUSED')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       return ok()
     },
@@ -114,11 +108,6 @@ async function boot(
       ...{ service: 'web', port: 3000, knownProjectId: null, learnBuildHosts: false, force: false },
       labSource: async () => ({ kind: 'host', path: repo }),
       rpc: async name => answers[name] ?? assert.fail(name),
-      enableLocalLab: async () => {
-        state.now += consentMs ?? assert.fail('consent given')
-        state.consented = true
-        return { kind: 'enabled' }
-      },
       onProgress: () => {},
       fetch: fakeRegistry,
     },
@@ -152,14 +141,6 @@ test('a build gate that never starts still ends the boot after the same time as 
   assert.equal(state.now - state.arrivedAt, LAB_BOOT_WAIT_MS)
 })
 
-test('images that Kovo downloads to turn local labs on use up none of the time of the app', async t => {
-  const slowApp = await boot(t, { consentMs: DOWNLOAD_MS, appIn: LAB_BOOT_WAIT_MS / 2 })
-  assert.equal(slowApp.result.kind, 'ready', JSON.stringify(slowApp.result))
-  const deadApp = await boot(t, { consentMs: DOWNLOAD_MS, appIn: Number.POSITIVE_INFINITY })
-  assert.deepEqual([deadApp.result.kind, deadApp.result.stage], ['failed', 'health'])
-  assert.equal(deadApp.state.now, DOWNLOAD_MS + LAB_BOOT_WAIT_MS)
-})
-
 test('a restart downloads the Supabase images that are gone before the time of the app starts', async t => {
   const gone = new Set()
   const { restore, state, repo, home } = await booted(
@@ -187,19 +168,21 @@ test('a server that comes back after a long download has all its time to answer'
   const h = harness(t)
   let now = 0
   let startedAt = 0
-  let enabled = null
+  let bootedAt = null
+  // An older Kovo started it, so the boot moves it to the image of this one.
+  writeState(h.home, { tag: 'v0.0.1' })
   const deps = {
     ...h.setup,
     labEngine: () => ({}),
-    enableLocalLab: async () => {
+    restartServer: async () => {
       now += DOWNLOAD_MS
       startedAt = now
-      return { kind: 'enabled' }
+      return { kind: 'started' }
     },
     checkHealth: async () =>
       now - startedAt >= 60_000 ? { ok: true, status: 200 } : { ok: false, error: 'ECONNREFUSED' },
-    labBoot: async (_ctx, input) => {
-      enabled = await input.enableLocalLab()
+    labBoot: async () => {
+      bootedAt = now
       return {
         kind: 'failed',
         stage: 'start',
@@ -233,5 +216,5 @@ test('a server that comes back after a long download has all its time to answer'
     deps,
     0,
   )
-  assert.deepEqual(enabled, { kind: 'enabled' })
+  assert.equal(bootedAt, DOWNLOAD_MS + 60_000)
 })

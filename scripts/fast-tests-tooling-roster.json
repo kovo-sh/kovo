@@ -60,10 +60,6 @@
     "tests/merge-train-orphan-lease-source.test.ts": [
       "spawns"
     ],
-    "tests/merge-train-p0-lane-trailers.test.ts": [
-      "spawns",
-      "slow"
-    ],
     "tests/merge-train-pressure-train-host.test.ts": [
       "spawns"
     ],

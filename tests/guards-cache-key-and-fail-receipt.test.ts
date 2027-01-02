@@ -211,7 +211,6 @@ function gitFixture(t: Cleanup): string {
 const shape = (s: RepoGuardScan) => ({
   tests: s.tests,
   edges: [...s.edges],
-  unboundedReach: s.unboundedReach,
   inputs: s.inputs,
   entries: s.entries,
 })

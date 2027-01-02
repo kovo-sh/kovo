@@ -4,6 +4,7 @@
  * never reads as "nothing there", and every prior-run entry states its host order and wire-auth custody.
  */
 import assert from 'node:assert/strict'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
@@ -24,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   readbackArmIds,
+  type ReadbackReplay,
   sendReadbackBracket,
 } from '../src/server/verify/coding-prove/prove-anti-abuse-readback-control.ts'
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
@@ -34,7 +36,7 @@ import {
   NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { ProveHttpTransportError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { noAnswer } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
@@ -164,7 +166,7 @@ describe('anti-abuse readback bracket', () => {
     const out = await sendReadbackBracket(
       readback,
       custody,
-      async (_src, s) => hop(`arm-${swaps.push(s.length)}`),
+      async (_src, s) => ok(hop(`arm-${swaps.push(s.length)}`)),
       undefined,
     )
     assert.deepEqual(swaps, [1, 0])
@@ -175,14 +177,14 @@ describe('anti-abuse readback bracket', () => {
   })
 
   it('a failed send, a host error and an unswappable readback stay apart, and none yields an exchange id', async () => {
-    const failing = (err: Error) =>
-      sendReadbackBracket(readback, custody, () => Promise.reject(err), undefined)
-    const transport = await failing(new ProveHttpTransportError('reset', 'ECONNRESET'))
+    const failing = (replay: ReadbackReplay) =>
+      sendReadbackBracket(readback, custody, replay, undefined)
+    const transport = await failing(async () => err(noAnswer('reset', 'ECONNRESET')))
     assert.deepEqual(transport, {
       negativeControl: { kind: 'send_failed', cause: 'transport' },
       livenessReplay: { kind: 'unsent', reason: 'negative_control_failed' },
     })
-    const host = await failing(new Error('swap refused'))
+    const host = await failing(() => Promise.reject(new Error('swap refused')))
     assert.deepEqual(host.negativeControl, { kind: 'send_failed', cause: 'error' })
     const bare = await sendReadbackBracket(
       hop('rb-bare'),

@@ -15,6 +15,7 @@ import {
   type ObligationOutcome,
   type ProofDecisiveProbe,
   type ProofScriptErrorClass,
+  type ProofScriptTimelineExchange,
 } from '../ports/kovo-scan-runtime.ts'
 import {
   EFFECT_POLICY_OPEN,
@@ -27,15 +28,17 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { circuitOutcomeOfFact, type BrokerCircuitOutcome } from './broker-circuit-outcome.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
-import type { ProofSettlementState } from './surface-ledger-types.ts'
+import type { ProofSettlementState, SealedClaims } from './surface-ledger-types.ts'
 
-/** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
+/** Structural subset of `ProofScriptOutcome` the classifier reads. */
 export interface ProveOutcomeEvidence {
   readonly confirmed: boolean
   readonly receiptId?: string | undefined
   readonly reasonCode?: string | undefined
   readonly failedStage?: string | undefined
   readonly errorClass?: ProofScriptErrorClass | undefined
+  /** The transport's own code of a failed host settlement send, whose `reasonCode` names only the settlement stage. */
+  readonly sendCode?: string | undefined
   /** The prove host's preflight refusal: no round ran and zero requests were sent. */
   readonly preflightRefused?: true | undefined
   /**
@@ -51,6 +54,8 @@ export interface ProveOutcomeEvidence {
   readonly decisive?:
     | { readonly probe: Pick<ProofDecisiveProbe, 'accessDecision'> | null }
     | undefined
+  /** The rejecting round's exchanges: they name a sealed round, and settle nothing. */
+  readonly timeline?: readonly ProofScriptTimelineExchange[] | undefined
 }
 
 /**
@@ -73,7 +78,7 @@ const CIRCUIT_REFUSAL_REASON_CODES: Readonly<Record<string, true>> = {
 const HOST_STORE_FAULT_CODE = 'ERR_SQLITE_ERROR'
 
 /** A brokered-send `code` without its `kovo.ws` channel prefix (`ws_` = the same failure over `kovo.ws`). */
-const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
+export const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
 
 /**
  * Wire phase of a socket loss, keyed by the structural `code` the node / undici transport raised (never message
@@ -121,12 +126,13 @@ export function socketLossOf(err: unknown): SocketLossPhase | null {
  * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an open circuit, a socket loss (a
  * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) or a host store fault on
  * a brokered send (host-indeterminate) — is never an
- * attempt: recording one would count a round the kernel never ran on the operation.
+ * attempt: recording one would count a round the kernel never ran on the operation. A send the host's settlement made
+ * names its failure in `sendCode`; one the script made, in `reasonCode`.
  */
 export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
   if (evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE)
     return true
-  const code = evidence.reasonCode
+  const code = evidence.sendCode ?? evidence.reasonCode
   return (
     evidence.errorClass === 'http_error' &&
     typeof code === 'string' &&
@@ -202,6 +208,7 @@ export const REASON_CLASS = Object.freeze({
   rate_limited: 'transient_error',
   verify_backend_unavailable: 'transient_error',
   script_verifier_unavailable: 'transient_error',
+  infra_unavailable: 'transient_error',
 
   kernel_confirmed: 'open',
   evidence_not_in_fact_log: 'host_unarmed',
@@ -338,7 +345,9 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
 }
 
 /** The typed fact a rejection's witness carries, its fields unread (`null`: none). */
-function witnessFactOf(outcome: ProveOutcomeEvidence): Readonly<Record<string, unknown>> | null {
+export function witnessFactOf(
+  outcome: ProveOutcomeEvidence,
+): Readonly<Record<string, unknown>> | null {
   const witness: unknown = outcome.rejectionFacts?.witness
   if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
   const { fact } = witness
@@ -531,7 +540,6 @@ type HostStageCode =
   | 'missing_witness_role'
   | 'off_scope_origin'
   | 'BROKER_THROTTLED'
-  | 'infra_unavailable'
   | 'run_aborted'
 
 /** Only a judged code or a forwarded token has no cause: a new unjudged code fails to compile until it is listed. */
@@ -671,7 +679,9 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
     settled === 'blocked_missing_prereq' ||
     settled === 'transient_error' ||
     hostPremiseCauseOf(evidence) !== null ||
-    reasonClassOf(evidence.reasonCode) === 'host_unarmed'
+    // Whatever stage the round had reached: an outage relabel keeps the stage of the verdict it replaces.
+    reasonClassOf(evidence.reasonCode) === 'host_unarmed' ||
+    reasonClassOf(evidence.reasonCode) === 'transient_error'
   return unarmed ? 'host_unarmed' : 'kernel_open'
 }
 
@@ -740,6 +750,12 @@ export function sealedClaimsOf(evidence: ProveOutcomeEvidence): readonly string[
   return named.length === 0 ? null : named
 }
 
+function sealedRoundOf(evidence: ProveOutcomeEvidence) {
+  const claims = sealedClaimsOf(evidence)
+  const sealed: SealedClaims = claims === null ? { kind: 'unnamed' } : { kind: 'named', claims }
+  return { sealed, rounds: [(evidence.timeline ?? []).map(x => x.exchangeId)] }
+}
+
 /** How the round ended on its operation: the ledger's record of a settled round, never a verdict or a settlement input. */
 export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSettlementState {
   const { outcome, receiptId } = classifyProveSettlement(evidence)
@@ -756,7 +772,8 @@ export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSet
       return { kind: 'host_unarmed', outcome }
     case 'open':
       if (proveGapKindOf(evidence) !== 'kernel_open') return { kind: 'host_unarmed', outcome }
-      return { kind: isPolicySealed(evidence) ? 'policy_sealed' : 'kernel_judged', outcome }
+      if (!isPolicySealed(evidence)) return { kind: 'kernel_judged', outcome }
+      return { kind: 'policy_sealed', outcome, ...sealedRoundOf(evidence) }
     default:
       return assertNever(outcome, 'ObligationOutcome')
   }

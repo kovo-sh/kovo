@@ -24,6 +24,7 @@ import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { BudgetExceededError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -113,7 +114,7 @@ async function withCell<T>(engine: KovoEngine, fn: (r: Awaited<ReturnType<typeof
   try {
     const result = await runCell({
       storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       llm: { kind: 'live' },
       services: {
         broker,
@@ -238,7 +239,7 @@ describe('the fork universe of an in-process cell', () => {
     try {
       const cellSeam = await createInProcessExecutionSeam({
         storage,
-        repo: { kind: 'blackbox' },
+        repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
         services: {
           broker: new RequestBroker({ storage, canaryBroker }),
           personaAuth: new PersonaAuthManager(),
@@ -255,42 +256,44 @@ describe('the fork universe of an in-process cell', () => {
       storage.close()
     }
   }
-  const REMOTE = 'https://app-a.example.com'
   const mounted = {
     kind: 'mounted_lab',
     port: { kind: 'unavailable', reason: 'test_no_mount' },
   } as const
   const reason = 'in_process_cell_no_lab_fork'
 
-  it('a lab target attests nothing: loopback, declared local-lab, or with a mounted sentinel', async () => {
+  it('a lab target attests nothing: on loopback, by container name, or with a mounted sentinel', async () => {
     const labs: Target[] = [
       { target: origin, environment: 'local-lab' },
       { target: 'http://app-a-web:3000', environment: 'local-lab' },
-      { target: REMOTE, environment: 'public', fsSentinel: mounted },
+      { target: origin, environment: 'local-lab', fsSentinel: mounted },
     ]
     for (const lab of labs)
       assert.deepEqual(await forkUniverseOf(lab), { kind: 'unavailable', reason }, lab.target)
   })
 
-  it('a remote target, or a loopback one its caller runs as a host process, attests that the run has no lab', async () => {
-    const targetHosting = 'host_process'
-    for (const cell of [
-      { target: REMOTE, environment: 'public' },
-      { target: origin, environment: 'local-lab', targetHosting },
-    ] as const) {
-      const universe = await forkUniverseOf(cell)
-      assert.ok(universe.kind === 'no_lab')
-      assert.equal(universe.reason, reason)
-      const reading = await universe.forkability(new AbortController().signal)
-      assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
-      assert.equal(reading.value.standingReason, 'run_has_no_lab')
-    }
+  it('a loopback target its caller runs as a host process attests that the run has no lab', async () => {
+    const universe = await forkUniverseOf({
+      ...{ target: origin, environment: 'local-lab', targetHosting: 'host_process' },
+    })
+    assert.ok(universe.kind === 'no_lab')
+    assert.equal(universe.reason, reason)
+    const reading = await universe.forkability(new AbortController().signal)
+    assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
+    assert.equal(reading.value.standingReason, 'run_has_no_lab')
+  })
+
+  it('a target that is no lab address is refused', async () => {
+    await assert.rejects(
+      forkUniverseOf({ target: 'https://app-a.example.com', environment: 'local-lab' }),
+      /is not a local-lab address/,
+    )
   })
 
   it('a host_process declaration the cell contradicts binds nothing', async () => {
     const targetHosting = 'host_process'
     for (const cell of [
-      { target: REMOTE, environment: 'public', targetHosting },
+      { target: 'http://app-a-web:3000', environment: 'local-lab', targetHosting },
       { target: origin, environment: 'local-lab', targetHosting, fsSentinel: mounted },
     ] as const)
       await assert.rejects(forkUniverseOf(cell), /host_process target is a loopback origin/)

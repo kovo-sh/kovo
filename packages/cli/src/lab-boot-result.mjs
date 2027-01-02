@@ -31,6 +31,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-clerk.mjs').ClerkWarning
  *       | import('./lab-installed-library.mjs').OldLibraryWarning
  *       | import('./lab-own-names.mjs').OwnNameWarning
+ *       | import('./lab-found-again.mjs').NotLookedWarning
  *       | import('./lab-wrong-names.mjs').WrongNameWarning
  *       | import('./lab-register.mjs').ProjectChangedWarning
  *       | import('./lab-clerk-events.mjs').ForgottenUsersWarning
@@ -60,14 +61,12 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   Kovo wrote the result
  * @typedef {Extract<LabBootResult, { kind: 'failed' }>} LabBootFailure
  * @typedef {import('./lab-engine.mjs').LabRpc} LabRpc
- * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
- *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
  * @typedef {import('./background-job.mjs').StageProgress | (import('./background-job.mjs').StageProgress
  *   & { amount: import('./terminal-progress.mjs').Amount })} LabProgress one human-readable boot stage
  * @typedef {{
  *   repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, composeFile: string,
  *   service: string | null, port: number | null,
- *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
+ *   engine: LabEngine, rpc: LabRpc, home: string,
  *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean, force: boolean,
  *   sameApp: import('./lab-folders.mjs').SameApp | null, fetch: import('./lab-clerk.mjs').ClerkFetch,
  * }} LabBootInput `repo` is the host path; `labSource` copies the repo to where the engine reads it (when it cannot read

@@ -1,6 +1,9 @@
 /**
  * The ONE persisted `ObservedCustodyManifest` schema, shared by the session snapshot codec
  * (`session-snapshot-codec.ts`) and the legacy session reader (`vault-credential-files.ts`).
+ *
+ * A new field has to be optional: an update finds files without it, and the way back to an older version, which refuses a field that it
+ * does not know, leaves it out (`storage/files-for-older-kovo.ts`).
  */
 import { z } from 'zod'
 
@@ -53,5 +56,6 @@ export const CUSTODY_MANIFEST = z.strictObject({
       uses.flatMap(({ method, ...use }) => (method === undefined ? [] : [{ ...use, method }])),
     )
     .optional(),
+  sessionCookieNames: z.array(z.string().min(1)).optional(),
   truncated: z.boolean(),
 })

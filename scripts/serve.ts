@@ -33,6 +33,7 @@ import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportR
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { admitTeamRequest, teamAdmitsWithoutLocalSession } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
+import { serverListens } from '../src/server/storage/store-before-migration.ts'
 import { resolveRunEventsTenant } from './lib/serve-run-events-tenant.ts'
 import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { signInLinkLifetimeMs, signInLinkPurpose, SignInLinks, type SignInLinkPurpose } from './lib/serve-sign-in-links.ts'
@@ -161,14 +162,9 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
   }
 
   function knowsRun(runId: string): boolean {
-    if (storeHandle === undefined) return false
-    try {
-      storeHandle.getRunTenant(runId)
-      return true
-    } catch (error) {
-      if (error instanceof Error && error.message === `Unknown run ${runId}`) return false
-      throw error
-    }
+    if (!storeHandle?.findRun(runId).ok) return false
+    storeHandle.getRunTenant(runId) // throws for the run of another tenant
+    return true
   }
 
   async function serve(req: IncomingMessage, res: ServerResponse) {
@@ -529,6 +525,15 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       if (!res.headersSent) return reject(res, 413, 'Request body is too large.')
       return
     }
+    // "Saved", "deleted" or "stopped" is said only once a power cut cannot take it back.
+    if (!readOnly && storeHandle) {
+      try {
+        await storeHandle.forceToDisk()
+      } catch (err) {
+        console.error(`[kovo] ${method} ${path.pathname} is done, but the disk did not take it:`, err)
+        return reject(res, 500, 'The disk of the Kovo server did not confirm this change. Look at it again before you go on.')
+      }
+    }
     if (response.status >= 500 && isQaAnomaliesEnabled()) {
       recordQaAnomaly({
         kind: 'unexpected_ui_rpc_error',
@@ -589,7 +594,6 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     ...(runtime ? { runtime } : {}),
   }
 }
-
 
 const UNRECOVERABLE_ERROR_CODES = new Set([
   'ERR_OUT_OF_MEMORY',
@@ -710,11 +714,11 @@ async function main() {
     dataDir: directory,
     killSwitchFilePath,
     autoRecoverStore: false,
-    dashboardOrigin: () => configuredPublicOrigin || readPinnedOrigin(directory) || localOrigin,
   })
-  const { default: app, initialize } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
+  const { default: app, initialize, engineStarted } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
     default: LocalApp
     initialize: (options?: { dataDir?: string; killSwitchFilePath?: string }) => AppRuntime | void
+    engineStarted: () => Promise<void>
   }
 
   initialize({ dataDir: directory, killSwitchFilePath })
@@ -726,7 +730,6 @@ async function main() {
   })
 
   let bannerRef: (() => string) | undefined
-
   const local = createKovoLocalServer({
     app,
     directory,
@@ -768,6 +771,9 @@ async function main() {
   })
   process.once('SIGTERM', () => shutdown(0))
   process.once('SIGINT', () => shutdown(0))
+  try { await engineStarted() } catch (err) {
+    return void (console.error('[kovo] The server stops, as it could not scan:', err), shutdown(1))
+  }
 
   // A bind failure (EADDRINUSE/EACCES) is an isolated uncaught exception to the host guard, so without this
   // listener the process stays alive, unbound. Exit non-zero instead; detached once the socket is bound.
@@ -778,6 +784,7 @@ async function main() {
   local.server.once('error', onListenError)
   local.server.listen(port, listenHost, () => {
     local.server.off('error', onListenError)
+    serverListens(sharedStore.client)
     writeServeBootstrapUrl(servePaths, local.bootstrapUrl(localOrigin))
     console.log(`Kovo listening on http://${listenHost}:${port}`)
     console.log(bannerRef!())

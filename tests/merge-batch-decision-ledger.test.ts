@@ -122,6 +122,7 @@ describe('merge-batch decision ledger', () => {
       isPass: () => false,
       gated: () => [],
       attribute: async () => assert.fail('ambiguous never attributes another round'),
+      settleRed: async () => assert.fail('ambiguous never re-gates'),
       alone: async () => assert.fail('ambiguous ejects nobody'),
       blame: () => assert.fail('ambiguous never blames'),
       land: async () => assert.fail('ambiguous never lands'),

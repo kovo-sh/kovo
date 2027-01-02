@@ -1,16 +1,16 @@
 /**
- * `$0` advisory SurfaceProjector: writes the secret-free `/surface/` directory for one run, identically for white-box
- * and black-box scans (the live seam serves the runtime `surface` port from its own vault and role-denial ledger).
+ * `$0` advisory SurfaceProjector: writes the secret-free `/surface/` directory for one run (the live
+ * seam serves the runtime `surface` port from its own vault and role-denial ledger).
  *
- *   target.json         target origin / path (query dropped), allowed origins, mode, black-box flag;
+ *   target.json         target origin / path (query dropped), allowed origins, mode;
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
  *   wire-templates.json `METHOD /path` templates (host-captured);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger;
- *   repo-files.txt /    (any mode + repo) `$0` universal repo topology digest (`discovery/repo-topology.ts`): every
+ *   repo-files.txt /    `$0` universal repo topology digest (`discovery/repo-topology.ts`): every
  *   repo-tree.md        non-binary text file (code + executable templates / schemas / specs) and a byte-budgeted
  *                       directory x extension histogram; the SAME walk + writer the live execution seam mounts
  *                       (`buildSurfaceTopology` / `writeSurfaceTopologyDocs`);
- *   openapi-routes.jsonl (any mode + repo) advisory declared-spec (OpenAPI / Swagger) routes read from that ONE walk's
+ *   openapi-routes.jsonl advisory declared-spec (OpenAPI / Swagger) routes read from that ONE walk's
  *                       file list — leads for the agent, never coverage obligations.
  *
  * The projector owns no transport and no role classifier: role-denial pairs come from the host ledger. Projection is
@@ -55,8 +55,8 @@ export interface ProjectCodingSurfaceInput {
   readonly targetUrl: string
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SurfacePersonaInput[]
-  /** Repository root for white-box projection; `null` => black-box. */
-  readonly repoDir: string | null
+  /** Root of the run's source checkout. */
+  readonly repoDir: string
   readonly mode: SurfaceMode
   /** Host-captured wire templates (the runtime vault). */
   readonly capturedWireTemplates: readonly RuntimeWireTemplate[]
@@ -64,7 +64,7 @@ export interface ProjectCodingSurfaceInput {
   readonly readRoleDenials: () => readonly RuntimeSurfaceRoleDenial[]
 }
 
-/** Advisory `openapi-routes.jsonl` outcome (`null` for black-box scans). */
+/** Advisory `openapi-routes.jsonl` outcome. */
 export interface RouteIrProjection {
   readonly records: number
   /** Spec-marked documents read from the topology walk. */
@@ -81,6 +81,8 @@ export interface RouteIrProjection {
   readonly incompleteBodies: number
   /** Why some declared servers were not fully read (their routes may sit under the wrong prefix). */
   readonly serverMountGaps: RouteIRDiagnostics['serverMountGaps']
+  /** `paths` keys refused as malformed routes. */
+  readonly refusedPathKeys: number
 }
 
 export interface ProjectCodingSurfaceResult {
@@ -89,10 +91,9 @@ export interface ProjectCodingSurfaceResult {
   readonly templatesProjected: number
   readonly roleDenialPairs: number
   readonly mode: SurfaceMode
-  readonly blackbox: boolean
-  readonly routeIr: RouteIrProjection | null
-  /** `$0` repo topology digest telemetry (`null` for black-box scans). */
-  readonly repoTopology: RepoTopologyTelemetry | null
+  readonly routeIr: RouteIrProjection
+  /** `$0` repo topology digest telemetry. */
+  readonly repoTopology: RepoTopologyTelemetry
 }
 
 interface ProjectedTemplate {
@@ -153,7 +154,6 @@ export async function projectCodingSurface(
   const clean = (s: string): string => redact(s.split(/[?#]/, 1)[0] ?? '', secrets)
   const target = new URL(input.targetUrl)
   const allowed = new Set([target.origin, ...input.allowedOrigins.map(o => new URL(o).origin)])
-  const blackbox = input.repoDir === null
   const filesWritten: string[] = []
   mkdirSync(input.outDir, { recursive: true })
   const write = (name: string, doc: unknown): void => {
@@ -161,12 +161,10 @@ export async function projectCodingSurface(
     filesWritten.push(name)
   }
   // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
-  const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir, null)
-  if (topology) {
-    const repoRows = repoSpecRows(topology.openapiRoutes.records, [target.origin, ...allowed])
-    writeSurfaceTopologyDocs(topology, repoRows, input.outDir, row => redactJsonValue(row, secrets))
-    filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
-  }
+  const topology = buildSurfaceTopology(input.repoDir, null)
+  const repoRows = repoSpecRows(topology.openapiRoutes.records, [target.origin, ...allowed])
+  writeSurfaceTopologyDocs(topology, repoRows, input.outDir, row => redactJsonValue(row, secrets))
+  filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
 
   write('target.json', {
     schema: SURFACE_SCHEMA,
@@ -174,8 +172,6 @@ export async function projectCodingSurface(
     path: clean(target.pathname),
     allowedOrigins: [...allowed].sort(),
     mode: input.mode,
-    blackbox,
-    repoMounted: !blackbox,
   })
   write('personas.json', {
     schema: SURFACE_SCHEMA,
@@ -211,9 +207,8 @@ export async function projectCodingSurface(
     templatesProjected: templates.length,
     roleDenialPairs: denials.length,
     mode: input.mode,
-    blackbox,
-    routeIr: topology === null ? null : routeIrProjection(topology),
-    repoTopology: topology?.digest.telemetry ?? null,
+    routeIr: routeIrProjection(topology),
+    repoTopology: topology.digest.telemetry,
   }
 }
 
@@ -228,5 +223,6 @@ function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
     unresolvedPathRefs: ir.diagnostics.unresolvedPathRefs,
     incompleteBodies: ir.diagnostics.incompleteBodies,
     serverMountGaps: ir.diagnostics.serverMountGaps,
+    refusedPathKeys: ir.diagnostics.refusedPathKeys,
   }
 }

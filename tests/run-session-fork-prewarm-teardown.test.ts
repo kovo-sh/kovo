@@ -30,6 +30,8 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
+import { independentBootOf } from '../src/server/core/ports/fork-entropy.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { RunSession, TurnSource } from '../src/server/orchestration/run-session.ts'
@@ -40,6 +42,7 @@ import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** `node proxy.cjs <proxy dir> <fork port>`: the attach proxy container's process. */
 const PROXY_PROCESS = `
@@ -59,6 +62,13 @@ net.createServer({ allowHalfOpen: true }, client => {
 }).listen(path.join(dir, 'fork.sock'))
 setInterval(() => fs.existsSync(dir) || process.exit(0), 200)
 `
+
+const STARTED_AT = '2026-01-01T00:00:00Z'
+/** The engine's id of a container: one for each fork app, and one all others share. The shim runs this source too. */
+const engineIdOf = (name: string) =>
+  name.startsWith('kovo-lab-fork-')
+    ? Buffer.from(name).toString('hex').padEnd(64, '0')
+    : 'e'.repeat(64)
 
 /**
  * The `docker` CLI shim: one attached compose container (`cfg.user`, no named volume, SQLite at `/data/app.db`)
@@ -94,6 +104,7 @@ const DOC = {
 }
 const FROZEN = path.join(DIR, 'paused')
 DOC.State.Paused = fs.existsSync(FROZEN)
+const engineIdOf = ${engineIdOf.toString()}
 const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
 const fail = m => { process.stderr.write(m); process.exit(1) }
 const blockOn = (gate, what, then) => {
@@ -109,10 +120,11 @@ if (a[0] === 'ps') {
   ok(v === 'label=io.podman.compose.project=' + PROJECT || v === 'label=com.docker.compose.project=' + PROJECT ? ID + '\\n' : '')
 }
 // The engine runs on this host, and lists its one container whole.
+if (a[0] === 'image' && a[1] === 'inspect' && a.at(-1) === ${JSON.stringify(LAB_PROXY_IMAGE_DEFAULT)}) ok('sha256:e\\n')
 if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), DockerRootDir: '/var/lib/docker' }) + '\\n')
 if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect' && a.at(-1) === ID) {
-  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+  if (fmt.startsWith('[{{json .ID}},{{json .NetworkSettings.Ports}}'))
     ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
   if (fmt === '{{json .Config.Healthcheck}}') ok('null\\n')
   if (fmt === '{{json .}}')
@@ -137,8 +149,8 @@ if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
 }
 if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
-if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}'))
-  ok(JSON.stringify(['e'.repeat(64), '2026-01-01T00:00:00Z']) + '\\n')
+if (fmt.startsWith('[{{json .ID}},{{json .State.StartedAt}}'))
+  ok(JSON.stringify([engineIdOf(String(a.at(-1))), '${STARTED_AT}']) + '\\n')
 const argv = a
 ${shimListings(['/data/app.db'])}
 if (a[0] === 'pause') { fs.writeFileSync(FROZEN, ''); ok('') }
@@ -262,7 +274,7 @@ async function harness(
           budgetRequests: 10,
         },
   )
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(async () => {
     rmSync(join(shimDir, 'gate-freeze'), { force: true })
     rmSync(join(shimDir, 'gate-run'), { force: true })
@@ -328,8 +340,8 @@ async function turnOneFork(h: Harness, session: RunSession) {
   )
   const during = h.calls().slice(before)
   if (outcome.kind !== 'forked') return { kind: outcome.kind, reason: outcome.reason, during }
-  const { containerName, forkId } = outcome.fork
-  return { kind: outcome.kind, containerName, forkId, during }
+  const { entropy, forkId } = outcome.fork
+  return { kind: outcome.kind, entropy, forkId, during }
 }
 
 test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks out the hot standby', async t => {
@@ -354,9 +366,13 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   // Hot checkout: Turn 1 gets the standby the prewarm booted, with no engine call of its own.
   const runs = argvs.filter(isForkRun)
   assert.equal(turn.kind, 'forked')
-  assert.equal(
-    turn.kind === 'forked' && turn.containerName,
-    nameOf(runs[0]!),
+  // The first fork is the host's own: it compared that one with the live target, and gave it back.
+  const parity = h.events().filter(e => e.kind === 'lab.fork.state_parity')
+  assert.equal(parity.length, 1)
+  const standby = { containerId: engineIdOf(nameOf(runs[1]!)), startedAt: STARTED_AT }
+  assert.deepEqual(
+    turn.kind === 'forked' && turn.entropy,
+    independentBootOf({ engine: { kind: 'host' }, ...standby }, 'restartable_container'),
     'Turn 1 took the hot standby',
   )
   assert.deepEqual(
@@ -378,11 +394,12 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   assert.equal(prewarm[1]!.detail.runId, h.runId)
   assert.equal(typeof prewarm[1]!.detail.elapsedMs, 'number')
 
-  // One launch record per fork, boots the teardown cut off included; the standby Turn 1 took is the first.
+  // One launch record per fork, boots the teardown cut off included; the compared fork is the first, the standby Turn 1 took the next.
   const launches = h.events().filter(e => e.kind === 'fork_launch.settled')
   assert.ok(launches.length >= runs.length)
   assert.equal(new Set(launches.map(e => e.detail.forkId)).size, launches.length)
-  const { forkId, mode, backend, outcome, phases } = launches[0]!.detail
+  assert.equal(launches[0]!.detail.forkId, parity[0]!.detail.forkId)
+  const { forkId, mode, backend, outcome, phases } = launches[1]!.detail
   assert.deepEqual(
     { forkId, mode, backend, outcome },
     {

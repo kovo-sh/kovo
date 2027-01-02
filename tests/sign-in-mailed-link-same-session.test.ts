@@ -8,11 +8,11 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { serveWriteLedger } from './helpers/chatty-login-app.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { StubCatcher } from './helpers/mail-sign-in-app.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 
@@ -138,8 +138,8 @@ describe('a mailed link that signs in the session the browser had', { concurrenc
     test(`is refused when it is dead and its own page asks ${what}`, async t => {
       if (SKIP !== null) return t.skip(SKIP)
       const { ended, writes: wrote } = await sameSessionApp(t, arm)
-      assert.ok(ended instanceof PersonaAuthError, String(ended))
-      assert.equal(ended.code, 'AUTH_FAILED')
+      assert.ok(ended instanceof SignInFailed, String(ended))
+      assert.equal(ended.kind, 'not_completed')
       assert.match(ended.message, /did not sign the account in/)
       assert.ok(!ended.message.includes(ACCOUNT.email), ended.message)
       assert.deepEqual(wrote, ['POST /request', ...writes])

@@ -19,7 +19,6 @@ import {
   isSecretWorkspaceDir,
   workspacePathCustodyOf,
 } from '../src/server/core/fs/secret-workspace-path.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { bumpRepoTopology, buildRepoTopologyDigest } from '../src/server/discovery/repo-topology.ts'
 import { buildRepoSourceIndex, sourceFileEligibilityOf } from '../src/server/discovery/repo-walk.ts'
@@ -230,7 +229,6 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
   const { counts, bump } = counting()
   const surface = createSeamSurface({
     timeline: UNRECORDED_TURN0,
-    runtime: liveHostRuntime,
     repoRoot: repo(t, files),
     origins: [TARGET, SECOND],
     externalReport: null,
@@ -262,6 +260,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       exchangeId: `ex-${n}`,
       redirectTarget: null,
       requestAuth: 'unattested',
+      anonymousCarriers: null,
       credentialBearing: { kind: 'none' },
       allowedMethods: [],
       formActions: [],

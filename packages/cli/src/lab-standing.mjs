@@ -8,23 +8,23 @@
 //
 // The answer of a boot that ended while nobody waited for it is held to the same: `filesSince` says whether the files of the app are
 // still those that this start had read.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { peekJob, readJob } from './background-job.mjs'
-import { writeFileDurable } from './durable-write.mjs'
 import { appFiles, filesHash } from './lab-app-files.mjs'
 import { readyServices } from './lab-boot.mjs'
 import { forgottenUsersNow, withoutForgottenUsers } from './lab-clerk-events.mjs'
 import { readOverride } from './lab-egress.mjs'
 import { labProjectName } from './lab-engine.mjs'
+import { labNow, lookOf } from './lab-now.mjs'
 import { recordedLab } from './lab-own-names.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
 import { PROJECT_CHANGED } from './lab-register.mjs'
-import { savedLabEntry, saveLabEntry, standingFile } from './lab-state.mjs'
+import { readStanding, savedLabEntry, saveLabEntry, writeStanding } from './lab-state.mjs'
 import { serviceStates } from './lab-up-failure.mjs'
 import { serverOutdated } from './server-pin.mjs'
-import { dropOutdatedReady, labJobName } from './setup-job-poll.mjs'
+import { labJobName } from './setup-job-poll.mjs'
 import { CLI_VERSION, installSource } from './version.mjs'
 
 /**
@@ -98,7 +98,7 @@ export function recordStanding(home, repo, madeOf, result, meanwhile) {
   const kept = { ...result, warnings }
   /** @type {Standing} */
   const standing = { madeOf: { ...madeOf, buildHosts: hosts }, entry: entryNow(home, project), result: kept, meanwhile }
-  writeFileDurable(standingFile(home, project), `${JSON.stringify(standing)}\n`, 0o600)
+  writeStanding(home, project, `${JSON.stringify(standing)}\n`)
 }
 
 /**
@@ -107,10 +107,10 @@ export function recordStanding(home, repo, madeOf, result, meanwhile) {
  * @param {{ installSource?: typeof installSource }} ctx @param {string} home @param {string} repo @returns {FilesSince}
  */
 export function filesSince(ctx, home, repo) {
-  const file = standingFile(home, labProjectName(repo))
-  if (!existsSync(file)) return 'not_known'
+  const standing = /** @type {Standing | null} */ (readStanding(home, labProjectName(repo)))
+  if (standing === null) return 'not_known'
   if (!existsSync(repo)) return 'changed_since'
-  const { madeOf, meanwhile } = /** @type {Standing} */ (JSON.parse(readFileSync(file, 'utf8')))
+  const { madeOf, meanwhile } = standing
   const task = { repo, composeFile: madeOf.composeFile }
   const files = labFilesNow(task)
   const now = labMadeOf(ctx, task, files)
@@ -131,16 +131,15 @@ export const olderFiles = (ctx, home, repo) =>
   (['changed_meanwhile', 'changed_since'].includes(filesSince(ctx, home, repo)) ? OLDER_FILES : null)
 
 /**
- * Before the "ready" of a boot that nobody has read is given out: forget it when the lab is made of something else by now, so the caller
- * boots the app as it is. Not when only files changed that changed while that boot ran, too: a lab that writes into the app folder would
- * never get its answer. That one is given, with {@link olderFiles}. A failure stays: whoever wrote the lab file has to learn why.
- * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {string} repo @returns {boolean} whether it is forgotten
+ * Before the "ready" of a boot that nobody has read is given out: is the lab made of something else by now? Then the caller boots the app as
+ * it is. Not when only files changed that changed while that boot ran, too: a lab that writes into the app folder would never get its
+ * answer. That one is given, with {@link olderFiles}.
+ * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {string} repo @returns {boolean}
  */
-export function dropReadyOfOlderFiles(ctx, home, repo) {
+export function isReadyOfOlderFiles(ctx, home, repo) {
   const job = readJob(home, labJobName(repo))
   if (job?.kind !== 'finished' || job.task.kind !== 'lab_boot' || job.result.kind !== 'ready') return false
-  if (!['changed_since', 'not_known'].includes(filesSince(ctx, home, repo))) return false
-  return dropOutdatedReady(ctx, home, labJobName(repo)) !== null
+  return ['changed_since', 'not_known'].includes(filesSince(ctx, home, repo))
 }
 
 /**
@@ -167,10 +166,9 @@ async function helpersAnswer(engine, override, states, timeoutMs) {
 export async function standingLab(ctx, home, task, deps, deadline) {
   const { repo, service, port } = task
   const project = labProjectName(repo)
-  const file = standingFile(home, project)
   // A job at work, or an end nobody has read, is what this call is about.
-  if (!existsSync(file) || peekJob(home, labJobName(repo), ctx.now()) !== null || serverOutdated(ctx, home)) return null
-  const standing = /** @type {Standing} */ (JSON.parse(readFileSync(file, 'utf8')))
+  const standing = /** @type {Standing | null} */ (readStanding(home, project))
+  if (standing === null || peekJob(home, labJobName(repo), ctx.now()) !== null || serverOutdated(ctx, home)) return null
   const record = readLabRecord(home, project)
   if (record === null || record.restore === null || record.origin !== standing.result.origin) return null
   const { restore } = record
@@ -186,7 +184,7 @@ export async function standingLab(ctx, home, task, deps, deadline) {
   const services = readyServices(states)
   const isHealthy = name => services.some(s => s.name === name && s.healthy)
   if (services.length === 0 || !standing.result.services.every(s => !s.healthy || isHealthy(s.name))) return null
-  if ((await deps.labLive(ctx, engine, home, repo, deadline)).kind !== 'live') return null
+  if ((await labNow(ctx, lookOf(ctx, home, deps), home, repo, { deadline, reach: 'always' })).kind !== 'runs') return null
   if (!(await helpersAnswer(engine, restore.override, states, Math.max(1, deadline - ctx.now())))) return null
   if (chosen) saveLabEntry(home, project, entry)
   // Asked now, like the containers: the app may have been told of its users since.

@@ -154,7 +154,7 @@ const STDIO = { inherit: 'inherit', 'inherit-stdout': ['inherit', 'inherit', 'pi
  * for a log. If even those are too long for one text, the command counts as failed.
  * With `reply` stdin stays open until the command ends, or until Kovo does: it gets each line of stdout, and what it returns goes to
  * stdin as a line (null: nothing).
- * With `feed` its stdin is a file or the output of another program (`feed-input.mjs`), and `onFed` gets every piece of it. When that
+ * With `feed` its stdin is a file, the output of another program or pieces Kovo makes (`feed-input.mjs`), and `onFed` gets every piece of it. When that
  * did not give everything, or that program failed, the command has failed too, and its stderr starts with the reason.
  * A Windows system program runs by full path.
  */

@@ -16,7 +16,7 @@ import { describe, test } from 'node:test'
 import { RequestBroker, type BrokerExchangeResult, type BrokerHttpRequest } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { prioritizePhase0Origins, type ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
-import type { BrowserVisitResult, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -99,20 +99,13 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     checkPerfBudget({ file: import.meta.filename, name: 'unseeded-black-box-run-maps-the', ms: Date.now() - started, budgetMs: 250 })
   })
 
-  test('tier-0 runs never take the pre-v9 Phase-0 path', async t => {
-    const { storage } = makeStore(t)
-    const { run } = await setupApprovedRun(storage, { seeds: ['http://127.0.0.1:9'], environment: 'local-lab', tier: 0 })
-    const execution = new Execution(storage, { broker: new RequestBroker(), backend: stubBackend() })
-    const planner = (execution as unknown as { reconPlanner: ExecReconPlanner }).reconPlanner
-    assert.equal(planner.phase0SkipReason(storage.run(run.id)), 'live_requests_not_allowed')
-  })
 })
 
 type ExecutionInternals = { reconPlanner: ExecReconPlanner; projectReposMount(projectId: string): { mountedRepos: string[] } }
 
 type BrowserVisit = { origin: string; persona: string | null }
 
-/** Hermetic tier-2 Phase-0 seam: stubbed broker + fake scoped browser (no Chromium, no network). */
+/** Hermetic tier-2 Phase-0 seam: stubbed broker + the run's own browser, which notes each visit and launches no Chromium. */
 function plannerWithBroker(t: Parameters<typeof makeStore>[0], storage: ReturnType<typeof makeStore>['storage'], onRequest: (req: BrokerHttpRequest) => void = () => {}) {
   const broker = new RequestBroker()
   broker.executeHttp = async (req: BrokerHttpRequest) => {
@@ -120,16 +113,14 @@ function plannerWithBroker(t: Parameters<typeof makeStore>[0], storage: ReturnTy
     return htmlExchange(req)
   }
   const browserVisits: BrowserVisit[] = []
-  const browser = {
-    async visitPage(req: { origin: string; pathAndQuery: string; persona?: string | null }): Promise<BrowserVisitResult> {
-      browserVisits.push({ origin: req.origin, persona: req.persona ?? null })
-      return {
-        origin: req.origin, pathAndQuery: req.pathAndQuery, finalUrl: `${req.origin}${req.pathAndQuery}`, title: 'App',
-        links: [], forms: [], xhrRequests: [], allRequests: [], exchanges: [], localStorageKeys: [], sessionStorageKeys: [],
-        postMessageListeners: { count: 0, hasOnMessage: false }, domSnippet: '<html><body>App</body></html>',
-      } as unknown as BrowserVisitResult
-    },
-  } as unknown as ScopedBrowser
+  class NotedBrowser extends ScopedBrowser {
+    override visitPage(...visit: Parameters<ScopedBrowser['visitPage']>): ReturnType<ScopedBrowser['visitPage']> {
+      const [{ origin, persona }] = visit
+      browserVisits.push({ origin, persona: persona ?? null })
+      return super.visitPage(...visit)
+    }
+  }
+  const browser = new NotedBrowser(broker, { launchBrowser: async () => assert.fail('no Chromium in this test') })
   const execution = new Execution(storage, { broker, browser, backend: stubBackend() })
   t.after(() => { try { (execution as unknown as { close?: () => void }).close?.() } catch { /* best-effort */ } })
   const internals = execution as unknown as ExecutionInternals

@@ -1,26 +1,18 @@
 /**
- * Canonicalizes and matches operator-approved endpoint path patterns through the shared scope
- * path primitive, keeping admission, leases, denylists, and approvals on one interpretation.
+ * Which writes are non-destructive (`evaluateLeaseEligibility`), and the canonical header digest of a single-use approval.
  */
 import { createHash } from 'node:crypto'
 import {
-  deriveOperatorPrefixPatternFromNormalized,
   evaluateClientApprovalLeaseEligibility,
   HOST_NONDESTRUCTIVE_LEASE_METHOD,
   HOST_NONDESTRUCTIVE_LEASE_PATTERN,
-  isConcreteApprovalIdSegment,
   hasDestructiveActionToken,
   isHighRiskOrExternalMutationPath,
-  isHostNonDestructiveLease,
   isNonDestructiveMutationMethod,
   isPrefixApprovalPattern,
   NON_DESTRUCTIVE_MUTATION_METHODS,
 } from '../domain/approval.ts'
-import type {
-  ApprovalLeaseScope,
-  ApprovalPathPatternSource,
-  ApprovedEndpointPattern,
-} from '../domain/approval.ts'
+import type { ApprovalLeaseScope } from '../domain/approval.ts'
 import { canonicalPathAndQuery, detectMethodOverride } from './core/scope/policy.ts'
 import { LEASE_BODY_SCAN_MAX_CHARS } from './core/scope/lease-body-walk.ts'
 import {
@@ -44,48 +36,16 @@ export {
   HOST_NONDESTRUCTIVE_LEASE_METHOD,
   HOST_NONDESTRUCTIVE_LEASE_PATTERN,
   isHighRiskOrExternalMutationPath,
-  isHostNonDestructiveLease,
   isNonDestructiveMutationMethod,
   isPrefixApprovalPattern,
   NON_DESTRUCTIVE_MUTATION_METHODS,
 }
 export type {
-  ApprovalPathPatternSource,
   LeaseEligibilityCode,
   LeaseEligibilityInput,
   LeaseEligibilityResult,
   LeaseEligibilityScope,
   LeaseMatchContext,
-}
-
-const PLACEHOLDER_SEGMENT = /^(?::[A-Za-z0-9_]+|\{[A-Za-z0-9_]+\}|\[[A-Za-z0-9_]+\])$/
-
-/**
- * True only for genuinely identifier-shaped path segments (numeric, UUID, Mongo id, long hex,
- * prefixed id, or a high-entropy opaque token). A wildcard in an approved endpoint pattern must
- * never match a sibling verb or a literal path word: that is how an approval for
- * `POST /api/items/<id>` used to cover `POST /api/items/delete`.
- */
-function isConcreteIdSegment(segment: string): boolean {
-  return isConcreteApprovalIdSegment(segment)
-}
-
-function isIdLikeSegment(segment: string): boolean {
-  return PLACEHOLDER_SEGMENT.test(segment) || isConcreteIdSegment(segment)
-}
-
-export interface NormalizeApprovalPathOptions {
-  /**
-   * Provenance of the input path (SECURITY-REAUDIT 1.3 / R3-H-9 / R4-H-1):
-   * - `'card_path'` (default): worker-originated path from an approval card or target request.
-   *   Literal `*` and `**` segments are escaped to `%2a` / `%2a%2a` so they match ONLY the exact
-   *   literal path segment and never produce a wildcard or prefix glob. Concrete ID segments
-   *   (numeric, UUID, Mongo ID, etc.) still generalize to `*`.
-   * - `'operator_explicit'`: pattern explicitly authored by a human operator. Preserves `*`
-   *   (single ID-shaped segment wildcard), `:id`/`{id}`/`[id]` placeholders, and trailing `**`
-   *   (prefix wildcard, requiring at least two fixed non-wildcard prefix segments).
-   */
-  source?: ApprovalPathPatternSource
 }
 
 export interface ApprovalPathGlobInspection {
@@ -193,73 +153,22 @@ export function computeApprovalHeadersDigest(
   return `hdr:${createHash('sha256').update(JSON.stringify(pairs), 'utf8').digest('hex')}`
 }
 
-export function normalizeApprovalPathPattern(
-  pathAndQuery: string,
-  options?: NormalizeApprovalPathOptions,
-): string {
-  const source: ApprovalPathPatternSource = options?.source ?? 'card_path'
-  const canonical = canonicalPathAndQuery(pathAndQuery)
-  if (canonical === null) return ''
-  let pathname = canonical.split('?', 1)[0]!
-  pathname = pathname.replace(/\/{2,}/g, '/')
-  if (pathname.length > 1 && pathname.endsWith('/')) {
-    pathname = pathname.slice(0, -1)
-  }
-
-  const segments = pathname.split('/').map((seg, idx) => {
-    if (idx === 0 && seg === '') return ''
-    if (!seg) return ''
-    if (seg === '*' || seg === '**') {
-      if (source === 'operator_explicit') return seg
-      // Escape literal worker-submitted glob segments so they match only the exact literal segment
-      // and never become an ID wildcard or prefix glob (R3-H-9 / SECURITY-REAUDIT 1.3).
-      return seg === '**' ? '%2a%2a' : '%2a'
-    }
-    if (source === 'operator_explicit' ? isIdLikeSegment(seg) : isConcreteIdSegment(seg)) {
-      return '*'
-    }
-    return seg.toLowerCase()
-  })
-
-  return segments.join('/') || '/'
-}
-
-/**
- * Derive an explicit operator-authored prefix pattern (e.g. `/api/v1/users/123` -> `/api/v1/**`,
- * `/_actions/courses/redeem` -> `/_actions/courses/**`) from a worker-submitted request path.
- *
- * R3-H-9 / R4-H-1 invariants: returns `null` whenever the card path contains ANY glob
- * metacharacter (`*`), is malformed, has fewer than two concrete fixed prefix segments
- * (rejecting bare `/**` and single-segment `/api/**`), or targets a high-risk prefix base.
- */
-export function deriveOperatorPrefixPattern(pathAndQuery: string): string | null {
-  if (hasApprovalPathGlobMetacharacters(pathAndQuery)) return null
-  const normalized = normalizeApprovalPathPattern(pathAndQuery, { source: 'card_path' })
-  if (!normalized) return null
-  return deriveOperatorPrefixPatternFromNormalized(normalized, false)
-}
-
 // ---------------------------------------------------------------------------
 // Single authoritative lease-eligibility predicate (R4-H-1)
 //
-// Evaluated at match time across ALL THREE `leaseAuthorizes` steps (`route`,
-// `prefix`, `host_nondestructive`), `RequestAdmissionEngine`, Judge Stage 1B
-// (`approval-judge.ts`), and (via `evaluateClientApprovalLeaseEligibility`) the
-// Queue UI so enforcement and operator consent copy can never drift apart.
+// Asked by the local-lab recon guard (`approval-judge-stages.ts`): which writes of a shared explore hop destroy nothing.
 // ---------------------------------------------------------------------------
 
 /**
  * Single authoritative lease-eligibility predicate (R4-H-1).
  *
- * Evaluates whether a request is eligible for durable approval lease / pattern authorization
- * under the requested scope (`'route'`, `'prefix'`, `'host_nondestructive'`, or `'any'` for
- * broker admission pre-check before delegating to `grant.approvalLeases`):
- *   1. NEVER overrides `prod_readonly` (`readonly_environment`) under any scope.
- *   2. NEVER allows non-overridable structural risks (RCE proof, race burst, method-override
+ * Evaluates whether a request is non-destructive enough for the requested scope (`'route'`, `'prefix'`,
+ * `'host_nondestructive'`, or `'any'`):
+ *   1. NEVER allows non-overridable structural risks (RCE proof, race burst, method-override
  *      carriers, compressed bodies, >64 KiB bodies, unscannable bodies, malformed multipart).
- *   3. Refuses `DELETE`, structural mutations, GraphQL mutations/unverified probes, and
+ *   2. Refuses `DELETE`, structural mutations, GraphQL mutations/unverified probes, and
  *      destructive/malformed JSON-RPC payloads (with explicit Stage 1B exact-route opt-in).
- *   4. On `'prefix'`, `'host_nondestructive'`, and `'any'` (broker pre-check): enforces
+ *   3. On `'prefix'`, `'host_nondestructive'`, and `'any'` (broker pre-check): enforces
  *      `isHighRiskOrExternalMutationPath`, `hostFloor !== 'high'`, `POST|PUT|PATCH` only,
  *      no worker globs, >= 2 fixed prefix segments (for `'prefix'`), no JSON-RPC mutations,
  *      and no query- or body-carried destructive/privilege fields.
@@ -268,16 +177,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
   const method = (input.method || '').trim().toUpperCase()
   const pathAndQuery = input.pathAndQuery || '/'
 
-  // 1. NEVER allow any approval lease to override `prod_readonly` (`readonly_environment`).
-  if (input.environmentMode === 'prod_readonly') {
-    return {
-      eligible: false,
-      code: 'readonly_environment',
-      reason: 'Read-only environments (prod_readonly) never permit approval lease overrides.',
-    }
-  }
-
-  // 2. Universal non-overridable structural invariants (apply across ALL scopes).
+  // 1. Universal non-overridable structural invariants (apply across ALL scopes).
   if (input.isRceProof) {
     return { eligible: false, code: 'non_overridable_structural', reason: 'RCE proofs are never eligible for approval leases.' }
   }
@@ -313,7 +213,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     }
   }
 
-  // 3. Structural mutations, GraphQL mutations, and destructive/malformed JSON-RPC.
+  // 2. Structural mutations, GraphQL mutations, and destructive/malformed JSON-RPC.
   const explicitRouteStructural = input.scope === 'route' && input.allowExplicitRouteStructural === true
   const { jsonRpc, graphqlBody } = classifyLeaseMutationCarriers(input, pathAndQuery, effectiveMethod)
 
@@ -361,14 +261,13 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     return { eligible: true }
   }
 
-  // 4. Broad scopes (`prefix`, `host_nondestructive`) and broker admission pre-check (`any`).
+  // 3. Broad scopes (`prefix`, `host_nondestructive`) and broker admission pre-check (`any`).
   const clientScope: ApprovalLeaseScope = input.scope === 'any' ? 'host_nondestructive' : input.scope
   const clientCheck = evaluateClientApprovalLeaseEligibility({
     scope: clientScope,
     method: effectiveMethod,
     pathAndQuery,
     ...(input.riskLevel !== undefined ? { riskLevel: input.riskLevel } : {}),
-    ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
     ...(input.scope === 'prefix' && input.routePattern !== undefined ? { routePattern: input.routePattern } : {}),
   })
   if (!clientCheck.eligible) {
@@ -384,139 +283,8 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     return {
       eligible: false,
       code: 'high_risk_floor',
-      reason: 'High-risk requests must be evaluated by the Safety Judge / human operator and cannot use a lease.',
+      reason: 'High-risk requests must be decided by a human operator and cannot use a lease.',
     }
   }
   return leaseCarrierRefusal(jsonRpc, graphqlBody, pathAndQuery, input) ?? { eligible: true }
-}
-
-/**
- * Normalized segment view used for pattern matching. `wildcard` is true only for `*` and for
- * segments that are genuinely identifier-shaped; literals must match exactly (case-insensitively).
- * `**` is reserved for an explicit operator-approved prefix pattern and is only honoured as the
- * final segment with at least two fixed non-wildcard prefix segments (R4-H-1).
- */
-interface ApprovalPathSegment {
-  value: string
-  wildcard: boolean
-}
-
-function parseApprovalPathSegments(
-  pathAndQuery: string,
-  source: ApprovalPathPatternSource,
-): ApprovalPathSegment[] {
-  const normalized = normalizeApprovalPathPattern(pathAndQuery, { source })
-  if (!normalized) return []
-  return normalized
-    .split('/')
-    .filter(Boolean)
-    .map(segment => {
-      if (segment === '**') return { value: '**', wildcard: false }
-      if (segment === '*') return { value: '*', wildcard: true }
-      return { value: segment, wildcard: false }
-    })
-}
-
-/**
- * Parse a stored `ApprovedEndpointPattern.pathPattern` using its provenance `source` (defaulting
- * missing/legacy `source` to `'card_path'`, NEVER `'operator_explicit'`).
- *
- * - In `'card_path'` mode: `**` is NEVER honoured as a prefix glob (escaped to `%2a%2a`),
- *   template placeholders (`:id`, `{id}`) stay literal, and already-normalized single-segment
- *   ID wildcards (`*`, emitted when normalizing `/api/orders/123` -> `/api/orders/*`) remain
- *   ID-only wildcards (matching concrete ID segments only, never sibling verbs or literal `*`).
- * - In `'operator_explicit'` mode: preserves `*`, `:id`/`{id}`/`[id]` -> `*`, and trailing `**`.
- */
-function parseStoredPatternSegments(
-  pathPattern: string,
-  source: ApprovalPathPatternSource,
-): ApprovalPathSegment[] {
-  if (source === 'operator_explicit') {
-    return parseApprovalPathSegments(pathPattern, 'operator_explicit')
-  }
-  const canonical = canonicalPathAndQuery(pathPattern)
-  if (canonical === null) return []
-  let pathname = canonical.split('?', 1)[0]!
-  pathname = pathname.replace(/\/{2,}/g, '/')
-  if (pathname.length > 1 && pathname.endsWith('/')) {
-    pathname = pathname.slice(0, -1)
-  }
-  return pathname
-    .split('/')
-    .filter(Boolean)
-    .map(seg => {
-      if (seg === '**') return { value: '%2a%2a', wildcard: false }
-      if (seg === '*') return { value: '*', wildcard: true }
-      if (isConcreteIdSegment(seg)) return { value: '*', wildcard: true }
-      return { value: seg.toLowerCase(), wildcard: false }
-    })
-}
-
-export function matchesApprovedEndpointPattern(
-  target: { origin: string; method: string; pathAndQuery: string },
-  patterns: readonly (ApprovedEndpointPattern & { source?: ApprovalPathPatternSource })[] | undefined,
-  matchContext?: LeaseMatchContext,
-): ApprovedEndpointPattern | undefined {
-  if (!patterns?.length) return undefined
-  const targetOrigin = normalizeOriginKey(target.origin)
-  const targetMethod = target.method.toUpperCase()
-  const targetNormalized = normalizeApprovalPathPattern(target.pathAndQuery, { source: 'card_path' })
-  if (!targetNormalized) return undefined
-  const targetSegs = parseApprovalPathSegments(target.pathAndQuery, 'card_path')
-
-  for (const pattern of patterns) {
-    if (normalizeOriginKey(pattern.origin) !== targetOrigin) continue
-    if (pattern.method.toUpperCase() !== targetMethod) continue
-    // R4-H-1: Missing/legacy `source` defaults to `'card_path'` — NEVER `'operator_explicit'`.
-    const patternSource: ApprovalPathPatternSource = pattern.source ?? 'card_path'
-    const patSegs = parseStoredPatternSegments(pattern.pathPattern, patternSource)
-    if (patSegs.length === 0) continue
-
-    const prefixWildcard = patternSource === 'operator_explicit' && patSegs[patSegs.length - 1]!.value === '**'
-    // `**` is an explicit operator-approved prefix pattern. It is only valid as the last segment,
-    // only when explicitly operator-authored (`source: 'operator_explicit'`), and must carry at
-    // least TWO fixed non-wildcard prefix segments (`fixedLength >= 2`).
-    if (patSegs.some((seg, i) => seg.value === '**' && i !== patSegs.length - 1)) continue
-    const fixedLength = prefixWildcard ? patSegs.length - 1 : patSegs.length
-    if (prefixWildcard) {
-      if (fixedLength < 2) continue
-      if (patSegs.slice(0, fixedLength).some(seg => seg.wildcard)) continue
-    }
-    if (prefixWildcard ? targetSegs.length < fixedLength : targetSegs.length !== fixedLength) continue
-
-    let matched = true
-    for (let i = 0; i < fixedLength; i += 1) {
-      const pat = patSegs[i]!
-      const seg = targetSegs[i]!
-      if (pat.wildcard) {
-        // Wildcards (explicit `*`, `:id`, `{id}`, or an ID-like literal normalized to `*`) only
-        // cover genuinely identifier-shaped targets. They never cover a sibling verb.
-        if (!seg.wildcard) {
-          matched = false
-          break
-        }
-      } else if (pat.value !== seg.value) {
-        matched = false
-        break
-      }
-    }
-    if (!matched) continue
-
-    // R4-H-1: Evaluate the single authoritative lease-eligibility predicate at match time on
-    // prefix patterns so high-risk paths, DELETE, GraphQL/JSON-RPC, body-destructive mutations,
-    // and prod_readonly are refused even for direct callers of matchesApprovedEndpointPattern.
-    if (prefixWildcard) {
-      const elig = evaluateLeaseEligibility({
-        ...matchContext,
-        scope: 'prefix',
-        origin: target.origin,
-        method: targetMethod,
-        pathAndQuery: target.pathAndQuery,
-        routePattern: pattern.pathPattern,
-      })
-      if (!elig.eligible) continue
-    }
-    return pattern
-  }
-  return undefined
 }

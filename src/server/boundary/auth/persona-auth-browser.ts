@@ -3,6 +3,7 @@
  * (operator-recorded storageState) authentication with auto-refresh.
  */
 
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
@@ -40,7 +41,9 @@ import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-service.ts'
 import { waitsForNews } from '../egress/lab-firestore-service.ts'
-import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import { answerLabVendorHop } from '../egress/lab-vendor-hop.ts'
+import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import {
   asRawCallerHeaders,
   singleHeaderValue,
@@ -49,9 +52,9 @@ import {
 import type { LabVendorSession, VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { httpsAskedOfLab, metaTagHttpsRule } from './sign-in-lab-reachability.ts'
-import { SessionLivenessError } from './session-liveness.ts'
+import type { FailedSessionRefresh } from './session-liveness-refusal.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
 import { attachSignInCdpGate } from './sign-in-cdp-gate.ts'
@@ -112,9 +115,13 @@ export async function installFormContextEgressGuards(
   await installBrowserContextEgressGuards(context, {
     blockedReason: 'Blocked by Kovo scope.',
     allowPlaintextWebSocket: url => isLoopbackLiteral(url.hostname),
-    allowWebSocket: async url =>
-      policy.isExactAllowlisted(url.origin) &&
-      (await deps.browserHostSafety(url.origin, policy)).safe,
+    allowWebSocket: async url => {
+      if (!policy.isExactAllowlisted(url.origin)) return false
+      const safety = await deps.browserHostSafety(url.origin, policy)
+      // The guard closes the socket on an error, as on a refusal.
+      if (isErr(safety)) throw new PersonaAuthError('AUTH_FAILED', safety.error.reason)
+      return safety.value.safe
+    },
     wsRelay: authWsRelayOf({ current: policy }),
   })
 }
@@ -222,7 +229,9 @@ export async function installFormLoginRouteGuard(
       return await refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
     // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
     // host pinned at launch must still resolve to the pinned address set.
-    const safety = await deps.browserHostSafety(origin, guard.policy)
+    const looked = await deps.browserHostSafety(origin, guard.policy)
+    if (isErr(looked)) return await refused('kovo', looked.error.reason)
+    const safety = looked.value
     if (!safety.safe)
       return await refused(
         'kovo',
@@ -445,6 +454,20 @@ export async function installFormLoginRouteGuard(
   }
 }
 
+/** Whether `failure` proves the session over; a check that could not tell, or that nobody answered, does not. */
+function provesEnd(failure: FailedSessionRefresh): boolean {
+  switch (failure.kind) {
+    case 'session_ended':
+      return true
+    case 'session_undecided':
+    case 'session_unchecked':
+    case 'origin_refused':
+      return false
+    default:
+      return assertNever(failure)
+  }
+}
+
 /**
  * Universal, IdP-agnostic browser session authentication & auto-refresh.
  * Loads the persona's persisted Playwright `storageState` bundle into a headless Chromium
@@ -463,10 +486,10 @@ export async function browserSessionLoginStrategy(
   tenantId?: string | null,
   runId?: string,
   persist = true,
-): Promise<AuthenticateResult> {
+): Promise<Result<AuthenticateResult, FailedSessionRefresh>> {
   const project = storage.project(projectId)
   const effectiveTenantId = tenantId !== undefined ? tenantId : (project.tenantId ?? null)
-  const allowLocalLab = project.environment === 'local-lab' && isLocalLabEnvEnabled()
+  const allowLocalLab = isLabProject(project)
   // Resolved per refresh by the refresher from this or the bundle's same-origin calibration URL — never `loginUrl`.
   const explicitVerifyPath = typeof config.verifyPath === 'string' ? config.verifyPath : undefined
 
@@ -539,15 +562,13 @@ export async function browserSessionLoginStrategy(
             ...(deps.launchBrowserSession ? { launchBrowser: deps.launchBrowserSession } : {}),
             resolveHost: deps.resolveHost,
           })
+          // Proven-dead session: bump the vault epoch so concurrent holders fail closed.
+          if (isErr(refreshed) && provesEnd(refreshed.error))
+            revokePersona(revocationRunKey, persona.id)
           return refreshed
         } catch (err) {
           if (err instanceof KillSwitchTrippedError) throw err
           if (err instanceof BrowserSessionRefreshBlockedError) throw err
-          // Proven-dead session: bump the vault epoch so concurrent holders fail closed; typed verdict is never relabelled.
-          if (err instanceof SessionLivenessError) {
-            if (err.verdict.status === 'dead') revokePersona(revocationRunKey, persona.id)
-            throw err
-          }
           if (deps.killSwitch.isActive(effectiveTenantId))
             deps.killSwitch.assertAllowed(effectiveTenantId)
           if (isBrowserRefreshAbortedError(err) || err instanceof PersonaAuthError) throw err // never re-labelled AUTH_FAILED
@@ -563,7 +584,9 @@ export async function browserSessionLoginStrategy(
     )
   }
 
-  const initial = await runRefreshOnce(signal)
+  const first = await runRefreshOnce(signal)
+  if (isErr(first)) return first
+  const initial = first.value
 
   // Refresh cadence: explicit config, else the refreshed JWT credential's own `iat`/`exp` refresh point (over the same
   // wire headers + jar cookies the refresh read), clamped into the browser band.
@@ -579,7 +602,7 @@ export async function browserSessionLoginStrategy(
     }),
   )
 
-  return {
+  return ok({
     personaId: persona.id,
     handle: persona.handle,
     adapterUsed: 'browser_session',
@@ -588,12 +611,11 @@ export async function browserSessionLoginStrategy(
     refreshIntervalSec,
     // The refresh IS this strategy's login (same stored storageState re-mint): no distinct re-login to fall back to.
     refresh: Object.assign(
-      async (refreshSignal?: AbortSignal) => {
-        await runRefreshOnce(refreshSignal)
-      },
+      async (refreshSignal?: AbortSignal) =>
+        mapResult(await runRefreshOnce(refreshSignal), () => 'renewed' as const),
       { recovery: 'none' as const },
     ),
     ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session: initial.session,
-  }
+  })
 }

@@ -20,14 +20,19 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 
-import { scrubOutboundRequestPlane } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
+import {
+  scrubOutboundRequestPlane,
+  sentHeadersOf,
+} from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import {
   asScrubbedOutboundHeaders,
+  sentHeaderFields,
   singleHeaderValue,
   toLosslessHeaderList,
 } from '../src/server/core/http/header-planes.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { watchedRun } from './helpers/watched-run.ts'
 
@@ -112,14 +117,14 @@ describe('asScrubbedOutboundHeaders', () => {
     assert.throws(
       () =>
         asScrubbedOutboundHeaders({
-          headers: {},
+          headers: sentHeadersOf({}),
           routingHeaders: {},
           credentialFingerprint: `Bearer ${secret}`,
         }),
       TypeError,
     )
     const ok = asScrubbedOutboundHeaders({
-      headers: { accept: '*/*' },
+      headers: sentHeadersOf({ accept: '*/*' }),
       routingHeaders: {},
       credentialFingerprint: null,
     })
@@ -175,7 +180,7 @@ describe('scrubOutboundRequestPlane (broker)', () => {
       personaHandle: null,
       provenance,
     })
-    assert.equal(plane.headers['x-csrf-token'], '[redacted]')
+    assert.equal(sentHeaderFields(plane.headers)['x-csrf-token'], '[redacted]')
   })
 
   it('a case-variant duplicate Authorization attests no fingerprint (fail closed)', () => {
@@ -218,7 +223,15 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
     })
     const secretPath = run.personas.get('principal_a')?.secretPath
     assert.ok(secretPath)
-    const { factLog, recordedExchanges, exchangeMeta } = egress
+    const { factLog, recordedExchanges } = egress
+    // What the run's own role-denial ledger is told of each hop: the one reader of its attested session digest.
+    const custody: LiveRoleDenialExchange[] = []
+    const { ledger } = egress.liveRoleDenial
+    const recordExchange = ledger.recordExchange.bind(ledger)
+    ledger.recordExchange = ex => {
+      custody.push(ex)
+      recordExchange(ex)
+    }
     const transport = createV9BrokerTransport(egress)
     const send = async (secret: string) => {
       writeFileSync(secretPath, secret) // the run reads the credential file again before each send
@@ -249,10 +262,14 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
       'a replayed revoked credential yields the identical digest',
     )
 
-    const metaFps = [first, rotated, replayed].map(
-      r => exchangeMeta.get(r.exchangeId!)?.credentialFingerprint,
+    assert.deepEqual(
+      custody.map(({ exchangeId, session }) => ({ exchangeId, session })),
+      [first, rotated, replayed].map((r, i) => ({
+        exchangeId: r.exchangeId,
+        session: { kind: 'attested', generation: engineFps[i] },
+      })),
+      'the recorded session custody carries the same digests',
     )
-    assert.deepEqual(metaFps, engineFps, 'recorded custody meta carries the same digests')
 
     for (const res of [first, rotated, replayed]) {
       const fact = factLog.getExchange(res.exchangeId!)
@@ -260,7 +277,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
       const leak = JSON.stringify([res, fact])
       assert.ok(!leak.includes(original) && !leak.includes(relogin), 'no raw secret leaks')
     }
-    const recordedJson = JSON.stringify([recordedExchanges, [...exchangeMeta.values()]])
+    const recordedJson = JSON.stringify([recordedExchanges, custody])
     assert.ok(!recordedJson.includes(original) && !recordedJson.includes(relogin))
   })
 })

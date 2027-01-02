@@ -35,7 +35,7 @@ const envOf = (env: Record<string, string>): string[] => {
   const argv = buildAttachForkRunArgs({
     ...{ runId: 'run-a', containerName: 'kovo-lab-fork-a', template, forkNetwork: 'forknet' },
     ...{ forkUser: '1000:1000', rootfs: { kind: 'own_image' }, owner: {}, env: {} },
-    ...{ ownMounts: [], addedMounts: [], droppedMounts: [] },
+    ...{ ownMounts: [], addedMounts: [], droppedMounts: [], engineCpus: { kind: 'unreported' } },
   })
   return argv.filter((_, at) => argv[at - 1] === '--env')
 }

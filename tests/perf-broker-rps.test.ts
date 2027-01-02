@@ -3,19 +3,14 @@ import test from 'node:test'
 import { defaultMaxRpsPerOrigin, maxRpsPerOriginCeiling } from '../src/domain.ts'
 import {
   BrokerCircuitOpen,
-  EXTERNAL_APEX_MAX_RPS_CAP,
-  EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
-  EXTERNAL_ORIGIN_MAX_RPS_CAP,
+  LOOPBACK_ORIGIN_MAX_IN_FLIGHT,
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, Transport } from '../src/server/boundary/transport/broker.ts'
 import {
   resolveBrokerPerOriginConcurrencyCap,
   resolveBrokerPerOriginRpsCap,
-  resolveExternalApexBucketKey,
-  resolveExternalApexRpsCap,
 } from '../src/server/target-load-policy.ts'
-import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -31,18 +26,15 @@ function makeExternalGrant(origins: readonly string[], opts: Partial<Grant> = {}
   }
 }
 
-test('default RPS and external concurrency constants are raised safely while keeping ceilings and 429 backoff intact', async () => {
+test('default RPS and concurrency constants are raised safely while keeping ceilings and 429 backoff intact', async () => {
   assert.equal(defaultMaxRpsPerOrigin, 10)
   assert.equal(maxRpsPerOriginCeiling, 200)
-  assert.equal(EXTERNAL_ORIGIN_MAX_IN_FLIGHT, 4)
-  assert.equal(EXTERNAL_ORIGIN_MAX_RPS_CAP, 20)
+  assert.equal(LOOPBACK_ORIGIN_MAX_IN_FLIGHT, 24)
   assert.equal(LOOPBACK_ORIGIN_MAX_RPS_CAP, 200)
-  assert.equal(EXTERNAL_APEX_MAX_RPS_CAP, 45)
-  assert.equal(resolveBrokerPerOriginConcurrencyCap('https://api.example.test'), 4)
-  assert.equal(resolveBrokerPerOriginRpsCap('https://api.example.test', 50), 20)
-  assert.equal(resolveBrokerPerOriginRpsCap('http://127.0.0.1:8080', 50), 50)
+  assert.equal(resolveBrokerPerOriginConcurrencyCap({}), 24)
+  assert.equal(resolveBrokerPerOriginRpsCap(50), 50)
 
-  // Verify external origin allows 4 concurrent in-flight requests (and strictly caps at 4).
+  // One origin gets 24 concurrent in-flight requests, and strictly no more.
   let active = 0
   let peak = 0
   const origin = 'https://concurrency.example.test'
@@ -57,16 +49,16 @@ test('default RPS and external concurrency constants are raised safely while kee
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport,
   })
-  const grant = makeExternalGrant([origin], { maxRpsPerOrigin: 20 })
+  const grant = makeExternalGrant([origin], { maxRpsPerOrigin: 200 })
   await Promise.all(
-    Array.from({ length: 8 }, (_, i) =>
+    Array.from({ length: 40 }, (_, i) =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin, method: 'GET', pathAndQuery: `/slot/${i}` }, grant, AbortSignal.timeout(5_000)),
     ),
   )
-  assert.equal(peak, 4, `expected external origin peak in-flight to be 4, got ${peak}`)
+  assert.equal(peak, 24, `expected the origin's peak in-flight to be 24, got ${peak}`)
 
   // Verify 429 adaptive RPS halving still backs down smoothly (10 -> 5 -> 2) once throttling escalates origin-wide:
   // the first single-route 429 cools only `/a`; >= 2 distinct throttled templates escalate (W0-S4 route-scoped 429).
@@ -277,151 +269,44 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   assert.equal(broker500.isCircuitOpen(origin500), false, 'ordinary 500 across distinct paths stays route-scoped')
 })
 
-test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses loopback/local-lab, keeps per-origin caps independent, and cleans up on disposeRun', async () => {
-  // Helper unit invariants
-  assert.equal(resolveExternalApexRpsCap({}), 45)
-  assert.equal(resolveExternalApexRpsCap({ KOVO_EXTERNAL_APEX_MAX_RPS: '30' }), 30)
-  assert.equal(resolveExternalApexRpsCap({ KOVO_EXTERNAL_APEX_MAX_RPS: '9999' }), 200)
-  assert.equal(resolveExternalApexRpsCap({ KOVO_EXTERNAL_APEX_MAX_RPS: '0' }), 45)
-  assert.equal(resolveExternalApexRpsCap({ KOVO_EXTERNAL_APEX_MAX_RPS: 'invalid' }), 45)
+test('each origin is paced by its own bucket, siblings of one domain included', async () => {
+  const originA = 'https://per-origin-a.example.test'
+  const originB = 'https://per-origin-b.example.test'
+  const broker = new SealedRunBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
+  })
+  const grant = makeExternalGrant([originA, originB], { maxRpsPerOrigin: 3 })
 
-  assert.equal(resolveExternalApexBucketKey('https://a.example.test'), 'example.test')
-  assert.equal(resolveExternalApexBucketKey('https://api.sub.acme.co.uk'), 'acme.co.uk')
-  assert.equal(resolveExternalApexBucketKey('https://a.example.test', true), null)
-  assert.equal(resolveExternalApexBucketKey('http://127.0.0.1:8080'), null)
-  assert.equal(resolveExternalApexBucketKey('http://localhost:3000'), null)
-  assert.equal(resolveExternalApexBucketKey('http://10.0.0.5:8080'), null)
-  assert.equal(resolveExternalApexBucketKey('https://svc.lab.local'), null)
+  // 7 requests to originA at 3 req/s (burst 3) must pace >= ~1.0s (4 / 3 = 1.33s),
+  // while 3 requests to sibling originB finish immediately on originB's own bucket.
+  const startA = Date.now()
+  const promiseA = Promise.all(
+    Array.from({ length: 7 }, (_, i) =>
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        origin: originA, method: 'GET', pathAndQuery: `/a/${i}` }, grant, AbortSignal.timeout(8_000)),
+    ),
+  )
+  const startB = Date.now()
+  await Promise.all(
+    Array.from({ length: 3 }, (_, i) =>
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        origin: originB, method: 'GET', pathAndQuery: `/b/${i}` }, grant, AbortSignal.timeout(5_000)),
+    ),
+  )
+  const elapsedB = Date.now() - startB
+  await promiseA
+  const elapsedA = Date.now() - startA
 
-  // 4. Per-origin cap remains enforced independently when below the apex ceiling (45 req/s).
-  // It runs concurrently with parts 1+3 (its pacing window overlaps theirs), so the apex ceiling
-  // is pinned through the broker option rather than the process-wide env those parts mutate.
-  const perOriginPart = (async () => {
-    const originA = 'https://per-origin-a.example.test'
-    const originB = 'https://per-origin-b.example.test'
-    const broker = new SealedRunBroker({
-      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-      transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
-      externalApexMaxRps: 45,
-    })
-    const grant = makeExternalGrant([originA, originB], { maxRpsPerOrigin: 3 })
-
-    // 7 requests to originA at 3 req/s (burst 3) must pace >= ~1.0s (4 / 3 = 1.33s),
-    // while 3 requests to sibling originB finish immediately on originB's own bucket.
-    const startA = Date.now()
-    const promiseA = Promise.all(
-      Array.from({ length: 7 }, (_, i) =>
-        broker.executeHttp({
-          hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null },
-          origin: originA, method: 'GET', pathAndQuery: `/a/${i}` }, grant, AbortSignal.timeout(8_000)),
-      ),
-    )
-    const startB = Date.now()
-    await Promise.all(
-      Array.from({ length: 3 }, (_, i) =>
-        broker.executeHttp({
-          hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null },
-          origin: originB, method: 'GET', pathAndQuery: `/b/${i}` }, grant, AbortSignal.timeout(5_000)),
-      ),
-    )
-    const elapsedB = Date.now() - startB
-    await promiseA
-    const elapsedA = Date.now() - startA
-
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'sibling-origin-bucket',
-      ms: elapsedB,
-      budgetMs: 500,
-    })
-    assert.ok(elapsedA >= 1_000, `originA per-origin cap (3 req/s) must still pace 7 requests >= 1000ms, got ${elapsedA}ms`)
-  })()
-
-  const apexParts = (async () => {
-    // 1. Aggregate cap across a.example.test, b.example.test, c.example.test sharing registrable apex `example.test`.
-    // Each subdomain allows 10 req/s (30 tokens combined if uncapped), but shared apex cap = 6 req/s (burst = 6),
-    // so 18 requests across the 3 subdomains require (18 - 6) / 6 = ~2.0s.
-    await withEnv({ KOVO_EXTERNAL_APEX_MAX_RPS: '6' }, async () => {
-      const origins = ['https://a.example.test', 'https://b.example.test', 'https://c.example.test']
-      const broker = new SealedRunBroker({
-        resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-        transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
-      })
-      const grant = makeExternalGrant(origins, { maxRpsPerOrigin: 10 })
-
-      const start = Date.now()
-      await Promise.all(
-        Array.from({ length: 18 }, (_, i) =>
-          broker.executeHttp(
-            {
-              hopCustody: 'host_choreography',
-              egress: { plane: 'script_http', roundId: null },
-              origin: origins[i % origins.length], method: 'GET', pathAndQuery: `/apex/${i}`, runId: 'run-alpha' },
-            grant,
-            AbortSignal.timeout(10_000),
-          ),
-        ),
-      )
-      const elapsedMs = Date.now() - start
-      assert.ok(
-        elapsedMs >= 1_650,
-        `expected shared apex cap (6 req/s, burst 6) to pace 18 requests across 3 subdomains >= 1650ms, got ${elapsedMs}ms`,
-      )
-      assert.equal(broker.getApexBucketCount(), 1, 'all 3 subdomains must share a single apex bucket')
-
-      // 2. Concurrent run reference counting + clean disposal via disposeRun().
-      await broker.executeHttp(
-        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
-          origin: origins[0], method: 'GET', pathAndQuery: '/run-beta', runId: 'run-beta' },
-        grant,
-        AbortSignal.timeout(5_000),
-      )
-      broker.disposeRun('run-alpha')
-      assert.equal(broker.getApexBucketCount(), 1, 'apex bucket must persist while run-beta still references it')
-      broker.disposeRun('run-beta')
-      assert.equal(broker.getApexBucketCount(), 0, 'disposeRun must release unreferenced apex buckets cleanly')
-    })
-
-    // 3. Loopback origins bypass the external apex cap even when KOVO_EXTERNAL_APEX_MAX_RPS is very low.
-    await withEnv({ KOVO_EXTERNAL_APEX_MAX_RPS: '2', KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      const loopbackOrigins = ['http://127.0.0.1:19101', 'http://127.0.0.1:19102', 'http://localhost:19103']
-      const broker = new SealedRunBroker({
-        resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-        transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
-      })
-      const grant: Grant = {
-        origin: loopbackOrigins[0],
-        tier: 1,
-        maxRpsPerOrigin: 20,
-        allowLocalLab: true,
-        canRead: o => loopbackOrigins.includes(o),
-        audit: () => undefined,
-      }
-      const start = Date.now()
-      await Promise.all(
-        Array.from({ length: 18 }, (_, i) =>
-          broker.executeHttp(
-            {
-              hopCustody: 'host_choreography',
-              egress: { plane: 'script_http', roundId: null },
-              origin: loopbackOrigins[i % loopbackOrigins.length], method: 'GET', pathAndQuery: `/local/${i}` },
-            grant,
-            AbortSignal.timeout(5_000),
-          ),
-        ),
-      )
-      const elapsedMs = Date.now() - start
-      checkPerfBudget({
-        file: import.meta.filename,
-        name: 'loopback-apex-bypass',
-        ms: elapsedMs,
-        budgetMs: 800,
-      })
-      assert.equal(broker.getApexBucketCount(), 0, 'loopback origins must never create external apex buckets')
-    })
-  })()
-
-  await Promise.all([apexParts, perOriginPart])
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'sibling-origin-bucket',
+    ms: elapsedB,
+    budgetMs: 500,
+  })
+  assert.ok(elapsedA >= 1_000, `originA per-origin cap (3 req/s) must still pace 7 requests >= 1000ms, got ${elapsedA}ms`)
 })

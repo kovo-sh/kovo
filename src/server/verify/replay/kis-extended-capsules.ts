@@ -23,8 +23,6 @@ import {
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
 import type { SelfRoleGrantInput } from '../../kernel/oracles/self-grant/types.ts'
-import type { EnrollmentArm } from '../../kernel/oracles/cross-account-enrollment.ts'
-import { sessionEvidenceTagsOf } from '../../kernel/fact-graph/types.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 import {
@@ -34,7 +32,13 @@ import {
   kisCapturedArmIdentityOf,
   withKisArmIdentity,
 } from './kis-arm-identity.ts'
-import type { ArmSenders } from './kis-arm-sender.ts'
+import {
+  actorFieldsOf,
+  armSenderOfIdentity,
+  type ArmSenders,
+  personasOfSenders,
+  rawActorFieldsOf,
+} from './kis-arm-sender.ts'
 import {
   captureConservationInput,
   conservationArms,
@@ -61,6 +65,7 @@ import {
   type KisArmHolder,
 } from './kis-capsule-arms.ts'
 import { causalCapsuleCanaries } from './kis-causal-canaries.ts'
+import { withSealedProberIdentity } from './kis-causal-prober-identity.ts'
 import {
   causalCapsuleClaimsOf,
   causalKisVerdictOf,
@@ -240,7 +245,9 @@ function scenarioClaims(c: TappedCapsule): {
         anonControls: [i.anonPrivate.before.exchangeId, i.anonPrivate.after.exchangeId],
         transcript: i.transcript.map(x => x.exchangeId),
       },
-      personas: [],
+      personas: personasOfSenders(
+        i.transcript.map(x => armSenderOfIdentity(kisCapturedArmIdentityOf(x).armIdentity)),
+      ),
     }
   }
   if (c.family === 'same_tenant_refused_then_done') {
@@ -369,7 +376,10 @@ export function captureCausalProofSnapshot(
       reason: v.reason,
     },
     // systemic-7f3a7c1298: every ledger arm records its identity explicitly (a live arm with none: `fact_log_unbound`).
-    causal: { ...request, ledger: request.ledger.map(capturedLedgerArm) } as KisCausalProofInput,
+    causal: {
+      ...withSealedProberIdentity(request),
+      ledger: request.ledger.map(capturedLedgerArm),
+    } as KisCausalProofInput,
     // Read by the lead selector alone, never by the kernel or a replay.
     ...(meta.nonceReflection === undefined ? {} : { nonceReflection: meta.nonceReflection }),
   }
@@ -571,10 +581,7 @@ export function evaluateScenarioSnapshot(
 // ------------------------------------------------------------------------------------------------
 
 /** One sealed raw fact-ledger arm (a causal request's `ledger`, a refused-then-done or enrollment `transcript`). */
-type KisRawLedgerFact =
-  | KisCausalProofInput['ledger'][number]
-  | RefusedThenDoneInput['transcript'][number]
-  | EnrollmentArm
+type KisRawLedgerArm = Extract<KisArm, { readonly kind: 'raw' | 'enrollment' }>
 
 /**
  * `path` + its decoded query of a recorded `path?query` request line: a single-value record, or the ordered pairs when a
@@ -621,17 +628,15 @@ const orderOf = (e: {
 })
 
 /** A sealed raw ledger arm as a `KisFact` (`null`: no origin, status or absolute path recorded). */
-function rawLedgerFactOf(e: KisRawLedgerFact, schema: ArmIdentitySchema): KisFact | null {
+function rawLedgerFactOf(a: KisRawLedgerArm, schema: ArmIdentitySchema): KisFact | null {
+  const e = a.arm
   const line = e.pathAndQuery ? splitPathAndQuery(e.pathAndQuery) : null
   if (!e.origin || line === null || typeof e.status !== 'number') return null
   const requestBody = e.requestBody ?? e.requestJson
   const requestHeaders = headerBagOf(e.requestHeaders)
   const responseHeaders = headerBagOf(e.responseHeaders)
-  const actorPersona = 'actorPersona' in e ? e.actorPersona || null : null
-  const actorTenant = 'tenant' in e ? (e.tenant ?? null) : null
-  const actorRole = 'role' in e ? e.role : undefined
-  const wireAuthCustody = 'wireAuthCustody' in e ? e.wireAuthCustody : undefined
   const responseBinary = 'responseBinary' in e ? e.responseBinary : undefined
+  const identity = kisArmIdentityOf(e, schema)
   return {
     exchangeId: e.exchangeId,
     seq: e.seq,
@@ -645,14 +650,12 @@ function rawLedgerFactOf(e: KisRawLedgerFact, schema: ArmIdentitySchema): KisFac
     ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
     ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
     ...(responseBinary ? { responseBinary: { ...responseBinary } } : {}),
-    actorPersona,
-    actorTenant,
-    ...(actorRole !== undefined ? { actorRole } : {}),
-    ...(wireAuthCustody !== undefined ? { wireAuthCustody } : {}),
     // COUNCIL-ARM-IDENTITY W1 (systemic-7f3a7c1298): the arm's sealed identity rides its fact, version-gated.
-    ...kisArmIdentityOf(e, schema),
+    ...identity,
+    ...(a.kind === 'raw'
+      ? rawActorFieldsOf(a.arm)
+      : actorFieldsOf(armSenderOfIdentity(identity.armIdentity))),
     ...orderOf(e),
-    ...('actorPersona' in e ? sessionEvidenceTagsOf(e) : {}),
   }
 }
 
@@ -702,9 +705,8 @@ function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
     case 'fact':
       return a.arm
     case 'raw':
-      return rawLedgerFactOf(a.arm, schema)
     case 'enrollment':
-      return rawLedgerFactOf(a.arm, schema)
+      return rawLedgerFactOf(a, schema)
     case 'wire':
       return wireExchangeFactOf(a.arm, schema)
     case 'query_diff':

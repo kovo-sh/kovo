@@ -11,24 +11,27 @@
  *   labConfig runtime image, no lab `startCommand`), starts from the declared image with no repo at all.
  * - Boot launches name each container in the supervisor's run ledger BEFORE `docker run` (`writeAheadLabContainer`,
  *   under the run's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
- *   clean failure leaves an empty record (dropped by `clearBooting`) while a retained container stays named for
+ *   clean failure leaves an empty record (dropped when that boot ends) while a retained container stays named for
  *   `recoverAll()`.
  */
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import type { ContainerSupervisor, LabContainerStore } from '../sandbox/container-supervisor.ts'
 import { defaultResolveHost } from '../../boundary/egress/gateway-address.ts'
 import { planLabImageBuild } from './lab-build-executor.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, LabBootError, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
+import type { LabRunId } from './lab-run-id.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import {
   copyIntoLabVolumeClone,
   createLabVolumeClone,
   labVolumeCloneLabels,
+  volumeCloneError,
 } from './lab-fork-volume-clone.ts'
 
 /** Exclusive `0600` create (`wx`: never follows or reuses an existing path) for secret-bearing lab files. */
@@ -252,7 +255,7 @@ export async function reapLabLaunchContainers(
 export async function cloneLabPrimaryVolume(
   deps: { readonly docker: DockerRunner; readonly supervisor: ContainerSupervisor },
   input: {
-    readonly runId: string
+    readonly runId: LabRunId
     readonly data: LabPrimaryVolume
     readonly fromVolume: string
     readonly imageName: string
@@ -272,13 +275,11 @@ export async function cloneLabPrimaryVolume(
   const claim = { kind: 'volume', name: volumeName, scope: 'clone' } as const
   deps.supervisor.claimArtifact(runId, claim)
   try {
-    await createLabVolumeClone(deps.docker, { volumeName, labels }, signal)
+    const made = await createLabVolumeClone(deps.docker, { volumeName, labels }, signal)
+    unwrapOrThrow(made, volumeCloneError)
     const context = `lab volume clone "${service}"`
-    await copyIntoLabVolumeClone(
-      deps.docker,
-      { into, fromVolume, imageName, labels, context },
-      signal,
-    )
+    const copy = { into, fromVolume, imageName, labels, context }
+    unwrapOrThrow(await copyIntoLabVolumeClone(deps.docker, copy, signal), volumeCloneError)
   } catch (err) {
     const { status } = await deps.supervisor.cleanupDockerArtifacts({
       runId,

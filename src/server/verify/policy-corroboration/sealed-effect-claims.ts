@@ -84,30 +84,13 @@ export function storedSinkRouteOf(
   }
 }
 
-/** What the host saw happen: the application's records or their disclosure, or a stored input that ran as script. */
-export type SealedEffectAxis = 'state' | 'stored_sink_execution'
-
-export function sealedEffectAxisOf({ kind }: Pick<LiveEffectWitness, 'kind'>): SealedEffectAxis {
-  switch (kind) {
-    case 'stored_sink_execution':
-      return 'stored_sink_execution'
-    case 'disclosure':
-    case 'state_delta':
-    case 'authority_gain':
-    case 'credential_takeover':
-    case 'minted_credential_reach':
-      return 'state'
-    default:
-      return assertNever(kind, 'LiveEffectWitness')
-  }
-}
-
 /**
  * The one effect a lead is argued on, whatever class or oracle it is stored under: the key both the streaming review and
  * the close deduplicate on. A batched exchange holds several operations, and one exchange may show effects of several
  * kinds (it discloses a record and changes one): each is its own question, so its own review. A stored script whose page
  * has a declared route is one question however many pages of that route, or uploads through that input of that write, showed
- * it; another input of the same write is another question.
+ * it; another input of the same write is another question. An accepted write and the change another capsule of the same
+ * exchange read back are one question: what that write did.
  */
 export const canonicalSealedEffectKeyOf = (
   lead: Pick<StoredVerificationLead, 'origin' | 'operationKey'>,
@@ -115,7 +98,11 @@ export const canonicalSealedEffectKeyOf = (
   storedSink: StoredSinkRoute | 'none',
 ): string =>
   storedSink === 'none'
-    ? JSON.stringify([effectOperationOf(lead), effect.probeExchangeId, effect.kind])
+    ? JSON.stringify([
+        effectOperationOf(lead),
+        effect.probeExchangeId,
+        effect.kind === 'accepted_write' ? 'state_delta' : effect.kind,
+      ])
     : JSON.stringify([
         normalizeOrigin(lead.origin),
         storedSink.writeOperation,

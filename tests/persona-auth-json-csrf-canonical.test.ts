@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
 import type {
   PersonaAuthStrategyDeps,
@@ -14,6 +15,7 @@ import type {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { globalKillSwitch } from '../src/server/kill-switch.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -69,7 +71,7 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
       })
     },
     finishSession: (_sessionPath, session) => session,
-    browserHostSafety: async () => ({ safe: true, addresses: [] }),
+    browserHostSafety: async () => ok({ safe: true, addresses: [] }),
     createFormLoopbackProxy: async () => {
       throw new Error('proxy not used')
     },
@@ -81,22 +83,24 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
 
 async function login(prefetch: Prefetch, headers?: Record<string, string>): Promise<LoginCapture> {
   const capture: LoginCapture = { headers: {}, body: {} }
-  await jsonLoginStrategy(
-    deps(prefetch, capture),
-    { id: 'p-csrf', handle: 'csrf', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona,
-    {
-      adapter: 'json',
-      csrfPrefetchUrl: `${ORIGIN}/csrf`,
-      tokenJsonPath: 'access_token',
-      ...(headers ? { headers } : {}),
-    } as unknown as PersonaLoginConfig,
-    'u@csrf.example',
-    'pw-csrf',
-    ORIGIN,
-    'https_only',
-    undefined,
-    null,
-    false,
+  succeeded(
+    await jsonLoginStrategy(
+      deps(prefetch, capture),
+      { id: 'p-csrf', handle: 'csrf', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona,
+      {
+        adapter: 'json',
+        csrfPrefetchUrl: `${ORIGIN}/csrf`,
+        tokenJsonPath: 'access_token',
+        ...(headers ? { headers } : {}),
+      } as unknown as PersonaLoginConfig,
+      'u@csrf.example',
+      'pw-csrf',
+      ORIGIN,
+      'https_only',
+      undefined,
+      null,
+      false,
+    ),
   )
   return capture
 }

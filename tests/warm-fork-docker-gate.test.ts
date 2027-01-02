@@ -30,6 +30,7 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
+import { dockerSuites } from '../scripts/lib/mac-docker-suites.mts'
 import { RUN_SUITE, runSuiteOnTwoNodes } from '../scripts/lib/merge-docker-suite.mts'
 import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from '../scripts/lib/merge-train-kernel-review-child.mts'
@@ -512,7 +513,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     const lost = (node: string) => unplaced(`${node} unreachable`, node)
     const infra = (node: string | null) => exited(INFRA_FAULT_EXIT, node)
     const hung = (node: string | null) => exited(SUITE_TIMED_OUT_EXIT, node)
-    const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node })
+    const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node, output: '' })
     const cutOff: RowToolOutcome = {
       ...{ kind: 'failed', detail: '', node: 'b', output: '' },
       exit: { kind: 'timed_out', detail: '' },
@@ -1068,7 +1069,15 @@ kill -s TERM "$run"; wait "$run"`
     assert.equal(edited.rc, 0, edited.err)
     assert.deepEqual(edited.suites.toSorted(), WARM_RUNS)
     assert.ok(edited.err.includes(`docker resets (${WARM_SUITE})`), edited.err)
-    const other = await gate(['tests/plain.test.ts'])
+    const mjs = 'tests/stand-in-docker.test.mjs'
+    const inMjs = await gate([], {}, [], { [mjs]: tagged('node:24-alpine') })
+    assert.equal(inMjs.rc, 0, inMjs.err)
+    assert.deepEqual(
+      inMjs.suites.toSorted(),
+      [`node require=1 context=unset --test ${mjs}`, ...WARM_RUNS].toSorted(),
+    )
+    assert.ok(inMjs.err.includes(`docker resets (${mjs})`), inMjs.err)
+    const other = await gate(['tests/plain.test.ts', 'tests/plain.test.mjs'])
     assert.deepEqual([other.rc, other.calls], [0, []], other.err)
   })
 
@@ -1213,6 +1222,47 @@ kill -s TERM "$run"; wait "$run"`
     assert.deepEqual([other.rc, other.calls], [0, []], other.err)
   })
 
+  test('every test file of the real tree that carries the tag is found, by the landing and by the plain-suite list', async t => {
+    const { exec } = newCase(t)
+    const root = resolve(import.meta.dirname, '..')
+    const git = async (...args: string[]) => {
+      const r = await exec('git', ['-C', root, ...args], process.env)
+      assert.equal(r.status, 0, r.stderr)
+      return r.stdout.split('\n').filter(Boolean)
+    }
+    // Any ending: a suite in a kind of file that the lookups do not know is red here, not silently left out.
+    const carriers = await git('grep', '-l', '^ [*] @landing-docker-images ', 'HEAD', '--', 'tests')
+    const real = carriers
+      .map(hit => hit.slice('HEAD:'.length))
+      .filter(f => /\.test\.\w+$/.test(f))
+      .toSorted()
+    for (const ending of ['.test.ts', '.test.mjs'])
+      assert.ok(
+        real.some(f => f.endsWith(ending)),
+        `a tagged ${ending} suite`,
+      )
+    const listed = [...dockerSuites(root, ['HEAD'])].filter(([, s]) => s.images.length > 0)
+    assert.deepEqual(listed.map(([suite]) => suite).toSorted(), real)
+
+    // The real lane over a diff that adds every file. Its hook, called once a suite is needed, swaps the run for a list.
+    const [emptyTree = ''] = await git('hash-object', '-t', 'tree', '/dev/null')
+    const script = `set -euo pipefail
+eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
+docker_lane_checkout() { run_docker_suites() { shift; printf '%s\\n' "$@"; exit 0; }; }
+run_docker_fidelity "$ROOT" "$BASE" "$TIP" landing`
+    const [tip = ''] = await git('rev-parse', 'HEAD')
+    const env = { PATH: tools, MS, ROOT: root, BASE: emptyTree, TIP: tip }
+    const r = await exec(join(tools, 'bash'), ['-c', script], env)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.stdout.trim().split('\n').toSorted(), real)
+    const changed = /warm-fork docker resets \((.*)\)$/m.exec(r.stderr)?.[1]?.split(',') ?? []
+    assert.deepEqual(
+      real.filter(suite => !changed.includes(suite)),
+      [],
+      'a change to any of them runs them',
+    )
+  })
+
   test('every gated path exists, and the real isolation suites carry the tag with each image they start', () => {
     const root = resolve(import.meta.dirname, '..')
     for (const file of WARM_FILES) assert.ok(existsSync(join(root, file)), file)
@@ -1225,7 +1275,7 @@ kill -s TERM "$run"; wait "$run"`
     }
     // Every tagged suite with cases that only a KVM host can run says so.
     const podmanSuites: string[] = []
-    for (const suite of readdirSync(join(root, 'tests')).filter(f => f.endsWith('.test.ts'))) {
+    for (const suite of readdirSync(join(root, 'tests')).filter(f => /\.test\.\w+$/.test(f))) {
       const text = readFileSync(join(root, 'tests', suite), 'utf8')
       const [header = ''] = text.split('\n */\n', 1)
       if (!/^ \* @landing-docker-images /m.test(header)) continue

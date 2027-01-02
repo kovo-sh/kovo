@@ -16,12 +16,17 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Execution } from '../src/server/execution.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
+import { err, ok, type Result } from '../src/server/core/fx/result.ts'
+import type { EngineArgvFailure } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
+import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const KOVO = 'f00df00df00d'
 const PLAIN = 'http://api:3001'
@@ -35,16 +40,23 @@ const MINE = labOf('/work/app-a')
 const OTHER = labOf('/work/app-b')
 const OWN_API = `http://${MINE.own}-api:3001`
 
+/** What Docker's CLI answers when it exits 1 and says `stderr`. */
+const refused = (stderr: string) =>
+  err({
+    ...({ kind: 'exited', code: 1, stderr } as const),
+    message: `Docker command failed (container): ${stderr}`,
+  })
+
 /** Docker with these running labs, each with an `api`. Kovo is on their networks, and not on the one of `unjoined`. */
 function docker(running: Set<typeof MINE>, unjoined = new Set<typeof MINE>()) {
   const asked: string[] = []
   const state = { asked, broken: null as string | null }
-  const answer = async (argv: readonly string[]) => {
+  const answer = async (argv: readonly string[]): Promise<Result<string, EngineArgvFailure>> => {
     asked.push(argv.slice(0, 2).join(' '))
-    if (state.broken !== null) throw new Error(state.broken)
+    if (state.broken !== null) return refused(state.broken)
     if (argv[0] === 'ps')
-      return (
-        [...running].map(lab => `${lab.own} ${lab.project}\n`).join('') + '0123 some-other-app\n'
+      return ok(
+        [...running].map(lab => `${lab.own} ${lab.project}\n`).join('') + '0123 some-other-app\n',
       )
     assert.deepEqual(argv.slice(0, 2), ['container', 'inspect'])
     const networks = (labs: (typeof MINE)[]) =>
@@ -54,7 +66,7 @@ function docker(running: Set<typeof MINE>, unjoined = new Set<typeof MINE>()) {
           { Aliases: ['api', `${lab.own}-api`], DNSNames: null },
         ]),
       )
-    return argv
+    const rows = argv
       .slice(4)
       .map(id => {
         if (id === KOVO)
@@ -73,6 +85,7 @@ function docker(running: Set<typeof MINE>, unjoined = new Set<typeof MINE>()) {
       })
       .map(row => `${JSON.stringify(row)}\n`)
       .join('')
+    return ok(rows)
   }
   const place: ServerPlace = { kind: 'container', id: KOVO, docker: answer }
   return Object.assign(state, { place })
@@ -92,9 +105,11 @@ async function server(
     faked = [] as string[],
   } = {},
 ) {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-shared-name-'))
   const store = openPrimedStore(dir)
+  // The server resumes no scan without a model. This one is never asked.
+  await seedEnabledModelProfile(store)
   /** What sent requests, in order. */
   const sent: string[] = []
   const personaAuth = new PersonaAuthManager()
@@ -112,7 +127,7 @@ async function server(
   }
   const done = ({ id }: Assignment, what: string) => {
     sent.push(what)
-    store.updateWorker(id, { status: 'complete' })
+    placeWorker(store, id, { status: 'complete' })
   }
   execution.verifier.runRetestJob = async job => done(job.assignment, 'retest')
   execution.verifier.verifyBaselineJob = async job => done(job.assignment, 'verification')
@@ -124,8 +139,9 @@ async function server(
   })
   const seeds = [origin, ...signInAt.filter(at => !faked.includes(new URL(at).hostname))]
   const project = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds, environment },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds },
   })
+  mountSourceRepo(dir, project.id)
   for (const at of signInAt) storeLegacyLabScope(store, project.id, at)
   if (linked) {
     mkdirSync(join(dir, 'lab-ext', MINE.project), { recursive: true })
@@ -157,7 +173,6 @@ async function server(
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Shared name',
-      sourceMode: 'public' as const,
     },
     ...{ capabilityTier: 2 as const, budgetUsd: 5, budgetRequests: 50, maxRpsPerOrigin: 10 },
     ...{ workerConcurrency: 1, workerMaxTurns: 5, approvedPersonaIds: [account.id] },
@@ -282,21 +297,26 @@ test('nothing starts while Docker does not say whose the name is', async t => {
 })
 
 for (const [what, broken] of [
-  ['no JSON', async () => 'Error: something\n'],
+  ['no JSON', async () => ok('Error: something\n')],
   [
     'no line for a container',
-    async () => `${JSON.stringify({ hostname: KOVO, labels: {}, networks: {} })}\n`,
+    async () => ok(`${JSON.stringify({ hostname: KOVO, labels: {}, networks: {} })}\n`),
   ],
   [
     "another container's name in place of Kovo's",
-    async () => '{"hostname":"x","labels":{},"networks":{}}\n'.repeat(3),
+    async () => ok('{"hostname":"x","labels":{},"networks":{}}\n'.repeat(3)),
   ],
   [
     "Kovo's own container is not there",
-    async () => {
-      const said = `Error response from daemon: No such container: ${KOVO}`
-      throw new EngineArgvExitError(`Docker command failed (container): ${said}`, 1, said)
-    },
+    async () => refused(`Error response from daemon: No such container: ${KOVO}`),
+  ],
+  [
+    'a signal ended its CLI',
+    async () =>
+      err({
+        ...({ kind: 'killed' } as const),
+        message: `Docker command failed (container): No such container: ${OTHER.own}`,
+      }),
   ],
 ] as const)
   test(`an answer that cannot be read starts nothing: ${what}`, async t => {
@@ -314,7 +334,6 @@ for (const [what, broken] of [
   })
 
 for (const [what, origin, environment] of [
-  ['a public project', 'https://app.example.com', 'public'],
   ['a project at an address of this computer', 'http://127.0.0.1:9', 'local-lab'],
   ['a lab whose addresses are all its own names', OWN_API, 'local-lab'],
 ] as const)
@@ -328,12 +347,24 @@ for (const [what, origin, environment] of [
     assert.deepEqual(fake.asked, [])
   })
 
+test('a public project is refused before it sends anything, without a question to Docker', async t => {
+  const fake = docker(new Set([MINE, OTHER]))
+  fake.broken = 'no Docker here'
+  const kovo = await server(t, 'https://app.example.com', fake.place, { environment: 'public' })
+  kovo.approve()
+  await kovo.settled()
+  assert.deepEqual([...kovo.sent], [])
+  assert.equal(kovo.store.run(kovo.runId).status, 'failed')
+  const [refused] = kovo.events('threat_model.failed')
+  assert.deepEqual(refused?.detail, { code: 'target_not_local_lab' })
+  assert.deepEqual(fake.asked, [])
+})
+
 test('a retest sends nothing while another lab has the name, and says why in whole', async t => {
   const running = new Set([MINE, OTHER])
   const kovo = await server(t, PLAIN, docker(running).place)
-  kovo.store.command({ requestId: randomUUID(), runId: kovo.runId, action: 'stop' })
   const { candidates } = kovo.store.run(kovo.runId)
-  kovo.store.updateRun(kovo.runId, {
+  placeRun(kovo.store, kovo.runId, {
     status: 'complete',
     phase: 'complete',
     approved: [candidates[0]!.id],
@@ -357,14 +388,13 @@ test('a retest sends nothing while another lab has the name, and says why in who
 test('a refused verification keeps all its attempts, and runs after the resume', async t => {
   const running = new Set([MINE, OTHER])
   const kovo = await server(t, PLAIN, docker(running).place)
-  kovo.store.command({ requestId: randomUUID(), runId: kovo.runId, action: 'stop' })
   const { candidates } = kovo.store.run(kovo.runId)
   const verifying = {
     status: 'running' as const,
     phase: 'verification' as const,
     approved: [candidates[0]!.id],
   }
-  kovo.store.updateRun(kovo.runId, verifying)
+  placeRun(kovo.store, kovo.runId, verifying)
   const { id, attempt } = kovo.queue('verification')
   kovo.execution.wake()
   await kovo.settled()

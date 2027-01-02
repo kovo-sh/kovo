@@ -22,10 +22,7 @@ import { describe, it, type TestContext } from 'node:test'
 
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
-import {
-  copyIntoLabVolumeClone,
-  LabVolumeCloneError,
-} from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { copyIntoLabVolumeClone } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -34,6 +31,7 @@ import {
   proveHostTestPorts,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { clonedOrThrow, cloneFaultOf } from './helpers/volume-clone-results.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const RUN = 'run-p33'
@@ -68,7 +66,9 @@ interface Bench {
   readonly dir: string
   readonly live: string
   /** Clone the live volume, running `between` after `cp` listed it and before it copies. */
-  clone(between: (listed: readonly string[]) => Promise<void> | void): Promise<void>
+  clone(
+    between: (listed: readonly string[]) => Promise<void> | void,
+  ): ReturnType<typeof copyIntoLabVolumeClone>
 }
 
 function bench(t: TestContext): Bench {
@@ -141,22 +141,16 @@ describe('volume clone vs. a live SQLite app', () => {
         for (const name of names) rmSync(join(b.live, name))
       })
     }
-    await clones([])
+    clonedOrThrow(await clones([]))
     const minted = `kovo-s0-${'0f'.repeat(8)}.sqlite`
     for (const name of [JOURNAL, minted, 'app.key', 'notes.sqlite-wal'])
-      await assert.rejects(
-        clones([name]),
-        (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(name),
-      )
+      assert.ok((await cloneFaultOf(clones([name]))).detail.includes(name), name)
   })
 
   it('a killed cp is never a clone', async t => {
     const b = bench(t)
     writeFileSync(join(b.dir, 'exit'), '137')
-    await assert.rejects(
-      b.clone(() => {}),
-      LabVolumeCloneError,
-    )
+    await cloneFaultOf(b.clone(() => {}))
   })
 })
 

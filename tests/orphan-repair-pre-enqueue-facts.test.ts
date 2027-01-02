@@ -86,6 +86,7 @@ function fixture(t: TestContext) {
       branch: BRANCH,
       sha: at,
       result: { ...result, testedMain: main },
+      askedAt: new Date().toISOString(),
     })
   /** Fail the ticket (default: as the train refuses the head), sweep, and read the dispatched brief. */
   const brief = (ticket: { status?: string; reason?: string } = {}) => {

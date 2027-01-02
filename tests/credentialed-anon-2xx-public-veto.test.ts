@@ -228,6 +228,9 @@ describe('a 200 to a visitor who only sent the cookies the server handed out', (
       assert.deepEqual(settle([row]), VETOED)
     })
 
+  test('GUEST: a request without the cookie, refused `401`, leaves the page public', () =>
+    assert.deepEqual(settle([rowOf('k', [REFUSED, VISITOR])]), VETOED))
+
   const CREDENTIAL_BESIDE: ReadonlyArray<readonly [string, Partial<KisFact>]> = [
     [
       'a forged cookie beside the guest one',

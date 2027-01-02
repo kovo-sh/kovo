@@ -119,8 +119,6 @@ export async function stageCodeGraph(
     bump('surface.code_graph.files', stats.files)
     bump('surface.code_graph.worker_shards_conserved', stats.workerShards)
     if (stats.walkTruncated) bump('surface.code_graph.walk_truncated')
-    if (stats.oversizeSkipped > 0)
-      bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)
     for (const [reason, n] of Object.entries(stats.skipped))
       bump(`surface.code_graph.skipped.${reason}`, n)
     bumpWithheld(bump, 'surface.code_graph.withheld', stats.withheld)
@@ -141,7 +139,7 @@ export async function stageCodeGraph(
   }
 }
 
-/** The plane's published graph summary text, or `null` while no graph is ready (black-box run, build pending / failed). */
+/** The plane's published graph summary text, or `null` while no graph is ready (build pending / failed). */
 function readCodeGraphSummary(planeHostDir: string): string | null {
   const path = join(planeHostDir, CODE_GRAPH_SUMMARY_FILE)
   return existsSync(path) ? readFileSync(path, 'utf8') : null

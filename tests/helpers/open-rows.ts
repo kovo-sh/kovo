@@ -35,11 +35,17 @@ export const singlePersonaOps = (open: OpenRows): string[] =>
 export const redirectOnlyOps = (open: OpenRows): string[] =>
   open.filter(r => r.personaCoverage === 'redirect_only' && isAccessOpen(r)).map(openOpOf)
 
-/** Who was answered `2xx` on `op` and has no settled access verdict of their own. */
+/** Who was answered `2xx` on `op` while no access verdict settled there. */
 export const unjudgedPersonasOn = (open: OpenRows, op: string): string[] =>
   openServedOf(open)
     .filter(r => openOpOf(r) === op)
     .flatMap(r => r.servedOwners.map(s => s.prober))
+
+/** `max:unjudged`: whose access on `op` no verdict judged, once one settled there ({@link OpenOperationRow.accessOpen}). */
+export const accessFactsOn = (open: OpenRows, op: string): string[] =>
+  open
+    .filter(r => openOpOf(r) === op)
+    .flatMap(r => (r.accessOpen ?? []).map(f => `${f.persona}:${f.reason}`))
 
 /** The open access rows a source route stands for: on its own path, or on that path under a mount. */
 export const sourceOpenOps = ({

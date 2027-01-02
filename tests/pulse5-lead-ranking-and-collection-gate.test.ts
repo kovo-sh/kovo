@@ -10,14 +10,13 @@
  *      kernel confirms; an owner `403` pairs nothing and the kernel rejects (0 FP).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { stageAppRepo } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
@@ -121,28 +120,12 @@ let staged: ReturnType<typeof stageAppRepo> | null = null
 const stagedRepo = () => (staged ??= stageAppRepo('workspace-express', SCRATCH))
 const PERMITTING = { path: 'src/authz.js', startLine: 1, endLine: 1 }
 
-const label = (brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvocation => ({
+const label = (which: 'open' | 'violated'): AttorneyInvocation => ({
   kind: 'submitted',
   args: {
-    violationCase: 'The member rotated the keys of an organization it cannot read.',
-    steelmanDefense: 'Key rotation may be open to every member by design.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: which === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
-    ...(which === 'open' && brief.conflictingDenials.length > 0
-      ? {
-          addressedDenials: brief.conflictingDenials.map(({ ref }) => ({
-            denial: ref,
-            permittedBecause: 'Rotation is open to every member; only the member list is not.',
-          })),
-        }
-      : {}),
-    citations: bothRoles(
-      which === 'open' ? PERMITTING : { path: 'src/keys.js', startLine: 1, endLine: 1 },
-    ),
+    reasoning: 'The member rotated the keys of an organization it cannot read.',
+    confidence: which === 'open' ? 'open' : 'high',
+    citations: [which === 'open' ? PERMITTING : { path: 'src/keys.js', startLine: 1, endLine: 1 }],
   },
 })
 
@@ -171,7 +154,6 @@ async function pass(
     observedDenialsOf: () => denials,
     record: () => undefined,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         argued.push(
           brief.caseFile.includes(`/api/orgs/${RESTRICTED_OBJECT}/api-keys`)
@@ -201,10 +183,10 @@ describe('ranked alternate witnesses in the Judged pass', () => {
   })
 
   it('never re-argues an endpoint on an alternate witness (one draw per lead, whatever the label)', async () => {
-    const open = await pass((_, b) => label(b, 'open'), [SIBLING_DENIAL])
+    const open = await pass(() => label('open'), [SIBLING_DENIAL])
     assert.deepEqual(open.argued, ['restricted'])
     assert.deepEqual(open.summary.outcomes, { 'abstain.label_intentionally_open': 1 })
-    const openPlain = await pass((_, b) => label(b, 'open'), [])
+    const openPlain = await pass(() => label('open'), [])
     assert.deepEqual(openPlain.argued, ['public'])
 
     const malformed = await pass(
@@ -215,7 +197,7 @@ describe('ranked alternate witnesses in the Judged pass', () => {
     assert.deepEqual(malformed.summary.outcomes, { 'abstain.malformed_reply': 1 })
 
     // A violated label whose citation never verifies settles (abstain.span_unverified / judged): one draw.
-    const violated = await pass((_, b) => label(b, 'violated'), [SIBLING_DENIAL])
+    const violated = await pass(() => label('violated'), [SIBLING_DENIAL])
     assert.deepEqual(violated.argued, ['restricted'])
   })
 })

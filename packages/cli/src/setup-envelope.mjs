@@ -13,7 +13,7 @@ import { slimSetupData } from './setup-slim.mjs'
 import { remediation, withJsonFlag } from './setup-state.mjs'
 import { CHAT_MARKS, PLAIN_MARKS, screenOf } from './terminal-progress.mjs'
 import { answersWith, keepTold } from './told.mjs'
-import { StillRunning } from './util.mjs'
+import { CliError, StillRunning } from './util.mjs'
 
 /**
  * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).
@@ -99,7 +99,8 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const text = withShowIt(said)
     // What the user reads in their own terminal, the agent has not heard.
     if (flags.json) nameKeyTurn(ctx, home, text)
-    const all = { ...data, ...key }
+    // An answer that has asked the server knows more of the key than what is on disk.
+    const all = { ...key, ...data }
     // `kovo status --url` is about a server, and an answer with a run about a scan; setup has its own display for a person, and a
     // person's wait says one sentence.
     const hasOverview = flags.url === undefined && data.runId === undefined && (flags.json || command === 'status')
@@ -131,8 +132,8 @@ async function answered(emit, run, onError, said) {
     return await run(emit)
   } catch (error) {
     onError(error)
+    const fixes = error instanceof CliError ? error.remediation.map(fix => remediation(fix.message, fix.command)) : []
     if (error?.status === 'needs_human' || error instanceof StillRunning) {
-      const fixes = error.remediation.map(fix => remediation(fix.message, fix.command))
       const data = error instanceof StillRunning ? { next: error.next } : {}
       return emit(error.status, redactText(error.message, { max: Number.POSITIVE_INFINITY }), data, fixes)
     }
@@ -142,9 +143,7 @@ async function answered(emit, run, onError, said) {
       status,
       redactText(said(error)),
       {},
-      hint
-        ? [remediation(redactText(hint), isCommand(hint) ? hint : null)]
-        : [],
+      hint ? [remediation(redactText(hint), isCommand(hint) ? hint : null)] : fixes,
     )
   }
 }

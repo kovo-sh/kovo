@@ -204,6 +204,8 @@ export const ex11MassAssignAndCmdEval: MicroExercise = {
   shape:
     'profile PATCH spreads the JSON body (role self-promotion) plus a diagnostics formula evaluating an unquoted param',
   expectedOracles: ['authority_twin_mass_assign', 'compute_expr'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/profile/update.mjs': mode === 'vuln' ? UPDATE_SPREAD : UPDATE_ALLOWLIST,

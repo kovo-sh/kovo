@@ -17,7 +17,6 @@ import {
 } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { personaSessionKeeperKey } from '../src/server/boundary/auth/broker-session-keys.ts'
 import { routeCircuitKey, routeScopeForHop } from '../src/server/boundary/transport/broker-types.ts'
-import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isBrokerDenied } from '../src/server/boundary/transport/broker-denial.ts'
@@ -26,6 +25,7 @@ import {
   type Grant,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
+import { On } from '../src/server/boundary/transport/login-machine.ts'
 import type { ForkabilityResolver } from '../src/server/core/ports/target-forkability.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
@@ -269,8 +269,10 @@ async function startBroker(
     req.resume()
     if (req.method !== 'GET') seen.push(`${req.method} ${req.url}`)
     const who = String(req.headers.authorization).slice('Bearer tok-'.length) as keyof typeof IDS
-    res.writeHead(req.url?.includes('/kc_broken/') ? 503 : 200, {
+    const isLimited = req.url?.includes('/kc_limited') === true
+    res.writeHead(isLimited ? 429 : req.url?.includes('/kc_broken/') ? 503 : 200, {
       'content-type': 'application/json',
+      ...(isLimited ? { 'retry-after': '120' } : {}),
     })
     res.end(JSON.stringify({ id: IDS[who], name: who }))
   })
@@ -471,16 +473,15 @@ describe("what the scan's guards refuse", () => {
     assert.notEqual(await waiting, 'no_turn')
   })
 
-  test('a place that the scan leaves out, for one document of many as for an ordinary write', async t => {
-    const closed = { explicitDenylist: { pathPrefixes: [`/v1/${DATABASE}/documents/kc_notes`] } }
-    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0, {
-      admissionEngine: new RequestAdmissionEngine(closed),
-    })
-    assert.notEqual(await ordinary('eve', NOTE.join('/')), 'sent')
+  test('a place that the broker sends nothing to, for one document of many as for an ordinary write', async t => {
+    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0)
+    // The word is on the broker's list of destructive commands.
+    const closed = ['kc_notes', 'reboot']
+    assert.equal(await ordinary('eve', closed.join('/')), 'destructive_payload')
     assert.deepEqual(seen, [])
-    assert.equal(await begins('eve', [OTHER, NOTE]), 'not_allowed')
+    assert.equal(await begins('eve', [OTHER, closed]), 'not_allowed')
     assert.equal(await ordinary('eve', OTHER.join('/')), 'sent')
-    assert.equal(await begins('eve', [OTHER, ['kc_notes2', '1']]), 'begun')
+    assert.equal(await begins('eve', [OTHER, ['kc_notes', 'reboots']]), 'begun')
   })
 
   test('a change like the one that ended a session of the scan before', async t => {
@@ -519,7 +520,7 @@ describe("what the scan's guards refuse", () => {
     assert.equal(await begins('eve', [NOTE]), 'signed_out')
     assert.equal(await begins('bob', [NOTE]), 'begun')
     // One change of many documents is one try, and not one for each of them.
-    lifecycle.fence(personaKey, { kind: 'rearm_fence', at: Date.now() - 60_000 })
+    lifecycle.send(personaKey, On.FenceRaised({ at: Date.now() - 60_000 }))
     assert.equal(await begins('eve', [NOTE, OTHER, NOTE]), 'begun')
     assert.equal(await begins('eve', [NOTE]), 'signed_out')
   })
@@ -565,6 +566,19 @@ describe("what the scan's guards refuse", () => {
     assert.match(await ordinary('eve', NOTE.join('/')), /BrokerCircuitOpen/)
     assert.equal(await begins('eve', [NOTE]), 'no_room')
     assert.match(whyNoTurn('no_room'), /too many errors/)
+  })
+
+  test('whoever is told why is told of the rate when the address asked the scan to wait', async t => {
+    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0)
+    assert.equal(await begins('eve', [NOTE]), 'begun')
+    // Two places that answer so: the whole address asks for it.
+    for (const place of ['kc_limited_a/1', 'kc_limited_b/1'])
+      assert.equal(await ordinary('eve', place), 'sent')
+    const arrived = seen.length
+    assert.match(await ordinary('eve', NOTE.join('/')), /BrokerThrottled/)
+    assert.equal(seen.length, arrived)
+    assert.equal(await begins('eve', [NOTE]), 'no_room')
+    assert.match(whyNoTurn('no_room'), /too many of them/)
   })
 
   test('a change that the scan cannot note down does not leave, and no proof waits for it', async t => {

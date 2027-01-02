@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   askedAgain,
   withCode,
@@ -21,6 +20,7 @@ import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 /** What the app gives everybody who opens a page. */
@@ -40,8 +40,8 @@ async function signIn(t: TestContext, routes: Record<string, FlowRoute>) {
 
 /** Kovo says that the password was never asked for, on which page, and what helps; it blames no account. */
 function assertNeverAsked({ ended, origin }: Awaited<ReturnType<typeof signIn>>, page: string) {
-  assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+  assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.match(ended.message, /The sign-in of ada on \S+\/login never asked for its password/)
   assert.ok(ended.message.includes(`${origin}${page} showed neither`), ended.message)
   assert.match(ended.message, /What helps: .*sign-in URL.*--storage-state/)
@@ -110,7 +110,7 @@ test('a browser the app signs in by itself proves nothing of the account', async
       'GET /login': signedInAlready,
       'GET /home': { body: '<h1>Your account</h1>' },
     })
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
     assert.match(ended.message, /^Could not locate an email\/username or password input/)
   })
   await t.test('its page has a field for an address that signs nobody in', async t => {
@@ -134,12 +134,16 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
   }
   for (const [proof, code, message] of Object.values(said)) {
     assert.equal(refusalCode(proof), code)
-    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie' })
+    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie', atProvider: false })
     assert.equal(error.code, code)
     assert.match(error.message, message)
     assert.equal(provenSignIn(proof, { ...at, page: 'p', byHand: '' }), proof)
     assert.equal(withCode(proof, false), proof, 'a second factor adds no proof')
   }
+  const asks = { ...at, otherwise: 'Use a cookie', atProvider: true }
+  const atProvider = askedAgain({ kind: 'provider_page' }, asks)
+  assert.equal(atProvider.code, 'AUTH_FAILED')
+  assert.match(atProvider.message, /the provider's own page still asks to sign in/)
 })
 
 test('a code is a proof of its own only when nothing proved the account before', () => {

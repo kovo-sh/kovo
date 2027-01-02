@@ -1,10 +1,14 @@
 /**
- * Whether the engine's machine has room for a copy (`layer: runtime`): asked before anything is copied, so a lab that does
- * not fit neither fills the disk nor stands still for nothing.
+ * Whether the engine's machine has room for a copy (`layer: runtime`): asked before the lab is paused, so a lab that does not
+ * fit neither fills the disk nor stands still for nothing, and again before each copy, since others may have taken the room.
  */
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import type { EngineFault } from './engine.ts'
 import { isUnder } from './original.ts'
 import type { Original, OriginalMount } from './original.ts'
-import { Refused, asRecord } from './refusal.ts'
+import { asRecord, refused } from './refusal.ts'
+import type { Refused } from './refusal.ts'
 import { keptFolder } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
@@ -17,20 +21,22 @@ export interface Room {
 
 const inMiB = (bytes: number): number => Math.ceil(bytes / 2 ** 20)
 
-export function demandMemory({ freeMemory }: Room, bytes: number): void {
-  if (freeMemory() < bytes)
-    throw new Refused(
-      'too_little_memory',
-      `A copy needs about ${inMiB(bytes)} MiB of memory, and that much is not free.`,
-    )
+export function demandMemory({ freeMemory }: Room, bytes: number): Result<void, Refused> {
+  return freeMemory() >= bytes
+    ? ok(undefined)
+    : refused(
+        'too_little_memory',
+        `A copy needs about ${inMiB(bytes)} MiB of memory, and that much is not free.`,
+      )
 }
 
-export function demandDisk({ freeDisk }: Room, bytes: number): void {
-  if (freeDisk() < bytes)
-    throw new Refused(
-      'too_little_disk',
-      `A copy of the lab's data needs about ${inMiB(bytes)} MiB of disk space, and that much is not free.`,
-    )
+export function demandDisk({ freeDisk }: Room, bytes: number): Result<void, Refused> {
+  return freeDisk() >= bytes
+    ? ok(undefined)
+    : refused(
+        'too_little_disk',
+        `A copy of the lab's data needs about ${inMiB(bytes)} MiB of disk space, and that much is not free.`,
+      )
 }
 
 /**
@@ -89,15 +95,15 @@ export async function bytesOf(
   original: Original,
   folders: readonly string[],
   signal: AbortSignal,
-): Promise<number> {
+): Promise<Result<number, EngineFault>> {
   const { engine } = shop
-  const { SizeRw: own } = asRecord(
-    await engine.get(['containers', original.id, 'json'], { size: '1' }),
-  )
+  const sized = await engine.get(['containers', original.id, 'json'], { size: '1' })
+  if (isErr(sized)) return sized
+  const { SizeRw: own } = asRecord(sized.value)
   if (own !== undefined && typeof own !== 'number') throw new Error('the engine names no size')
   // Left out for a container that has no files of its own.
   const twice = 2 * (own ?? 0)
-  if (folders.length === 0) return twice
+  if (folders.length === 0) return ok(twice)
   const { mounts } = original
   // The archive of a mount holds what other mounts put below it too.
   const looked = folders.flatMap(folder =>
@@ -117,14 +123,17 @@ export async function bytesOf(
       CapAdd: ['DAC_OVERRIDE'],
     },
   })
+  if (isErr(name)) return name
   try {
     const cmd = ['node', '-e', MEASURE, '--', ...looked]
-    const { exitCode, stdout } = await engine.exec(name, { cmd, env: [] }, signal)
+    const measured = await engine.exec(name.value, { cmd, env: [] }, signal)
+    if (isErr(measured)) return measured
+    const { exitCode, stdout } = measured.value
     const mounted = Number(stdout)
     if (exitCode !== 0 || stdout.trim() === '' || !Number.isSafeInteger(mounted))
       throw new Error(`the size of the mounts of a lab could not be read (exit code ${exitCode})`)
-    return twice + mounted
+    return ok(twice + mounted)
   } finally {
-    await shop.remove(made => made.name === name)
+    await shop.remove(made => made.name === name.value)
   }
 }

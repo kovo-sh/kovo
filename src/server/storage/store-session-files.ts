@@ -1,21 +1,23 @@
 /**
  * On-disk artifact layout: run-sharded artifact files, tenant-partitioned content-addressed
- * blobs, and post-commit run file cleanup.
+ * blobs, and which files a run has.
  */
 import { createHash } from 'node:crypto'
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { forceTreeSync, writeFileDurable } from '../core/fs/durable-file.ts'
 import { mintScopedArtifactPath } from '../core/fs/scoped-path.ts'
 import { parseArtifactId, parseRunId } from '../core/ids/custody-ids.ts'
+import type { FileToRemove } from '../core/ports/files-to-remove.ts'
 import { normalizeTenantId } from './store-session-tenant.ts'
 
 /** Best-effort file size (0 when absent). */
@@ -78,14 +80,58 @@ export function artifactShardFile(
   return join(...parts)
 }
 
-export function writeArtifactFileOnDisk(
+/** True when `bytes` are the ones that the name of the blob promises. */
+export function isWholeBlob(blobId: string, bytes: Uint8Array): boolean {
+  return blobId === 'blob-' + createHash('sha256').update(bytes).digest('hex')
+}
+
+/**
+ * The one read of a blob file. `null`: there is none at `path`, or it holds other bytes than its name promises, as after a power
+ * cut. Both are the same to every reader: that answer is missing, never empty.
+ */
+export function readBlobFile(path: string, blobId: string): Buffer | null {
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  return isWholeBlob(blobId, bytes) ? bytes : null
+}
+
+/** The one write of a blob file. One that is there already is kept only when it holds `bytes`; else it is written anew beside it. */
+export function writeBlobFile(path: string, bytes: Uint8Array, durable: boolean): void {
+  if (!createOnce(path, bytes, durable) && !holdsBytes(path, bytes)) writeFileDurable(path, bytes)
+}
+
+function holdsBytes(path: string, bytes: Uint8Array): boolean {
+  try {
+    return statSync(path).size === bytes.byteLength && readFileSync(path).equals(bytes)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === undefined) throw error
+    return false // a file that cannot be read holds nothing for its readers either
+  }
+}
+
+/** False: a file of that name is there already, and stays as it is. */
+function createOnce(path: string, content: string | Uint8Array, durable: boolean): boolean {
+  try {
+    writeFileSync(path, content, { flag: 'wx', mode: 0o600, flush: durable })
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    return false
+  }
+}
+
+/** Where a new artifact goes; its folder is there when this returns. */
+export function placeForArtifact(
   directory: string,
   runId: string,
   id: string,
-  content: string | Uint8Array,
   group?: string,
-  durable = true,
-): void {
+): string {
   const runRef = parseRunId(runId)
   const idRef = parseArtifactId(id)
   if (runRef === null || idRef === null || (group ? parseArtifactId(group) === null : false)) {
@@ -101,11 +147,25 @@ export function writeArtifactFileOnDisk(
   if (file === null)
     throw new Error('Refusing artifact write: target escapes the artifact store root.')
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  try {
-    writeFileSync(file, content, { flag: 'wx', mode: 0o600, flush: durable })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-  }
+  return file
+}
+
+/** The artifact is on the disk when this returns, with the folders that name it: its row is stored next. */
+export function writeArtifactFileOnDisk(
+  directory: string,
+  runId: string,
+  id: string,
+  content: string | Uint8Array,
+  group?: string,
+): void {
+  const file = placeForArtifact(directory, runId, id, group)
+  createOnce(file, content, false)
+  forceTreeSync([file], directory)
+}
+
+/** Whether `path` exists. A folder on the way that cannot be read throws: that is no answer. */
+export function isOnDisk(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false }) !== undefined
 }
 
 /** Read a sharded artifact, falling back to the legacy flat `artifacts/<id>.txt` layout. */
@@ -116,32 +176,28 @@ export function readArtifactFileOnDisk(
   group?: string,
 ): string | null {
   const flat = join(directory, 'artifacts', id + '.txt')
-  if (existsSync(flat)) return readFileSync(flat, 'utf8')
+  if (isOnDisk(flat)) return readFileSync(flat, 'utf8')
   const direct = artifactShardFile(directory, runId, id, group)
-  if (existsSync(direct)) return readFileSync(direct, 'utf8')
+  if (isOnDisk(direct)) return readFileSync(direct, 'utf8')
   const runDir = join(directory, 'artifacts', runId)
   const buckets = [artifactBucket(id)]
-  try {
-    for (const entry of readdirSync(runDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name !== buckets[0]) buckets.push(entry.name)
-    }
-  } catch {
-    /* no sharded artifacts yet */
+  if (!isOnDisk(runDir)) return null
+  for (const entry of readdirSync(runDir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== buckets[0]) buckets.push(entry.name)
   }
   for (const bucket of buckets) {
     for (const prefix of group ? [group] : []) {
       const candidate = join(runDir, prefix, bucket, id + '.txt')
-      if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
+      if (isOnDisk(candidate)) return readFileSync(candidate, 'utf8')
     }
     const candidate = join(runDir, bucket, id + '.txt')
-    if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
+    if (isOnDisk(candidate)) return readFileSync(candidate, 'utf8')
   }
   return null
 }
 
 /**
- * Remove each file or folder and return those that are still on disk. One failure never stops the rest: the rows that
- * name these paths are gone by now, so nobody asks for them again.
+ * Remove each file or folder and return those that are still on disk. One failure never stops the rest.
  */
 export function removeFromDisk(paths: readonly string[]): string[] {
   return paths.filter(path => {
@@ -157,14 +213,13 @@ export function removeFromDisk(paths: readonly string[]): string[] {
   })
 }
 
-/** Remove the files of a deleted run and return the paths that are still on disk. */
-export function cleanupRunFilesOnDisk(
+/** All files of a run but its stored answers, which other runs may share ({@link removeBlobFiles}). */
+export function filesOfRun(
   directory: string,
   runId: string,
   sessionIds: readonly string[],
   flatArtifactIds: readonly string[],
-  tenantBlobFiles: readonly string[] = [],
-): string[] {
+): FileToRemove[] {
   const paths: string[] = []
   if (isSafePathSegment(runId)) {
     const safeVaultRunId = /^[A-Za-z0-9._-]{1,128}$/.test(runId)
@@ -185,7 +240,12 @@ export function cleanupRunFilesOnDisk(
   }
   for (const artifactId of flatArtifactIds.filter(isSafePathSegment))
     paths.push(join(directory, 'artifacts', `${artifactId}.txt`))
-  const leftOnDisk = removeFromDisk([...paths, ...tenantBlobFiles])
+  return paths.map(path => ({ kind: 'path', path }))
+}
+
+/** Remove stored answers that no row names any more, and return those still on disk: the orphan sweep tries them again. */
+export function removeBlobFiles(tenantBlobFiles: readonly string[]): string[] {
+  const leftOnDisk = removeFromDisk(tenantBlobFiles)
   for (const bucket of new Set(tenantBlobFiles.map(file => dirname(file)))) {
     try {
       rmdirSync(bucket)

@@ -14,8 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { alternateWitnessRefsOf, ownWitnessRefOf } from '../src/lead.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { readRunEvidence, type RunEvidenceStore } from '../src/server/orchestration/run-evidence.ts'
@@ -345,14 +344,13 @@ test('4. leads no live effect was sealed for are excluded one by one, on any lan
       ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
       source: NO_SOURCE_FACTS,
       attorney: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async () => ({
           kind: 'submitted',
           args: {
-            ...{ violationCase: 'No check.', steelmanDefense: 'Members may call it.', label },
-            ...{ platformGlobalAuthority: 'none', restrictionBasis: 'none', citations: [] },
-            ...{ executedBranchData: 'tenant_private_or_state_change' },
-            ...{ executedBranchPolicy: 'unspecified', requirementBasis: 'none_found' },
+            ...{ reasoning: 'No check.', confidence: label },
+            ...{ citations: [] },
+            ...{},
+            ...{},
           },
         }),
       },
@@ -363,7 +361,7 @@ test('4. leads no live effect was sealed for are excluded one by one, on any lan
     })
     return [summary.argued, summary.outcomes]
   }
-  const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+  const OPEN = 'open'
   for (const lanes of [1, 4])
     for (const classes of [
       ['access_control', 'intra_tenant_rbac'],

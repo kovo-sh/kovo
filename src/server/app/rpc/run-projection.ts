@@ -4,6 +4,7 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { unfinishedNote } from '../../../shared/unfinished-checks.ts'
 import {
   isCurrentGoalRevisionFinding,
   MERGED_DUPLICATE_PLACEMENT,
@@ -26,7 +27,7 @@ import { serializeLabTarget } from './lab.ts'
 import { liveVerifiedCountsByRun } from '../../storage/repos/reviewed-leads.ts'
 import { countReviewedLeads } from './leads.ts'
 import { findingTextOf } from './run-finding-text.ts'
-import { runLabCopies } from './run-lab-copies.ts'
+import { runLabCopies, runLabStandstill } from './run-lab-copies.ts'
 import { readRunProgress } from './run-progress.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
 
@@ -199,6 +200,8 @@ export function buildBoundedRunProjection(
     ...detail,
     run: { ...detail.run, phase },
     progress,
+    /** What the report page and the CLI's report say about lost proof attempts. `null`: nothing. */
+    unfinishedNote: unfinishedNote(detail.run),
     project: toClientProject(detail.project),
     findings: attachFindingProjections(detail.findings, detail.run, detail),
     // Open Tier 2 Judged / Tier 3 Source-Evidenced rows (advisory; never part of any confirmed count).
@@ -323,6 +326,7 @@ function runData({ store, execution }: ActionContext, data: { runId: string }) {
     labTarget: serializeLabTarget(execution().labRunner.getTarget(data.runId)),
     localLabEnvEnabled: isLocalLabEnvEnabled(),
     labCopies: runLabCopies(db, projected.run),
+    labStandstill: runLabStandstill(db, projected.run.id),
     hasModel: modelReady(db),
   }
 }

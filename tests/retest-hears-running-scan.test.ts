@@ -33,6 +33,8 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { startJsonFixture, type LoopbackPersona } from './helpers/universal-prove-loopback.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -95,8 +97,11 @@ async function approvedStore(t: TestContext, origin: string) {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab' })
-  return { storage, runId }
+  const { runId, projectId } = await setupApprovedRun(storage, {
+    seeds: [origin],
+    environment: 'local-lab',
+  })
+  return { storage, runId, reposDir: projectReposDir(storage.directory, projectId) }
 }
 
 /** Retests the finding; the scan of its run sends one `scanSends` request as each write of the retest is answered. */
@@ -105,7 +110,7 @@ async function retestBeside(t: TestContext, scanSends: 'POST' | 'GET' | null) {
   const grant = grantOf(origin)
   const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
-  const { storage, runId } = await approvedStore(t, origin)
+  const { storage, runId, reposDir } = await approvedStore(t, origin)
   const findingId = 'finding-beside-scan'
   const artifact = buildPersistedProveArtifact({
     ...{ proof: PROOF, targetOrigin: origin, createdAt: 0 },
@@ -118,7 +123,7 @@ async function retestBeside(t: TestContext, scanSends: 'POST' | 'GET' | null) {
   const result = await retestPersistedProveArtifact({
     spec: { kind: 'http_chain', origin, steps: [] },
     ...{ broker, grant, signal: AbortSignal.timeout(10_000) },
-    ...{ storage, runId, assignmentId: 'a1', findingId },
+    ...{ storage, runId, assignmentId: 'a1', findingId, reposDir },
     onExchange: ex => {
       if (ex.method !== 'POST' || scanSends === null) return undefined
       const hop = originDispatchLedgerOf(scan).dispatch(origin, scanSends, { kind: 'canonical' })
@@ -154,7 +159,7 @@ test('TP twin: with no scan running, the retest reproduces the finding', async t
 test('the live seam of a run shares its requests with a retest until the run ends', async t => {
   const origin = await startApp(t)
   const { storage, runId } = await approvedStore(t, origin)
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
   const graph = composeRun(

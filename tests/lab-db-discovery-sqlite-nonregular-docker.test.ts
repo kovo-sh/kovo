@@ -16,6 +16,7 @@ import {
   listSqliteFiles,
   runEngineArgv,
 } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
@@ -60,7 +61,7 @@ const prepare = (name: string, ...script: readonly string[]): string =>
   )
 
 async function found(t: TestContext, name: string) {
-  const id = docker('inspect', '--format', '{{.Id}}', name).trim()
+  const id = docker('inspect', '--format', '{{.ID}}', name).trim()
   const read = await inspectContainerMeta(exec, id, t.signal)
   assert.ok(read.kind === 'inspected')
   return findSqlite(read.meta, exec, t.signal)
@@ -157,9 +158,9 @@ test(
   async t => {
     const name = start(t, 'alpine:3.24.0', '/usr/bin:/bin')
     docker('rm', '-f', name)
-    await assert.rejects(
-      exec.listSqliteFiles(folderOnDisk(name, '/tmp/app'), t.signal),
-      /No such container/,
-    )
+    const listing = await exec.listSqliteFiles(folderOnDisk(name, '/tmp/app'), t.signal)
+    assert.ok(isErr(listing) && listing.error.kind === 'exited')
+    assert.equal(listing.error.code, 1)
+    assert.match(listing.error.stderr, /No such container/)
   },
 )

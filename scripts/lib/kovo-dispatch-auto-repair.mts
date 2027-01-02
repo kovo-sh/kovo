@@ -33,7 +33,6 @@ import {
 import { planAttemptSalvage } from './kovo-dispatch-repair-claim.mts'
 import { preflightIndexLock, type GitRunner } from './kovo-dispatch-stale-index-lock.mts'
 import {
-  MAX_UNRELATED_FLAKE_REMERGES,
   UNRELATED_GATE_FLAKE,
   remergeUnrelatedFlake,
   type BranchFiles,
@@ -233,7 +232,7 @@ export async function runAutoRepair(
   const agentDocsOnly = escalate.agentDocsOnlyLease(lease) // Neon-authored: never escalates off Gemini
   let current: RepairRow = row
   let repaired = 0
-  let flakeRemerges = 0 // $0 unrelated-flake re-merges (<= MAX_UNRELATED_FLAKE_REMERGES)
+  let flakeRemerged = false // one $0 unrelated-flake re-merge per row
   let kernelFlakeRetried = false // kernel-branch-flake-retry.mts: one same-head re-enqueue per row
   let revertOfTried = false // one $0 named-deletion Revert-of commit per row
   let opusRepairs = 0
@@ -283,16 +282,15 @@ export async function runAutoRepair(
     const text = current.merge?.summary || current.merge?.line || ''
     const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
     if (verdict.reason === UNRELATED_GATE_FLAKE) {
-      const again = flakeRemerges >= MAX_UNRELATED_FLAKE_REMERGES
       const next = await remergeUnrelatedFlake(row, verdict as UnrelatedGateFlakeVerdict, {
-        again,
+        again: flakeRemerged,
         remerge,
         say,
       })
-      flakeRemerges += 1
+      flakeRemerged = true
       current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
       if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
-      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerges bounds it
+      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerged bounds it to once
       continue
     }
     if (salvage) say(escalate.autoSalvageLogLine(row.stream, salvage.plan))

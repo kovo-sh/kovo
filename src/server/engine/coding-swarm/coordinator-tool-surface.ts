@@ -42,14 +42,16 @@ export const FORK_REUSE_LINE =
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one parallel sub-worker while you investigate something else (idle slots = spare wall). An auditor reads one ' +
+    'Launch one parallel sub-worker on an area or a lead (idle slots = spare wall). An auditor reads one ' +
     'area of /repos in depth and posts kovo-board leads; it sends no request. A prover takes the lead you pass, proves ' +
     "or acquits it live, then the related open ones in the same warm session. A prover on an auditor's lead opens on a copy " +
     "of that auditor's context, with the source it read; fork_from can name a prover too, and one worker can be " +
     'forked any number of times. ' +
-    'The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself. Areas of ' +
-    'running workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
-    'siblings and you. ' +
+    'The host starts no worker on a lead: to have an open one proved, pass it as lead, or message_worker it to a ' +
+    'warm prover that already knows its area. Areas of running workers may overlap. ' +
+    'When one attempt of a group confirms, the host posts that fact to its running ' +
+    'siblings and you, and stops each sibling whose own lead that proof settles (its report says sibling_confirmed); ' +
+    'the others keep going. ' +
     'Auditors and provers share the run worker pool (auditors leave at least one slot for a prover, and their slots free ' +
     'for provers as they finish). ' +
     'Refused with raw host facts (never an error) when every slot of its duty is taken or the run grants none. ' +
@@ -70,8 +72,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         type: 'string',
         enum: [...SUB_WORKER_DUTIES],
         description:
-          'auditor only reads source and posts leads. prover proves live: the duty for any lead, fork_from or attempt, ' +
-          'and for a black-box run, which has no source to read.',
+          'auditor only reads source and posts leads. prover proves live: the duty for any lead, fork_from or attempt.',
       },
       lead: {
         type: 'integer',

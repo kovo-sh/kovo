@@ -20,6 +20,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { TurnSource } from '../src/server/orchestration/run-session.ts'
@@ -29,6 +30,7 @@ import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const PORT = 18_500 + (process.pid % 1_000)
 
@@ -67,11 +69,12 @@ if (a[0] === 'ps') {
   ok(v === 'label=io.podman.compose.project=' + PROJECT || v === 'label=com.docker.compose.project=' + PROJECT ? ID + '\\n' : '')
 }
 // The engine runs on this host, and lists its one container whole.
+if (a[0] === 'image' && a[1] === 'inspect' && a.at(-1) === ${JSON.stringify(LAB_PROXY_IMAGE_DEFAULT)}) ok('sha256:e\\n')
 if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), DockerRootDir: '/var/lib/docker' }) + '\\n')
 if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect') {
   const fmt = a[a.indexOf('--format') + 1]
-  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+  if (fmt.startsWith('[{{json .ID}},{{json .NetworkSettings.Ports}}'))
     ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
   if (fmt === '{{json .}}')
     ok(JSON.stringify(DOC) + '\\n')
@@ -123,7 +126,7 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
     storage.close()

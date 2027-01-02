@@ -25,7 +25,7 @@ import {
   recordBrowserAttestation,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { observedLiveRecordOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -129,7 +129,6 @@ function recordingPort(): { port: ProveBrowserPort; seen: ScopedBrowserVisitOpti
     port: {
       openLivePage: unexpectedRuntimeLivePage,
       visitPage: async (_persona, url, opts) => (seen.push(opts), visitResult(url)),
-      runSession: async (_persona, url, _steps, opts) => (seen.push(opts), visitResult(url)),
     },
   }
 }
@@ -191,6 +190,7 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
       kind: 'bound',
       port: scopedRenderSweepPort(port, state.signal, () => undefined),
       budget: { remainingMs: () => remainingRoundMs },
+      log: undefined,
       openWriteSeal: openTestWriteSeal,
       emitCounter: name => void counters.push(name),
     })

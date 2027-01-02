@@ -78,6 +78,7 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 
@@ -250,12 +251,7 @@ describe('(e) browser coverage leads', () => {
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
     assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 1], 'only an overlapping area')
-    const focus = parseSpawnFocus(
-      { duty: 'prover', lead: leads()[0]!.seq },
-      board,
-      () => null,
-      'black_box',
-    )
+    const focus = parseSpawnFocus({ duty: 'prover', lead: leads()[0]!.seq }, board, () => null)
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]

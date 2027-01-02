@@ -45,6 +45,7 @@ import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
+import { refreshPersonaSession } from '../custody/vault-credential-files.ts'
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { cookieExpired, jarReaches, jarredCookieAdmits } from './broker-hop-cookies.ts'
@@ -292,7 +293,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       persona,
       scopeRevision: Math.max(latestForRun, req.scopeRevision ?? grant.scopeRevision ?? 0),
       roundBaseKey,
-      vaultRefreshedAt: seed?.vaultRefreshedAt,
+      vaultRefreshedAt: seed?.vaultRefreshedAt ?? 0,
     })
     const storage = this.options.storage ?? grant.storage
     if (policy.kind === 'lazy_skipped') {
@@ -639,7 +640,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const jar = session || persona ? this.sessionJars.get(jarKey) : undefined
     const url = URL.parse('/', origin)
     if (!jar || url === null) return { cleared: [], live: [] }
-    const cleared = [...jar.cleared].flatMap(([key, slot]) =>
+    const cleared = [...jar.cleared].flatMap(([key, { slot }]) =>
       !jar.cookies.has(key) && recordedCookieAdmitsHost(slot.domain, url.hostname) ? [slot] : [],
     )
     return { cleared, live: pageReadableCookiesOf(jar.cookies.values(), url) }
@@ -648,7 +649,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   /**
    * The cookies a cross-site page of `scope`'s persona starts with at `target`, `HttpOnly` ones included (boundary-only:
    * never logged or serialized): its vault cookies overlaid with the jar its hops ride, or the one that jar would clone
-   * on first use (`overlaidPersonaCookies`). Empty when the grant custodies no such persona.
+   * on first use (`overlaidPersonaCookies`). A newer stored sign-in is read first, as on a brokered hop. Empty when the
+   * grant custodies no such persona.
    */
   effectiveCrossSiteCookies(
     scope: JarKeyScope,
@@ -658,6 +660,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const { jarKey, runId, persona: handle } = resolveJarKey(scope, grant)
     const persona = handle === undefined ? undefined : grant.personas?.get(handle)
     if (persona === undefined) return []
+    refreshPersonaSession(persona)
     const baseKey = personaBaselineJarKey(runId, handle)
     const jar = this.sessionJars.get(jarKey) ?? this.jarSeedOf(scope, grant, baseKey).seed
     return overlaidPersonaCookies(persona, jar, target)

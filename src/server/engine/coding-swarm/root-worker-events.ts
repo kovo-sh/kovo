@@ -2,22 +2,27 @@
  * What the Root's sub-workers have for it, pushed instead of polled. `SwarmWorkerPool` feeds one `RootWorkerEvents`
  * (each start, sign of progress and settled report); the Root's session reads it through `RootWorkerEventsPort`:
  *
- *   - peek / push / acknowledge: `peekEvents()` freezes the settled reports into one batch and keeps returning that exact
- *     batch until `ackEvents()`, which the session calls once a served turn had it in context. A checkpoint in between
- *     therefore pushes it again, and a report settling during a model call belongs to the next batch.
+ *   - peek / push / read: `peekEvents()` freezes the settled reports into one batch and returns that exact batch until the
+ *     conversation holds it (`eventsShown`); `eventsRead` says that a served turn had it in context. A checkpoint in between
+ *     (`conversationOpened`) therefore pushes it again, and a report settling during a model call belongs to the next batch
+ *     (`worker-reports-machine.ts`).
  *   - park: `parkUntilEvent()` holds a Root with nothing to do at `$0` (no model call) until a worker settles, a finding
- *     is confirmed, a lead is posted while a prover slot is free and no fork of its auditor runs, the host raises an alert, a worker falls silent, or the
- *     run stops (`root-wake-state.ts`).
+ *     is confirmed, a proof is sealed for the policy review, a lead or a note is posted, the host raises an alert, a worker
+ *     falls silent, or the run stops (`root-wake-state.ts`).
  *   - silence: a running worker without a turn, wire hop, prove or board post for `MAX_PROVE_ROUND_TIMEOUT_MS` (the
  *     longest legal round) is reported once per silent episode; any progress starts a new one.
  *
- * Wakes are read from state (queued reports, the board past the Root's read cursor), never from a flag a turn could miss.
+ * Wakes are read from state (queued reports, the board and its sealed proofs past the Root's read cursors), never from a
+ * flag a turn could miss.
  */
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
+import { keepOne } from '../../interlock/memory.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
-import { shouldWakeRoot, type RootWakeEvent, type RootWakeSlots } from './root-wake-state.ts'
+import { shouldWakeRoot, type RootWakeEvent } from './root-wake-state.ts'
 import type { SwarmBoard } from './swarm-board.ts'
+import { isRootConversationId } from './types.ts'
+import { On, Reports, reportsMachine, waitingIn } from './worker-reports-machine.ts'
 import type { SwarmWorkerStatus } from './worker-stop-cause.ts'
 
 /** Raw per-worker facts, host-counted at the worker's own runtime and board seams. */
@@ -55,17 +60,18 @@ export interface PendingWorkerEventBatch {
   readonly quietWorkers: readonly { readonly workerId: string; readonly silentSec: number }[]
 }
 
-/** The Root session's side: read a batch, acknowledge it, or park until there is something to read. */
+/** The Root session's side: take a batch, say what became of it, or park until there is something to read. */
 export interface RootWorkerEventsPort {
-  /** The unacknowledged batch (the same one until `ackEvents`); `null`: nothing settled and nobody newly silent. */
+  /** The batch the conversation does not hold yet; `null`: it holds it, or nothing settled and nobody is newly silent. */
   peekEvents(): PendingWorkerEventBatch | null
-  /** A served turn had batch `batchId` in context. */
-  ackEvents(batchId: string): void
-  /**
-   * Resolves on an event the Root has not read, an abort of `signal`, or at once when no worker runs. `slots` is read at
-   * every wake: a lead only wakes the Root while it could start a prover on it.
-   */
-  parkUntilEvent(signal: AbortSignal, slots: () => RootWakeSlots): Promise<void>
+  /** The conversation holds the batch from now on. */
+  eventsShown(): void
+  /** A served turn had everything the conversation holds in context. */
+  eventsRead(): void
+  /** A checkpoint opened a conversation that holds no batch. */
+  conversationOpened(): void
+  /** Resolves on an event the Root has not read, an abort of `signal`, or at once when no worker runs. */
+  parkUntilEvent(signal: AbortSignal): Promise<void>
   hasActiveChildren(): boolean
   /** A settled report no served turn has read. */
   hasUncollectedEvents(): boolean
@@ -90,9 +96,7 @@ interface WorkerProgress {
 
 export class RootWorkerEvents implements RootWorkerEventsPort {
   private readonly s: WorkerEventsSource
-  /** Settled reports not yet put in a batch. */
-  private queue: SettledWorkerReport[] = []
-  private outstanding: PendingWorkerEventBatch | null = null
+  private readonly reports = keepOne(reportsMachine, Reports.None())
   private batches = 0
   /** Every running worker. */
   private readonly progress = new Map<string, WorkerProgress>()
@@ -106,7 +110,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
 
   /** Settled reports the next batch hands over. */
   get queued(): number {
-    return this.queue.length
+    return waitingIn(this.reports.read()).length
   }
 
   /** `workerId` started. */
@@ -124,7 +128,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
 
   settled(report: SettledWorkerReport): void {
     this.progress.delete(report.workerId)
-    this.queue.push(report)
+    this.reports.send(On.Arrived({ report }))
     this.wake()
   }
 
@@ -149,13 +153,6 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     })
   }
 
-  /** Drains every queued report into the next `[worker events]` batch. */
-  takeReports(): readonly SettledWorkerReport[] {
-    const reports = this.queue
-    this.queue = []
-    return reports
-  }
-
   /** The leads opened since the Root was last told, and how many are open in all. */
   openLeadsDelta(): { readonly openLeadCount: number; readonly openLeads: OpenBoardLead[] } {
     const { board, counter } = this.s
@@ -171,24 +168,40 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
   }
 
   peekEvents(): PendingWorkerEventBatch | null {
-    if (this.outstanding !== null) return this.outstanding
+    const state = this.reports.read()
+    if (state.kind === 'Formed') return state.batch
+    if (state.kind === 'Shown') return null
     const quietWorkers = this.newlyQuiet()
-    if (this.queue.length === 0 && quietWorkers.length === 0) return null
+    if (state.kind === 'None' && quietWorkers.length === 0) return null
     for (const { workerId } of quietWorkers) {
       const at = this.progress.get(workerId)
       if (at !== undefined) this.progress.set(workerId, { ...at, reportedQuiet: true })
     }
     if (quietWorkers.length > 0) this.s.counter('root.events.quiet_workers', quietWorkers.length)
     this.batches += 1
-    this.outstanding = {
+    const batch: PendingWorkerEventBatch = {
       batchId: `e${this.batches}`,
-      reports: this.takeReports(),
+      reports: waitingIn(state),
       workers: this.s.running(),
       openLeads: this.openLeadsDelta().openLeads,
       heldLeads: this.heldLeads(),
       quietWorkers,
     }
-    return this.outstanding
+    this.reports.send(On.BatchFormed({ batch }))
+    return batch
+  }
+
+  eventsShown(): void {
+    this.reports.send(On.BatchShown())
+  }
+
+  eventsRead(): void {
+    this.reports.send(On.BatchRead())
+  }
+
+  conversationOpened(): void {
+    this.s.board.reads.forgetFootholds(this.s.rootId)
+    this.reports.send(On.ConversationOpened())
   }
 
   private heldLeads(): PendingWorkerEventBatch['heldLeads'] {
@@ -198,30 +211,24 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     )
   }
 
-  ackEvents(batchId: string): void {
-    if (this.outstanding?.batchId === batchId) this.outstanding = null
-  }
-
   hasActiveChildren(): boolean {
     return this.progress.size > 0
   }
 
   hasUncollectedEvents(): boolean {
-    return this.queue.length > 0 || this.outstanding !== null
+    return this.reports.read().kind !== 'None'
   }
 
-  async parkUntilEvent(signal: AbortSignal, slots: () => RootWakeSlots): Promise<void> {
-    if (signal.aborted || !this.hasActiveChildren() || this.wakePending(slots())) return
+  async parkUntilEvent(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !this.hasActiveChildren() || this.wakePending()) return
     this.s.counter('root.parked')
-    while (!signal.aborted && this.hasActiveChildren() && !this.wakePending(slots()))
+    while (!signal.aborted && this.hasActiveChildren() && !this.wakePending())
       await this.next(signal, this.untilQuietMs())
   }
 
   dispose(): void {
-    this.queue = []
-    this.outstanding = null
+    this.reports.send(On.RunOver())
     this.progress.clear()
-    this.leadsToldSeq = 0
     this.wake()
   }
 
@@ -234,16 +241,21 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     return this.s.board.reads.of(this.s.rootId)
   }
 
-  private wakePending(slots: RootWakeSlots): boolean {
-    return this.unreadWakeEvents().some(e => shouldWakeRoot(e, slots))
+  private wakePending(): boolean {
+    return this.unreadWakeEvents().some(shouldWakeRoot)
   }
 
   /** Everything that happened since the Root's latest served turn. */
   private unreadWakeEvents(): readonly RootWakeEvent[] {
-    const { events } = this.s.board.readDeltaSince(this.rootReadSeq())
+    const { board, rootId } = this.s
+    const { events } = board.readDeltaSince(this.rootReadSeq())
+    const sealed = board.leads.sealedFootholds.slice(board.reads.footholdsShownTo(rootId))
     return [
       ...(this.hasUncollectedEvents() ? [{ kind: 'worker_settled' } as const] : []),
       ...this.newlyQuiet().map(() => ({ kind: 'worker_quiet' }) as const),
+      ...sealed
+        .filter(p => !isRootConversationId(p.workerId))
+        .map(() => ({ kind: 'policy_sealed_foothold' }) as const),
       ...events.map(event => ({ kind: 'board', event }) as const),
     ]
   }

@@ -13,6 +13,7 @@
  */
 import { CdpChildChannel } from './cdp-child-channel.ts'
 import { custodyErrorDetail, reportCustodyFailure } from './browser-custody-failure.ts'
+import { disposeBounded } from './browser-resource-custody.ts'
 import { cdpObj, cdpStr } from './browser-witness-wire-ledger.ts'
 import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
 
@@ -30,6 +31,7 @@ export interface PopupTargetWatch {
   instrumented(): Promise<void>
   /** Settles with `page`'s own popup once its `onPopup` ran; `null` for a page this watch never saw created. */
   popupOf(page: object): Promise<PopupAttachState | null>
+  /** Stop watching. Never rejects, and settles within the teardown step ceiling even when Chromium answers nothing. */
   close(): Promise<void>
 }
 
@@ -144,6 +146,11 @@ export async function watchPopupTargets(
       const targetId = await pageTargetIdOf(context, page)
       return (await popups.get(targetId)?.ready) ?? null
     },
-    close: () => browser.detach().catch(reportCustodyFailure('popup_watch_close')),
+    // Bounded here, for every owner: each has a context or a proxy left to close after it.
+    close: async () => {
+      await disposeBounded('popup watch', () =>
+        browser.detach().catch(reportCustodyFailure('popup_watch_close')),
+      )
+    },
   }
 }

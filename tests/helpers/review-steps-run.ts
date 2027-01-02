@@ -4,7 +4,11 @@ import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-tr
 import { LoopEndRecorder } from '../../src/server/observability/loop-end.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import type { PlannedLead } from '../../src/server/observability/post-loop-review.ts'
-import type { TranscriptRow } from '../../src/server/observability/post-loop-verdict-records.ts'
+import type {
+  RecordedVerdict,
+  TranscriptRow,
+  VerdictCard,
+} from '../../src/server/observability/post-loop-verdict-records.ts'
 import type { RunTimelineSink } from '../../src/server/observability/step-record.ts'
 import { reviewTranscriptDir } from '../../src/server/orchestration/reviewer-conversation.ts'
 
@@ -87,12 +91,22 @@ export function openReviewRun(sink: RunTimelineSink, runId: string, startAt: num
       },
       verdict: (
         packet: { readonly leadId: string; readonly packetSha256: string },
-        label = 'EXPLICIT_RESTRICTION_VIOLATED',
+        confidence: VerdictCard['confidence'] = 'high',
       ) =>
         review.verdictGiven(packet, () => ({
+          ...{ confidence, reasoning: 'Nothing checks the role.', citations: [] },
+        })),
+      /** A verdict as a run from before confidence levels recorded it. */
+      olderVerdict: (
+        packet: { readonly leadId: string; readonly packetSha256: string },
+        label: string,
+      ) => {
+        const older: RecordedVerdict = {
           ...{ label, violationCase: 'Nothing checks the role.' },
           ...{ steelmanDefense: 'It may be open.', facts: {}, citations: [] },
-        })),
+        }
+        review.verdictGiven(packet, () => older as unknown as VerdictCard)
+      },
     }
   }
   return {

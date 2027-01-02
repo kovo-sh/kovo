@@ -27,7 +27,7 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import type { OpenOperationRow } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import type { OpenWorkRow } from '../src/server/engine/coding-swarm/open-work-rows.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
@@ -151,44 +151,43 @@ describe('shared-pool width at $15 / 1500s', () => {
 })
 
 describe('Root prove fan-out onto unproved served routes', () => {
-  const modes = [
-    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
-    { kind: 'blackbox', liveBaseUrl: TARGET },
-  ] as const
-  const briefOf = (targetMode: (typeof modes)[number]): string[] =>
+  const briefOf = (): string[] =>
     renderRootBrief({
       target: TARGET,
-      targetMode,
       maxChildren: 100,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     }).split('\n')
-  const lineOf = (targetMode: (typeof modes)[number]): string => {
-    const lines = briefOf(targetMode).filter(line => line.startsWith('Open work: '))
+  const lineOf = (): string => {
+    const lines = briefOf().filter(line => line.startsWith('Open work: '))
     assert.equal(lines.length, 1)
     return lines[0]!
   }
 
   it('names the open rows and how a session takes one, with no worker count and no gate', () => {
-    for (const mode of modes) {
-      const line = lineOf(mode)
-      assert.match(line, /kovo-board open lists every row nobody else holds/)
-      assert.match(
-        line,
-        /operation with an outstanding proof family \(answering personas and statuses, coverage;/,
-      )
-      assert.match(line, /a stopped worker's rows reopen by themselves/)
-      assert.doesNotMatch(line.replace(/[23]xx/g, ''), /\d/)
-      assert.doesNotMatch(line, /finish_scan/)
-    }
+    const line = lineOf()
+    assert.match(
+      line,
+      /kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/,
+    )
+    assert.match(
+      line,
+      /operation with an outstanding proof family \(answering personas and statuses, coverage;/,
+    )
+    assert.match(line, /a stopped worker's rows reopen by themselves/)
+    assert.doesNotMatch(line.replace(/[23]xx/g, ''), /\d/)
+    assert.doesNotMatch(line, /finish_scan/)
   })
 
   it('an OP row prints every fact the operation row has', () => {
-    const row: OpenOperationRow = {
+    const row: OpenWorkRow = {
       method: 'GET',
       pathTemplate: '/reports',
       origin: toCanonicalOrigin(TARGET)!,
       wireObservedServedIdParams: [],
       answeringPersonas: { ada: [200, 403] },
+      anonymousCarriers: [],
+      anonymousSplits: [],
+      ...{ handlers: [], guardNotes: [] },
       personaCoverage: 'single_persona_2xx',
       actedBasis: { kind: 'served_2xx' },
       redirectLocations: ['/sign-in'],
@@ -198,15 +197,18 @@ describe('Root prove fan-out onto unproved served routes', () => {
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
       params: { kind: 'undeclared' },
+      ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      untestedPersonas: [],
     }
     const [item] = frontierItemsOf({
-      ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], wireAnomalies: [] },
-      ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
-      ...{ sibling2xxOf: () => [], personas: ['ada'], rankOf: () => null },
+      ...{ open: [row], unsent: [], unsentAllowed: [] },
+      ...{ unsentForms: [], wireAnomalies: [], getOnlyPaths: [], unplacedGraphql: [] },
+      ...{ dirs: null, tracedSinks: [] },
+      rankOf: () => null,
       paramsOf: () => ({ kind: 'undeclared' }),
     })
     assert.equal(
-      renderFrontierItem(item!, 'open'),
+      renderFrontierItem(item!, { kind: 'open' }),
       `OP\tGET /reports @${TARGET}\topen\tanswered=ada:200/403\tcoverage=single_persona_2xx\t` +
         'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in\tparams=undeclared',
     )
@@ -217,7 +219,6 @@ describe('Root prove fan-out onto unproved served routes', () => {
       {
         allowedOrigins: [TARGET],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },

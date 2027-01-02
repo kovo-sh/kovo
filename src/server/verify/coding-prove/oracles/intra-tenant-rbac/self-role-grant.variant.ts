@@ -106,6 +106,7 @@ import {
   sealRoundEnvelope,
 } from '../../prove-round-envelope.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
+import { noteWindowRace } from '../../prove-window-race.ts'
 import {
   factLogMembersOf,
   selfGrantLineageOf,
@@ -137,6 +138,7 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
     roundQuiesceScopeOf(core, state.session, 'own'),
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
+  noteWindowRace(state.choreography, w.race)
   const reject = quiesceWindowReject(w, 'write')
   if (reject !== null) return { kind: 'unattested', reason: reject }
   const seqs = state.exchanges.map(e => e.seq)

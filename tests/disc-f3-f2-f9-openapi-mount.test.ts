@@ -32,10 +32,10 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { observedSurfaceLines } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { Store } from '../src/server/store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 /** A loopback target serving `served` (404 elsewhere); `sent` records every request path. */
 async function target(t: TestContext, served: Readonly<Record<string, string>>) {
@@ -132,7 +132,6 @@ async function phase0(
     requestId: randomUUID(),
     name: 'served spec',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'served spec' }),
@@ -218,8 +217,7 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     const plane = tmp(t)
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
-      repoRoot: null,
+      repoRoot: SOURCE_REPO_DIR,
       origins: ['http://127.0.0.1:9'],
       externalReport: null,
       runtimeSpecRows: rows,

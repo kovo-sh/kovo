@@ -6,6 +6,7 @@
  *   - a plain read of one persona is listed like any other;
  *   - a bounce to a login challenge and a settled write are named nowhere.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -21,6 +22,9 @@ import {
   openActedWritesOf,
   openOpOf,
 } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import { differentialsOf } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { signInMountsOf } from '../src/server/core/http/prg-write-redirect.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -43,6 +47,7 @@ function surface() {
   let n = 0
   return {
     adapter,
+    ledger,
     /** One answered request; returns its exchange id. */
     send(
       op: string,
@@ -56,15 +61,14 @@ function surface() {
       adapter.recordHop(tappedHop({ ...sent, ...answer }))
       return exchangeId
     },
-    /** The kernel refuted the claim of each of `oracles` for `persona`. */
-    refute(op: string, persona: string, ...oracles: string[]) {
+    /** The claim of each of `oracles` closed for `persona` (`closingVerdictOf`). */
+    settle(op: string, persona: string, ...oracles: string[]) {
       const [method = '', path = ''] = op.split(' ')
       for (const oracle of oracles) {
         const out = ledger.recordProve({
           ...{ origin: APP, method, path, oracle, persona },
           ...{ attestedOwners: [], wireObservedServedIdParams: [] },
-          verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
-          reasonCode: 'public_operation_veto',
+          ...closingVerdictOf(oracle),
         })
         assert.equal(out.kind, 'recorded')
       }
@@ -75,7 +79,7 @@ function surface() {
     /** The rows of the `[host facts]` line a fresh session reads (`''`: no line). */
     named: () =>
       /unproved_served_claims=\d+ \[(.*)\]/.exec(
-        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), []), FRESH_OPEN_WORK),
+        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES), FRESH_OPEN_WORK),
       )?.[1] ?? '',
     writes: () => openActedWritesOf(adapter.tally().open).map(openOpOf),
     /** Whether an anchored lead on `route` gets a `served_2xx` row. */
@@ -99,9 +103,10 @@ describe('a GET that issues a session by redirect', () => {
       s.send(CALLBACK, 'anonymous', 302, { location, setCookie: COOKIE })
       assert.equal(s.basis(CALLBACK), 'credential_issuing_3xx')
       const ALL = '(authz,input_execution,header_contract,cross_site,protocol_state)'
-      assert.equal(s.named(), `${CALLBACK} ${ALL}`)
-      s.refute(CALLBACK, 'anonymous', 'intra_tenant_rbac')
-      assert.equal(s.named(), `${CALLBACK} ${ALL.replace('authz,', '')}`)
+      const reach = 'coverage=redirect_only served=none untested=mia,bob'
+      assert.equal(s.named(), `${CALLBACK} ${ALL} ${reach} proves=0`)
+      s.settle(CALLBACK, 'anonymous', 'intra_tenant_rbac')
+      assert.equal(s.named(), `${CALLBACK} ${ALL.replace('authz,', '')} ${reach} proves=1`)
       assert.equal(s.hasLeadRow(CALLBACK), true)
       assert.deepEqual(s.writes(), [], 'it is no write')
     })
@@ -125,16 +130,16 @@ describe('a GET that issues a session by redirect', () => {
 
 describe('a write the app acted on', () => {
   const ANSWERS = [
-    ['served_2xx', 200, {}],
-    ['prg_write_3xx', 303, { location: '/admin/jobs' }],
+    ['served_2xx', 200, {}, 'coverage=single_persona_2xx served=mia'],
+    ['prg_write_3xx', 303, { location: '/admin/jobs' }, 'coverage=redirect_only served=none'],
   ] as const
-  for (const [basis, status, answer] of ANSWERS)
+  for (const [basis, status, answer, reach] of ANSWERS)
     it(`TP: stays listed under input_execution once access control is settled (${basis})`, () => {
       const s = surface()
       s.send(JOB, 'mia', status, answer)
       assert.equal(s.basis(JOB), basis)
-      s.refute(JOB, 'mia', 'intra_tenant_rbac', 'header_contract')
-      assert.equal(s.named(), `${JOB} (input_execution) untested=anonymous`)
+      s.settle(JOB, 'mia', 'intra_tenant_rbac', 'header_contract')
+      assert.equal(s.named(), `${JOB} (input_execution) ${reach} untested=anonymous,bob proves=2`)
       assert.deepEqual(s.writes(), [JOB])
     })
 
@@ -142,7 +147,7 @@ describe('a write the app acted on', () => {
     const s = surface()
     s.send(JOB, 'mia', 200)
     s.bound(JOB)
-    s.refute(JOB, 'mia', 'intra_tenant_rbac', 'header_contract', 'xss_stored')
+    s.settle(JOB, 'mia', 'intra_tenant_rbac', 'header_contract', 'xss_stored')
     assert.equal(s.named(), '')
     assert.deepEqual(s.writes(), [])
   })
@@ -181,8 +186,82 @@ describe('a read served to one persona', () => {
   it('TP: a plain one is named with its open claims, as the counts have it', () => {
     const s = surface()
     for (const path of ['/about', '/profile', '/help']) s.send(`GET ${path}`, 'mia', 200)
-    const ALL = '(authz,input_execution,header_contract) untested=anonymous'
+    const ALL =
+      '(authz,input_execution,header_contract) coverage=single_persona_2xx served=mia untested=anonymous,bob proves=0'
     assert.equal(s.named(), `GET /about ${ALL}; GET /profile ${ALL}; GET /help ${ALL}`)
     assert.equal(s.adapter.tally().openWork.unprovedReadsCount, 3)
+  })
+})
+
+describe('a signed-out write answered by Post/Redirect/Get', () => {
+  const ITEMS = 'POST /items'
+  const [FILE, OTHER] = ['src/routes/items.ts', 'src/routes/tags.ts']
+
+  function app() {
+    const s = surface()
+    for (const [op, at] of [
+      [ITEMS, `${FILE}:3`],
+      ['DELETE /items/:id', `${FILE}:9`],
+      ['DELETE /tags/:id', `${OTHER}:4`],
+    ] as const) {
+      const [method = '', path = ''] = op.split(' ')
+      const route = { origin: APP, method, path }
+      s.ledger.recordDiscovery({ source: 'source_attested', ...route })
+      assert.equal(s.ledger.recordSourceHandler(route, at, '').kind, 'recorded')
+    }
+    return {
+      ...s,
+      anonymousFacts: () => {
+        const { operations, mounts } = s.ledger.snapshot()
+        return operations.flatMap(o =>
+          differentialsOf(o.identity, o.answers, 3, signInMountsOf(mounts)).flatMap(d =>
+            d.kind.startsWith('anon_') ? [d.kind] : [],
+          ),
+        )
+      },
+      besideOf: () =>
+        Object.fromEntries(
+          s.adapter
+            .coverage()
+            .unsent_mutating_ops.map(r => [r.op, [...r.handlerFileSiblingsActed]]),
+        ),
+    }
+  }
+
+  for (const status of [302, 303])
+    for (const location of ['/items/1', '/thanks', '/', '/lists/7/items'])
+      it(`TP: ${status} to ${location} is an acted write, named beside the unsent ones of its file`, () => {
+        const s = app()
+        s.send(ITEMS, 'anonymous', status, { location })
+        assert.equal(s.basis(ITEMS), 'prg_write_3xx')
+        assert.deepEqual(s.writes(), [ITEMS])
+        assert.deepEqual(s.anonymousFacts(), ['anon_prg_write'])
+        assert.deepEqual(s.besideOf(), { 'DELETE /items/:id': [ITEMS], 'DELETE /tags/:id': [] })
+      })
+
+  for (const [label, status, location] of [
+    ['a login bounce', 302, '/login'],
+    ['a login bounce that names the way back', 302, '/login?next=%2Fitems'],
+    ['a trailing-slash redirect', 302, '/items/'],
+    ['a same-path bounce', 303, '/items'],
+    ['a same-path bounce on a full URL', 303, `${APP}/items`],
+    ['the same route under a mount', 302, '/en/items'],
+    ['a move of the request', 307, '/thanks'],
+  ] as const)
+    it(`clean twin: ${label} acted on nothing`, () => {
+      const s = app()
+      s.send(ITEMS, 'anonymous', status, { location })
+      assert.equal(s.basis(ITEMS), 'not_acted')
+      assert.deepEqual(s.writes(), [])
+      assert.deepEqual(s.anonymousFacts(), [])
+      assert.deepEqual(s.besideOf()['DELETE /items/:id'], [])
+    })
+
+  it('clean twin: a login bounce that stored a visitor cookie, and a read sent on, are no write', () => {
+    const s = app()
+    s.send(ITEMS, 'anonymous', 302, { location: '/login', setCookie: 'visitor=v1; Path=/' })
+    s.send('GET /old', 'anonymous', 302, { location: '/new' })
+    assert.deepEqual(s.writes(), [])
+    assert.deepEqual(s.anonymousFacts(), [])
   })
 })

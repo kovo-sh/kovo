@@ -79,11 +79,6 @@ const SCRIPTS: readonly TaughtScript[] = [
     ...{ vulnerable: KERNEL_CONFIRMED, clean: 'burst_conserved' },
   },
   {
-    ...snippet('xss_stored/newPage'),
-    ...{ oracle: 'xss_stored', mode: 'attested_visit' },
-    ...{ vulnerable: EXECUTED, clean: 'binding_not_invoked' },
-  },
-  {
     ...route('compute_expr', 'ssti'),
     ...{ vulnerable: KERNEL_CONFIRMED, clean: 'causal_effect_unwitnessed' },
   },
@@ -298,7 +293,7 @@ describe('one source per page and per script', () => {
 
   it('every minimal script is a shipped example; an unknown id renders nothing', () => {
     const examples = Object.values(KOVO_SDK_EXAMPLE_DOCS).map(render => render())
-    for (const { name } of SCRIPTS.slice(0, 4)) {
+    for (const { name } of SCRIPTS.slice(0, 3)) {
       const body = renderV2MinimalSnippet(name)
       assert.ok(body !== null && examples.some(e => e.endsWith(body)), name)
     }

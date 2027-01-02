@@ -89,8 +89,14 @@ describe('1. a wire fact drops the claims of its own effect plane alone', () => 
       open: ['cross_tenant_read', 'intra_tenant_rbac', 'missing_authentication'],
       vetoed: [['cross_tenant_write', 'db_noop']],
     })
-    // An unread database says nothing about the write.
-    assert.deepEqual(reviewOf(OPEN, { dbDiff: { kind: 'unavailable' } }).vetoed, [])
+    // An unread database says nothing about the write, and nor does a bracket that never read the other tables.
+    for (const dbDiff of [
+      { kind: 'none' },
+      { kind: 'unavailable', reason: 'unsealed' },
+      { kind: 'unavailable', reason: 'tables_omitted' },
+      { kind: 'bracket_unchanged' },
+    ] as const)
+      assert.deepEqual(reviewOf(OPEN, { dbDiff }).vetoed, [])
   })
 
   it("the prober's own object drops the cross-tenant claims, never the role claim", () => {
@@ -202,7 +208,7 @@ async function reviewed(t: TestContext, kind: Parameters<typeof pagesApp>[0]) {
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.deepEqual(kis.failures, [])
   const snapshots = kis.rows.map(row => ({ id: row.id, snapshot: kis.read(row)! }))
-  const leads = createWireLeadAccumulator()
+  const leads = createWireLeadAccumulator([])
   for (const row of snapshots) leads.add(row)
   return {
     out,

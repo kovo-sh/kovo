@@ -35,6 +35,7 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const roots: string[] = []
@@ -144,11 +145,13 @@ describe('raw Law-3 live worker facts', () => {
             bytes: 2,
             preview: '{}',
             bodyDigest: 'sha256:0',
+            universe: { kind: 'canonical' as const },
             foreignCanaryHits:
               i === 0
                 ? [
                     {
                       relation: 'foreign_canary' as const,
+                      carrier: 'body' as const,
                       source: 'round_mint' as const,
                       persona: 'bob',
                       offset: 0,
@@ -162,7 +165,7 @@ describe('raw Law-3 live worker facts', () => {
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'src\n' }) },
       telemetry: {
         recordEvent: () => undefined,

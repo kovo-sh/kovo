@@ -8,22 +8,19 @@ import { join } from 'node:path'
 import { parseKovoVersion, readKovoVersion } from '../core/config/index.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { ExecutionContext } from './execution-contract.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run } from '../store.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { resolveAppRoot } from '../runtime/app-paths.ts'
 import { effectiveProofReceiptMode } from '../verify/inline/exec-verify.ts'
 import { loadRunPersonas } from '../boundary/auth/persona-auth-refresh.ts'
 import { StepAttempt } from '../observability/run-timeline-tracer.ts'
-import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
-import {
-  getOrCreatePrincipalCustodyStore,
-  mergeRunSecretsWithCustody,
-} from '../boundary/custody/principal.ts'
 import { registerRunPersonas } from '../boundary/custody/run-persona-registration.ts'
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
 import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+import { currentRunSecrets } from './run-secrets.ts'
+import { isErr } from '../core/fx/result.ts'
+import { redact } from '../redact.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
 
 const defaultEngineMaxRequests = 1800
@@ -97,7 +94,7 @@ const kovoVersionOfProcess = (): string | null =>
 interface FloorPolicy {
   readonly floorDurationMs: number
   readonly floorRequestCap: number
-  readonly floorPolicy: 'no_llm_240s' | 'staging_isolated' | 'phase_a_12pct_cap_75s'
+  readonly floorPolicy: 'no_llm_240s' | 'phase_a_12pct_cap_75s'
 }
 
 /**
@@ -105,11 +102,7 @@ interface FloorPolicy {
  * `min(75 s, 12% × maxDurationMs)`. The request allowance is the v6 floor split, else the engine default bounded by
  * the run's own request budget (no new cap: both are existing operator/engine budgets).
  */
-function resolveFloorPolicy(
-  ctx: ExecutionContext,
-  run: Run,
-  scopeMode: ReturnType<Store['scopePolicy']>['mode'],
-): FloorPolicy {
+function resolveFloorPolicy(ctx: ExecutionContext, run: Run): FloorPolicy {
   const floorRequestCap =
     ctx.phaseRequestBudgets?.floor ?? Math.min(defaultEngineMaxRequests, run.budgetRequests)
   if (ctx.deterministicOnly)
@@ -121,9 +114,7 @@ function resolveFloorPolicy(
   const floorDurationMs =
     resolvePhaseAFloorWallClockMs(ctx.runMaxDurationMs(run), { hasProfiles: true }) ??
     PHASE_A_FLOOR_MAX_WALL_CLOCK_MS
-  const floorPolicy =
-    scopeMode === 'staging_isolated' ? 'staging_isolated' : 'phase_a_12pct_cap_75s'
-  return { floorDurationMs, floorRequestCap, floorPolicy }
+  return { floorDurationMs, floorRequestCap, floorPolicy: 'phase_a_12pct_cap_75s' }
 }
 
 export function ensureEffectiveConfigRecorded(
@@ -139,37 +130,22 @@ export function ensureEffectiveConfigRecorded(
   } catch {
     return
   }
-  const scopePolicy = (() => {
-    try {
-      return ctx.storage.scopePolicy(run)
-    } catch {
-      return { mode: 'ephemeral_lab' as const }
-    }
-  })()
-  const environment = (() => {
-    try {
-      return ctx.storage.project(run.projectId).environment
-    } catch {
-      return scopePolicy.mode === 'ephemeral_lab' ? 'local-lab' : 'public'
-    }
-  })()
+  // Only an app in a local lab is ever scanned.
+  const environment = 'local-lab'
+  const environmentMode = 'ephemeral_lab'
   const resolvedReceiptMode = effectiveProofReceiptMode(defaultRuntimeEnv().env)
   const effectiveMaxDurationMs = ctx.runMaxDurationMs(run)
-  const { floorDurationMs, floorRequestCap, floorPolicy } = resolveFloorPolicy(
-    ctx,
-    run,
-    scopePolicy.mode,
-  )
+  const { floorDurationMs, floorRequestCap, floorPolicy } = resolveFloorPolicy(ctx, run)
   const modelProfileId = ctx.deterministicOnly ? null : (profiles[0]?.id ?? null)
   const workerImageId = ctx.backend?.workerImageId ?? null
   const workerSourceHash = ctx.backend?.workerSourceHash ?? null
   ctx.safeEvent(
     run.id,
     'run.effective_config',
-    `Effective run config recorded (env=${environment}/${scopePolicy.mode}, tier=${run.capabilityTier}, floor=${Math.round(floorDurationMs / 1000)}s, sdk=${VERIFY_RPC_SDK_VERSION}).`,
+    `Effective run config recorded (env=${environment}/${environmentMode}, tier=${run.capabilityTier}, floor=${Math.round(floorDurationMs / 1000)}s, sdk=${VERIFY_RPC_SDK_VERSION}).`,
     {
       environment,
-      environmentMode: scopePolicy.mode,
+      environmentMode,
       tier: run.capabilityTier,
       approvalPolicy: run.approvalPolicy ?? 'auto_review',
       deterministicOnly: ctx.deterministicOnly,
@@ -210,6 +186,17 @@ export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): vo
   } catch {
     // The timeline holds the failure; the session resolves the same personas and reports it.
   }
+}
+
+/** Why a sign-in failed, without the run's credentials; withheld whole when they cannot be read to redact them. */
+function shownSignInError({ storage }: ExecutionContext, run: Run, error: unknown): string {
+  const secrets = currentRunSecrets(storage, run)
+  if (isErr(secrets))
+    return (
+      "the error is withheld, because the run's persona credentials could not be read to redact it. " +
+      "Check the personas' saved credentials."
+    )
+  return redact(error instanceof Error ? error.message : String(error), secrets.value).slice(0, 320)
 }
 
 export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run): void {
@@ -255,25 +242,7 @@ export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run):
         if (!ownsSlot()) return
         ctx.personaAuth.stopRunRefreshers(run.id, signal)
         if (signal.aborted) return
-        let secrets: NamedSecret[] = []
-        try {
-          const refreshedPersonas = resolveRunPersonas(
-            ctx.storage,
-            run.projectId,
-            run.approvedPersonaIds,
-          )
-          const custody = getOrCreatePrincipalCustodyStore(run.id, {
-            persistDir: ctx.storage.directory,
-          })
-          custody.registerPersonas(refreshedPersonas)
-          secrets = mergeRunSecretsWithCustody([], personaSecrets(refreshedPersonas), custody)
-        } catch {
-          secrets = []
-        }
-        const msg = redact(error instanceof Error ? error.message : String(error), secrets).slice(
-          0,
-          320,
-        )
+        const msg = shownSignInError(ctx, run, error)
         try {
           ctx.storage.transaction(() => {
             const current = ctx.storage.run(run.id)

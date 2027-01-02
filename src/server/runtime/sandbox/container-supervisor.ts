@@ -15,7 +15,7 @@
  * chain `-registry` -> `-reaper` -> `ContainerSupervisor` (option resolution, label scans, recovery).
  */
 import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
-import { isOk } from '../../core/fx/result.ts'
+import { isErr, isOk, type Result, tryResultAsync, unwrapOrThrow } from '../../core/fx/result.ts'
 import {
   LAB_LABELS,
   removeLabTempDirs,
@@ -38,11 +38,13 @@ import type {
 } from './container-supervisor-contract.ts'
 import { ContainerSupervisorReaper, PROC_VM_PROCESSES } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
+import { LabFailure, type LabRecovery, type NotRemoved, On } from '../lab/lab-machine.ts'
 import { errorText } from './container-supervisor-registry.ts'
 import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
 import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   readLabRunRecord,
+  removeHalfWrittenLabRunRecord,
   scanTrustedLabRunRecords,
 } from './container-supervisor-records.ts'
 
@@ -122,6 +124,17 @@ async function agedLabArtifactRunIds(docker: DockerRunner, kind: 'network' | 'vo
   return [...runIds]
 }
 
+const nothingRecovered = (runId: string): LabRecoveryResult => ({
+  runId,
+  containersRemoved: 0,
+  networksRemoved: 0,
+  volumesRemoved: 0,
+  tempDirsRemoved: 0,
+  recoveredFromRecord: false,
+  proxyDenied: [],
+  residual: null,
+})
+
 // ===========================================================================
 // ContainerSupervisor
 // ===========================================================================
@@ -162,8 +175,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   }
 
   /**
-   * Reap every resource for a run: containers/networks/volumes by label, plus every VM and path in the
-   * persisted crash record and SQLite registry rows; live containers a freeze left paused are resumed. Idempotent.
+   * Removes what an earlier process left of the run, as its lab's state `Recovering`: a start waits for the end, and a lab that
+   * boots is left alone. A lab that runs here is stopped first.
    */
   async recover(
     runId: string,
@@ -171,21 +184,38 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     extraContainerNames: readonly string[] = [],
   ): Promise<LabRecoveryResult> {
     validateLabRunId(runId)
-    if (this.inFlightBootIds.has(runId)) {
-      return {
-        runId,
-        containersRemoved: 0,
-        networksRemoved: 0,
-        volumesRemoved: 0,
-        tempDirsRemoved: 0,
-        recoveredFromRecord: false,
-        proxyDenied: [],
-        residual: null,
-      }
+    const begun: Promise<Result<LabRecoveryResult, NotRemoved>>[] = []
+    const recovery: LabRecovery = {
+      run: () => {
+        const ended = tryResultAsync(
+          () => this.removeLeftovers(runId, storage, extraContainerNames),
+          error => LabFailure.NotRemoved({ error }),
+        )
+        begun.push(ended)
+        return ended
+      },
     }
-    if (this.active.has(runId)) {
-      await this.stopRun(runId)
+    while (isErr(this.labs.send(runId, On.Recover({ recovery })))) {
+      if (this.isBooting(runId)) return nothingRecovered(runId)
+      const { kind } = this.labs.read(runId)
+      if (kind === 'Running') await this.stopRun(runId)
+      else await this.labs.until(runId, s => s.kind !== kind)
     }
+    await this.labs.until(runId, s => s.kind !== 'Recovering' || s.recovery !== recovery)
+    const [ended] = begun
+    if (ended === undefined) return nothingRecovered(runId) // a stop came before it began
+    return unwrapOrThrow(await ended, ({ error }) => (error instanceof Error ? error : new Error(String(error))))
+  }
+
+  /**
+   * Reap every resource for a run: containers/networks/volumes by label, plus every VM and path in the
+   * persisted crash record and SQLite registry rows; live containers a freeze left paused are resumed. Idempotent.
+   */
+  private async removeLeftovers(
+    runId: string,
+    storage: LabContainerStore | undefined,
+    extraContainerNames: readonly string[],
+  ): Promise<LabRecoveryResult> {
     const read = readLabRunRecord(this.stateDir, runId)
     const record = isOk(read) ? read.value : null
     // Every claim is named in the record read above, so this pass reaps it; one made later stays the claimer's.
@@ -193,16 +223,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     // A record file that exists but cannot be loaded (oversize, untrusted, corrupt) may name resources
     // this pass never sees: it is never deleted or overwritten here.
     const recordRefused = !isOk(read) && read.error === 'refused'
-    const result: LabRecoveryResult = {
-      runId,
-      containersRemoved: 0,
-      networksRemoved: 0,
-      volumesRemoved: 0,
-      tempDirsRemoved: 0,
-      recoveredFromRecord: record !== null,
-      proxyDenied: [],
-      residual: null,
-    }
+    const result = { ...nothingRecovered(runId), recoveredFromRecord: record !== null }
     // First: a live service stays frozen until this, and every step below may be slow.
     const pausedContainers = await this.resumePaused(runId, record?.pausedContainers ?? [])
     const denied = new Set<string>()
@@ -325,7 +346,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
    * Recover every orphaned run found in persisted crash records, Docker `dev.kovo.lab=1` label
    * scans (skipping containers owned by a different still-alive PID or foreign PID namespace
    * within TTL, currently booting, or holding live fork claims here), labelled networks/volumes older than that TTL, and optional
-   * `LabContainerStore` / pre-collected persisted rows.
+   * `LabContainerStore` / pre-collected persisted rows. While Docker does not say who owns every container, only runs whose own
+   * record names a dead owner are recovered: any other may be the lab of a live server.
    */
   async recoverAll(
     storage?: LabContainerStore,
@@ -334,7 +356,9 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const runIds = new Set<string>()
     const extraContainersByRun = new Map<string, string[]>()
     const liveOwnerRunIds = new Set<string>()
-    const isProtectedRun = (runId: string) => this.active.has(runId) || this.inFlightBootIds.has(runId) || this.hasOwnedArtifacts(runId)
+    const abandonedByRecord = new Set<string>()
+    let areOwnersKnown = true
+    const isProtectedRun = (runId: string) => this.ownsRun(runId)
 
     // 0. Optional pre-collected persisted rows (e.g., returned by Store.recover() before row wipe)
     for (const ref of options.persistedContainers ?? []) {
@@ -361,6 +385,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         `[container-supervisor] refused ${recordScan.refused.length} untrusted lab state record path(s): ${[...new Set(recordScan.refused.map(r => r.reason))].join(',')}`,
       )
     }
+    for (const { entry, writer } of recordScan.halfWritten)
+      if (!this.isOwnerLiveOrProtected(writer)) removeHalfWrittenLabRunRecord(this.stateDir, entry)
     for (const { entry, text } of recordScan.records) {
       let parsed: Record<string, unknown> | null = null
       let why = 'it names no run'
@@ -384,7 +410,10 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         createdAtMs,
       })
       if (isLive) liveOwnerRunIds.add(runId)
-      else if (!isProtectedRun(runId)) runIds.add(runId)
+      else if (!isProtectedRun(runId)) {
+        runIds.add(runId)
+        abandonedByRecord.add(runId)
+      }
     }
 
     // 2. Store orphaned / stale rows (M-6): inspect active/orphaned rows BEFORE deletion
@@ -403,6 +432,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         .split(/\s+/)
         .filter(Boolean)
     } catch (err) {
+      areOwnersKnown = false
       console.warn(`[container-supervisor] lab label scan unavailable: ${errorText(err)}`)
     }
     const labelFormat =
@@ -414,6 +444,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       try {
         labels = await this.docker(['inspect', '-f', labelFormat, ...batch], AbortSignal.timeout(10_000))
       } catch (err) {
+        areOwnersKnown = false
         console.warn(`[container-supervisor] lab label inspect of ${batch.length} container(s) failed: ${errorText(err)}`)
         continue
       }
@@ -462,6 +493,10 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const results: LabRecoveryResult[] = []
     for (const runId of runIds) {
       if (runId === '<no value>' || isProtectedRun(runId) || liveOwnerRunIds.has(runId)) continue
+      if (!areOwnersKnown && !options.includeLiveOwners && !abandonedByRecord.has(runId)) {
+        console.warn(`[container-supervisor] lab run ${runId} left alone: Docker did not say who owns it`)
+        continue
+      }
       results.push(await this.recover(runId, storage, extraContainersByRun.get(runId)))
     }
     return results

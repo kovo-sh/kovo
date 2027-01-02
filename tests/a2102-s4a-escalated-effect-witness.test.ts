@@ -15,16 +15,11 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
-  acquittedReviewIn,
-  sealedAcquittalKeyOf,
-} from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
-import {
   authorityFlipReader,
   authorityRecordOf,
 } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withMintedCredentialReach } from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
-import { acquittalObligationOf } from '../src/server/verify/policy-corroboration/escalated-effect.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { mintedReachEffectOf } from '../src/server/verify/policy-corroboration/minted-reach-effect.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -33,11 +28,7 @@ import {
   thinWireEffectOf,
   type ObtainedSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  selectUnifiedReviewCandidates,
-  type SealedReviewRef,
-} from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import { settledQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -245,6 +236,12 @@ await owner.fetch('${view}')
 await jar.fetch('${path}', { ${init} })
 await owner.fetch('${view}')`
 
+/** The probe was answered, and nothing it issued or changed is credited to it. */
+const acceptedOnly = (s: KernelInputSnapshotV1): boolean => {
+  const settled = thinWireEffectOf(s, WIRE_ONLY)
+  return settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write'
+}
+
 describe('1. an issued token changes a record its sender was refused to change', () => {
   for (const [what, init, method] of [
     ['an edit', EDIT, 'PATCH'],
@@ -259,15 +256,12 @@ describe('1. an issued token changes a record its sender was refused to change',
       assert.equal(factOf(s, effect.control.exchangeId).status, 403)
       assert.ok(effect.counterparty.kind === 'record_changed')
       assert.equal(effect.counterparty.ownerPersona, 'owner')
-      assert.equal(acquittalObligationOf(effect), 'privilege_ceiling')
       const settled = thinWireEffectOf(s, WIRE_ONLY)
       assert.ok(settled.kind === 'live_effect', JSON.stringify(settled))
       assert.deepEqual(settled.effect, effect)
 
       const review = intakeOf(leadOf('POST', TOKENS), s)
       assert.ok(review?.kind === 'review', JSON.stringify(review))
-      assert.equal(review.acquittalObligation, 'privilege_ceiling')
-      assert.equal(review.case.premise.acquittalObligation, 'privilege_ceiling')
       const text = projectDefenseCaseFile(review.case.doc)
       assert.match(text, /a write that carried it answered 200 .* changed between x\d+ .* and x\d+/)
       assert.match(text, /the same write was refused to the same sender before the probe \(403/)
@@ -292,7 +286,7 @@ describe('1. an issued token changes a record its sender was refused to change',
     const s = await sealed(t, swapOf({}), { ...VULNERABLE, tokenScope: 'of_its_user' })
     assert.equal(s.facts.findLast(f => f.method === 'PATCH')?.status, 403)
     assert.equal(reachOf(s), null)
-    assert.notEqual(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
+    assert.equal(acceptedOnly(s), true)
 
     const reached = await sealed(t, swapOf({}), VULNERABLE)
     const refused: ObtainedSettlement = {
@@ -310,7 +304,6 @@ describe('1. an issued token changes a record its sender was refused to change',
     // What the exchange itself changed is then an ordinary effect, which any grant of the operation acquits.
     const own = thinWireEffectOf(s, SENSOR_SAW_MUTATION)
     assert.ok(own.kind === 'live_effect' && own.effect.kind === 'state_delta')
-    assert.equal(acquittalObligationOf(own.effect), 'operation_grant')
   })
 
   test('CLEAN: an entry added to a shared list, beside one that is the owner', async t => {
@@ -386,7 +379,7 @@ await jar.fetch('${ME}')`
       const s = await sealed(t, signIn('anon'), { ...VULNERABLE, proxyGate })
       assert.equal(s.facts.findLast(f => f.path === ME)?.status, 200, 'the sign-in worked')
       assert.equal(reachOf(s), null, proxyGate)
-      assert.notEqual(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
+      assert.equal(acceptedOnly(s), true, proxyGate)
     }
   })
 
@@ -459,7 +452,8 @@ const CONTROLS = [read('superior', 'admin', 200), read('anon', null, 401)]
 const settledOf = (hits: readonly Hit[]) => {
   const { snapshot, run } = roundOf(hits)
   const { wire } = settleWitnessEffect(snapshot, WIRE_ONLY, run)
-  return wire.kind === 'live_effect' ? wire.effect : wire.kind
+  if (wire.kind !== 'live_effect') return wire.kind
+  return wire.effect.kind === 'accepted_write' ? wire.effect.kind : wire.effect
 }
 
 describe('3. a write opens a request on an unrelated address', () => {
@@ -473,11 +467,9 @@ describe('3. a write opens a request on an unrelated address', () => {
       const effect = settledOf(AROUND(w))
       assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain', w.path)
       assert.equal(effect.change, 'read_opened')
-      assert.equal(acquittalObligationOf(effect), 'privilege_ceiling')
       const { snapshot, run } = roundOf(AROUND(w))
       const review = intakeOf(leadOf('POST', w.path), snapshot, run)
       assert.ok(review?.kind === 'review')
-      assert.equal(review.acquittalObligation, 'privilege_ceiling')
     }
   })
 
@@ -497,12 +489,12 @@ describe('3. a write opens a request on an unrelated address', () => {
     const effect = settledOf(round)
     assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain')
     assert.equal(effect.change, 'persisted_write_opened')
-    assert.equal(settledOf(round.filter(h => h.id !== 'early')), 'source_only', 'CLEAN: once')
+    assert.equal(settledOf(round.filter(h => h.id !== 'early')), 'accepted_write', 'CLEAN: once')
   })
 
   test('CLEAN: one refusal before a write that names nothing, or another write in between', () => {
     const w = grant('/roles', { role: 'operator' })
-    assert.equal(settledOf(AROUND(w).filter(h => h.id !== 'early')), 'source_only')
+    assert.equal(settledOf(AROUND(w).filter(h => h.id !== 'early')), 'accepted_write')
     const other: Hit = { id: 'x', who: 'admin', method: 'POST', path: '/jobs', status: 201 }
     const around = AROUND(w)
     for (const at of ['before', 'w', 'after']) {
@@ -516,24 +508,6 @@ describe('3. a write opens a request on an unrelated address', () => {
     const w = grant('/roles', { user: 'guest', role: 'operator', password: '[redacted]' })
     const effect = settledOf(AROUND(w, 'guest'))
     assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain')
-    assert.equal(settledOf(AROUND(w, 'member')), 'source_only', 'CLEAN: a step-up')
-  })
-})
-
-describe('4. what an acquittal is reused for', () => {
-  test('an acquittal of one obligation never dismisses a review that owes the other', () => {
-    const review = (acquittalObligation: SealedReviewRef['acquittalObligation']) => ({
-      ...{ lead: leadOf('POST', '/roles'), question: settledQuestionOf('access_control') },
-      ...{ shownDenials: [], acquittalObligation, storedSink: 'none' as const },
-    })
-    const [grantOnly, ceiling] = [review('operation_grant'), review('privilege_ceiling')]
-    for (const [stored, other] of [
-      [grantOnly, ceiling],
-      [ceiling, grantOnly],
-    ] as const) {
-      const isAcquitted = acquittedReviewIn('head', new Set([sealedAcquittalKeyOf('head', stored)]))
-      assert.equal(isAcquitted(stored), true)
-      assert.equal(isAcquitted(other), false)
-    }
+    assert.equal(settledOf(AROUND(w, 'member')), 'accepted_write', 'CLEAN: a step-up')
   })
 })

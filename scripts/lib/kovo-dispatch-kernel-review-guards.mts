@@ -8,16 +8,16 @@ import { KERNEL_REVIEW_MODEL, type KernelReviewer } from './kernel-review-spillo
 import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
 import { readReviewerSessions, reviewChainGit, reviewedMain } from './kernel-reviewer-sessions.mts'
 import { staleKernelImports } from './kernel-review-staleness.mts'
+import { attestedReviewerModel } from './kovo-dispatch-kernel-review-brief.mts'
 import {
-  attestedReviewerModel,
-  DEFAULT_REVIEW_MODEL,
-  KERNEL_REVIEWER_MODELS,
-} from './kovo-dispatch-kernel-review-brief.mts'
-import { kernelGatesFailure, kernelRangeGate, tail } from './kovo-dispatch-kernel-review-gates.mts'
+  kernelGatesFailure,
+  kernelRangeGate,
+  sessionFailure,
+} from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import {
   type KernelReviewJob,
-  runReviewerSession,
+  runPlacedSession,
   type SessionDeps,
 } from './kovo-dispatch-kernel-review-session.mts'
 import {
@@ -40,11 +40,6 @@ export interface ReviewPassDeps extends SessionDeps {
 /** The chain's reviewer-commit attestation: null, or why the branch head may not have moved. */
 export type HeadMoved = (since?: string | null) => string | null
 
-/** Reviewer models a reused PASS may come from under the job's review policy (`--review-model`). */
-const reuseReviewerModels = (choice: string): readonly string[] =>
-  ({ opus: [KERNEL_REVIEW_MODEL] } as Record<string, readonly string[]>)[choice] ??
-  KERNEL_REVIEWER_MODELS
-
 /**
  * Reuse a passing review whose kernel-diff fingerprint is byte-identical on this branch, else one whose
  * branch-independent `kernelDiffHash` matches (an `-r2` retry); true = hit, not stale (no behavioural kernel edit on main
@@ -58,7 +53,7 @@ export function kernelReviewMemoHit(
   const memo = lookupKernelReviewMemo(memoCtx)
   const policy = {
     worktree: job.localWorktree,
-    reviewerModels: reuseReviewerModels(job.reviewModel ?? DEFAULT_REVIEW_MODEL),
+    reviewerModels: [KERNEL_REVIEW_MODEL],
     nowMs: Date.now(),
   }
   const reuse = memo.kind === 'hit' ? null : lookupKernelHashReuse(memoCtx, policy)
@@ -116,21 +111,9 @@ export function postReviewGuard(
       base,
       failure,
     }
-    const session = runReviewerSession(
-      job,
-      buildReviewerFixupPrompt(brief),
-      'kovo-kernel-fixup-',
-      passDeps,
-      {
-        reviewer,
-      },
-    )
-    // No stand-in here: another model's commit would not attest as this reviewer's.
-    if (session.kind === 'unavailable') return `${session.cause}: ${session.detail}`
-    const rev = session.result
-    return rev.status === 0
-      ? headMoved(passDeps.attestedHead)
-      : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+    const prompt = buildReviewerFixupPrompt(brief)
+    const rev = runPlacedSession(job, prompt, 'kovo-kernel-fixup-', passDeps)
+    return rev.status === 0 ? headMoved(passDeps.attestedHead) : sessionFailure(rev)
   }
   // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
   const check = () =>

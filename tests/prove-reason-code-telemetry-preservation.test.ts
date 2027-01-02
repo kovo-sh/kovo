@@ -97,6 +97,7 @@ async function seamHarness(t: TestContext) {
         },
         storage: {
           event: () => {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: { persistSwarmLead: () => {}, factLog },

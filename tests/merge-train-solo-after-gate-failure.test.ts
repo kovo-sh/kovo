@@ -6,23 +6,28 @@
  *     `isolateUnverified` path); a flake re-arm, an infra retry and a critical ticket keep batching as before;
  *   - speculation: the waiting tickets gate stacked on it, as on any head (most re-armed heads pass); if it fails
  *     again they are released uncharged and gate as the next head.
- *   - a ticket whose pre-enqueue check never ran (no free node) shares a batch, one per batch, as the rider that leaves
- *     first; a check that ran to no verdict still isolates its ticket.
+ *   - tickets whose pre-enqueue check never ran (no free node) share a batch, also while a re-check is to come, but never
+ *     with checked ones; a check that ran to no verdict still isolates its ticket.
  * Hermetic: temp queue dir and the real queue lib (real enqueue -> gate failure -> repair re-enqueue for the record).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { noteWholePass } from '../scripts/lib/branch-failure-record.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import {
   batchPassRate,
   firstTryPassRate,
   isolateUnverified,
+  mayJoinRetest,
 } from '../scripts/lib/merge-train-batch-size.mts'
+import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -48,6 +53,9 @@ const q = {
 const NOW = Date.parse('2026-12-24T19:40:00Z')
 const sha = (i: number) => i.toString(16).padStart(40, 'd')
 const VERIFIED = { kind: 'verified' }
+const PASS: PreEnqueueResult = {
+  ...{ ok: true, tsc: 'ok', elapsedMs: 0, selected: 0, deferredBuild: 0, selection: 'test' },
+}
 
 /** One enqueue-time requeue row (merge-train-first-enqueue.mts `carryFirstEnqueue`) over a failed earlier head. */
 const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
@@ -61,12 +69,23 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
   prevSettledAt: new Date(NOW - 35 * 60_000).toISOString(),
 })
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
+/** A queue dir without a failure record (branch-failure-record.mts). */
+const NO_RECORDS = join(tmpdir(), 'kovo-solo-after-fail-no-records')
+/** A queue dir in which the head of `gatesSolo`'s lead passed a whole check after every failure its rows show. */
+const PASSED_SINCE = mkdtempSync(join(tmpdir(), 'kovo-solo-after-fail-passed-'))
+after(() => rmSync(PASSED_SINCE, { recursive: true, force: true }))
+const inAMinute = () => new Date(Date.now() + 60_000).toISOString()
+noteWholePass(PASSED_SINCE, 'agents/lead', { sha: sha(1), at: inAMinute() })
 /** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
 const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
-  isolateUnverified([
-    { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
-    { branch: 'agents/v', preEnqueue: VERIFIED },
-  ]).tickets.length === 1
+  isolateUnverified(
+    [
+      { ...t, branch: 'agents/lead', sha: sha(1), preEnqueue: VERIFIED },
+      { branch: 'agents/v', sha: sha(2), preEnqueue: VERIFIED },
+    ],
+    false,
+    PASSED_SINCE,
+  ).isSolo
 const FAILED_ONCE = [enqueueRow('repair')]
 const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
 const FLAKE_REARMED = [enqueueRow('flake')]
@@ -104,6 +123,9 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
     file,
     JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
   )
+  // A `verified` head passed a whole check since the failures its rows show.
+  for (const e of entries)
+    if (e.preEnqueue === VERIFIED) noteWholePass(dir, e.branch, { sha: e.sha, at: inAMinute() })
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   return { dir, file, env }
 }
@@ -147,6 +169,29 @@ test('a re-armed-after-failure lead claims alone; the verified tickets behind it
   )
   assert.equal(stateOf(f.file, 'agents/v1'), 'queued')
   assert.equal(stateOf(f.file, 'agents/v2'), 'queued')
+})
+
+test('two isolated leads never gate in a row while checked tickets wait', t => {
+  const noVerdict = { preEnqueue: { kind: 'unverified' }, requeues: FAILED_ONCE }
+  const f = queueOf(t, [
+    { branch: 'agents/u1', ...noVerdict },
+    { branch: 'agents/u2', ...noVerdict },
+    { branch: 'agents/v1' },
+    { branch: 'agents/v2' },
+    { branch: 'agents/u3', ...noVerdict },
+  ])
+  assert.deepEqual(claim(f).branches, ['agents/u1'])
+  const second = claim(f)
+  assert.deepEqual(second.branches, ['agents/v1', 'agents/v2'])
+  assert.ok(
+    second.lines.some(l =>
+      l.includes('CLAIM_UNVERIFIED_LEFT_QUEUED branches=agents/u2,agents/u3 '),
+    ),
+    second.lines.join(''),
+  )
+  // Its turn comes with the next claim; and with nothing checked waiting, the last one follows at once.
+  assert.deepEqual(claim(f).branches, ['agents/u2'])
+  assert.deepEqual(claim(f).branches, ['agents/u3'])
 })
 
 test('a re-armed rider is left queued while the verified tickets around it group', t => {
@@ -303,7 +348,10 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
   }
   failGate()
   enq(sha(10)) // the repair loop's new head
-  assert.equal(gatesSolo(entryX()), false, 'one red gate keeps it grouping')
+  assert.equal(gatesSolo(entryX()), false, 'one red gate keeps a head grouping whose check passed')
+  assert.equal(entryX().preEnqueue.kind, 'unverified', 'but nothing has checked this one')
+  enq(sha(14)) // pushed over it while it waits
+  assert.equal(entryX().preEnqueue.kind, 'unverified')
   failGate()
   enq(sha(12))
   assert.equal(entryX().state, 'queued')
@@ -315,6 +363,35 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
   })
   enq(sha(13)) // the landed branch re-used for new work starts clean
   assert.equal(gatesSolo(entryX()), false, 'passing a gate clears it')
+})
+
+test('a repaired head that nothing checked never rides in a batch; one whose check passed does', t => {
+  const claimedWith = (checked: boolean): readonly string[] => {
+    const f = queueOf(t, [])
+    const at = { file: f.file, env: f.env }
+    const enq = (branch: string, s: string) =>
+      q.enqueueBranch({ branch, sha: s, nonKernel: true }, at)
+    const passed = (branch: string, s: string) =>
+      recordPreEnqueueVerdict(f.dir, {
+        ...{ branch, sha: s },
+        result: PASS,
+        askedAt: new Date().toISOString(),
+      })
+    enq('agents/x', sha(11))
+    const first = q.dequeueReadyBatch({ ...at, soloSlots: 4 })
+    const failed = [{ branch: 'agents/x', status: 'GATE_FAILED' }]
+    q.applyBatchResults(first, failed, { file: f.file, mainSha: sha(50) })
+    for (const [branch, s] of [
+      ['agents/v1', sha(31)],
+      ['agents/v2', sha(32)],
+    ] as const)
+      enq(branch, s)
+    if (checked) passed('agents/x', sha(12))
+    enq('agents/x', sha(12))
+    return claim(f).branches
+  }
+  assert.deepEqual(claimedWith(false), ['agents/v1', 'agents/v2'])
+  assert.deepEqual(claimedWith(true), ['agents/v1', 'agents/v2', 'agents/x'])
 })
 
 /** The real queue + speculative pipeline over [re-armed head, v1, v2]; the head gate stays in flight a while. */
@@ -429,13 +506,13 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
   const f = queueOf(t, [])
   const members = ['a', 'b', 'c', 'd', 'e'].map(b => `agents/${b}`)
   let n = 100
-  /** Enqueue all five branches at new heads, claim them as one batch and settle it; `red` fails its gate. */
-  const batch = (red: string | null) => {
+  /** Enqueue all five branches at new heads, claim them in batches of at most `max` and settle them; `red` fails its gate. */
+  const batch = (red: string | null, max: number) => {
     for (const branch of members)
       q.enqueueBranch({ branch, sha: sha(n++), nonKernel: true }, { file: f.file, env: f.env })
     const claims: QueueClaim[] = []
     while (claims.length < members.length)
-      claims.push(...q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 }))
+      claims.push(...q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4, max }))
     const rows = claims.map(c => ({
       branch: c.branch,
       status: c.branch === red ? 'GATE_FAILED' : 'MERGED',
@@ -446,8 +523,8 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
   }
   const now = () => Date.now() + 1
   assert.deepEqual(batchPassRate([], now()), { p: null, samples: 0 })
-  assert.deepEqual(batchPassRate(batch(null), now()), { p: 1, samples: 1 })
-  const entries = batch('agents/b')
+  assert.deepEqual(batchPassRate(batch(null, 5), now()), { p: 1, samples: 1 })
+  const entries = batch('agents/b', 4)
   assert.deepEqual(
     batchPassRate(entries, now()),
     { p: 0.5, samples: 2 },
@@ -475,35 +552,89 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
   assert.deepEqual(batchPassRate(history, NOW), { p: 2 / 3, samples: 3 })
 })
 
-test('one ticket no node checked shares a batch as its only rider; a second one waits', t => {
+/** `fact`'s ticket while a live pass is to re-check it (this process owns the re-check). */
+const rechecking = ({ diagnostic }: { readonly diagnostic: string }) => ({
+  kind: 'recheck_pending',
+  since: new Date().toISOString(),
+  pid: process.pid,
+  owner: bootIdentity(process.pid),
+  diagnostic,
+})
+
+test('tickets no node checked share a batch, also while their re-check is to come, and never with checked ones', t => {
   const neverRan = {
     kind: 'unverified',
     diagnostic: 'unplaced local_disabled (pick: pool_saturated); remote wait deadline',
   }
   const noVerdict = { kind: 'unverified', diagnostic: 'timeout pre-enqueue fanout: timed out' }
-  const f = queueOf(t, [
+  const rows = [
     { branch: 'agents/u1', preEnqueue: neverRan },
     { branch: 'agents/v1' },
-    { branch: 'agents/u2', preEnqueue: neverRan },
+    { branch: 'agents/u2', preEnqueue: rechecking(neverRan) },
     { branch: 'agents/hung', preEnqueue: noVerdict },
+    { branch: 'agents/hung2', preEnqueue: rechecking(noVerdict) },
     { branch: 'agents/v2' },
-  ])
+  ]
+  const f = queueOf(t, rows)
   const c = claim(f)
-  assert.deepEqual(c.branches, ['agents/u1', 'agents/v1', 'agents/v2'], c.lines.join(''))
-  assert.deepEqual(c.leads, ['agents/v1', 'agents/v2'], 'the unchecked ticket is ejected first')
+  assert.deepEqual(c.branches, ['agents/u1', 'agents/u2'], c.lines.join(''))
+  assert.deepEqual(c.leads, [], 'they are alike: none is set apart as the rider that leaves first')
   assert.ok(
     c.lines.some(l =>
-      l.includes(
-        'LEFT_QUEUED branches=agents/u2,agents/hung reasons=second_never_checked,pre_enqueue_no_verdict',
-      ),
+      l.includes('LEFT_QUEUED branches=agents/hung reasons=pre_enqueue_no_verdict '),
     ),
     c.lines.join(''),
   )
+  // The one whose check ran to no verdict waits for its re-check, and the checked ones make the next batch.
+  assert.equal(stateOf(f.file, 'agents/hung2'), 'queued')
+  assert.deepEqual(claim(f).branches, ['agents/v1', 'agents/v2'])
+  assert.deepEqual(claim(f).branches, ['agents/hung'])
+  // Led by a checked ticket, the same queue gives the checked batch first; a critical one does not change that.
+  const checkedFirst = (lead: object) =>
+    claim(queueOf(t, [{ branch: 'agents/v0', ...lead }, ...rows]))
+  for (const lead of [{}, { priority: 'critical' }])
+    assert.deepEqual(checkedFirst(lead).branches, ['agents/v0', 'agents/v1', 'agents/v2'])
+  // None of them joins the retest of a red batch.
+  for (const preEnqueue of [neverRan, rechecking(neverRan)])
+    assert.equal(
+      mayJoinRetest(
+        { branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue },
+        [{ nonKernel: true }],
+        NO_RECORDS,
+      ),
+      false,
+    )
   // A check that ran to no verdict, and an unchecked ticket re-armed after two failures, still gate alone.
   const solo = (row: object) =>
     claim(queueOf(t, [{ branch: 'agents/x', ...row }, { branch: 'agents/v1' }])).branches
   assert.deepEqual(solo({ preEnqueue: noVerdict }), ['agents/x'])
   assert.deepEqual(solo({ preEnqueue: neverRan, requeues: REARMED }), ['agents/x'])
+})
+
+test('tickets whose container suites alone gave way group like checked ones, as many as there are', t => {
+  const preEnqueue = { kind: 'containers_left', diagnostic: 'containers_left docker suites: log=x' }
+  const noVerdict = (why: string) => ({ kind: 'unverified', diagnostic: `${why} no result` })
+  const f = queueOf(t, [
+    { branch: 'agents/c1', preEnqueue },
+    { branch: 'agents/v' },
+    { branch: 'agents/hung', preEnqueue: noVerdict('timeout') },
+    { branch: 'agents/setup', preEnqueue: noVerdict('setup') },
+    { branch: 'agents/rearmed', preEnqueue, requeues: REARMED },
+    { branch: 'agents/c2', preEnqueue },
+  ])
+  const c = claim(f)
+  assert.deepEqual(c.branches, ['agents/c1', 'agents/v', 'agents/c2'], c.lines.join(''))
+  assert.deepEqual(c.leads, [], 'no member is set apart as the rider that leaves first')
+  for (const branch of ['agents/hung', 'agents/setup', 'agents/rearmed'])
+    assert.equal(stateOf(f.file, branch), 'queued')
+  // Leading, the re-armed one still gates alone.
+  const rearmed = { branch: 'agents/rearmed', preEnqueue, requeues: REARMED }
+  assert.deepEqual(claim(queueOf(t, [rearmed, { branch: 'agents/v' }])).branches, [rearmed.branch])
+  // The retest of a red batch takes one too, but not the re-armed one.
+  const kept = [{ nonKernel: true }]
+  const waiting = { branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue }
+  assert.equal(mayJoinRetest(waiting, kept, NO_RECORDS), true)
+  assert.equal(mayJoinRetest({ ...waiting, requeues: REARMED }, kept, NO_RECORDS), false)
 })
 
 test('a critical ticket left queued is never passed by a normal rider', t => {
@@ -516,14 +647,8 @@ test('a critical ticket left queued is never passed by a normal rider', t => {
     { branch: 'agents/u2', priority, preEnqueue: neverRan },
   ])
   const c = claim(f)
-  assert.deepEqual(c.branches, ['agents/u1'], c.lines.join(''))
-  assert.ok(
-    c.lines.some(l => l.includes('branches=agents/u2 reasons=second_never_checked ')),
-    c.lines.join(''),
-  )
-  assert.equal(stateOf(f.file, 'agents/v'), 'queued')
-  // The left critical ticket leads the next claim, and the normal one rides with it.
-  assert.deepEqual(claim(f).branches, ['agents/u2', 'agents/v'])
+  assert.deepEqual(c.branches, ['agents/u1', 'agents/u2'], c.lines.join(''))
+  assert.deepEqual(claim(f).branches, ['agents/v'])
 
   // A check that ran to no verdict is left queued behind a critical lead too: same order. Checked criticals still group.
   const hung = queueOf(t, [
@@ -536,9 +661,12 @@ test('a critical ticket left queued is never passed by a normal rider', t => {
   assert.deepEqual(claim(hung).branches, ['agents/hung'])
   assert.deepEqual(claim(hung).branches, ['agents/v'])
 
-  // One unchecked critical ticket alone, or a normal ticket left queued, holds no rider.
-  const one = [{ branch: 'agents/u1', priority, preEnqueue: neverRan }, { branch: 'agents/v' }]
-  assert.deepEqual(claim(queueOf(t, one)).branches, ['agents/u1', 'agents/v'])
-  const normalLeft = [...one, { branch: 'agents/u3', preEnqueue: neverRan }]
-  assert.deepEqual(claim(queueOf(t, normalLeft)).branches, ['agents/u1', 'agents/v'])
+  // Critical tickets ride together, checked or not; the first one decides which normal ones ride with them.
+  const both = [
+    { branch: 'agents/u1', priority, preEnqueue: neverRan },
+    { branch: 'agents/c1', priority },
+    { branch: 'agents/v' },
+    { branch: 'agents/u3', preEnqueue: neverRan },
+  ]
+  assert.deepEqual(claim(queueOf(t, both)).branches, ['agents/u1', 'agents/c1', 'agents/u3'])
 })

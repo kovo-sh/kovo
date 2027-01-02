@@ -100,6 +100,8 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { LIVE_UNIVERSE } from '../../prove-round-universe-machine.ts'
+import { selfGrantLineageOf } from '../../prove-self-grant-session-bridge.ts'
 import { crossTenantDenialPivotOf } from '../../prove-tenancy-reject-facts.ts'
 import { machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
@@ -129,11 +131,20 @@ async function settleRound(
   const pass = openJudgeBuffer(core)
   const standing = await settleTenantWideRbac(pass, core, state, input)
   const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-  const recipe = () =>
+  const adviseReadback = () =>
     rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges, probeId =>
       zeroMutationPostPlaneOf(state, probeId),
     )
-  return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
+  return settleOnAuthzCore(
+    buffer,
+    core,
+    state,
+    'wire_rbac',
+    pass,
+    standing,
+    priorRun,
+    adviseReadback,
+  )
 }
 
 /** What the tenant-wide settlement reads and sends through. */
@@ -160,6 +171,7 @@ export interface ProveRbacSettlementDeps {
    * hop's host order, broker wire-auth custody and egress arm identity.
    */
   readonly sealEnvelope: RbacRefusedThenDoneDeps['sealEnvelope']
+  readonly lineageOf: RbacRefusedThenDoneDeps['lineageOf']
   /**
    * Gap 2A W2 (M4c): the round's K6 `small_domain_transition` of a served write, armed for the causal kernel on its
    * outranked-peer `bound_denial` role-differential custody (`armRbacSmallDomainK6`).
@@ -526,6 +538,7 @@ async function settleTenantWideRbac(
       roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),
     sealEnvelope: (onCounter: ProveHostCore['onCounter']) =>
       sealRoundEnvelope({ ...core, onCounter }, state),
+    lineageOf: selfGrantLineageOf(core, state),
     smallDomainK6: (claim: CausalDeltaClaim) => armRbacSmallDomainK6(core, state, claim),
   }
   const pathTemplate = inferPathTemplate(input, state)
@@ -586,14 +599,14 @@ export function queryRbacPremiseOnHost(
 ): RbacPremiseQueryResult {
   const { targetOrigin, allowedOrigins, uncoveredOrigins } = core
   const scope = { targetOrigin, allowedOrigins, uncoveredOrigins }
-  return queryRbacPremise(rbacRunScopedDeps(core, { universe: { kind: 'live' } }), scope, query)
+  return queryRbacPremise(rbacRunScopedDeps(core, { universe: LIVE_UNIVERSE }), scope, query)
 }
 
 /**
  * The denial ledger of the universe `fork` is committed to, minus every witness naming (as owner or member) a principal
  * with an open grant epoch on the witness's origin in that SAME universe (pending restore or quarantined): a pre-grant
  * denial of an unrestored grantee is stale there, while a grant made on another fork never touched this universe. The
- * epoch filter applies to credit witnesses only: the same-origin transcript is forwarded verbatim and unfiltered.
+ * epoch filter applies to credit witnesses only: the same-origin transcript and the veto witnesses pass unfiltered.
  */
 export function epochFilteredRoleWitnesses(
   core: Pick<ProveHostCore, 'roleWitnesses' | 'onCounter'>,
@@ -606,6 +619,7 @@ export function epochFilteredRoleWitnesses(
     kind: 'bound',
     dispatchOrderOf: port.dispatchOrderOf,
     sameOriginExchanges: port.sameOriginExchanges,
+    vetoWitnesses: port.vetoWitnesses,
     witnesses: filter => {
       const all = port.witnesses(filter)
       const open = new Map<string, ReadonlySet<string>>()

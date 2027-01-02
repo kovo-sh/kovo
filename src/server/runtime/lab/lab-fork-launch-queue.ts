@@ -43,11 +43,9 @@ import type {
   StartedUniverse,
   SupplyFork,
 } from './lab-fork-pool-types.ts'
-import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 
 const OPEN = { kind: 'open' } as const
 const UNARMED = { kind: 'unarmed' } as const
-const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const
 
 /** One message per checkout served by a fork launched before it asked: `{ runId, forkId }`. */
 const stockHit = channel('lab.fork.stock_hit')
@@ -427,7 +425,7 @@ export class LabForkLaunchQueue<
     hold(run.work, settled)
   }
 
-  /** Launch one fork; a failed volume clone (already torn down) is a typed refusal. */
+  /** Launch one fork. */
   async #launch(
     runId: string,
     run: ReadyRun<S, K, F>,
@@ -438,9 +436,7 @@ export class LabForkLaunchQueue<
     try {
       return await this.#engine.launch(runId, run.started, key, grade, signal)
     } catch (error) {
-      if (!(error instanceof LabVolumeCloneError)) return { kind: 'failed', error }
-      console.warn(`[lab] ${this.#engine.label} of run ${runId} refused: ${error.message}`)
-      return CLONE_FAILED
+      return { kind: 'failed', error }
     }
   }
 

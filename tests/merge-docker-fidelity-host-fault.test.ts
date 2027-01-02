@@ -29,6 +29,8 @@ const repo = join(tmp, 'repo')
 mkdirSync(join(repo, 'worker'), { recursive: true })
 mkdirSync(join(repo, 'tests'))
 writeFileSync(join(repo, 'worker/Dockerfile'), 'a\n')
+// What goes into the worker image starts the wipe suite as well; here it passes.
+writeFileSync(join(repo, 'tests/attorney-sandbox-wipe-docker.test.ts'), '')
 const g = 'git -c user.email=t@t -c user.name=t -c commit.gpgsign=false'
 sh(`git init -q && ${g} add -A && ${g} commit -qm base`, repo)
 const base = sh('git rev-parse HEAD', repo)

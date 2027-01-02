@@ -6,36 +6,70 @@ import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../../runtime/llm/model-settings.ts'
-import { ProviderFailureError } from '../../runtime/llm/provider.ts'
+import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { UnansweredTurn } from '../../runtime/agent/agent-session.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { redact } from '../../redact.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import { messages } from '../../storage/schema.ts'
+import { OnStep } from '../../storage/step-machine.ts'
 import type { Run } from '../../store.ts'
+import { currentRunSecrets, type UnreadableRunSecrets } from '../run-secrets.ts'
 import type { CoordinatorTask, ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 
+type CoordinatorFailure = UnansweredTurn | { readonly kind: 'threw'; readonly error: unknown }
+
+/** Ends a turn whose text cannot be redacted. It says nothing of the cause but its kind. */
+class SecretsUnreadableError extends Error {
+  readonly unreadable: UnreadableRunSecrets
+  constructor(unreadable: UnreadableRunSecrets) {
+    super("The secrets of the run's accounts could not be read.")
+    this.unreadable = unreadable
+  }
+}
+
+/** The event of a turn that ended because the secrets could not be read: no text, as nothing could redact it. */
+const unreadableCause = ({ errorName }: UnreadableRunSecrets): Record<string, unknown> => ({
+  errorName,
+  failureKind: 'secrets_unreadable',
+})
+
+/** What the event of an unanswered coordinator turn says of its kind. */
+function failureFieldsOf(failed: UnansweredTurn): Record<string, unknown> {
+  switch (failed.kind) {
+    case 'provider_failed': {
+      const { kind, retryable, status } = failed.failure
+      return { failureKind: kind, retryable, ...(status !== undefined ? { status } : {}) }
+    }
+    case 'over_budget':
+      return { failureKind: 'over_budget' }
+    default:
+      return assertNever(failed, 'UnansweredTurn')
+  }
+}
+
 /**
- * Scrubbed, bounded cause of a failed coordinator turn for the `coordinator.unavailable` event: the error class, the
- * typed provider failure kind / HTTP status when classified, and the message redacted of every pool key and clipped at
- * the registered `TURN_ERROR_REASON_MAX_CHARS` (structured `truncated` / `detailChars` / `detailBudget` when clipped).
+ * Scrubbed, bounded cause of a failed coordinator turn for the `coordinator.unavailable` event: the error class, why the
+ * model gave no answer when that is known, and the message redacted of the run's secrets and every pool key
+ * and clipped at the registered `TURN_ERROR_REASON_MAX_CHARS` (structured `truncated` / `detailChars` / `detailBudget` when clipped).
  */
-export function coordinatorFailureCause(
-  err: unknown,
+function coordinatorFailureCause(
+  failed: CoordinatorFailure,
   profiles: readonly ResolvedModelProfile[],
+  runSecrets: ReturnType<typeof currentRunSecrets>,
 ): Record<string, unknown> {
-  const secrets = profiles
-    .filter(p => p.key)
-    .map(p => ({ value: p.key, placeholder: '[redacted]' }))
-  const detail = redact(err instanceof Error ? err.message : String(err), secrets)
+  const err = failed.kind === 'threw' ? failed.error : new Error(failed.message)
+  if (err instanceof SecretsUnreadableError) return unreadableCause(err.unreadable)
+  if (isErr(runSecrets)) return unreadableCause(runSecrets.error)
+  const keys = profiles.filter(p => p.key).map(p => ({ value: p.key, placeholder: '[redacted]' }))
+  const detail = redact(err instanceof Error ? err.message : String(err), [
+    ...runSecrets.value,
+    ...keys,
+  ])
   const truncated = detail.length > TURN_ERROR_REASON_MAX_CHARS
   return {
     errorName: err instanceof Error ? err.name : typeof err,
-    ...(err instanceof ProviderFailureError
-      ? {
-          failureKind: err.kind,
-          retryable: err.retryable,
-          ...(err.status !== undefined ? { status: err.status } : {}),
-        }
-      : {}),
+    ...(failed.kind === 'threw' ? {} : failureFieldsOf(failed)),
     detail: truncated ? detail.slice(0, TURN_ERROR_REASON_MAX_CHARS) : detail,
     ...(truncated
       ? { truncated: true, detailChars: detail.length, detailBudget: 'TURN_ERROR_REASON_MAX_CHARS' }
@@ -61,8 +95,7 @@ export function startReconCoordinatorChat(
     item =>
       item.role === 'operator' &&
       !answered.has(item.id) &&
-      item.id !== run.reviewPlan?.goalMessageId &&
-      !item.content.startsWith('Steering hint:'),
+      item.id !== run.reviewPlan?.goalMessageId,
   )
   if (!next) return
 
@@ -75,6 +108,10 @@ export function startReconCoordinatorChat(
   host.coordinator.set(run.id, task)
 
   const detail = host.storage.runDetail(run.id)
+  const isFollowUp = detail.chainSteps.some(step => step.id === next.id)
+  /** False when the operator took the follow-up back while the model was asked. */
+  const settles = (event: OnStep): boolean =>
+    !isFollowUp || host.storage.sendStep(next.id, event).ok
   const history = workerHistory(run, detail.assignments)
   const currentWorkers = detail.assignments.filter(worker => !history.has(worker.id))
   const prompt = coordinatorPrompt({
@@ -88,7 +125,6 @@ export function startReconCoordinatorChat(
     facts: detail.facts.filter(f => !f.tainted).length,
     confirmedFindings: detail.findings.filter(f => f.status === 'confirmed').length,
     pendingFindings: detail.findings.filter(f => f.status === 'pending').length,
-    pendingApprovals: detail.approvals.filter(a => a.status === 'pending').length,
     spentUsd: run.spentUsd,
     budgetUsd: run.budgetUsd,
     spentRequests: run.spentRequests,
@@ -96,11 +132,11 @@ export function startReconCoordinatorChat(
     turnsUsed: run.turnsUsed,
   })
 
-  const runTurn = async (signal: AbortSignal) => {
+  const ask = async (signal: AbortSignal): Promise<CoordinatorFailure | null> => {
     try {
       // Loaded with the first operator question: a scan nobody chats with never needs the durable-session stack.
       const { agentTurn } = await import('../../runtime/agent/agent-session.ts')
-      const answer = await agentTurn({
+      const turn = await agentTurn({
         directory: host.storage.directory,
         sessionId: run.coordinatorId,
         requestId: `${next.id}:${run.goalRevision}:${run.scopeRevision}`,
@@ -110,22 +146,41 @@ export function startReconCoordinatorChat(
         thinkingLevel: 'off',
         prompt,
         signal,
+        secrets: () =>
+          unwrapOrThrow(
+            currentRunSecrets(host.storage, run),
+            unreadable => new SecretsUnreadableError(unreadable),
+          ),
         ...llmRunHooks(host.storage, run.id),
       })
-      if (!host.currentCoordinator(run.id, task)) return
+      if (isErr(turn)) return turn.error
+      if (!host.currentCoordinator(run.id, task)) return null
       host.storage.transaction(() => {
-        host.storage.message(run.id, run.coordinatorId, 'coordinator', answer, next.id)
+        if (!settles(OnStep.Answer())) return
+        host.storage.message(run.id, run.coordinatorId, 'coordinator', turn.value, next.id)
         host.storage.event(run.id, 'coordinator.reply', 'The coordinator replied.')
       })
-    } catch (err) {
-      if (!host.currentCoordinator(run.id, task)) return
-      const cause = coordinatorFailureCause(err, profiles)
+      return null
+    } catch (error) {
+      return { kind: 'threw', error }
+    }
+  }
+  const runTurn = async (signal: AbortSignal) => {
+    try {
+      const failed = await ask(signal)
+      if (failed === null || !host.currentCoordinator(run.id, task)) return
+      const cause = coordinatorFailureCause(failed, profiles, currentRunSecrets(host.storage, run))
+      const why =
+        failed.kind === 'over_budget'
+          ? 'What is left of this scan’s budget does not pay for an answer.'
+          : 'The coordinator could not reach the model.'
       host.storage.transaction(() => {
+        if (!settles(OnStep.Fail())) return
         host.storage.message(
           run.id,
           run.coordinatorId,
           'kovo',
-          'The coordinator could not reach the model. Review the workflow for current progress.',
+          `${why} Review the workflow for current progress.`,
           next.id,
         )
         host.storage.event(

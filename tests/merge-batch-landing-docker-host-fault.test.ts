@@ -73,6 +73,8 @@ const repo = join(tmp, 'repo')
 mkdirSync(join(repo, 'worker'), { recursive: true })
 mkdirSync(join(repo, 'tests'))
 writeFileSync(join(repo, 'worker/Dockerfile'), 'a\n')
+// What goes into the worker image starts the wipe suite as well; here it passes.
+writeFileSync(join(repo, 'tests/attorney-sandbox-wipe-docker.test.ts'), '')
 const g = 'git -c user.email=t@t -c user.name=t -c commit.gpgsign=false'
 sh(`git init -q && ${g} add -A && ${g} commit -qm base`, repo)
 const base = sh('git rev-parse HEAD', repo)
@@ -218,6 +220,7 @@ test('all that a failed suite printed is kept, and the status line, the saved ve
   recordPreEnqueueVerdict(queue, {
     ...{ branch: 'agents/s', sha: loudTip },
     result: { ...got, testedMain: tip },
+    askedAt: new Date().toISOString(),
   })
   const [row] = readdirSync(join(queue, 'pre-enqueue-verdicts'))
   const saved = JSON.parse(readFileSync(join(queue, 'pre-enqueue-verdicts', row!), 'utf8'))
@@ -350,13 +353,17 @@ const poll = setInterval(() => {
   const main = () => sh('git rev-parse main', own)
   t.after(release)
   /** Run the batch: `end` is the gate's, reached once the suite runs beside it (a tip that runs one). */
-  async function run(end: (req: GateRequest) => Promise<object>, branches = ['agents/vm']) {
+  async function run(
+    end: (req: GateRequest) => Promise<object>,
+    branches = ['agents/vm'],
+    priorities: Record<string, string> = {},
+  ) {
     let stderr = ''
     t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
       stderr += Buffer.from(chunk).toString('utf8')
       return true
     })
-    const opts = { repo: own, branches, base: 'main', stateDir: state }
+    const opts = { repo: own, branches, priorities, base: 'main', stateDir: state }
     const settled = mb.runMergeBatch(
       { ...opts, remoteGate: 'off', opusReview: false },
       {
@@ -478,6 +485,7 @@ for (const [when, siblingFirst] of [
         return reply
       },
       ['agents/vm', 'agents/ok'],
+      { 'agents/ok': 'critical' }, // it waits for nobody, so the two gate side by side
     )
     assert.deepEqual(
       rows.map(r => [r.branch, r.status]),
@@ -487,7 +495,7 @@ for (const [when, siblingFirst] of [
       ],
       stderr,
     )
-    assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/vm', 'agents/vm,agents/ok'], stderr)
+    assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/ok,agents/vm', 'agents/vm'], stderr)
     assert.doesNotMatch(stderr, /^REGATE /m)
     assert.match(rows[0]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
   })

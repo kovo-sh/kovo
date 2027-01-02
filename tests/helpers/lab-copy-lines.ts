@@ -10,6 +10,9 @@ import type {
 import { sqliteRows } from '../../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import type { Command, TakePiece } from '../../src/server/runtime/lab-copy-gate/engine.ts'
+import { ok, unwrapOrThrow } from '../../src/server/core/fx/result.ts'
+import { done } from './lab-copy-ends.ts'
+import { labCopyGateError } from '../../src/server/runtime/lab/lab-copy-gate-client.ts'
 import type { LabCopyReading } from '../../src/server/runtime/lab/lab-copy-rows.ts'
 import { LabCopySpool } from '../../src/server/runtime/lab/lab-copy-spool.ts'
 
@@ -91,7 +94,7 @@ export async function readingOf(
   everyDatabase = true,
 ): Promise<LabCopyReading> {
   const rows = await LabCopySpool.in(dir)
-  await rows.take(lines)
+  unwrapOrThrow(await rows.take(lines), labCopyGateError)
   return { databases: rows.databases, everyDatabase, close: () => rows.close() }
 }
 
@@ -108,13 +111,14 @@ export class EngineHere extends Engine {
       ...{ encoding: 'buffer', maxBuffer: 1 << 26 },
     } as const)
     await take(said.stdout)
-    return { exitCode: 0, stderr: said.stderr.toString() }
+    return ok({ exitCode: 0, stderr: said.stderr.toString() })
   }
 }
 
 /** What the gate sends of the SQLite database in `file`, which the app knows as `name`. */
 export async function sqliteLines(file: string, name: string): Promise<Buffer> {
   const { send, all } = collected()
-  await sqliteRows(new EngineHere(), 'reader', file, name, send, new AbortController().signal)
+  const { signal } = new AbortController()
+  done(await sqliteRows(new EngineHere(), 'reader', file, name, send, signal))
   return all()
 }

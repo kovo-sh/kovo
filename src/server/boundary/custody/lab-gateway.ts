@@ -5,6 +5,7 @@
  * - Registration: only a local-lab project has one, on an origin that is already the project's own.
  * - Reading: a project that is not local-lab never has one, whatever its row holds.
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type { z } from 'zod'
 import type {
   LabGateway,
@@ -25,7 +26,7 @@ export function registerLabGateway(
 ): { id: string; kind: LabGateway['kind'] } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
-    if (project.environment !== 'local-lab')
+    if (!isLabProject(project))
       throw new Error(
         'Only a local-lab project (the project kovo lab boot registers) has a lab gateway.',
       )
@@ -49,7 +50,7 @@ export function registerLabGateway(
 }
 
 export function projectLabGateway(storage: Store, projectId: string): LabGateway {
-  if (storage.project(projectId).environment !== 'local-lab') return { kind: 'none' }
+  if (!isLabProject(storage.project(projectId))) return { kind: 'none' }
   return storage.boundaryRows.projectLabGateway(projectId)
 }
 

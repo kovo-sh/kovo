@@ -22,6 +22,7 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const AREA = 'src/api'
@@ -41,7 +42,7 @@ function workerRuntime(counters: Map<string, number>): MinimalSwarmRuntime {
     kernel: testKernelPort({ listOracles: () => ['bola'] }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: '' }) },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

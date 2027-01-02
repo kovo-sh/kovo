@@ -11,7 +11,7 @@
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import {
   OriginQuiesceBarrierRegistry,
   type OriginQuiesceBarrier,
@@ -22,7 +22,6 @@ import {
   type Grant,
   type PublicAddress,
 } from '../src/server/boundary/transport/broker.ts'
-import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -32,6 +31,9 @@ import {
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -119,7 +121,9 @@ const SHARED: Readonly<Record<string, string>> = {
 const RETEST_ORIGIN = 'https://app.login-scope.example'
 
 /** Bearer target: shared tokens are live; every minted token is a fresh login; `POST /logout` ends the caller's. */
-function loginScopeHarness() {
+function loginScopeHarness(t: TestContext) {
+  const stored = realRunStore(close => t.after(close))
+  mountSourceRepo(stored.store.directory, stored.projectId)
   let minted = 0
   const live = new Set(Object.values(SHARED))
   const mints: string[] = []
@@ -192,16 +196,20 @@ function loginScopeHarness() {
       personas: provePersonasOfGrant(grant),
       createdAt: Date.now(),
     } as Parameters<typeof buildPersistedProveArtifact>[0])
-    const row = proveArtifactStorageRow(artifact)
+    const [runId, findingId] = [`login-scope-${(runSeq += 1)}`, 'finding-login-scope']
+    stored.addRun(runId)
+    const { store: storage } = stored
+    storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
     return retestPersistedProveArtifact({
       spec: { kind: 'http_chain', origin: RETEST_ORIGIN, steps: [] },
       broker,
       grant,
       signal: AbortSignal.timeout(4_000),
-      storage: { findingsRepo: { proveArtifact: () => row } } as unknown as Store,
-      runId: `login-scope-${(runSeq += 1)}`,
+      storage,
+      runId,
       assignmentId: 'a1',
-      findingId: 'finding-login-scope',
+      findingId,
+      reposDir: projectReposDir(storage.directory, stored.projectId),
     })
   }
   return { retest, mints, wire, live, close: () => broker.closeTransport() }
@@ -218,7 +226,7 @@ await kovo.control('postRevokeReplay', () => kovo.user('alice').fetch('/api/me')
 
 describe('temporal_revocation scopes isolated logins to the revoked subject', () => {
   it('self logout: only the subject mints an isolated login and the shared session survives', async t => {
-    const h = loginScopeHarness()
+    const h = loginScopeHarness(t)
     t.after(h.close)
     assert.ok(await h.retest('logout', roundScript('alice', '/logout')), 'artifact loaded')
     assert.ok(h.mints.length >= 1, 'the logged-out subject minted its own login')
@@ -229,7 +237,7 @@ describe('temporal_revocation scopes isolated logins to the revoked subject', ()
   })
 
   it('account_disable of a shared subject: own subject login, revocation refused pre-wire', async t => {
-    const h = loginScopeHarness()
+    const h = loginScopeHarness(t)
     t.after(h.close)
     assert.ok(await h.retest('account_disable', roundScript('admin', '/admin/disable')))
     // DJ-SSM S3: the subject (first authenticated reader) always rides its own isolated login; the revoker never logs in.

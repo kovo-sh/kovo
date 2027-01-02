@@ -35,7 +35,12 @@ import {
   removeFromUserPath,
   WRITE_USER_PATH,
 } from '../packages/cli/src/windows-user-path.mjs'
-import { harness, parkedWindows, waitingSignIn } from './helpers/cli-setup-harness.ts'
+import {
+  harness,
+  parkedWindows,
+  serverHasKeyOf,
+  waitingSignIn,
+} from './helpers/cli-setup-harness.ts'
 import { userPathRegistry } from './helpers/windows-user-path.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -436,7 +441,7 @@ function signIn(h, over) {
     rmSync(join(runDir(home), 'openrouter-signin.json'), { force: true })
   h.setup.browserSignIn = (ctx, home, options) => {
     const state = readSignInState(home)
-    if (state?.kind === 'saved') return { kind: 'ready', ...state.profile }
+    if (state?.kind === 'saved') return { kind: 'ready', ...state.profile, said: [] }
     return browserSignIn(ctx, home, {
       ...options,
       spawnListener: (_ctx, { sink, timeoutMs }) => {
@@ -467,6 +472,7 @@ const linkEnded = () => ({
 test('setup waits for the browser sign-in of a person and goes on by itself', async t => {
   const h = harness(t)
   const { sleep, links } = signIn(h, signedIn)
+  serverHasKeyOf(h, profile)
   h.setup.ask = async () => '1'
   const out = await h.cli(['setup'], { sleep })
   assert.equal(out.code, 0, out.stderr)
@@ -512,6 +518,7 @@ test('after the restart the window waits for a person too, and says what they do
   h.toasts.length = 0
   h.setup.labBoot = async () => ({ kind: 'lab_file_missing', path: 'lab.compose.yml' })
   const { sleep } = signIn(h, signedIn)
+  serverHasKeyOf(h, profile)
   const out = await h.cli(['setup', '--resume'], { ...WINDOW, sleep })
   assert.equal(out.code, 0, out.stderr)
   assert.match(

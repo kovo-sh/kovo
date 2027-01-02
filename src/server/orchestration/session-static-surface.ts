@@ -47,7 +47,7 @@ export interface BuildSessionStaticSurfaceInput {
   readonly graph: LiveRunGraph
   readonly run: Run
   readonly assignmentId: string
-  readonly repoDir: string | null
+  readonly repoDir: string
   /** Mounted repos as `owner/repo` (`phase0MountedRepos`); two or more mean `repoDir` is their shared parent. */
   readonly mountedRepos: readonly string[]
   /**
@@ -114,12 +114,12 @@ function reusableAnalysis(a: RepoStaticAnalysis): boolean {
   return a.routeIrStage.status === 'ok' && a.sdlStage.status === 'ok'
 }
 
-/** Build the session's static surface ONCE (empty on black-box runs or an aborted graph). */
+/** Build the session's static surface ONCE (empty on an aborted graph). */
 export function buildSessionStaticSurface(
   input: BuildSessionStaticSurfaceInput,
 ): SessionStaticSurface {
   const { graph, run, assignmentId, repoDir } = input
-  if (!repoDir || graph.signal.aborted) return emptySurface()
+  if (graph.signal.aborted) return emptySurface()
   const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
     graph.storage.event(run.id, kind, message, { assignmentId, ...detail })
   }
@@ -153,6 +153,7 @@ export function buildSessionStaticSurface(
     routeIrUnresolvedPathRefs: routeIrStage.value?.diagnostics.unresolvedPathRefs ?? null,
     routeIrIncompleteBodies: routeIrStage.value?.diagnostics.incompleteBodies ?? null,
     routeIrServerMountGaps: routeIrStage.value?.diagnostics.serverMountGaps ?? null,
+    routeIrRefusedPathKeys: routeIrStage.value?.diagnostics.refusedPathKeys ?? null,
     sdlOperations: surface.diskSdlOperations.length,
     sdlTruncated: sdlStage.value?.truncated ?? false,
     sdlGroupingConflicts: sdlStage.value?.groupingConflicts ?? 0,

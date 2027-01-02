@@ -8,8 +8,8 @@
  *  - Evidence review shapes and `checkCoverage` (`evidence-checks.ts` re-exports them; storage
  *    synthesizes untested coverage and restricts retained access verifications with them).
  *  - Persona credential-file cleanup for the data-directory custody layout
- *    (`boundary/custody/vault.ts` re-exports it; `ProjectsRepository.deleteProject` calls it after
- *    the cascade commits).
+ *    (`boundary/custody/vault.ts` re-exports it; `storage/store-files-to-remove.ts` calls it for
+ *    the credentials on its list).
  */
 import { join } from 'node:path'
 import type { AssessmentCheckId, CheckCoverage, Finding } from '../../../domain.ts'
@@ -23,7 +23,6 @@ export type ApprovalDecidedBy =
   | 'auto-review:policy'
   | 'auto-review:local-lab'
   | 'auto-review:environment'
-  | 'auto-yolo'
   | 'operator'
 export type ApprovalRiskLevel = 'low' | 'medium' | 'high'
 export type ApprovalFailSafeReason =

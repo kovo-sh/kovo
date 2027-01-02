@@ -12,6 +12,7 @@
  * alongside the existing default OpenRouter profile (priority 100, Fallback 2) inside `$KOVO_DATA_DIR`.
  * `--vercel` / `--vercel-key-file` additionally upserts two Vercel AI Gateway profiles at priority 50 (below every
  * default tier, so only `--profile-filter` runs ever select them). Given alone, they touch no other profile.
+ * `--relace` / `--relace-key-file` similarly upserts the direct Relace 1214 profile for `--profile-filter relace`.
  * Runs that use these tiers must register `scripts/lib/benchmark-provider-hooks.ts`.
  *
  * `--list` and `--profile-id` / `--name` are standalone modes over the profiles already stored: they never upsert a
@@ -38,7 +39,7 @@ import { hostRegions, isOpenRouterOrigin, modelOnProviderInput, promptRetentions
 import type { HostRegion, PromptRetention, ProviderRouting, PublicModelProfile, ThinkingLevel } from '../src/domain.ts'
 import { assertRegionOffered, pricesSetByHand, regionChoices } from './lib/model-profile-region.ts'
 
-export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo'
+export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo' | 'relace-1214'
 
 export interface PoolTierPreset {
   readonly idKey: PoolPresetKey
@@ -46,7 +47,7 @@ export interface PoolTierPreset {
   readonly name: string
   readonly endpoint: string
   readonly model: string
-  readonly protocol: 'chat-completions'
+  readonly protocol: 'chat-completions' | 'responses'
   readonly priority: number
   /**
    * Required, provider-attested window (tokens). Never omitted: an absent window falls back to the 32K
@@ -130,10 +131,29 @@ export const VERCEL_GATEWAY_PRESETS: readonly PoolTierPreset[] = [
   },
 ]
 
-/** Explicitly requested Vercel AI Gateway key: the env variable's value (read by the CLI) or an owner-only file. */
-export type VercelKeySource =
+export const RELACE_ENDPOINT = 'https://models.relace.ai/v1'
+export const RELACE_KEY_ENV = 'RELACE_API_KEY'
+export const RELACE_PRESETS: readonly PoolTierPreset[] = [
+  {
+    idKey: 'relace-1214',
+    tier: 'Filter-only',
+    name: 'Relace DeepSeek V4.1 Flash 1214',
+    endpoint: RELACE_ENDPOINT,
+    model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    protocol: 'responses',
+    priority: 50,
+    contextWindow: 1_048_576,
+    thinkingLevel: 'high',
+    inputCostPerMtok: 0.1,
+    cachedInputCostPerMtok: 0.002,
+    outputCostPerMtok: 0.4,
+  },
+]
+
+type PresetKeySource =
   | { readonly kind: 'env'; readonly value: string }
   | { readonly kind: 'file'; readonly path: string }
+export type VercelKeySource = PresetKeySource
 
 export interface ConfigureModelPoolOptions {
   dataDir: string
@@ -144,6 +164,7 @@ export interface ConfigureModelPoolOptions {
   strictOpencodeKeyFile?: boolean
   /** Absent: the Vercel AI Gateway presets are skipped. A requested source must yield a valid key (fail fast). */
   vercelKey?: VercelKeySource
+  relaceKey?: PresetKeySource
   /** When true, run live `testProvider` connection check before saving (default false). */
   verifyConnection?: boolean
 }
@@ -162,7 +183,7 @@ function expandHome(rawPath: string): string {
   return resolve(trimmed)
 }
 
-function readOwnerOnlyKeyFile(filePath: string, label: string): string {
+function readOwnerOnlyKeyFile(filePath: string, label: string, mode: 'owner-only' | '0600' = 'owner-only'): string {
   const resolved = expandHome(filePath)
   const st = lstatSync(resolved)
   if (st.isSymbolicLink()) {
@@ -171,7 +192,7 @@ function readOwnerOnlyKeyFile(filePath: string, label: string): string {
   if (!st.isFile()) {
     throw new Error(`${label} key path must be a regular file.`)
   }
-  if ((st.mode & 0o077) !== 0) {
+  if (mode === '0600' ? (st.mode & 0o7777) !== 0o600 : (st.mode & 0o077) !== 0) {
     throw new Error(`${label} key file must have owner-only permissions (mode 0600).`)
   }
   return validateApiKey(readFileSync(resolved, 'utf8').trim(), `${label} key file`)
@@ -184,19 +205,19 @@ function validateApiKey(key: string, source: string): string {
   return key
 }
 
-function resolveVercelKey(source: VercelKeySource): string {
+function resolvePresetKey(source: PresetKeySource, env: string, label: string, mode?: '0600'): string {
   switch (source.kind) {
     case 'env':
-      return validateApiKey(source.value.trim(), VERCEL_AI_GATEWAY_KEY_ENV)
+      return validateApiKey(source.value.trim(), env)
     case 'file':
-      return readOwnerOnlyKeyFile(source.path, 'Vercel AI Gateway')
+      return readOwnerOnlyKeyFile(source.path, label, mode)
     default:
       return assertNeverKeySource(source)
   }
 }
 
-function assertNeverKeySource(source: never): never {
-  throw new Error(`unknown Vercel key source: ${JSON.stringify(source)}`)
+function assertNeverKeySource(_source: never): never {
+  throw new Error('Unknown preset key source.')
 }
 
 function findMatchingProfile(
@@ -299,10 +320,14 @@ export async function configureModelPool(
         skipped.push({ idKey: preset.idKey, name: preset.name, reason: 'not requested (--vercel / --vercel-key-file)' })
       }
     } else {
-      const vercelKey = resolveVercelKey(options.vercelKey)
+      const vercelKey = resolvePresetKey(options.vercelKey, VERCEL_AI_GATEWAY_KEY_ENV, 'Vercel AI Gateway')
       for (const preset of VERCEL_GATEWAY_PRESETS) {
         upserted.push(await upsertPreset(storage, preset, vercelKey, options))
       }
+    }
+    if (options.relaceKey !== undefined) {
+      const relaceKey = resolvePresetKey(options.relaceKey, RELACE_KEY_ENV, 'Relace', '0600')
+      for (const preset of RELACE_PRESETS) upserted.push(await upsertPreset(storage, preset, relaceKey, options))
     }
 
     const profiles = listModelProfiles(storage)
@@ -337,16 +362,20 @@ export function formatPoolSummaryTable(result: ConfigureModelPoolResult): string
   return lines.join('\n')
 }
 
-/** `--vercel` reads the key from the environment (never echoed); `--vercel-key-file` from an owner-only file. */
-function vercelKeySourceFromCli(envFlag: boolean | undefined, keyFile: string | undefined): VercelKeySource | undefined {
+function presetKeySourceFromCli(
+  flag: '--vercel' | '--relace',
+  envFlag: boolean,
+  keyFile: string | undefined,
+  env: string,
+): PresetKeySource | undefined {
   if (envFlag && keyFile !== undefined) {
-    throw new Error('--vercel and --vercel-key-file are mutually exclusive.')
+    throw new Error(`${flag} and ${flag}-key-file are mutually exclusive.`)
   }
   if (keyFile !== undefined) return { kind: 'file', path: keyFile }
   if (!envFlag) return undefined
-  const value = process.env[VERCEL_AI_GATEWAY_KEY_ENV] ?? ''
+  const value = process.env[env] ?? ''
   if (value.trim() === '') {
-    throw new Error(`--vercel requires ${VERCEL_AI_GATEWAY_KEY_ENV} to be set and non-empty.`)
+    throw new Error(`${flag} requires ${env} to be set and non-empty.`)
   }
   return { kind: 'env', value }
 }
@@ -577,17 +606,7 @@ function parseProviderRoutingFlag(raw: string): ProviderRouting | null {
   return value as ProviderRouting
 }
 
-interface ProfileChangeFlags {
-  readonly protocol?: string | undefined
-  readonly priority?: string | undefined
-  readonly enabled?: string | undefined
-  readonly 'thinking-level'?: string | undefined
-  readonly 'provider-routing'?: string | undefined
-  readonly retention?: string | undefined
-  readonly region?: string | undefined
-}
-
-function profileChangesFromCli(flags: ProfileChangeFlags): ProfileChanges {
+function profileChangesFromCli(flags: CliFlags): ProfileChanges {
   const protocol = UPDATE_PROTOCOLS.find(p => p === flags.protocol)
   if (flags.protocol !== undefined && protocol === undefined) {
     throw new Error(`--protocol must be one of: ${UPDATE_PROTOCOLS.join(', ')}.`)
@@ -623,7 +642,7 @@ function profileChangesFromCli(flags: ProfileChangeFlags): ProfileChanges {
   }
 }
 
-const PRESET_FLAGS = ['morph-key-file', 'opencode-key-file', 'vercel', 'vercel-key-file'] as const
+const PRESET_FLAGS = ['morph-key-file', 'opencode-key-file', 'vercel', 'vercel-key-file', 'relace', 'relace-key-file'] as const
 const CHANGE_FLAGS = [
   'protocol', 'priority', 'enabled', 'thinking-level', 'provider-routing', 'retention', 'region',
 ] as const
@@ -634,17 +653,7 @@ type CliMode =
   | { readonly kind: 'list' }
   | { readonly kind: 'update'; readonly selector: ProfileSelector; readonly changes: ProfileChanges }
 
-interface CliFlags extends ProfileChangeFlags {
-  readonly 'profile-id'?: string | undefined
-  readonly name?: string | undefined
-  readonly 'morph-key-file'?: string | undefined
-  readonly 'opencode-key-file'?: string | undefined
-  readonly vercel: boolean
-  readonly 'vercel-key-file'?: string | undefined
-  readonly list: boolean
-  readonly verify: boolean
-  readonly 'force-shared-provider': boolean
-}
+type CliFlags = ReturnType<typeof parseCliArgs>['values']
 
 /** Pick exactly one mode; a flag of another mode is refused, so a typo never falls through to the preset upsert. */
 function cliModeFrom(flags: CliFlags): CliMode {
@@ -675,14 +684,16 @@ function cliModeFrom(flags: CliFlags): CliMode {
   return { kind: 'update', selector, changes: profileChangesFromCli(flags) }
 }
 
-async function main() {
-  const { values } = parseArgs({
+function parseCliArgs() {
+  return parseArgs({
     options: {
       'data-dir': { type: 'string' },
       'morph-key-file': { type: 'string' },
       'opencode-key-file': { type: 'string' },
       vercel: { type: 'boolean', default: false },
       'vercel-key-file': { type: 'string' },
+      relace: { type: 'boolean', default: false },
+      'relace-key-file': { type: 'string' },
       verify: { type: 'boolean', default: false },
       list: { type: 'boolean', default: false },
       'profile-id': { type: 'string' },
@@ -699,7 +710,10 @@ async function main() {
     },
     strict: true,
   })
+}
 
+async function main() {
+  const { values } = parseCliArgs()
   if (values.help) {
     console.log([
       'Usage: npx tsx scripts/configure-model-pool.ts [options]',
@@ -711,6 +725,9 @@ async function main() {
       `  --vercel                   Upsert the Vercel AI Gateway profiles (priority 50), key from ${VERCEL_AI_GATEWAY_KEY_ENV}`,
       '  --vercel-key-file <path>   Same, keyed by an owner-only key file instead of the environment',
       '                             (either Vercel flag alone leaves the Morph / OpenCode profiles untouched)',
+      `  --relace                   Upsert the Relace Flash 1214 profile (priority 50), key from ${RELACE_KEY_ENV}`,
+      '  --relace-key-file <path>    Upsert the same profile using a mode 0600 key file',
+      '                             Either flag alone updates only Relace. Select it with --profile-filter relace.',
       '  --verify                   Run live connection test before saving each profile',
       '  -h, --help                 Show this help message',
       '',
@@ -749,9 +766,9 @@ async function main() {
     return
   }
 
-  const vercelKey = vercelKeySourceFromCli(values.vercel, values['vercel-key-file'])
-  // A Vercel flag alone is standalone: the default Morph / OpenCode key files are only read when explicitly passed.
-  const defaultTiers = vercelKey === undefined
+  const vercelKey = presetKeySourceFromCli('--vercel', values.vercel, values['vercel-key-file'], VERCEL_AI_GATEWAY_KEY_ENV)
+  const relaceKey = presetKeySourceFromCli('--relace', values.relace, values['relace-key-file'], RELACE_KEY_ENV)
+  const defaultTiers = vercelKey === undefined && relaceKey === undefined
   const fixtureKey = (file: string) => (defaultTiers ? join(homedir(), '.config', 'guardian-fixtures', file) : undefined)
   const morphKeyFile = values['morph-key-file'] ?? fixtureKey('morph.key')
   const opencodeKeyFile = values['opencode-key-file'] ?? fixtureKey('opencode-go.key')
@@ -761,6 +778,7 @@ async function main() {
     ...(morphKeyFile === undefined ? {} : { morphKeyFile }),
     ...(opencodeKeyFile === undefined ? {} : { opencodeKeyFile }),
     ...(vercelKey === undefined ? {} : { vercelKey }),
+    ...(relaceKey === undefined ? {} : { relaceKey }),
     strictMorphKeyFile: Boolean(values['morph-key-file']),
     strictOpencodeKeyFile: Boolean(values['opencode-key-file']),
     verifyConnection: Boolean(values.verify),

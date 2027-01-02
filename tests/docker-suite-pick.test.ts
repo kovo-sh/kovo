@@ -146,6 +146,13 @@ describe('a suite that GitHub runs', () => {
   })
 })
 
+test('a tagged suite that ends in .test.mjs counts like any other', () => {
+  const suite = 'tests/stand-in.test.mjs'
+  const tip = commit({ [suite]: `${header('docker-images y:1')}import './helpers/stand-in.mjs'\n` })
+  assert.deepEqual(suitesFor(['tests/helpers/stand-in.mjs'], tip), [suite])
+  commit({ [suite]: null })
+})
+
 describe('a suite that GitHub does not run keeps its rule', () => {
   test('a lab fork file or any tagged suite starts those that need KVM or Podman, or that no step requires', () => {
     assert.deepEqual(suitesFor([FORK_FILE]), KEPT)
@@ -191,7 +198,9 @@ test('GitHub runs every real suite, except those that need KVM or Podman and the
   const { status, rows, stderr } = pick(ROOT, ['--list', 'HEAD'])
   assert.equal(status, 0, stderr)
   const args = ['-C', ROOT, 'grep', '-l', '-E', '^ \\* @landing-requires-(kvm|podman)$', 'HEAD']
-  const needs = spawnSync('git', [...args, '--', 'tests/*.test.ts'], { encoding: 'utf8' })
+  const needs = spawnSync('git', [...args, '--', 'tests/*.test.ts', 'tests/*.test.mjs'], {
+    encoding: 'utf8',
+  })
   const special = needs.stdout
     .split('\n')
     .filter(Boolean)

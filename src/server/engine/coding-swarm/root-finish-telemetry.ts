@@ -14,7 +14,6 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { proofSettlementStateOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import {
@@ -23,6 +22,14 @@ import {
   writeFileAtomic,
   writeFileAtomicAsync,
 } from '../../core/scratch/shared-plane-files.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
+import {
+  operationPartsOf,
+  parseCanonicalOperationKey,
+  splitLeadOperationKey,
+  surfaceOperationOf,
+  type SurfaceOperation,
+} from '../../core/url/lead-operation-key.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
 import type { BoardLeadRow } from './board-lead-lifecycle.ts'
@@ -34,7 +41,11 @@ import {
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { proveDispositionOf } from './prove-rejection-disposition.ts'
+import {
+  attestedOperationOf,
+  proveDispositionOf,
+  settledOracleOf,
+} from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { MethodSiblings } from './method-sibling-frontier.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
@@ -43,7 +54,21 @@ import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor } from './swarm-board.ts'
-import { renderNamedRows, type namedOpenRowsOf } from './unproved-operations.ts'
+import type { MinimalSwarmRuntime } from './worker-loop.ts'
+import { renderNamedRows, sealedStillOpenOf, type namedOpenRowsOf } from './unproved-operations.ts'
+
+/** The run counter of sealed access claims the open work still lists (`sealedStillOpenOf`). */
+export const SEALED_STILL_OPEN_COUNTER = 'frontier.sealed_still_open'
+
+/** Record {@link SEALED_STILL_OPEN_COUNTER} once, at the end of a run; a `0` is recorded too, so an absent one is no pass. */
+export function recordFrontierConvergence(
+  { surfaceLedger, personas }: Pick<MinimalSwarmRuntime, 'surfaceLedger' | 'personas'>,
+  recordCounter: (name: string, delta: number) => void,
+): void {
+  const roster = (personas ?? []).map(p => p.id)
+  const stillOpen = sealedStillOpenOf(surfaceLedger.snapshot(), roster)
+  recordCounter(SEALED_STILL_OPEN_COUNTER, stillOpen)
+}
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -60,6 +85,10 @@ export const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 /** `N (authz=A non_authz=B)`: the raw footer rendering of one split tally. */
 export const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
+
+/** `proves by class: authz=A, non_authz=B`, zeros included: the same tally as the open work states it every turn. */
+export const renderProvesByClass = (s: OracleClassSplit): string =>
+  `proves by class: authz=${s.authz}, non_authz=${s.nonAuthz}`
 
 /** Open board leads by the oracle each one names, `untagged` when it names none. */
 export interface OpenLeadSplit extends OracleClassSplit {
@@ -86,14 +115,55 @@ function openLeadSegment(s: OpenLeadSplit, served: readonly ServedLeadRow[]): Ro
   return total === 0 ? [] : [{ key: 'open_leads', text: `${text}${servedLeadNames(served)}` }]
 }
 
-/** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
+/** The operation `text` names, its parameter names erased (`GET /items/42` and `GET /items/{itemId}` are one). */
+function namedOperationOf(text: string): SurfaceOperation | null {
+  const key = parseCanonicalOperationKey(text)
+  if (key === null) return null
+  const { method, path } = splitLeadOperationKey(key)
+  return surfaceOperationOf(method, path, 'template')
+}
+
+/** One spelling of an operation text; a text that names no operation is kept as written. */
+const operationNameOf = (text: string): string => namedOperationOf(text)?.key ?? text.trim()
+
+/** A path no method is known for; the leading blank keeps it apart from every operation name. */
+const pathNameOf = (path: string): string =>
+  ` ${namedOperationOf(`GET ${foldSecretSegments(path)}`)?.template ?? path}`
+
+/** What a verdict names its operation by, best first: the host-attested one, the `--op` claim, then the bare paths. */
+function proveNamesOf(
+  { opId }: Pick<ProofScriptInput, 'opId'>,
+  outcome: ProofScriptOutcome,
+): string[] {
+  const attested = attestedOperationOf(outcome)
+  const { pathTemplate } = outcome
+  return [
+    ...(attested === null ? [] : [operationNameOf(attested)]),
+    ...(opId === undefined ? [] : [operationNameOf(opId)]),
+    ...(pathTemplate === undefined ? [] : [pathNameOf(pathTemplate)]),
+    ...(attested === null ? [] : [pathNameOf(operationPartsOf(attested).template)]),
+  ]
+}
+
+/** The name of a failed prove that attests, claims and infers no operation (its first send never got an answer). */
+const UNNAMED = ''
+
+/**
+ * Proves (oracle + operation) whose LATEST verdict is a transport failure (`http_error`). A failed send often attests no
+ * probe, so a failure is kept under its best name and a later verdict clears every name it goes by, and the oracle's
+ * unnamed failure. A preflight refusal sent nothing: it neither opens nor clears one.
+ */
 export class ProveTransportErrorLedger {
   private readonly open = new Set<string>()
 
-  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
-    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
-    if (outcome.errorClass === 'http_error') this.open.add(key)
-    else this.open.delete(key)
+  settle(input: Pick<ProofScriptInput, 'oracle' | 'opId'>, outcome: ProofScriptOutcome): void {
+    if (outcome.preflightRefused === true) return
+    const failed = outcome.errorClass === 'http_error'
+    const names = proveNamesOf(input, outcome)
+    const keyOf = (oracle: string, name: string): string => JSON.stringify([oracle, name])
+    for (const oracle of [input.oracle, settledOracleOf(input.oracle, outcome)])
+      for (const name of failed ? names : [...names, UNNAMED]) this.open.delete(keyOf(oracle, name))
+    if (failed) this.open.add(keyOf(input.oracle, names[0] ?? UNNAMED))
   }
 
   unresolved(): number {
@@ -109,7 +179,7 @@ export interface RejectClassCount {
 
 /** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
 export interface RejectSplit {
-  /** Live effects the host attests sealed for the policy review (`proofSettlementStateOf`), never a failed `kernelOpen`. */
+  /** Live effects the host attests sealed for the policy review (`policy_sealed`), never a failed `kernelOpen`. */
   readonly policySealed: number
   readonly notApplicable: number
   readonly noRound: number
@@ -133,7 +203,7 @@ export class ProveRejectTally {
     transient: 0,
   }
 
-  settle(input: Pick<ProofScriptInput, 'oracle' | 'opId'>, outcome: ProofScriptOutcome): void {
+  settle(input: Pick<ProofScriptInput, 'oracle'>, outcome: ProofScriptOutcome): void {
     if (outcome.confirmed) return
     const disposition = proveDispositionOf(input, outcome)
     const { reasonCode } = disposition
@@ -142,6 +212,9 @@ export class ProveRejectTally {
       // unreachable: a `confirmed` outcome returned above (a receipt-less one classifies as `host_unarmed`)
       case 'confirmed':
         return
+      case 'policy_sealed':
+        this.split.policySealed += 1
+        break
       case 'not_applicable':
         this.split.notApplicable += 1
         break
@@ -152,9 +225,7 @@ export class ProveRejectTally {
         this.split.hostUnarmed += 1
         break
       case 'kernel_open':
-        // `effect_policy_open` alone attests no seal: an unsealed round stays `kernel_open`
-        if (proofSettlementStateOf(outcome).kind === 'policy_sealed') this.split.policySealed += 1
-        else this.split.kernelOpen += 1
+        this.split.kernelOpen += 1
         break
       case 'transient':
         this.split.transient += 1
@@ -205,6 +276,8 @@ export interface RootFooterFacts {
   readonly uncollectedReports: number
   readonly provesRun: OracleClassSplit
   readonly confirmed: OracleClassSplit
+  /** The rows of `confirmed` (`formatConfirmedFootholdsLine`, `null` when none). */
+  readonly confirmedFootholds: string | null
   /** The proofs sealed for policy review (`formatPolicySealedFootholdsLine`, `null` when none); none is in `confirmed`. */
   readonly policySealedFootholds: string | null
   readonly transportErrorUnresolved: number
@@ -263,20 +336,12 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** `N (sibling_2xx=S)`, elided at zero. */
-function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFooterSegment[] {
-  if (rows.length === 0) return []
-  const key = 'unsent_mutating_ops'
-  const beside = rows.filter(r => r.sibling2xxPersonas.length > 0).length
-  return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
-}
-
 /**
  * The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to.
  * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
  */
 const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
-  ...unsentMutatingSegment(m),
+  ...counted('unsent_mutating_ops', m.unsentMutating.length),
   ...counted('get_only_paths', m.getOnlyPaths.length),
   ...counted('unsent_allowed_methods', m.unsentAllowed.length),
 ]
@@ -305,9 +370,9 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unsent_mutating_ops`, `get_only_paths`,
  * `unsent_allowed_methods`, `active_auditors`, `active_provers`, `lab_copy`, `uncollected_reports`,
- * `policy_sealed_footholds`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `confirmed_footholds`, `policy_sealed_footholds`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `probed_unserved_ops`, `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none`
- * (`route_coverage` is elided before the first spill). `active_children`, `proves_run`, `anchored_dirs` (`0/0` on a black-box run),
+ * (`route_coverage` is elided before the first spill). `active_children`, `proves_run`, `anchored_dirs`,
  * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -328,6 +393,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
     { key: 'confirmed', text: `confirmed=${renderSplit(f.confirmed)}` },
+    ...spaced('confirmed_footholds', f.confirmedFootholds ?? ''),
     ...spaced('policy_sealed_footholds', f.policySealedFootholds ?? ''),
     ...counted('transport_error_unresolved', f.transportErrorUnresolved),
     ...(rejects === 0
@@ -352,7 +418,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'anchored_dirs', text: renderAnchoredDirs(f.anchoredDirs) },
     { key: 'route_ledger', text: renderRouteLedger(f.surface) },
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
-    ...counted('probed_unserved_ops', f.surface.probedUnserved),
+    ...counted('probed_unserved_ops', f.surface.probedUnserved.length),
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },
     { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
@@ -377,13 +443,17 @@ export interface RootFooterDeltaState {
 }
 
 /**
- * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, a lab
- * copy still being prepared, and the file behind the counts.
+ * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, the work
+ * still left (`open_work`, unsent writes, sent operations never served; each elided at zero), a lab copy still being
+ * prepared, and the file behind the counts.
  */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
     case 'active_children':
     case 'open_leads':
+    case 'open_work':
+    case 'unsent_mutating_ops':
+    case 'probed_unserved_ops':
     case 'idle_worker_slots':
     case 'active_auditors':
     case 'active_provers':
@@ -402,7 +472,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
- * live worker and open lead counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
+ * live worker, open lead and open work counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
  * every other unchanged segment is stated once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(

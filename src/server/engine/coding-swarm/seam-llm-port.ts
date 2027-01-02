@@ -11,15 +11,15 @@
  *     assistant prose, the clipped thinking (durable transcript) + verbatim reasoning blocks (replayed history) and the
  *     provider-reported usage of the served request;
  *   - a request without a worker conversation (one-shot callers) is served on an auto-minted ephemeral branch;
- *   - an unserved turn (the driver refused it: budget, a call that no longer fits, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
- *     stops with `budget` instead of reading an empty turn as "area exhausted";
- *   - an upstream provider failure every pool profile hit -> the driver's typed `ProviderFailureError` (HTTP status +
- *     kind of the last attempt), propagated verbatim so the engine isolates the worker structurally (never prose);
+ *   - a turn the run refused (`stopped`, or `over_budget`: this call no longer fits) -> `SwarmTurnRefusedError`, so the
+ *     worker stops with `budget`;
+ *   - `provider_failed` on every pool profile -> the driver's typed `ProviderFailureError` (HTTP status + kind of the last
+ *     attempt), thrown verbatim so the engine isolates the worker structurally (never prose);
  *   - every turn exit (served, refused or thrown) forwards the driver's canonical `LLM_COUNTERS` / `llm.finish.*`
  *     deltas (`readTurnLlmCounters`) into the run's counter sink, so the seam bridge meters the prod provider path
  *     with the arena's exact keys.
  */
-import type { ContextMessage } from '../engine-contracts.ts'
+import type { ContextMessage, TurnFailure, TurnResult } from '../engine-contracts.ts'
 import { readTurnLlmCounters, type Option7SurfaceTurnRequest } from '../live-turn-driver.ts'
 import type { V9SeamLlm } from '../index.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../live-transcript-writer.ts'
@@ -27,7 +27,8 @@ import { rekeyTurnLlmCounters } from '../live-turn-output.ts'
 import { readTurnUsage } from '../swarm-worker.ts'
 import { readTurnStopReason } from '../turn-stop-reason.ts'
 import type { InvestigatorAction } from '../tools/index.ts'
-import { LlmCallOverBudgetError } from '../../runtime/llm/provider.ts'
+import { isErr } from '../../core/fx/result.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { SwarmTurnRefusedError, TurnOverBudgetError } from '../../core/budgets/turn-gate.ts'
 import {
   encodeHistoryArguments,
@@ -111,9 +112,23 @@ function toSwarmToolCalls(
 /** The run's counter sink (the seam bridge's `bump`): receives each turn's canonical LLM counter deltas. */
 export type SeamLlmCounterSink = (name: string, delta: number) => void
 
-/** Forward one turn's driver-attached LLM counters (its actions, or its thrown error) into the run's sink. */
+/** Forward one turn's driver-attached LLM counters (its result, or its thrown error) into the run's sink. */
 function forwardTurnLlmCounters(outcome: unknown, sink: SeamLlmCounterSink): void {
   for (const [name, delta] of Object.entries(readTurnLlmCounters(outcome) ?? {})) sink(name, delta)
+}
+
+/** What the port throws for a turn without a reply. */
+function turnErrorOf(failure: TurnFailure): Error {
+  switch (failure.kind) {
+    case 'stopped':
+      return new SwarmTurnRefusedError('the run refused another LLM turn')
+    case 'over_budget':
+      return new TurnOverBudgetError(failure.message)
+    case 'provider_failed':
+      return failure.failure
+    default:
+      return assertNever(failure, 'TurnFailure')
+  }
 }
 
 /** Build the seam-backed `SwarmLlmPort` (one per run; every worker shares the run's driver + meters). */
@@ -147,18 +162,16 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
         // The caller's stop signal cancels the in-flight provider stream (the driver settles it as a refused turn).
         ...(req.signal ? { signal: req.signal } : {}),
       }
-      let actions: Awaited<ReturnType<V9SeamLlm['turnDriver']>>
+      let turn: TurnResult
       try {
-        actions = await llm.turnDriver(turnReq)
+        turn = await llm.turnDriver(turnReq)
       } catch (err) {
         forwardTurnLlmCounters(err, counters)
-        if (err instanceof LlmCallOverBudgetError)
-          throw new TurnOverBudgetError(err.message, { cause: err })
         throw err
       }
-      forwardTurnLlmCounters(actions, counters)
-      // A served turn always yields >= 1 action (a text-only reply carries the driver's settle brand).
-      if (actions.length === 0) throw new SwarmTurnRefusedError('the run refused another LLM turn')
+      forwardTurnLlmCounters(turn, counters)
+      if (isErr(turn)) throw turnErrorOf(turn.error)
+      const actions = turn.value
       calls += 1
       const usage = readTurnUsage(actions)
       const costUsd = usage?.costUsd ?? 0
@@ -166,7 +179,7 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
       const toolCalls = toSwarmToolCalls(actions, `${conv.id}_t${conv.turn}`)
       const output = readAssistantOutput(actions)
       // The turn's driver counters (e.g. `llm.profile_failovers`) ride the response: per-worker usage attribution.
-      return rekeyTurnLlmCounters(actions, {
+      return rekeyTurnLlmCounters(turn, {
         text: output?.text ?? '',
         ...(output?.thinking?.trim() ? { thinking: output.thinking } : {}),
         ...(output?.reasoning ? { reasoning: output.reasoning } : {}),
@@ -179,6 +192,8 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
           outputTokens: usage?.actualOutputTokens ?? 0,
           ...(usage?.reasoningTokens ? { reasoningTokens: usage.reasoningTokens } : {}),
           costUsd,
+          ...(usage?.costSource ? { costSource: usage.costSource } : {}),
+          ...(usage?.upstreamProvider ? { upstreamProvider: usage.upstreamProvider } : {}),
         },
         model: llm.model,
       } satisfies SwarmLlmResponse)

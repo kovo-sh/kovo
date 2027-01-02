@@ -26,6 +26,7 @@ import {
   teardownSteps,
   visit,
 } from './helpers/hung-browser-scan.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -79,9 +80,9 @@ test('a hung browser.close() costs no file: exported first, killed at the deadli
 })
 
 test('what the teardown still changes reaches the files: a late ending, and the seed restore', async t => {
-  const fixture = await advisoryRun(t, [READ_NOTE, SEARCH])
+  const fixture = await advisoryRun(t, [READ_NOTE, SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
-  const finalRun = settle(fixture, 'stopped')
+  settle(fixture, 'stopped')
   store.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
   t.mock.method(console, 'log', () => {})
   let during: ReturnType<typeof filesIn> | null = null
@@ -91,7 +92,7 @@ test('what the teardown still changes reaches the files: a late ending, and the 
     ...{ restored: 0, extraEntries: 0 },
   }
   await finishCliScan({
-    ...scanOf(fixture, finalRun),
+    ...scanOf(fixture),
     stopEngine: async () => {
       during = filesIn(outDir)
       store.event(runId, 'v9.option7.failed', 'failed', { stopReason: 'engine_error' })
@@ -105,6 +106,7 @@ test('what the teardown still changes reaches the files: a late ending, and the 
   const { summary } = filesIn(outDir)
   assert.equal(summary['stopReason'], 'engine_error')
   assert.deepEqual(summary['fixtureSnapshot'], restored)
+  assert.ok(!('unfinishedChecks' in summary), 'only a complete run has an account')
   assert.deepEqual(
     teardownSteps(store, runId).map(({ step, state }) => [step, state]),
     [
@@ -120,6 +122,8 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
   const dir = mkdtempSync(join(tmpdir(), 'kovo-export-first-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const out = join(dir, 'out')
+  const env = hermeticHostEnv(join(dir, 'host'), { KOVO_DATA_DIR: join(dir, 'operator') })
+  admitTestRepos(env)
   // No model profile anywhere: the run fails at its first wake, without a request to the target.
   const cli = await spawnAsync(
     t,
@@ -128,12 +132,12 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
       '--disable-proto=delete',
       '--enable-experimental-regexp-engine-on-excessive-backtracks',
       '--regexp-backtracks-before-fallback=10000',
-      ...['scripts/cli.ts', 'scan', '--origin', 'https://app-a.example.com'],
-      ...['--output-dir', out, '--timeout-sec', '60'],
+      ...['scripts/cli.ts', 'scan', '--origin', 'http://127.0.0.1:9'],
+      ...['--repo', makeTestRepo(t), '--output-dir', out, '--timeout-sec', '60'],
     ],
     {
       cwd: REPO_ROOT,
-      env: hermeticHostEnv(join(dir, 'host'), { KOVO_DATA_DIR: join(dir, 'operator') }),
+      env,
       signal: t.signal,
     },
   )

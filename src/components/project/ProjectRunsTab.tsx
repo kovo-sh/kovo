@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import type { ApprovalPolicy, CapabilityTier } from '../../domain.ts'
+import type { CapabilityTier } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { assertNever, isRunInProgress } from '../../shared/run-status.ts'
 import type { RunActivity } from '../../shared/run-status.ts'
@@ -11,9 +11,10 @@ import { runStatusLabel } from '../run/meta.ts'
 import { formatCount, formatUsd, lifecycleBreakdown, phaseNames, runLifecycleMeta, runLifecycleOf, runModeMeta, runModeOf } from '../run-state.ts'
 import { formatFullDateTime, formatRelativeTime, useNow } from '../shell/AppShell.tsx'
 import { Badge } from '../ui/badge.tsx'
-import { Button } from '../ui/button.tsx'
+import { Button, buttonVariants } from '../ui/button.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
 import { Input } from '../ui/input.tsx'
+import { SOURCE_REQUIRED_TITLE } from './project-source-status.ts'
 import { RunLifecycleBadge, useProjectRunActions } from './RunRowActions.tsx'
 import type { ProjectLoaderData } from './types.ts'
 import { confirmedLeadsLabel, runLeadsCount } from '../../report-summary.ts'
@@ -53,14 +54,14 @@ export function matchesRunStatusFilter(
 
 /** Mode badge tone + long label for a run, read from the canonical `runModeMeta` table. */
 export function scanModeBadgeInfo(
-  run: { capabilityTier: CapabilityTier; approvalPolicy: ApprovalPolicy },
+  run: { capabilityTier: CapabilityTier },
 ): { label: string; variant: 'neutral' | 'accent' | 'warn' } {
   const meta = runModeMeta[runModeOf(run)]
   return { label: meta.scanLabel, variant: meta.tone }
 }
 
 export function filterProjectRuns<
-  T extends Pick<ProjectRunSummary, 'id' | 'goal' | 'status' | 'phase' | 'capabilityTier' | 'approvalPolicy' | 'isActive'>,
+  T extends Pick<ProjectRunSummary, 'id' | 'goal' | 'status' | 'phase' | 'capabilityTier' | 'isActive'>,
 >(
   runs: readonly T[],
   options: { statusFilter: RunStatusFilter; query: string; labels?: Record<string, string | null> },
@@ -94,6 +95,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
   const navigate = useNavigate()
   const now = useNow()
   const runActions = useProjectRunActions(data)
+  const sourceMissing = runActions.source.kind === 'missing'
 
   const [statusFilter, setStatusFilter] = useState<RunStatusFilter>('all')
   const [query, setQuery] = useState('')
@@ -208,13 +210,27 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
           <EmptyState
             icon={<Icon name="play" size={20} />}
             title="No runs yet"
-            description={`Start a ${runModeMeta.passive.scanLabel} to map your surface (add test accounts to check access controls), or a ${runModeMeta.supervised.scanLabel} for approval-gated active checks across ${project.name}.`}
-            action={
+            description={sourceMissing
+              ? `${SOURCE_REQUIRED_TITLE}.`
+              : [
+                `Start a ${runModeMeta.passive.scanLabel} to map your surface (add test accounts to check access controls),`,
+                `or a ${runModeMeta.supervised.scanLabel} for active checks across ${project.name}.`,
+              ].join(' ')}
+            action={sourceMissing ? (
+              <Link
+                to="/projects/$projectId"
+                params={{ projectId: project.id }}
+                search={{ tab: 'sources' }}
+                className={cn(buttonVariants({ variant: 'default' }), 'no-underline')}
+              >
+                Link source code
+              </Link>
+            ) : (
               <Button type="button" variant="default" onClick={handleNewRun}>
                 <Icon name="plus" size={13} />
                 New run
               </Button>
-            }
+            )}
             className="max-w-[440px] py-9 [overflow-wrap:anywhere]"
           />
         </div>
@@ -284,7 +300,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
                       {durationLabel && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{durationLabel} elapsed</span>
+                          <span suppressHydrationWarning>{durationLabel} elapsed</span>
                         </>
                       )}
                     </span>
@@ -308,7 +324,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
                     className="h-7 flex-none px-2 text-[12px] text-fg-muted hover:text-fg max-[480px]:w-7 max-[480px]:px-0"
                     disabled={runActions.rerunDisabled}
                     aria-label={`Re-run: ${runTitle}`}
-                    title={data.hasModel ? undefined : 'Configure an AI model provider to re-run this scan.'}
+                    title={runActions.rerunHint}
                     onClick={() => runActions.handleRerun(run)}
                   >
                     <Icon name="replay" size={12} />

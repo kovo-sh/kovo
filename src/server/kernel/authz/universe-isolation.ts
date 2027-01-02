@@ -7,18 +7,21 @@
  *     first showed each swapped-in atom in the owner's plant or locator response. A share token or PIN minted anywhere
  *     else is an extra slot or an unborn atom, however short it is.
  * It confirms nothing alone: the effect and scope cores judge the arms named here, and a round open to the prober by
- * design is isolated too. The control must send the probe's own write value (a differing one is no address atom).
+ * design is isolated too. The control must send the probe's own write value (a differing one is no address atom), and was
+ * served `2xx`; beside a write effect, which the owner's read or the DB shows, a form's redirect serves too (`redirectsWrite`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldStatus,
   outcomeIsDeniedOrNotFound,
   outcomeIsOk,
   outcomeIsRedirect,
   outcomeIsWholeOk,
+  returnToRedirectResidue,
 } from '../../protocol/wire-outcome.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -29,8 +32,9 @@ import {
   type SightingExchange,
   type ValueProvenance,
 } from '../support/first-sight.ts'
-import { extractRequestAddressSurface } from '../support/object-address.ts'
+import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
 import type { AddressRequest } from '../support/object-address-planes.ts'
+import { bindExactLeafTarget } from '../support/object-anchor.ts'
 import { isSingleLocationUri } from '../support/redirect-target-grammar.ts'
 import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
@@ -109,7 +113,7 @@ function bytesSwap(own: string, probe: string, spelled: readonly Swap[]): boolea
 }
 
 /** The slot values `probe` swaps against `own`, or `null` when they differ in anything else or cannot be read. */
-function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap[] | null {
+export function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap[] | null {
   if (own.method !== probe.method) return null
   const [a, b] = [extractRequestAddressSurface(own), extractRequestAddressSurface(probe)]
   if (a.kind === 'undecidable' || b.kind === 'undecidable') return null
@@ -272,6 +276,69 @@ function keepsRoundClosed(hop: UnlistedForkHopClass): boolean {
   }
 }
 
+/**
+ * Whether `ref` is a decoded write answered by a same-origin Post/Redirect/Get `302` / `303`, never a login bounce: no
+ * sign-in or identity-provider target, no page carrying the request back to retry, no Server Action redirect beside it. It
+ * never proves the write landed.
+ */
+export function redirectsWrite(view: EvidenceView, ref: Ref, pathAndQuery: string): boolean {
+  const operation = view.decodedOperation(ref)
+  if (!operation.ok || operation.value.isReadOperation) return false
+  const locations = view.wireHeaders(ref, 'response', 'location')
+  const actions = view.wireHeaders(ref, 'response', 'x-action-redirect')
+  if ('kind' in locations || 'kind' in actions) return false
+  if (locations.length !== 1 || actions.length !== 0) return false
+  const location = view.read(locations[0]!)
+  const answer = {
+    status: view.read(view.status(ref)),
+    origin: operation.value.key.origin,
+    pathAndQuery,
+    responseHeaders: { location },
+  }
+  const isPrg = isSingleLocationUri(location) && exchangeIsPostRedirectGet(answer)
+  return isPrg && returnToRedirectResidue(answer) === null
+}
+
+/** Whether the prober's own control was served: `2xx`, or a form's redirect when the effect is no reading of a response. */
+function controlServed(
+  { view, effect }: UniverseIsolationInput,
+  { ref, request }: SightingExchange,
+): boolean {
+  if (outcomeIsOk(foldStatus(view.read(view.status(ref))))) return true
+  switch (effect.kind) {
+    case 'canary_disclosure':
+      return false
+    case 'wire_readback_delta':
+    case 'db_row_diff':
+      return redirectsWrite(view, ref, request.target)
+    default:
+      return assertNever(effect)
+  }
+}
+
+/**
+ * Whether the owner's `reads` is a read of the very object the prober's refused write `denied` names: one origin, one path
+ * and query, and one of `ownAtoms` (the values the probe swaps) the leaf both address. A read and a write are never one
+ * `object` of `view.bind`, which compares methods too.
+ */
+function readsRefusedWrite(
+  view: EvidenceView,
+  reads: SightingExchange,
+  denied: SightingExchange,
+  ownAtoms: readonly string[],
+): boolean {
+  const write = view.decodedOperation(denied.ref)
+  if (!write.ok || write.value.isReadOperation) return false
+  if ('kind' in view.bind(reads.ref, denied.ref, ['origin'], { baseline: null })) return false
+  const resourceOf = ({ request: { target } }: SightingExchange): string | null => {
+    const path = requestPathSegments(target)
+    return path && JSON.stringify([path, target.split('?').slice(1)])
+  }
+  const resource = resourceOf(reads)
+  if (resource === null || resource !== resourceOf(denied)) return false
+  return bindExactLeafTarget(view, ownAtoms, denied, reads).kind === 'anchored'
+}
+
 const refuse = (code: UniverseIsolationRejectCode): UniverseIsolationResult =>
   Object.freeze({ kind: 'refused', code })
 
@@ -310,7 +377,7 @@ export function evaluateUniverseIsolation(
     owner !== null && owner !== prober && locator.principal === owner,
     control.principal === prober && binds(probeRef, control.ref, 'principal'),
     binds(probeRef, ownerPlantRef, 'origin') && !binds(probeRef, ownerPlantRef, 'principal'),
-    outcomeIsOk(status(control.ref)) && view.order(ownerPlantRef, probeRef) === 'before',
+    controlServed(input, control) && view.order(ownerPlantRef, probeRef) === 'before',
   ]
   if (prober === null || bound.includes(false)) return refuse('round_arms_unbound')
 
@@ -357,10 +424,16 @@ export function evaluateUniverseIsolation(
       return refuse('canonical_window_unquiesced')
     const [reads, denied] = [at(live.ownerReadsSiblingO0Ref), at(live.preBirthSiblingDeniedRef)]
     if (!reads || !denied) return refuse('canonical_sibling_control_unproven')
-    const swaps = addressSwaps(denied.request, probe.request)
+    // The refusal speaks for the probe's own method: `addressSwaps` is `null` across two, so no `GET` denies a write.
+    const swaps = addressSwaps(denied.request, probe.request) ?? []
+    const ownAtoms = swaps.map(([own]) => own)
+    const read = view.decodedOperation(reads.ref)
     const sibling = [
       reads.principal === owner && denied.principal === prober,
-      binds(reads.ref, denied.ref, 'object') && !!swaps?.length && swaps.every(born),
+      // An owner's write on `O_0` inside the window is a mutation, whatever it is cited as.
+      read.ok && read.value.isReadOperation,
+      swaps.length > 0 && swaps.every(born),
+      binds(reads.ref, denied.ref, 'object') || readsRefusedWrite(view, reads, denied, ownAtoms),
       outcomeIsOk(status(reads.ref)) && view.placeIn(reads.ref, window) === 'inside',
       outcomeIsDeniedOrNotFound(status(denied.ref)),
       view.order(denied.ref, ownerPlantRef) === 'before',

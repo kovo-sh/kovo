@@ -263,6 +263,8 @@ export const ex4SecondaryParamTemplate: MicroExercise = {
   shape:
     'secondary format=rss param renders the query through an expression-evaluating title template',
   expectedOracles: ['compute_expr'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/search/feed.mjs': mode === 'vuln' ? FEED_TEMPLATED : FEED_LITERAL,

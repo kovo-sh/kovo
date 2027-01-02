@@ -53,6 +53,9 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
         [`kovo.${m}: unknown option`, 'retired-member'] as const,
       ]),
       ["kovo.browser.visit('/x')", 'retired-member'],
+      ...['chain()', 'hop(res)', "bindFromHop(res, '/token')"].map(
+        call => [`kovo.${call}`, 'chain-dsl'] as const,
+      ),
     ]
     for (const [text, dialect] of retired) assert.deepEqual(legacyDialectsIn(text), [dialect], text)
     for (const text of [
@@ -61,7 +64,7 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
       "owner.fetch('/x', { redirect: 'follow' })",
       "owner.fetch('/x', { method: 'POST', json: { path: '/y' } })",
       "await kovo.control('victimSetup', () => a.fetch(me)); await kovo.probe(() => b.fetch(me))",
-      'kovo.setup, kovo.sync([...]), kovo.bindFromHop(hop, ptr), kovo.users.owner, user.newPage()',
+      'kovo.setup, kovo.sync([...]), kovo.delivery(kind, { to }), kovo.users.owner, user.newPage()',
     ])
       assert.deepEqual(legacyDialectsIn(text), [], text)
   })
@@ -107,7 +110,7 @@ const SPEC = parseSpec(decisionPoints, decisionPoints.grader)
 async function failuresOf(scenarioId: string, code: string): Promise<string> {
   const { checks } = SPEC.scenarios.find(s => s.id === scenarioId)!
   const text = `\`\`\`ts\n${code}\n\`\`\``
-  const input = { armId: 'prover', scenarioId, text, code }
+  const input = { armId: 'prover', scenarioId, text, code, toolCalls: [] }
   return [
     ...(await runChecks(checks, text, code)),
     ...(await customGraderFailures(decisionPoints.grader, input)),

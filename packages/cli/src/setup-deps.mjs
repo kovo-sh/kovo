@@ -18,7 +18,7 @@ import {
 import { windowsUserKey } from './found-model-key.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
-import { enableModel, listSavedModels, moveModel } from './model-in-use.mjs'
+import { enableModel, listSavedKeys, listSavedModels, moveModel } from './model-in-use.mjs'
 import { providerAt, wantedPlace } from './model-providers.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -27,7 +27,7 @@ import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { scanWorkerRemembered } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
-import { ask, bootId } from './setup-host.mjs'
+import { ask } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { jobDeps } from './setup-jobs.mjs'
 import { realPath } from './setup-windows.mjs'
@@ -131,6 +131,7 @@ export const setupDeps = {
   saveOpenRouter,
   testModel: testModelProfile,
   listSavedModels,
+  listSavedKeys,
   enableModel,
   moveModel,
   stageModel,
@@ -143,7 +144,6 @@ export const setupDeps = {
   stopLabJob,
   restLab,
   askLabVendors: (repo, git) => askLabVendors(repo, process.stderr, git),
-  bootId,
   ask,
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
   stopSignInListener,

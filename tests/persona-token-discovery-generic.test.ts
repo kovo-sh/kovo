@@ -18,6 +18,7 @@ import { isJwtShaped } from '../src/server/boundary/auth/session-liveness.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = 'https://app.token-discovery.example'
 const OPAQUE_A = 'q7Hk2mZp9XwL4vRt8NcY3bFs'
@@ -44,7 +45,6 @@ function setup(t: { after: (fn: () => void) => void }, loginConfig: Record<strin
     requestId: randomUUID(),
     name: 'Token discovery',
     seeds: [APP],
-    environment: 'public',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -122,7 +122,7 @@ test('JSON login mints a bearer from a non-standard nested JWT path once the lon
     },
   })
   t.after(() => manager.stopAll())
-  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   assert.equal(res.headerType, 'bearer')
   assert.equal(
     resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!.value,
@@ -151,7 +151,7 @@ test('ambiguous opaque candidates are decided by replay against anonymous + deco
     },
   })
   t.after(() => manager.stopAll())
-  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   assert.equal(res.headerType, 'bearer')
   assert.equal(
     resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!.value,
@@ -179,7 +179,10 @@ test('an unstable replay baseline fails closed with an actionable error', async 
     },
   })
   t.after(() => manager.stopAll())
-  await assert.rejects(manager.authenticatePersona(storage, projectId, personaId), /tokenJsonPath/)
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
+    /tokenJsonPath/,
+  )
 })
 
 function cookieLogin(body: unknown): Response {
@@ -203,7 +206,7 @@ test('a lone opaque token beside a cookie session that needs both is confirmed b
     },
   })
   t.after(() => manager.stopAll())
-  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   assert.equal(res.headerType, 'bearer')
   const session = resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!
   assert.equal(session.value, OPAQUE_A)
@@ -234,7 +237,7 @@ test('a lone opaque token the target ignores falls back to the cookie session th
     },
   })
   t.after(() => manager.stopAll())
-  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   assert.equal(res.headerType, 'cookie')
   const session = resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!
   assert.ok(!session.bundle?.headers?.Authorization, 'unconfirmed candidate never becomes a bearer')
@@ -250,7 +253,7 @@ test('a lone opaque value that breaks the cookie session on replay never becomes
     },
   })
   t.after(() => manager.stopAll())
-  const res = await manager.authenticatePersona(storage, projectId, personaId)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   assert.equal(res.headerType, 'cookie')
   const session = resolveRunPersonas(storage, projectId, [personaId]).get('discovered')!.session!
   assert.ok(!session.bundle?.headers?.Authorization, 'refuted candidate never becomes a bearer')

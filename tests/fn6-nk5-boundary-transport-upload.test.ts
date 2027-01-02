@@ -1,7 +1,7 @@
 /**
  * Boundary transport custody, over real loopback wires:
  *   - an ambiguous path (dot segment, encoded separator) reaches a local lab verbatim on a single hop, and is refused
- *     when any reading of it is denylisted, off the lab, or on a hop that follows redirects;
+ *     when any reading of it is screened out, off the lab, or on a hop that follows redirects;
  *   - a secret in an uncompressed binary body is overwritten in place, host canaries kept; an archive stays scrubbed;
  *   - server-side code in an upload is admitted only beside this round's host-minted challenge, on an isolated lab proof hop;
  *   - a refused redirect settles the 3xx the target really sent.
@@ -17,7 +17,10 @@ import { tmpdir } from 'node:os'
 import { join, posix, resolve, sep } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { classifyRequestTarget } from '../src/server/boundary/transport/admitted-request-target.ts'
+import {
+  classifyRequestTarget,
+  targetReadings,
+} from '../src/server/boundary/transport/admitted-request-target.ts'
 import { admitUploadBody } from '../src/server/boundary/transport/admitted-upload-body.ts'
 import {
   RequestBroker,
@@ -171,7 +174,7 @@ describe('ambiguous request targets', () => {
     assert.deepEqual(received, [RAW], 'nothing more was sent')
   })
 
-  test('every reading is held against the denylists', async () => {
+  test('every route a server may resolve the path to is among its readings', async () => {
     const spellings = [
       '/public/..%2fadmin/users', // decoded, then dot-resolved
       '/admin/..%2fpublic', // as spelled
@@ -181,29 +184,15 @@ describe('ambiguous request targets', () => {
       '/public/%2e%2e%2f%252e%252e%2fadmin', // decoded twice
     ]
     for (const pathAndQuery of spellings) {
-      const single = { pathAndQuery, followRedirects: false }
-      const explicit = new RequestAdmissionEngine({
-        env: { KOVO_ALLOW_LOCAL_LAB: '1' },
-        explicitDenylist: { pathPrefixes: ['/admin'] },
-      })
-      await assert.rejects(
-        send(single, labGrant(), { admissionEngine: explicit }),
-        { reasonCode: 'explicit_denylist' },
-        pathAndQuery,
+      const target = classifyRequestTarget(pathAndQuery, new URL(pathAndQuery, origin), true)
+      assert.ok(target, pathAndQuery)
+      const readings = targetReadings(target)
+      assert.ok(
+        readings.some(path => `${path}/`.startsWith('/admin/')),
+        `${pathAndQuery} is read as ${readings.join(' ')}`,
       )
-      const scopePolicy = {
-        mode: 'ephemeral_lab' as const,
-        targetOrigins: [origin],
-        routeDenylist: ['/admin'],
-      }
-      await assert.rejects(
-        send(single, labGrant({ scopePolicy })),
-        { reasonCode: 'staging_denylist' },
-        pathAndQuery,
-      )
-      const other = { ...scopePolicy, routeDenylist: ['/billing'] }
-      const sent = await send(single, labGrant({ scopePolicy: other }))
-      assert.equal(sent.status, 200, `${pathAndQuery} is on no denylist`)
+      const sent = await send({ pathAndQuery, followRedirects: false })
+      assert.equal(sent.status, 200, `${pathAndQuery} names nothing that is screened out`)
     }
     await assert.rejects(
       send({ pathAndQuery: '/static/..%2f.%2fetc%2f.%2fshadow', followRedirects: false }),
@@ -211,30 +200,26 @@ describe('ambiguous request targets', () => {
     )
   })
 
-  test('an ambiguous write is on no sandbox allowlist and under no durable lease', async () => {
-    let leaseAsked = 0
+  test('the approver of an ambiguous write is asked about the path as sent', async () => {
+    const asked: string[] = []
     const engine = new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
     const admit = (pathAndQuery: string, grant: Partial<Grant>) =>
       engine.admit(
         { kind: 'http', origin, method: 'POST', pathAndQuery, singleHop: true, body: '{}' },
         labGrant(grant),
       )
-    const allowlist = {
-      tier: 2 as const,
-      sandboxWriteAllowlist: [{ origin, method: 'POST' as const, pathPattern: '/api/items' }],
-    }
-    const lease = {
+    const supervised = {
       scopePolicy: { mode: 'ephemeral_lab' as const, targetOrigins: [origin] },
-      approvalLeases: () => ((leaseAsked += 1), true),
-      isStateChangeApproved: () =>
-        ({ kind: 'denied', reason: 'tier3_approval_required', message: 'ask' }) as const,
+      isStateChangeApproved: (_origin: string, _method: string, pathAndQuery: string) => {
+        asked.push(pathAndQuery)
+        return pathAndQuery === '/api/items'
+          ? ({ kind: 'approved' } as const)
+          : ({ kind: 'denied', reason: 'tier3_approval_required', message: 'ask' } as const)
+      },
     }
-    assert.equal(admit('/api/items', lease).allowed, true)
-    assert.equal(leaseAsked, 1)
-    assert.equal(admit('/api/x%2f..%2fitems', lease).outcome, 'require_approval')
-    assert.equal(leaseAsked, 1, 'the lease was never consulted')
-    assert.equal(admit('/api/items', allowlist).reasonCode, 'allowed_sandbox_allowlist')
-    assert.equal(admit('/api/x%2f..%2fitems', allowlist).reasonCode, 'tier_insufficient')
+    assert.equal(admit('/api/items', supervised).allowed, true)
+    assert.equal(admit('/api/x%2f..%2fitems', supervised).outcome, 'require_approval')
+    assert.deepEqual(asked, ['/api/items', '/api/x%2f..%2fitems'], 'never as the route it may mean')
   })
 
   test('a path every parser reads alike is canonical', () => {

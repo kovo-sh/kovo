@@ -1,20 +1,21 @@
 // @ts-check
 // Bringing back what a reboot, an update or `kovo down` took away: is Kovo's stack or the lab setup booted still live, and which
 // job (`setup-job-poll.mjs`) restores it. Also the warnings of a restore, which are told once.
-import { markRead, peekJob, readJob, takeOutdatedReady } from './background-job.mjs'
+import { markRead, peekJob, readJob, takeEnd } from './background-job.mjs'
 import { labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { folderNow, hasNoStartRecord, hasOtherFolder, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
-import { dropReadyOfOlderFiles } from './lab-standing.mjs'
+import { isReadyOfOlderFiles } from './lab-standing.mjs'
 import { labFileOf } from './lab-state.mjs'
-import { whyHeld, whyNoBoot, whyOff } from './nested-labs.mjs'
+import { whyHeld, whyNoBoot, whyOff, whyUnreadable } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
+import { askedLater, jobReport, sayEnd, settleReport } from './reports.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
-  appRepo, dropOutdatedReady, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
+  appRepo, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
 } from './setup-job-poll.mjs'
 import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
@@ -67,15 +68,28 @@ import { assertNever, lookAtState } from './util.mjs'
  * dockerd that died can leave its containers serving), so with a lab recorded the engine is proven here first; the
  * proven runtime is kept on `local` so the lab probe that follows does not start it a second time. Two cheap signals
  * replace that proof: the containers the last full probe saw still run (`live-proof.mjs`), or a lab job is driving the
- * engine right now. What a start job that ended since the last call has to say is told, whatever state the server is in by now.
+ * engine right now.
  * @param {JobCtx} local setup context (KOVO_HOME set) @param {string} home @param {SetupState} state setup state
  * @param {JobDeps} deps @param {number} deadline @param {Announce} announce @param {JobReader} reader @param {Tell} tell
  * @returns {Promise<StackRevival>}
  */
-export async function reviveStack(local, home, state, deps, deadline, announce, reader, tell) {
-  if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven' }
+export const reviveStack = async (local, home, state, deps, deadline, announce, reader, tell) =>
+  isPassed(state.steps.start)
+    ? bringStackUp(local, home, state, deps, deadline, announce, onRunning(reader), tell)
+    : { kind: 'live', lab: 'unproven' }
+
+/**
+ * {@link reviveStack}, and setup's start step itself. That a start job ended well says only that Kovo was started once, also when nobody
+ * has read it yet: whether Kovo runs now, Kovo is asked. When it does, what that start has to say is told as it stands (`reports.mjs`).
+ * Else a new start takes its place. Before any such end Kovo is started.
+ * @param {JobCtx} local @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
+ * @param {Announce} announce @param {ReturnType<typeof onRunning>} whileRunning @param {Tell} tell @returns {Promise<StackRevival>}
+ */
+export async function bringStackUp(local, home, state, deps, deadline, announce, whileRunning, tell) {
   const start = async () => {
-    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, onRunning(reader)))
+    // This one looks for itself. Why one failed is still told.
+    await settleReport(local, home, jobReport(START_JOB), deps, async () => 'no')
+    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, whileRunning))
     if (started.kind !== 'live') return started
     tell(started.note)
     return { kind: started.kind, lab: started.lab }
@@ -85,8 +99,18 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     announce('start')
     return start()
   }
-  const ended = dropOutdatedReady(local, home, START_JOB)
-  if (ended !== null && 'note' in ended) tell(ended.note)
+  const isFirst = !isPassed(state.steps.start)
+  await settleReport(local, home, jobReport(START_JOB), deps, askedLater)
+  const left = readJob(home, START_JOB)
+  const job = left?.kind === 'finished' && left.result.kind === 'ready' ? left : null
+  /** @param {'proven' | 'unproven'} lab @returns {StackRevival} */
+  const live = lab => {
+    sayEnd(local, home, START_JOB, tell)
+    return { kind: 'live', lab }
+  }
+  if (isFirst && job === null) return start()
+  // The step took that long.
+  if (isFirst && job?.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
   const recorded = labRecorded(state)
   const repo = appRepo(state)
   const jobRuns = repo !== null && labJobRunning(home, repo, local.now())
@@ -102,7 +126,7 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     recorded !== null && !jobRuns && !outdated ? deps.liveProof.holds(local, home, recorded) : false,
   ])
   const healthy = health.ok && !outdated
-  if (healthy && (recorded === null || jobRuns || proven)) return { kind: 'live', lab: proven ? 'proven' : 'unproven' }
+  if (healthy && (recorded === null || jobRuns || proven)) return live(proven ? 'proven' : 'unproven')
   announce('start')
   if (healthy) {
     const runtime = await deps.runtime(local, false).ensureRunning()
@@ -113,7 +137,7 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     if (restarted !== null) local.onJobRestarted?.(restarted)
     else if (startedStackUnchanged(home, stackFingerprint({ ...local, stackRuntime: runtime }, home))) {
       local.stackRuntime = runtime
-      return { kind: 'live', lab: 'unproven' }
+      return live('unproven')
     }
   }
   return start()
@@ -189,7 +213,7 @@ const bootHeld = async (ctx, home, repo, deps) =>
 export async function labLiveness(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
-  if (leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
+  if (whyUnreadable(home, repo) !== null || leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
   const live = await probeLab(ctx, home, repo, deps, deadline)
   // How a boot that somebody asked for ended is told first.
   const isTold = liveLabBoot(home, repo, ctx.now()) === null
@@ -220,20 +244,17 @@ async function probeLab(ctx, home, repo, deps, deadline) {
 }
 
 /**
- * {@link labLiveness}; when the lab is down, a "ready" its job left unread is from before that and is forgotten.
- * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
+ * Does this answer of {@link labLiveness} bear out a "ready" that the lab's job left? @param {Awaited<ReturnType<typeof labLiveness>>} live
+ * @returns {import('./reports.mjs').Still} `not_known`: Docker did not say it
  */
-async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
-  const live = await labLiveness(ctx, home, state, deps, deadline)
-  const repo = labRecorded(state)
-  if (repo !== null && ['down', 'part_off', 'unrecorded', 'stopped', 'error'].includes(live.kind))
-    dropOutdatedReady(ctx, home, labJobName(repo))
-  return live
+function isStillReady({ kind }) {
+  if (kind === 'error') return 'not_known'
+  return ['down', 'part_off', 'unrecorded', 'stopped'].includes(kind) ? 'no' : 'yes'
 }
 
 /**
- * Before a lab boot (`kovo lab boot`, or setup's first) takes the "ready" an earlier job left unread: forget it when that
- * lab is down by now (e.g. a reboot) or is made of older files (`dropReadyOfOlderFiles`), so the caller boots afresh. That "ready" proves
+ * Before a lab boot (`kovo lab boot`, or setup's first) takes the end an earlier job left unread (`settleReport`): forget a "ready" when
+ * that lab is down by now (e.g. a reboot) or is made of older files (`isReadyOfOlderFiles`), so the caller boots afresh. That "ready" proves
  * `repo`'s lab was booted even where setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so
  * {@link labLiveness} is asked about `repo` as a booted app. Without such a "ready" nothing is probed. `kovo lab boot` has forgotten the end of a restore
  * by now (`dropEndedRestore`); setup's lab step may be waiting on that very restore ({@link setupLabTask}).
@@ -242,13 +263,14 @@ async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
  * @returns {Promise<'boot_anew' | 'as_it_is'>} `boot_anew`: it was of older files, which a restore would bring back
  */
 export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
-  const left = peekJob(home, labJobName(repo), ctx.now())
-  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return 'as_it_is'
-  if (dropReadyOfOlderFiles(ctx, home, repo)) return 'boot_anew'
-  /** @type {SetupState['steps']} */
-  const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
-  await labLivenessDroppingReady(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
-  return 'as_it_is'
+  let isOlder = false
+  const left = await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => {
+    if ((isOlder = isReadyOfOlderFiles(ctx, home, repo))) return 'no'
+    /** @type {SetupState['steps']} */
+    const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
+    return isStillReady(await labLiveness(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline))
+  })
+  return isOlder && left.kind === 'over' ? 'boot_anew' : 'as_it_is'
 }
 
 /** A start job poll as a stack revival. @param {JobPoll<StartResult>} poll @returns {StartRevival} */
@@ -295,7 +317,7 @@ export const setupLabBoot = (home, state, repo, sameApp) =>
  * @returns {{ kind: 'restore' } | { kind: 'boot' } | AskFirst | StoppedLab}
  */
 function labWay(ctx, home, state, repo, now) {
-  if (leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
+  if (whyUnreadable(home, repo) !== null || leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
   if (liveLabBoot(home, repo, now)) return { kind: 'boot' }
   if (labJobRunning(home, repo, now)) return { kind: 'restore' }
   const project = labProjectName(repo)
@@ -369,7 +391,8 @@ export async function setupLabTask(ctx, home, state, repo, deps, left) {
 export async function labRecovery(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
-  const live = await labLivenessDroppingReady(ctx, home, state, deps, deadline)
+  const live = await labLiveness(ctx, home, state, deps, deadline)
+  await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => isStillReady(live))
   switch (live.kind) {
     case 'live':
       return { kind: 'live' }
@@ -432,7 +455,7 @@ export function takeRestoreWarnings(home, state, now) {
   const warnings = unreadRestoreWarnings(home, state)
   const repo = labRecorded(state)
   if (warnings === null || repo === null) return []
-  takeOutdatedReady(home, labJobName(repo), now)
+  takeEnd(home, labJobName(repo), now, end => end.kind === 'finished' && end.result.kind === 'ready')
   return warnings
 }
 

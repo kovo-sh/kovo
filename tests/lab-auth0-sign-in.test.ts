@@ -153,7 +153,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
     /** A clone of the lab: what `run` asks, the clone's app asks. */
     clone: () => {
       const inbox = newInbox()
-      const own = idp.forClone(into(inbox))
+      const own = idp.forClone(primary.clone(null), into(inbox))
       return <T>(run: () => T): T => {
         const ofTheLab = [idp, mails] as const
         ;[idp, mails] = [own, inbox]
@@ -1664,20 +1664,29 @@ test('changes stay over a restart, and a clone has its own', async t => {
   await t.test('two clones change one user: neither sees the other, and the lab sees none', () => {
     const lab = auth0Lab(t, MANAGED)
     rename(lab, 'Bob of the lab')
-    const [first, second] = [lab.clone(), lab.clone()]
     const open = lab.tokens({ scope: ALL_SCOPES }, BOB)
     const code = lab.codeFor({ scope: ALL_SCOPES }, BOB)
+    const [first, second] = [lab.clone(), lab.clone()]
+    const later = lab.codeFor({ scope: ALL_SCOPES }, BOB)
     first(() => rename(lab, 'Bob of the first'))
     second(() => rename(lab, 'Bob of the second'))
     second(() => managementOf(lab)('PATCH', 'users/auth0%7Cbob', { blocked: true }))
     const nameNow = () => idTokenOf(lab, BOB)['name']
     assert.deepEqual([first(nameNow), nameNow()], ['Bob of the first', 'Bob of the lab'])
     assert.equal(second(() => lab.signIn({}, BOB)).searchParams.get('error'), 'unauthorized')
-    // One provider: what the lab gave out is good in a clone, with the clone's own data.
+    // What the lab gave out before is good in a clone, with the clone's own data. Used there, it is still unused in the lab.
     const form = { ...lab.client, ...lab.exchange(code) }
     const viaCode = first(() => parse(lab.post('/oauth/token', form)))
     assert.equal(lab.read(viaCode['id_token'])['name'], 'Bob of the first')
-    assert.equal(parse(lab.post('/oauth/token', form))['error'], 'invalid_grant', 'used in a clone')
+    const again = first(() => parse(lab.post('/oauth/token', form)))
+    assert.equal(again['error'], 'invalid_grant', 'used in this clone')
+    const unknown = { ...lab.client, ...lab.exchange(later) }
+    const viaLater = first(() => parse(lab.post('/oauth/token', unknown)))
+    assert.equal(viaLater['error'], 'invalid_grant', 'given out after the clone was made')
+    const revoked = { ...lab.client, token: open['refresh_token'] }
+    assert.equal(first(() => lab.post('/oauth/revoke', revoked)).status, 200)
+    assert.equal(first(() => lab.renew(open['refresh_token'])).status, 400, 'ended in this clone')
+    assert.equal(parse(lab.post('/oauth/token', form))['error'], undefined, 'unused in the lab')
     assert.equal(second(() => lab.renew(open['refresh_token'])).status, 400)
     first(() => managementOf(lab)('DELETE', 'users/auth0%7Cbob'))
     lab.restart()

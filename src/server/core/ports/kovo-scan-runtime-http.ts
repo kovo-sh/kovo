@@ -224,6 +224,10 @@ export type RuntimeMadeUpTwinSource =
  * `frozenForkFromJarId` round session key's jar and with that session's own login.
  * `made_up_twin` records none either: an anonymous read carries the credentials `source` names with made-up values, on a
  * jar of its own. Whatever it is served, anyone who sends any credential is served.
+ * `capability_readback` records none either: the host re-sends a read that served `secret`, and the fact emits
+ * `capabilityId` only when this answer serves it again.
+ * `forged_session` records the forged credential line: an anonymous hop on an empty jar presents the JWS the host signed,
+ * and nothing else. Its fact attests the derivation only on the arm `attestation` marks.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -240,6 +244,32 @@ export type RuntimeHostCookieCustody =
       readonly frozenForkFromJarId: string
     }
   | { readonly kind: 'made_up_twin'; readonly source: RuntimeMadeUpTwinSource }
+  | {
+      readonly kind: 'capability_readback'
+      readonly capabilityId: string
+      readonly secret: string
+    }
+  | ({ readonly kind: 'forged_session' } & RuntimeForgedSession)
+
+/** Where a forged session token rides. */
+export type ForgedSessionCarrier =
+  | { readonly kind: 'cookie'; readonly name: string }
+  | { readonly kind: 'authorization_bearer' }
+
+/** One token the host signed, the slot it rides, and what its fact says of the derivation. */
+export interface RuntimeForgedSession {
+  readonly carrier: ForgedSessionCarrier
+  readonly jws: string
+  readonly attestation:
+    | { readonly kind: 'control' }
+    | {
+        readonly kind: 'derived'
+        readonly derivedFromCapabilityId: string
+        readonly derivedCapabilityId: string
+        readonly alg: string
+        readonly timestampMs: number
+      }
+}
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof
@@ -433,6 +463,6 @@ export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
+  /** The `$0` repo topology digest (`repo-tree.md`); `null`: this port serves none. */
   readonly repoTree: string | null
 }

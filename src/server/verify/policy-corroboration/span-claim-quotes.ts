@@ -8,6 +8,7 @@ import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
   STRING_LITERAL_MARK,
+  type SpanVerification,
   type VerifiedPolicyDisclaimerSpan,
 } from './span-attestor.ts'
 
@@ -99,6 +100,14 @@ const wordCountOf = (text: string): number =>
  */
 export const quotesMoreThanOneWord = (quote: string): boolean =>
   wordCountOf(withoutHostMarks(withoutLineNumbers(quote))) > 1
+
+/** Whether one line of `texts` says anything: blank lines, brackets and lone names show nothing. */
+export const holdsTellingLine = (texts: readonly string[]): boolean =>
+  texts.some(text => text.split('\n').some(quotesMoreThanOneWord))
+
+/** Whether the cited spans the host resolved at the intake commit hold an executable line that says anything. */
+export const citesTellingLine = (checks: readonly SpanVerification[]): boolean =>
+  holdsTellingLine(checks.flatMap(c => (c.kind === 'verified' ? [c.executableText] : [])))
 
 export type PolicyBoundaryQuoteCheck =
   | { readonly kind: 'verified'; readonly span: VerifiedPolicyDisclaimerSpan }

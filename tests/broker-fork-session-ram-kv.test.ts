@@ -33,9 +33,7 @@ import {
   sealForkIsolationAttestation,
   type ForkIsolationFacts,
 } from '../src/server/verify/coding-prove/prove-fork-isolation.ts'
-import { forkHopDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
-  NO_ROLE_DENIAL_WITNESSES,
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -52,9 +50,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-rbac-refusal-class.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB, OWN_BOOT } from './helpers/fork-db-ports.ts'
+import { settlingForkLedger } from './helpers/round-universes.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { mintedLogin, STATIC_CREDENTIAL } from './helpers/isolated-mint.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -359,6 +357,51 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.deepEqual(live.seen, [], 'the live target was sent nothing')
   })
 
+  it('a refused page on a fork that holds the session signs no sibling in', async t => {
+    const { send, carries } = await openRun(t, { login: 'replayable', verifyPath: '/home' })
+    const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+    await send('fork-1', fork)
+    assert.deepEqual(carries(), ['carried'])
+    await send('fork-1', fork, '/admin') // 401 for everybody
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, [PAGE])
+  })
+
+  it('no sign-in page known: a page refused after the login too signs no sibling in', async t => {
+    const { send, carries } = await openRun(t, { login: 'replayable' })
+    const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+    assert.equal((await send('fork-1', fork, '/admin')).status, 401)
+    assert.deepEqual(fork.seen, ['GET /admin 401', 'POST /login 200', 'GET /admin 401'])
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, [PAGE])
+    assert.ok(!carries().some(c => c.startsWith('lost')), carries().join())
+  })
+
+  it('a session one fork ended by itself signs no sibling in', async t => {
+    const { send } = await openRun(t, { login: 'replayable' })
+    const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+    await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1' })
+    assert.equal((await send('fork-1', fork, '/api/items')).status, 200)
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, [PAGE])
+  })
+
+  it('TP twin: a login that failed once is tried again, and its siblings sign in first', async t => {
+    const { send, alerts } = await openRun(t, { login: 'replayable', verifyPath: '/home' })
+    const [fork, sibling, next] = [
+      await startSoft(t, []),
+      await startSoft(t, []),
+      await startSoft(t, []),
+    ]
+    fork.state.loginDown = true
+    assert.equal((await send('fork-1', fork)).evidenceInvalid, 'stale_generation')
+    const read = await send('fork-2', sibling)
+    assert.deepEqual([read.evidenceInvalid, JSON.parse(read.body)], [undefined, PROFILE])
+    await send('fork-3', next)
+    assert.deepEqual(next.seen, ['POST /login 200', PAGE])
+    assert.match(alerts.at(-1) ?? '', /it signs in on each fork/)
+  })
+
   it('lost, static persona: every fork answer is tagged and the agents are told once', async t => {
     const { live, send, carries, alerts } = await openRun(t, {
       ...{ login: 'static', verifyPath: '/home' },
@@ -618,10 +661,15 @@ describe('a clone that lost the session and answers signed-out pages', () => {
 
   /** How the round settles `refused` beside a same-tenant privileged control that opened the operation. */
   const settledAs = (refused: RoundRecord) => {
-    const privControl = { ...refused, exchangeId: 'ex-lead', actorPersona: 'lead', status: 200 }
+    /** What `app-a` answers a visitor it serves: never the body of the refusal the exchange is copied from. */
+    const served = (json: unknown) => ({
+      ...{ status: 200, responseBody: JSON.stringify(json), responseJson: json },
+    })
+    const opened = { ...refused, ...served({ items: [] }) }
+    const privControl = { ...opened, exchangeId: 'ex-lead', actorPersona: 'lead' }
     // The same credential is served a later page: alone, that would make a `401` a decision.
-    const later = { ...refused, exchangeId: 'ex-later', seq: refused.seq + 1, status: 200 }
-    const page = { ...later, path: '/about', pathAndQuery: '/about' }
+    const later = { ...refused, exchangeId: 'ex-later', seq: refused.seq + 1 }
+    const page = { ...later, ...served({ about: 'app-a' }), path: '/about', pathAndQuery: '/about' }
     const exchanges = [refused, privControl, page]
     return {
       access: accessDecisionOf(refused, exchanges),
@@ -825,12 +873,7 @@ describe('a deny list held only in the RAM of a sibling', () => {
     const round = (onFork: readonly string[]): ForkIsolationFacts => ({
       ...{ round: 1, mints: new Map(), oobMints: [] },
       fork: {
-        universe: {
-          ...{ kind: 'fork_settling', entry: 'auto', fork, installedAt: 0 },
-          dial: forkHopDialOf('probe', fork, 'http://127.0.0.1:4201', 's0-a'),
-          roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
-          epochs: new OriginStateEpochLedger(() => undefined),
-        },
+        universe: settlingForkLedger(fork, 'http://127.0.0.1:4201', 's0-a').universe,
         boot: 'by_need',
         scopes: onFork.map(exchangeId => ({
           ...{ exchangeId, forkId, s0Epoch: null },

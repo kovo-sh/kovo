@@ -2,6 +2,7 @@
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
 import { agentExitCode } from './agent-envelope.mjs'
+import { npmChannel } from './install-behind.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { takeLabNews } from './lab-news.mjs'
 import { SIGN_IN_VIA } from './lab-persona-labels.mjs'
@@ -38,10 +39,9 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
   doctor    Diagnose Node, Docker, compose, stack files, health, and isolation
 
 Scanning (Web-RPC against the running server):
-  scan      Create a project + run for --origin URLs and wait for results
-  runs      list | inspect | export | approvals | approve | deny | stop | pause | resume | budget <run-id>
+  scan      Scan an app in its lab and wait for results
+  runs      list | inspect | export | stop | pause | resume | budget <run-id>
   persona   add | list | remove | test | subscribe: the test accounts Kovo signs in as (pass them to scan --persona)
-  target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
 
 Coding agents:
   guide     Print the guide for setup, lab and first scan, or one of its pages
@@ -51,7 +51,7 @@ Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@latest upgrade, only when you run Kovo with npx)
+Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@${npmChannel()} upgrade, only when you run Kovo with npx)
              Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 scan waits for the user
@@ -65,20 +65,23 @@ const withVendors = async module => {
   const [loaded] = await Promise.all([module, import('./lab-vendor-catalog.mjs').then(catalog => catalog.loadVendorServices())])
   return loaded
 }
-const [persona, runControl, runs, target] = [
-  () => import('./persona.mjs'), () => import('./run-control.mjs'), () => import('./runs.mjs'), () => import('./live-target.mjs'),
-]
+const [persona, runControl, runs] = [() => import('./persona.mjs'), () => import('./run-control.mjs'), () => import('./runs.mjs')]
+
+/** Only where this Kovo makes private copies of labs. */
+const NO_COPIES = 'With KOVO_LAB_COPIES=0 in the environment, Kovo starts without private copies of labs and removes those there are.'
 
 /**
  * `load` imports all the code of a command, and `run` gets it first. An upgrade can replace the installed files while the command
- * works, so nothing is imported later (`tests/kovo-cli.test.ts`). `offline`: it never asks the Kovo server.
+ * works, so nothing is imported later (`tests/kovo-cli.test.ts`). `offline`: it never asks the Kovo server. `helpHere`: what its help says
+ * only on some computers. `movesServer`: with these options it starts or moves the server, so when npx runs it, the installed Kovo does it
+ * (`installedDoes`).
  */
 const COMMANDS = {
   guide: {
     options: { json: bool },
     offline: true,
     load: () => import('./guide.mjs'),
-    run: ({ cmdGuide }, ctx, flags, _overrides, _argv, positionals) => cmdGuide(ctx, flags, positionals),
+    run: ({ cmdGuide }, ctx, flags, _overrides, positionals) => cmdGuide(ctx, flags, positionals),
     positionals: 1,
     help: `Usage: kovo guide [<page>] [--json]
 
@@ -87,6 +90,7 @@ with this Kovo: no network and no setup are needed. The first line says where th
   },
   up: {
     options: { ...DIR, port: str, bind: str, tag: str, pull: bool, 'no-wait': bool, timeout: str, json: bool },
+    movesServer: () => true,
     load: () => import('./stack-up.mjs'),
     run: ({ cmdUp }, ctx, flags, overrides) => cmdUp(ctx, flags, overrides),
     help: `Usage: kovo up [options]
@@ -103,32 +107,41 @@ Options:
   --no-wait         Return right after \`docker compose up -d\`
   --timeout <sec>   Health wait timeout (default 180)
   --json            Machine-readable output`,
+    helpHere: async (ctx, flags) => {
+      const [{ hasCopyGate }, { resolveHome }] = await Promise.all([import('./lab-copy-gate.mjs'), import('./rpc.mjs')])
+      return hasCopyGate(resolveHome(ctx, flags.dir)) ? `\n\n${NO_COPIES}` : ''
+    },
   },
   upgrade: {
     options: { ...DIR, port: str, bind: str, tag: str, url: str, force: bool, back: bool, yes: bool, 'no-wait': bool, timeout: str, json: bool },
+    movesServer: () => true,
     load: () => import('./stack-upgrade.mjs'),
     run: ({ cmdUpgrade }, ctx, flags, overrides) => cmdUpgrade(ctx, flags, overrides),
     help: `Usage: kovo upgrade [options]
 
 Move the server of an existing stack to the version of this CLI. When it has that version already,
 the answer names the command that gets a newer Kovo for the way this one was installed. Only when you
-run Kovo with npx, that is \`npx @kovo-sh/cli@latest upgrade\`.
+run Kovo with npx, that is \`npx @kovo-sh/cli@${npmChannel()} upgrade\`. Should there be a Kovo in ~/.kovo/cli too,
+npx first updates that one (a newer one, or one from git, is kept), which then moves the server.
 
-Refuses while a scan is running or queued, refreshes docker-compose.yml +
-docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
-the pinned server + worker images if they are missing, recreates the containers, and waits for
-/health.
+Refuses while a scan is at work: wait for it (\`kovo wait <run-id>\`), or pass --force, which interrupts
+it. A scan that only waits for you, such as a paused one, is kept, and the answer names the command that
+goes on with it. An older server may not tell the two apart: then a paused scan needs --force too.
+
+Refreshes docker-compose.yml + docker/chromium-seccomp.json (your .env, compose.override.yml, and data
+volumes are kept), pulls the pinned server + worker images if they are missing, recreates the containers,
+and waits for /health.
 
 A newer server can change the form of Kovo's database, which an older one then cannot open. It
 saves a copy first, and --back takes the update back: it stops the server, puts the copy in place of
 the database, and names the line that installs the version before. What was done in Kovo since the
-update is not in the copy.
+update is not in the copy, so --back refuses for a paused scan too, unless you pass --force.
 
 Options:
   --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; an image of another version is refused)
   --back            Go back to the database from before the last update that changed it (asks first)
   --yes             With --back: the user has said yes
-  --force           Upgrade or go back even if scans are running (they are interrupted)
+  --force           Upgrade or go back even if scans are at work (they are interrupted)
   --url <url>       Server to check for active scans (default: the local stack)
   --port <n>        Host port (default: saved / 8000)
   --bind <ip>       Host bind address (default: saved / 127.0.0.1)
@@ -157,15 +170,15 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
       'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
     },
-    // `npx @kovo-sh/cli setup` has to install Kovo first.
-    load: () => (isNpxRun() ? import('./self-install.mjs') : import('./setup.mjs')),
-    run: (code, ctx, flags, overrides, argv) =>
-      'installThenSetup' in code ? code.installThenSetup(ctx, flags, argv) : code.cmdSetup(ctx, flags, overrides.setup),
+    // `npx @kovo-sh/cli setup` installs Kovo first.
+    movesServer: () => true,
+    load: () => import('./setup.mjs'),
+    run: ({ cmdSetup }, ctx, flags, overrides) => cmdSetup(ctx, flags, overrides.setup),
     help: `Usage: kovo setup [--json] [--full] [--resume]
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
 \`npx @kovo-sh/cli setup\` first installs Kovo into ~/.kovo and puts \`kovo\` on the PATH.
-Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> to select the app.
+Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> (an app that runs on this computer) to select the app.
 With --json, setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
 \`kovo wait --json\` ends when it is over. In your own terminal, setup waits for the sign-in and goes on by itself.
 Use --key-stdin to read an existing OpenRouter key from stdin.
@@ -211,7 +224,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   wait: {
     options: { ...DIR, ...CONN, json: bool },
     load: () => import('./wait.mjs'),
-    run: ({ cmdWait }, ctx, flags, overrides, _argv, positionals) => cmdWait(ctx, flags, overrides.setup, positionals),
+    run: ({ cmdWait }, ctx, flags, overrides, positionals) => cmdWait(ctx, flags, overrides.setup, positionals),
     positionals: 1,
     help: `Usage: kovo wait [<run-id>] [--json]
 
@@ -232,6 +245,7 @@ Options: --url <url>, --token <hex>, --dir <path>`,
           json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool,
           'same-app': bool,
         },
+        movesServer: flags => !flags.plan,
         // In a terminal it asks about the vendors itself; else its background job does.
         load: flags => (flags.json ? import('./setup-lab-commands.mjs') : withVendors(import('./setup-lab-commands.mjs'))),
         run: ({ cmdLabBoot }, ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
@@ -352,7 +366,7 @@ Exits 1 if any required check fails.`,
     options: {
       ...DIR, ...CONN,
       origin: { type: 'string', multiple: true },
-      project: str, name: str, repo: str, goal: str, tier: str, persona: { type: 'string', multiple: true },
+      project: str, goal: str, tier: str, persona: { type: 'string', multiple: true },
       budget: str, 'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
       sarif: str, markdown: str, json: bool, 'fail-on': str,
     },
@@ -360,33 +374,28 @@ Exits 1 if any required check fails.`,
     run: ({ cmdScan }, ctx, flags) => cmdScan(ctx, flags),
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
-Create a project and run on the running Kovo server, approve the requested origins, wait for the
-run to finish, and gate on verified findings. A scan of one app runs for up to 25 minutes and then checks what it
+Start a run of an app in one of Kovo's labs on the running Kovo server, wait for the run to
+finish, and gate on verified findings. A scan of one app runs for up to 25 minutes and then checks what it
 found, which can take as long again; it never spends more than its budget. Run in the repo of a lab Kovo booted, it scans that lab's
 project; the envelope lists the project's test accounts in data.personas. When the run's app is a
 local repo Kovo booted, the readable results (report.md, findings.json, findings.sarif, run.json) go to
 <repo>/.kovo/runs/<run-id>/.
 
-A live app (any origin that is not a lab Kovo booted) needs the user's permission first: the first scan stops with
-needs_human (exit 3) and a question to relay, answered with \`kovo target confirm\`. Live scans default to
---max-rps 10 and --budget quick; production scans run read-only and refuse --tier 3.
+Kovo scans only apps in a lab that it booted (\`kovo lab boot\`). Any other origin is refused (exit 8).
 
-While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a step to approve
-(answered with \`kovo runs approve|deny\`), a spent budget (\`kovo runs budget --resume\`) or a pause
-(\`kovo runs resume\`). The envelope names the exact command for each answer; the run keeps waiting meanwhile.
+While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a spent budget
+(\`kovo runs budget --resume\`) or a pause (\`kovo runs resume\`). The envelope names the exact
+command for each answer; the run keeps waiting meanwhile.
 
 Options:
-  --origin <url>        Origin to scan (repeatable; at most one live app). In a lab it says which lab: a scan covers
-                        every address of its project
-  --project <id>        Reuse an existing project (new --origin values are added to it)
-  --name <text>         Project name for a new project
-  --repo <url>          Source repository URL recorded as run context
+  --origin <url>        Origin in the lab to scan (repeatable). It says which lab: a scan covers every address of its project
+  --project <id>        Project of the lab to scan (new --origin values are added to it)
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
-  --tier <0-3>          Capability tier (default 2 with --persona, else the server default)
+  --tier <1-3>          Capability tier (default 2 with --persona, else the server default)
   --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
-  --max-rps <n>         Max requests per second per origin (live apps: default 10)
+  --max-rps <n>         Max requests per second per origin
   --no-wait             Print the run id and return immediately
   --timeout <sec>       Overall timeout (default 3600); the run is stopped on timeout
   --sarif <path>        Write a SARIF report
@@ -396,9 +405,8 @@ Options:
   --url, --token        Server and session (default: saved session / KOVO_URL / KOVO_TOKEN)
 
 Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified findings >= --fail-on ·
-            1 error, timeout, auth failure, or incomplete run · 3 live app not confirmed yet, or the run
-            waits for the user (approval, budget, pause) ·
-            8 unknown --budget, or --budget with --budget-usd`,
+            1 error, timeout, auth failure, or incomplete run · 3 the run waits for the user (budget,
+            pause) · 8 an origin outside Kovo's labs, unknown --budget, or --budget with --budget-usd`,
   },
   runs: {
     subcommands: {
@@ -416,23 +424,6 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
         options: { ...DIR, ...CONN, repo: str, format: str, out: str, json: bool },
         load: runs,
         run: ({ cmdRunsExport }, ...given) => cmdRunsExport(...given),
-      },
-      approvals: {
-        options: { ...DIR, ...CONN, json: bool },
-        load: runControl,
-        run: ({ cmdRunsApprovals }, ...given) => cmdRunsApprovals(...given),
-      },
-      approve: {
-        options: { ...DIR, ...CONN, all: bool, scope: str, json: bool },
-        load: runControl,
-        run: ({ cmdRunsApprove }, ...given) => cmdRunsApprove(...given),
-        positionals: Infinity,
-      },
-      deny: {
-        options: { ...DIR, ...CONN, all: bool, json: bool },
-        load: runControl,
-        run: ({ cmdRunsDeny }, ...given) => cmdRunsDeny(...given),
-        positionals: Infinity,
       },
       stop: {
         options: { ...DIR, ...CONN, json: bool },
@@ -460,24 +451,15 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   kovo runs inspect <run-id> [--json]
   kovo runs export <run-id> [--repo <path>] [--json]
   kovo runs export <run-id> --format sarif|markdown|json [--out <path>] [--json]
-  kovo runs approvals <run-id> [--json]
-  kovo runs approve <run-id> <approval-id>... [--json]   (each step once)
-  kovo runs approve <run-id> <approval-id> --scope once|route|prefix [--json]
-  kovo runs deny <run-id> <approval-id>... [--json]
-  kovo runs approve|deny <run-id> --all       (in your own terminal: shows the steps and asks)
   kovo runs stop|pause|resume <run-id> [--json]
   kovo runs budget <run-id> --budget-usd <n> [--resume] [--json]
 
-inspect: status, findings, what holds the run (hold: awaiting_approval | budget_paused | paused | none), its
-pending approvals, the requests Kovo approved itself (autoApproved, with decidedBy and risk), and nextCommands (the
-exact commands that move it on).
+inspect: status, findings, what holds the run (hold: budget_paused | paused | none), the requests
+Kovo approved itself (autoApproved, with decidedBy and risk), and nextCommands (the exact commands that move it on).
 export: (re)write the readable results into <repo>/.kovo/runs/<run-id>/: report.md, findings.json,
 findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitignore keeps runs/ out of git.
 Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.
 --format/--out print one report instead (SARIF by default), or write it to --out (needed with --json).
-approvals/approve/deny: the steps a run waits on before sending them to the app. Approve or deny only with the
-user's own answer, and name the steps they saw: with --json, --all decides nothing and names the steps.
---scope route|prefix also allows similar requests for a while (default once).
 budget: raise the run's spend cap (USD, up to 500); --resume continues a budget-paused run.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
@@ -598,39 +580,6 @@ Options:
   --json                One kovo.agent/v1 envelope
   --url, --token, --dir Server, session and Kovo home (default: saved session / KOVO_URL / KOVO_TOKEN)`,
   },
-  target: {
-    subcommands: {
-      confirm: {
-        options: { ...DIR, environment: str, 'owner-confirmed': bool, approvals: str, 'staging-unavailable': str, json: bool },
-        load: target,
-        run: ({ cmdTargetConfirm }, ...given) => cmdTargetConfirm(...given),
-      },
-      show: {
-        options: { ...DIR, json: bool },
-        load: target,
-        run: ({ cmdTargetShow }, ...given) => cmdTargetShow(...given),
-      },
-      clear: {
-        options: { ...DIR, json: bool },
-        load: target,
-        run: ({ cmdTargetClear }, ...given) => cmdTargetClear(...given),
-      },
-    },
-    help: `Usage:
-  kovo target confirm <url> --environment staging|production --owner-confirmed --approvals review|auto
-      [--staging-unavailable <reason>] [--json]
-  kovo target show [--json]
-  kovo target clear [--json]
-
-Record the user's own answer before Kovo scans a live app (not a lab Kovo booted). Only run confirm after the user
-said, in their own words, that the app is staging or production and that they own it or have written permission
-to test it. Production also needs their reason why staging is not available (--staging-unavailable).
---approvals records the user's own choice: review (they approve every risky request) or auto (Kovo approves
-low-risk requests itself and asks about the rest; it always asks before deleting data, sending email or text
-messages, payments, and account, role or permission changes).
-One app is confirmed at a time: confirming another URL replaces it. Scans then default to 10 requests per second
-and the quick spend preset; production scans run read-only.`,
-  },
   mcp: {
     options: { ...DIR, ...CONN },
     load: () => import('./mcp.mjs'),
@@ -695,8 +644,7 @@ export async function runCli(argv, overrides = {}) {
   // Test seam for the passive "newer release" hint (doctor/status/upgrade); see maybePrintUpdateHint.
   if (typeof overrides.latestRelease === 'function') plain.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
-  // `npx @kovo-sh/cli setup` passes on the answer of the Kovo it installed, which names itself.
-  const ctx = command === 'setup' && isNpxRun() ? plain : namesKovoHere(plain, COMMAND_NAMES)
+  const ctx = namesKovoHere(plain, COMMAND_NAMES)
   const help = text => plain.out(helpFor(plain, text))
   // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone). A name that is no
   // command has none to answer for: exit 1 and stderr, as without --json.
@@ -706,8 +654,14 @@ export async function runCli(argv, overrides = {}) {
   let stage = 'arguments'
   /** @type {typeof import('./setup-envelope.mjs') | null} what tells an error of a running command with --json */
   let envelope = null
-  const start = async (spec, flags, ...given) => {
+  const start = async (name, spec, flags, ...given) => {
     stage = 'loading'
+    if (isNpxRun() && spec.movesServer?.(flags)) {
+      const { installedDoes } = await import('./self-install.mjs')
+      // Its answer is that of the installed Kovo, which names itself.
+      const code = await installedDoes(plain, flags, name, argv)
+      if (code !== null) return code
+    }
     const [code, answers] = await Promise.all([
       spec.load(flags),
       json ? import('./setup-envelope.mjs') : null,
@@ -747,20 +701,19 @@ export async function runCli(argv, overrides = {}) {
       const maxPositionals = subSpec.positionals ?? 1
       if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
       // One shape for every subcommand: (ctx, flags, positionals, overrides); entries adapt it to their own signature.
-      return await start(subSpec, normalizeFlags(values), positionals, overrides)
+      return await start(`${command} ${sub}`, subSpec, normalizeFlags(values), positionals, overrides)
     }
 
     const maxPositionals = spec.positionals ?? 0
     const typed = command === 'setup' ? withSignInCodeValue(rest) : rest
     const { values, positionals } = parse(typed, spec.options, maxPositionals > 0)
     if (values.help) {
-      help(spec.help)
+      help(`${spec.help}${(await spec.helpHere?.(plain, values)) ?? ''}`)
       return 0
     }
     if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
-    // One shape for every command: (ctx, flags, overrides, argv, positionals); entries that need a seam read it from overrides, and one that
-    // hands its call on needs the options as they were typed.
-    return await start(spec, normalizeFlags(values), overrides, rest, positionals)
+    // One shape for every command: (ctx, flags, overrides, positionals); entries that need a seam read it from overrides.
+    return await start(command, spec, normalizeFlags(values), overrides, positionals)
   } catch (error) {
     if (stage === 'loading') throw error
     if (json) {

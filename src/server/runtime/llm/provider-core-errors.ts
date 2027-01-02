@@ -4,6 +4,7 @@
  * `provider-failure-classifier.ts`.
  */
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
+import type { LlmCallOverBudget } from '../../core/ports/llm-spend.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -14,26 +15,17 @@ import {
 } from './failure-policy.ts'
 import { redactProviderText } from './provider-stream.ts'
 
-/** Which streamed error frame a failure was read from; every field is absent for a failure that no frame reported. */
-export interface ErrorFrameProvenance {
-  /** The provider sent a parsed `error` / `response.failed` frame, unlike a refused, dropped or stalled stream. */
-  readonly fromErrorFrame?: boolean
-  /** The frame's error `code` as sent; a JSON number is kept as its decimal text (`429` -> `'429'`). */
-  readonly providerErrorCode?: string
-  /** The frame's error `type` as sent, else the frame's own `type`. */
-  readonly providerErrorType?: string
+/** What a parsed `error` / `response.failed` frame said of its failure; `null`: the frame did not say. */
+export interface ErrorFrame {
+  /** The error `code` as sent; a JSON number is kept as its decimal text (`429` -> `'429'`). */
+  readonly code: string | null
+  /** The error `type` as sent, else the frame's own `type`. */
+  readonly type: string | null
   /** The HTTP status the frame's codes stand for, kept even when no status rule types it (a bare 400). */
-  readonly providerErrorStatus?: number
+  readonly status: number | null
 }
 
-const errorFrameProvenanceOf = (source: ErrorFrameProvenance): ErrorFrameProvenance => ({
-  fromErrorFrame: source.fromErrorFrame,
-  providerErrorCode: source.providerErrorCode,
-  providerErrorType: source.providerErrorType,
-  providerErrorStatus: source.providerErrorStatus,
-})
-
-export interface ProviderFailureOptions extends ErrorFrameProvenance {
+export interface ProviderFailureOptions {
   kind: ProviderFailureKind
   status?: number
   retryAfterMs?: number
@@ -42,6 +34,7 @@ export interface ProviderFailureOptions extends ErrorFrameProvenance {
   hard?: boolean
   profileId?: string
   cause?: unknown
+  errorFrame?: ErrorFrame
 }
 
 /** `error` and its `cause` chain, outermost first (cycle-safe). */
@@ -68,39 +61,25 @@ export class ProviderFailureError extends Error {
   readonly retryable: boolean
   readonly hard: boolean
   readonly profileId?: string
-  readonly fromErrorFrame?: boolean
-  readonly providerErrorCode?: string
-  readonly providerErrorType?: string
-  readonly providerErrorStatus?: number
+  /** The streamed error frame it was read from; absent for a refused, dropped or stalled stream. */
+  readonly errorFrame?: ErrorFrame
   /** The innermost error `code` under `cause` (`ECONNRESET`, `UND_ERR_SOCKET`); absent when no cause carries one. */
   readonly errorCauseCode?: string
 
   constructor(message: string, opts: ProviderFailureOptions) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined)
-    this.name = 'ProviderFailureError'
+    // An empty account keeps the name it has in run reports.
+    this.name = opts.kind === 'quota' ? 'QuotaExhaustedError' : 'ProviderFailureError'
     this.kind = opts.kind
-    this.status = opts.status
-    this.retryAfterMs = opts.retryAfterMs
+    if (opts.status !== undefined) this.status = opts.status
+    if (opts.retryAfterMs !== undefined) this.retryAfterMs = opts.retryAfterMs
     this.emitted = Boolean(opts.emitted)
     this.hard = opts.hard ?? failureKindPolicy(opts.kind).hard
     this.retryable = opts.retryable ?? failureKindPolicy(opts.kind).retryable
-    this.profileId = opts.profileId
-    this.fromErrorFrame = opts.fromErrorFrame
-    this.providerErrorCode = opts.providerErrorCode
-    this.providerErrorType = opts.providerErrorType
-    this.providerErrorStatus = opts.providerErrorStatus
-    this.errorCauseCode = innermostCauseCode(opts.cause)
-  }
-}
-
-export class QuotaExhaustedError extends ProviderFailureError {
-  override readonly status = 402
-  constructor(
-    message: string,
-    opts: Omit<ProviderFailureOptions, 'kind' | 'status' | 'hard' | 'retryable'> = {},
-  ) {
-    super(message, { ...opts, kind: 'quota', status: 402, hard: true, retryable: false })
-    this.name = 'QuotaExhaustedError'
+    if (opts.profileId !== undefined) this.profileId = opts.profileId
+    if (opts.errorFrame !== undefined) this.errorFrame = opts.errorFrame
+    const errorCauseCode = innermostCauseCode(opts.cause)
+    if (errorCauseCode !== undefined) this.errorCauseCode = errorCauseCode
   }
 }
 
@@ -111,14 +90,29 @@ export class BudgetExceededError extends Error {
   }
 }
 
-/** What is left of the run's budget cannot pay for the most this one call may cost; a smaller call may still fit. */
+/** `LlmCallOverBudget`, thrown where a model call is made through a signature that throws. */
 export class LlmCallOverBudgetError extends BudgetExceededError {}
 
-export class ProviderRequestMutationError extends Error {
-  readonly status = 400
-  constructor(message: string) {
-    super(message)
-    this.name = 'ProviderRequestMutationError'
+/** Why a model call got no answer. A reply that broke off midway is no such failure: it ends as an error result. */
+export type ModelCallFailure =
+  /** A provider, the connection, or the request's size; its `kind` says whether the same call may work again. */
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError }
+  /** The money of the run does not pay for it. */
+  | LlmCallOverBudget
+  /** The operation may make no further call (`maxCalls`). */
+  | { readonly kind: 'call_limit' }
+
+/** What a signature that throws throws for `failure`. */
+export function modelCallErrorOf(failure: ModelCallFailure): Error {
+  switch (failure.kind) {
+    case 'provider_failed':
+      return failure.failure
+    case 'over_budget':
+      return new LlmCallOverBudgetError(failure.message)
+    case 'call_limit':
+      return new BudgetExceededError('The model call budget for this operation was reached.')
+    default:
+      return assertNever(failure, 'ModelCallFailure')
   }
 }
 
@@ -322,14 +316,13 @@ function frameErrorHolder(frame: Record<string, unknown>): Record<string, unknow
   return response && asRecord(response.error) ? response : frame
 }
 
-function frameProvenance(frame: Record<string, unknown>): ErrorFrameProvenance {
+function errorFrameOf(frame: Record<string, unknown>): ErrorFrame {
   const holder = frameErrorHolder(frame)
   const error = asRecord(holder.error) ?? {}
   return {
-    fromErrorFrame: true,
-    providerErrorCode: errorCodeField(error) ?? errorCodeField(frame),
-    providerErrorType: stringField(error, 'type') ?? stringField(frame, 'type'),
-    providerErrorStatus: wireStatusOf(structuredRecordTokens(holder)),
+    code: errorCodeField(error) ?? errorCodeField(frame) ?? null,
+    type: stringField(error, 'type') ?? stringField(frame, 'type') ?? null,
+    status: wireStatusOf(structuredRecordTokens(holder)) ?? null,
   }
 }
 
@@ -352,7 +345,7 @@ export function failureFromFrame(
   frame: Record<string, unknown>,
   attemptCtx: FailureContext,
 ): ProviderFailureError {
-  const ctx: FailureContext = { ...attemptCtx, ...frameProvenance(frame) }
+  const ctx: FailureContext = { ...attemptCtx, errorFrame: errorFrameOf(frame) }
   const failure = structuredFrameFailure(frame)
   const { message } = failure
   switch (failure.kind) {
@@ -405,14 +398,15 @@ export function parseRetryAfterMs(
   return Math.max(0, timestamp - nowMs)
 }
 
-export type FailureContext = ErrorFrameProvenance & {
+export type FailureContext = {
   emitted: boolean
   profileId?: string
   cause?: Error
   retryAfterMs?: number
+  errorFrame?: ErrorFrame
 }
 
-/** Typed failure for an HTTP status rule from `FAILURE_POLICY` (quota always surfaces as `QuotaExhaustedError`). */
+/** Typed failure for an HTTP status rule from `FAILURE_POLICY` (quota is always 402). */
 export function failureFromStatusRule(
   rule: FailureStatusRule,
   status: number,
@@ -420,23 +414,14 @@ export function failureFromStatusRule(
   ctx: FailureContext,
 ): ProviderFailureError {
   const message = msg || (rule.message ?? `The model provider returned HTTP ${status}.`)
-  if (rule.kind === 'quota')
-    return new QuotaExhaustedError(message, {
-      ...errorFrameProvenanceOf(ctx),
-      emitted: ctx.emitted,
-      profileId: ctx.profileId,
-      cause: ctx.cause,
-    })
+  const { retryAfterMs, ...origin } = ctx
   return new ProviderFailureError(message, {
-    ...errorFrameProvenanceOf(ctx),
+    ...origin,
     kind: rule.kind,
     status,
-    retryAfterMs: rule.carriesRetryAfter ? ctx.retryAfterMs : undefined,
-    emitted: ctx.emitted,
+    ...(rule.carriesRetryAfter && retryAfterMs !== undefined ? { retryAfterMs } : {}),
     retryable: rule.retryable,
     hard: rule.hard,
-    profileId: ctx.profileId,
-    cause: ctx.cause,
   })
 }
 
@@ -448,17 +433,8 @@ export function failureFromKind(
   extra: { status?: number; retryAfterMs?: number } = {},
 ): ProviderFailureError {
   const { retryable, hard } = failureKindPolicy(kind)
-  return new ProviderFailureError(msg, {
-    ...errorFrameProvenanceOf(ctx),
-    kind,
-    status: extra.status,
-    retryAfterMs: extra.retryAfterMs,
-    emitted: ctx.emitted,
-    retryable,
-    hard,
-    profileId: ctx.profileId,
-    cause: ctx.cause,
-  })
+  const { retryAfterMs: _unasked, ...origin } = ctx
+  return new ProviderFailureError(msg, { ...origin, ...extra, kind, retryable, hard })
 }
 
 export function withProviderFailureContext(
@@ -468,25 +444,17 @@ export function withProviderFailureContext(
   const nextEmitted = opts.emitted ?? failure.emitted
   const nextProfileId = opts.profileId ?? failure.profileId
   if (nextEmitted === failure.emitted && nextProfileId === failure.profileId) return failure
-  if (failure instanceof QuotaExhaustedError || failure.kind === 'quota') {
-    return new QuotaExhaustedError(failure.message, {
-      ...errorFrameProvenanceOf(failure),
-      retryAfterMs: failure.retryAfterMs,
-      emitted: nextEmitted,
-      profileId: nextProfileId,
-      cause: failure.cause,
-    })
-  }
+  const { kind, status, retryAfterMs, retryable, hard, cause, errorFrame } = failure
   return new ProviderFailureError(failure.message, {
-    ...errorFrameProvenanceOf(failure),
-    kind: failure.kind,
-    status: failure.status,
-    retryAfterMs: failure.retryAfterMs,
+    kind,
+    ...(status !== undefined ? { status } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
     emitted: nextEmitted,
-    retryable: failure.retryable,
-    hard: failure.hard,
-    profileId: nextProfileId,
-    cause: failure.cause,
+    retryable,
+    hard,
+    ...(nextProfileId !== undefined ? { profileId: nextProfileId } : {}),
+    cause,
+    ...(errorFrame !== undefined ? { errorFrame } : {}),
   })
 }
 

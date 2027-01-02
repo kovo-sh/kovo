@@ -1,12 +1,12 @@
 /**
- * Rung-1 (<5s, $0) end-to-end persistence of kernel-confirmed `kovo.chain` composites (Council c82 W2): a real
+ * Rung-1 (<5s, $0) end-to-end persistence of kernel-confirmed composite chains (Council c82 W2): a real
  * 127.0.0.1 target (`GET /leak` issues a rotating token, `/act?token=` acts only for an issued token), the real prove
  * host recording every hop into one run `HostFactLog`, the untouched kernel judging the composite under the caller's
  * class, then the real seam kernel port -> `bindHostReceiptPersistence` -> real `FindingSink` -> real `Store`.
  *
  *   - a read chain kernel-confirmed in both rounds persists ONE composite finding through `upsertChainFinding`,
  *     calibrated by `gradeComposite` over its host facts (`PR:L`, `S:U`), and promotes it (`finding.chain_promoted`);
- *     a producer hop of another tenant is refused by the kernel (mixed-tenant probe hops), never an unproven `S:C`;
+ *     a token only another tenant's user was given is no leak, never an unproven `S:C`;
  *   - the persistence contract over a kernel-confirmed composite whose fact log attests a write terminal: a
  *     cross-tenant producer grades `critical` (>= 9.0), a same-tenant chain `high` (<= 8.8);
  *   - clean twin (decoy 200), tainted write consumer, unmapped caller class and a self-granted value never confirm or
@@ -151,12 +151,9 @@ function recordingSend(factLog: HostFactLog): SeamProveSend {
 const ACT_INIT = ", { method: 'POST', json: { scope: 'keys' } }"
 /** `producer`'s leak hop, then `consumer`'s `/act` hop (`method`) carrying the bound token. */
 const chainScript = (producer: string, consumer: string, method: 'get' | 'post' = 'get') => `
-  kovo.chain()
   const leak = await kovo.user('${producer}').fetch('/leak')
-  kovo.hop(leak)
-  const token = kovo.bindFromHop(leak, '/token')
+  const token = (await leak.json()).token
   const act = await kovo.user('${consumer}').fetch('/act?token=' + token${method === 'post' ? ACT_INIT : ''})
-  kovo.hop(act)
 `
 
 /** A real Store run on `origin` with the real FindingSink (recorded outcomes). */
@@ -209,7 +206,11 @@ async function proveAndPersist(
         v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,
@@ -288,14 +289,14 @@ describe('kernel-confirmed composite chains persist end to end as calibrated fin
     assert.equal(promoted(counters) - before, 1)
   })
 
-  it('cross tenant producer hop: the kernel refuses mixed-tenant probe hops, so no unproven S:C persists', async t => {
+  it('cross tenant producer hop: a token only its owner was given is no leak, so no unproven S:C persists', async t => {
     const { out, recorded, counters } = await proveAndPersist(t, {
       decoy: 'denied',
       script: chainScript('bob', 'alice'),
       oracle: 'bfla',
     })
     assert.equal(out.confirmed, false)
-    assert.match(out.hint ?? '', /chain receipt rejected at attacker_provenance/)
+    assert.ok(counters.includes('coding_prove.chain_receipt_refused.chain_producer_not_public'))
     assert.equal(recorded.outcomes.length, 0)
     assert.equal(promoted(counters), 0)
   })

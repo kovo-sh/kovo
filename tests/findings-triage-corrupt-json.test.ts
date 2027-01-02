@@ -25,7 +25,6 @@ function seedFinding(t: test.TestContext) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'app-a',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )
@@ -188,6 +187,7 @@ test('triage and patch-review notes are redacted, and an over-ceiling note is re
     diff: '',
     codeLocations: [],
     reviewNotes: '',
+    dynamicRetestVerdict: 'skipped',
   })
   const writers = [
     (note: string) =>

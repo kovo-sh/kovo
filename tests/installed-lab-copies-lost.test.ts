@@ -200,13 +200,14 @@ test('a proof whose first round was on a copy gets no second one on the lab, and
     ...{ forkUniverse, targetOrigin: gate.at.origin, onCounter: () => {} },
     allowedOrigins: new Set([gate.at.origin]),
     statementJournal: { kind: 'unavailable', reason: 'none' } as const,
+    oobCustody: { kind: 'unavailable', reason: 'none' } as const,
     forkRoleWitnesses: { kind: 'unavailable', reason: 'none' } as const,
   }
   const round = (earlierRounds: RoundState['earlierRounds']) => ({
     ...{ signal: t.signal, clock: new ProveRoundClock(liveHostRuntime), explore: false },
     ...{ round: 1 as const, mints: new Map(), oobMints: [], exchanges: [], earlierRounds },
     ...{ booleanPairs: [], booleanOperands: [], hostClock: newRoundOrderClock() },
-    fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout: null }),
+    fork: newRoundForkLedger({ kind: 'fork_on_first_hop' }),
   })
   type Round = Parameters<typeof proveAutoForkDialOf>[1]
   const dialOf = (state: unknown) =>
@@ -223,8 +224,9 @@ test('a proof whose first round was on a copy gets no second one on the lab, and
   )
   const fresh = round([])
   assert.equal(await dialOf(fresh), null)
-  assert.ok(fresh.fork.explore.kind === 'shared_recon_readonly')
-  assert.equal(fresh.fork.explore.unforkable?.standingReason, 'run_has_no_lab')
+  const { plan } = fresh.fork.universe
+  assert.ok(plan.kind === 'shared_recon_readonly')
+  assert.equal(plan.unforkable?.standingReason, 'run_has_no_lab')
   // Its later rounds stay there.
   assert.equal(await dialOf(round([{ ...attempt, onFork: false }])), null)
 })

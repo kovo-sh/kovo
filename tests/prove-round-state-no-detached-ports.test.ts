@@ -31,24 +31,27 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'bracketPeer',
     'browserAttestations',
     'browserExecNonces',
-    'chain',
     'choreography',
     'dbRowSnapshots',
     'deltaMints',
     'earlierRounds',
+    'forgedSessions',
     'fork',
     'hostClock',
     'jarRotationListeners',
     'nonceEgress',
     'openWsSockets',
     'phases',
+    'planeDeliveries',
     'postReads',
     'preProbeObserve',
     'probeAdjudication',
     'proveCalls',
+    'scriptPhase',
     'secretCustody',
     'settleSeries',
     'standingSettlement',
+    'usedStagedSentinelRead',
     'vaultAtomReads',
     'webauthnMints',
     'webhookKeys',
@@ -76,23 +79,29 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
     'boot',
     'canonicalDemanded',
     'coldRestart',
-    'explore',
-    'oobPeers',
     'raceTwins',
     'scopes',
+    'send',
     'sentinels',
     'served',
     'sibling',
     'universe',
   ])
-  assert.deepEqual(fork.universe, { kind: 'uncommitted' })
+  // One state holds the round's universe, its fork plan, whether it asks for a live replay, and its fork's callbacks.
+  assert.deepEqual(
+    { ...fork.universe },
+    {
+      kind: 'uncommitted',
+      plan: { kind: 'shared_recon_readonly', unforkable: null },
+      asks: 'nothing',
+      peers: { kind: 'none' },
+    },
+  )
   assert.deepEqual(fork.raceTwins, { kind: 'none' })
   // Data, never a port: the round's place in a harmless-sibling replay (none until its settlement asks for one).
   assert.deepEqual(fork.sibling, { kind: 'none' })
   // Data, never a port: what `kovo.coldRestart()` did to the round's fork.
   assert.deepEqual(fork.coldRestart, { kind: 'none' })
-  // Data, never a port: whose callbacks are the dialed fork's own (none before a fork is dialed).
-  assert.equal(fork.oobPeers, null)
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
   assert.deepEqual(fork.sentinels, { universe: { kind: 'live' }, planted: [] })
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
@@ -173,8 +182,8 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   // P8B-1: `smtp` / `webhook` ride the live `ProveHostCore.planeCaptures` port (`LabRunner.extPlaneCapturesFor`).
   assert.match(
     dts,
-    /readonly bindFromHop: \(hop: KovoExchangeRef, pointer: string, options\?: \{ from\?: 'body' \| 'location' \| 'smtp' \| 'webhook' \}\)/,
+    /readonly delivery: \(kind: 'smtp' \| 'webhook', opts: \{ readonly to: KovoMintHandle \}\)/,
   )
-  for (const plane of ['dom', 'db']) assert.ok(!dts.includes(`from: '${plane}'`), plane)
+  for (const plane of ['dom', 'db']) assert.ok(!dts.includes(`kind: '${plane}'`), plane)
   assert.ok(renderProveSdkDocs().some(doc => doc.markdown.includes('kovo.fork')))
 })

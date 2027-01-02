@@ -33,7 +33,7 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
-import { decoySelectorRefusalOf } from './decoy-selector-control.ts'
+import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
@@ -57,7 +57,10 @@ import {
   requestTextOf,
 } from './wire-request.ts'
 
-/** The request is recorded with its headers, and none of them carries a credential. */
+/**
+ * The request is recorded with its headers, and none of them is a known credential header. It may still hold a key under a
+ * name of the application's own, so this alone never makes an object public (`servesWithoutCredential`).
+ */
 export const isCredentialFree = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
   isAnonymousKisFact(snapshot, f) &&
   f.requestHeaders !== undefined &&
@@ -228,18 +231,23 @@ const servedOn = (
       !isDataFreeRefusal(f),
   )
 
-/** An anonymous caller, or the probe's own actor, was served what `refused` was turned away on: it is not kept back there. */
+/**
+ * An anonymous caller, or the probe's own actor, was served what `refused` was turned away on: it is not kept back there.
+ * `isOpenedByHandle`: a read that sent a handle shows what the handle opens, not what the prober may read without it.
+ */
 const servedToProber = (
   snapshot: KernelInputSnapshotV1,
   refused: KisFact,
   probe: KisFact,
+  isOpenedByHandle: (f: KisFact) => boolean,
 ): boolean =>
   servedOn(
     snapshot,
     refused,
     f =>
-      isAnonymousKisFact(snapshot, f) ||
-      (!isActorlessKisFact(f) && f.actorPersona === probe.actorPersona),
+      !isOpenedByHandle(f) &&
+      (isAnonymousKisFact(snapshot, f) ||
+        (!isActorlessKisFact(f) && f.actorPersona === probe.actorPersona)),
   )
 
 /** A signed-in non-owner was served the probed URL: it serves whoever holds it. */
@@ -336,14 +344,39 @@ function namesContainer(f: KisFact, containers: ReadonlySet<string>): boolean {
 export interface GuardedDisclosure {
   /** The read of the same record that an outsider was refused. */
   readonly refusedRead: KisFact
-  /** The probe's own request, sent before it with a name nobody has, and refused (`decoySelectorRefusalOf`). */
-  readonly decoy: KisFact
+  /** The probe's own request, sent before it with a name nobody has: refused, or answered with a new empty record. */
+  readonly decoy: DecoyBaseline
 }
+
+/** The read of the record `shown` disclosed that an outsider was refused, and that nobody without a key was served. */
+const refusedReadOf = (
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  shown: KisFact,
+  mints: readonly string[],
+  isOpenedByHandle: (f: KisFact) => boolean,
+): KisFact | undefined =>
+  snapshot.facts.find(
+    f =>
+      f.origin === probe.origin &&
+      decodedRequestOf(f).isReadOperation &&
+      comparableReadWith(probe, f) &&
+      isRefusedOutsider(snapshot, f, mints) &&
+      !servedToProber(snapshot, f, probe, isOpenedByHandle) &&
+      namesDisclosedObject(snapshot, f, shown, mints),
+  )
+
+const ownersOf = (snapshot: KernelInputSnapshotV1, mints: readonly string[]): ReadonlySet<string> =>
+  new Set(snapshot.canaries.flatMap(c => (mints.includes(c.value) ? [c.ownerPersona] : [])))
+
+/** An anonymous caller was served data by `f`. */
+const isAnonymousServe = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+  isAnonymousKisFact(snapshot, f) && outcomeIsOk(foldStatus(f.status)) && !isDataFreeRefusal(f)
 
 /**
  * An anonymous `probe` that is no read was answered with an owner's planted value once it named that owner. All of it is
- * needed: the refused decoy, a refused read of the same record, and no other anonymous caller served that operation or
- * shown the value anywhere.
+ * needed: the decoy, a refused read of the same record, and no other anonymous caller served that operation or shown the
+ * value anywhere (a decoy answered with a new empty record is the one serve set aside).
  */
 export function guardedDisclosureOf(
   snapshot: KernelInputSnapshotV1,
@@ -352,28 +385,47 @@ export function guardedDisclosureOf(
   if (decodedRequestOf(probe).isReadOperation || !isCredentialFree(snapshot, probe)) return null
   const mints = disclosedMintsOf(snapshot, probe)
   if (mints.length === 0) return null
+  const decoy = decoyBaselineOf(snapshot, probe, ownersOf(snapshot, mints))
+  if (decoy === null) return null
   const isOpen = snapshot.facts.some(
     f =>
       f !== probe &&
-      isAnonymousKisFact(snapshot, f) &&
-      outcomeIsOk(foldStatus(f.status)) &&
-      !isDataFreeRefusal(f) &&
+      f.exchangeId !== decoy.exchangeId &&
+      isAnonymousServe(snapshot, f) &&
       (isSameOperation(f, probe, snapshot.opId) || mints.some(mint => showsMint(f, mint))),
   )
   if (isOpen) return null
-  const owners = snapshot.canaries.flatMap(c => (mints.includes(c.value) ? [c.ownerPersona] : []))
-  const decoy = decoySelectorRefusalOf(snapshot, probe, new Set(owners))
-  if (decoy === null) return null
-  const refusedRead = snapshot.facts.find(
-    f =>
-      f.origin === probe.origin &&
-      decodedRequestOf(f).isReadOperation &&
-      comparableReadWith(probe, f) &&
-      isRefusedOutsider(snapshot, f, mints) &&
-      !servedToProber(snapshot, f, probe) &&
-      namesDisclosedObject(snapshot, f, probe, mints),
-  )
+  const refusedRead = refusedReadOf(snapshot, probe, probe, mints, () => false)
   return refusedRead === undefined ? null : { refusedRead, decoy }
+}
+
+/**
+ * The decoy behind an anonymous `probe` that named an owner and was issued a handle, where `read` sent that handle and was
+ * answered with the owner's planted value (`issued-handle-reach.ts`). It needs what {@link guardedDisclosureOf} does: the
+ * record is kept back from a read without the handle, and no other anonymous caller was served the probe's operation or
+ * shown the value.
+ */
+export function guardedHandleDecoyOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  read: KisFact,
+): DecoyBaseline | null {
+  if (decodedRequestOf(probe).isReadOperation || !isCredentialFree(snapshot, probe)) return null
+  const mints = disclosedMintsOf(snapshot, read)
+  const decoy = decoyBaselineOf(snapshot, probe, ownersOf(snapshot, mints))
+  if (decoy === null) return null
+  const isOpenedByHandle = (f: KisFact): boolean => f === read || isSameRequest(snapshot, read, f)
+  const isOpen = snapshot.facts.some(
+    f =>
+      f !== probe &&
+      f.exchangeId !== decoy.exchangeId &&
+      !isOpenedByHandle(f) &&
+      isAnonymousServe(snapshot, f) &&
+      (isSameOperation(f, probe, snapshot.opId) || mints.some(mint => showsMint(f, mint))),
+  )
+  if (isOpen) return null
+  const refusedRead = refusedReadOf(snapshot, probe, read, mints, isOpenedByHandle)
+  return refusedRead === undefined ? null : decoy
 }
 
 /** The sealed refusal that shows the record `probe` was served is kept back (see the file header), or `null`. */
@@ -400,7 +452,8 @@ export function withholdingRefusalOf(
       isRefusedOutsider(snapshot, f, mints),
   )
   const elsewhere = refusedReads.filter(
-    f => !isSameOperation(f, probe, snapshot.opId) && !servedToProber(snapshot, f, probe),
+    f =>
+      !isSameOperation(f, probe, snapshot.opId) && !servedToProber(snapshot, f, probe, () => false),
   )
   const ofObject = elsewhere.find(f => namesDisclosedObject(snapshot, f, probe, mints))
   if (ofObject !== undefined) return ofObject

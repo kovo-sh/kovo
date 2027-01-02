@@ -1,21 +1,17 @@
 /**
  * Single Canonical RequestAdmissionEngine (Option 2 — Move 3).
  *
- * Pure, stateless (except optional pluggable grant/budget/rate-limit/kill-switch lookup interfaces)
- * admission authority shared by BOTH `RequestBroker` (`broker.ts`) and `VerifyRpcServer`
+ * Pure, stateless admission authority shared by BOTH `RequestBroker` (`broker.ts`) and `VerifyRpcServer`
  * (`verify-rpc.ts`). Consolidates:
- *   a. Target origin/scope + explicit denylist + destructive payload / header checks;
+ *   a. Target origin/scope + destructive payload / header checks;
  *   b. Method + GraphQL + JSON-RPC mutation/destructive classification (strict parser from H-3,
  *      never regex-only);
- *   c. Tier (`offline` / `passive` / `supervised` / `autonomous`) + approval policy + `Grant` /
- *      `sandboxWriteAllowlist` / durable lease matching;
- *   d. Request budget & rate-limit admission hooks.
+ *   c. Tier (`offline` / `passive` / `supervised` / `autonomous`) + approval policy + `Grant`.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
+import type { CapabilityTier } from '../../../domain.ts'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { admitRequest } from './request-admission-admit.ts'
 import type { AdmitInternalOptions } from './request-admission-admit-stages.ts'
@@ -31,21 +27,14 @@ import type { StateChangeApprovalContext } from './approval-judge.ts'
 import type { SharedReconStateChangeRefusal } from './approval-judge-state-change.ts'
 
 export type {
-  AdmissionBudgetContext,
-  AdmissionBudgetReasonCode,
   AdmissionDecision,
-  AdmissionExplicitDenylist,
-  AdmissionHookResult,
   AdmissionOutcome,
-  AdmissionRateLimitContext,
   AdmissionReasonCode,
   AdmissionRequest,
   AdmissionRequestKind,
   AdmissionScopeHopValidator,
   AdmissionTier,
   BrokerAuthMutation,
-  GrantApprovalContext,
-  GrantApprovalDegradation,
   JsonRpcInspection,
   RequestAdmissionEngineOptions,
   RequestMutationClassification,
@@ -70,14 +59,11 @@ export { classifyRequestMutation, inspectJsonRpcPayload } from './request-admiss
 export {
   admissionTierToCapabilityTier,
   capabilityTierToAdmissionTier,
-  isDurableRouteLeaseEligible,
   isLocalLabEnabled,
   isOriginInGrantScope,
   isPortAllowed,
   isSafeAdmissionUrl,
-  matchesSandboxWriteAllowlist,
   operatorApprovedPorts,
-  resolveGrantApprovalContext,
 } from './request-admission-scope.ts'
 
 // Facade-resident by design (path-keyed ratchets): `AdmissionGrant` (security-optional baseline),
@@ -90,25 +76,13 @@ export const MAX_ADMISSION_PATH_LENGTH = 8192
 export interface AdmissionGrant {
   origin?: string
   tier?: CapabilityTier | AdmissionTier
-  maxRpsPerOrigin?: number
-  getMaxRpsPerOrigin?: () => number
   allowLocalLab?: boolean
-  sandboxWriteAllowlist?: readonly ApprovedEndpointPattern[]
   allowedPorts?: readonly number[]
   /** H-3: Host-confirmed GraphQL endpoints for read-only GraphQL exceptions. */
   confirmedGraphqlEndpoints?: readonly string[]
   canRead: (origin: string) => boolean
   scopePolicy?: ScopePolicy
-  approvalPolicy?: ApprovalPolicy
-  tenantId?: string
   storage?: unknown
-  approvalLeases?: (
-    origin: string,
-    method: string,
-    pathAndQuery: string,
-    personaHandle?: string | null,
-    context?: LeaseMatchContext,
-  ) => boolean
   isStateChangeApproved?: (
     origin: CanonicalOrigin,
     method: string,
@@ -137,7 +111,7 @@ export type StateChangeDecision =
 
 export const STATE_CHANGE_APPROVED: StateChangeDecision = Object.freeze({ kind: 'approved' })
 
-/** Fail-closed Tier-3 denial: the request needs an operator approval (lease, single-use grant, or yolo policy). */
+/** Fail-closed Tier-3 denial: the request needs an operator approval (single-use grant). */
 export function tier3ApprovalRequired(
   origin: CanonicalOrigin,
   method: string,

@@ -22,13 +22,11 @@ import type { Finding } from '../src/domain.ts'
 import { chainFindingDedupKey, deduplicateChainFindings } from '../src/report-summary.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import {
-  alignClaimClass,
   assessAuthorizationImpact,
   assessBusinessLogicImpact,
   assessImpactEvidence,
   assessInjectionImpact,
   assessStatusOnlyDivergence,
-  evidenceClassLabel,
   isObjectScopedRequest,
 } from '../src/server/oracle-invariants.ts'
 import {
@@ -267,17 +265,6 @@ describe('boolean-branch false-positive triage', () => {
   function input(steps: ImpactStep[], extra: Partial<ImpactInput> = {}): ImpactInput {
     return { impactClass: 'business_logic', steps, ...extra }
   }
-
-  test('evidence alignment keeps a SQLi claim (and repairs a disclosure-labelled one)', () => {
-    assert.deepEqual(evidenceClassLabel('injection'), { vulnClass: 'sqli', cwe: 'CWE-89', category: 'injection' })
-    // The spec's own CWE-89 is in the injection family: no destructive relabel.
-    assert.equal(alignClaimClass({ cwe: 'CWE-89', category: 'injection' }, 'injection'), null)
-    // If a claim was persisted as CWE-200, the injection evidence corrects it back to sqli.
-    assert.deepEqual(
-      alignClaimClass({ cwe: 'CWE-200', category: 'information-disclosure' }, 'injection'),
-      { vulnClass: 'sqli', cwe: 'CWE-89', category: 'injection' },
-    )
-  })
 
   test('shopflow SQLi finding matches the planted product-search-sqli target', () => {
     const plan = generateVariant(blueprint, 1)
@@ -790,10 +777,10 @@ describe('structural dedupe key', () => {
       t.after(() => storage.close())
 
       const { id: projectId } = storage.createProject({
-        requestId: randomUUID(), name: 'dedupe', seeds: [origin], environment: 'public',
+        requestId: randomUUID(), name: 'dedupe', seeds: [origin], 
       })
       const { id: runId } = storage.createRun({
-        requestId: randomUUID(), projectId, goal: 'dedupe', sourceMode: 'public',
+        requestId: randomUUID(), projectId, goal: 'dedupe', 
         capabilityTier: 2, budgetUsd: 1, budgetRequests: 10, maxRpsPerOrigin: 10, workerConcurrency: 1, workerMaxTurns: 5,
       })
       storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })

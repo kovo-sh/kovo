@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mandatory pre-handoff behavioral merge gate (`cq-3-merge-gate`).
 # Fast (<60s): seeded incremental typecheck, static checks, production-dependency reachability,
-# non-quarantined fast unit suites in parallel, and an optional targeted slice.
+# and non-quarantined fast unit suites in parallel.
 #
 # Path-scoped fast lanes (fail-closed):
 #   docs-only: documentation and skill paths run hygiene, format, and review checks.
@@ -9,13 +9,12 @@
 #   tests-only: a scripts-only diff confined to tests/**; additionally skips the strict-scope typecheck job
 #     unless a changed file falls under a tsconfig.strict.json / tsconfig.scripts.json include.
 #   graph: a non-preflight gate's code diff (src/** etc.; preflight: additive-only parity pin JSON) runs every
-#     static/tsc/unwired check but only the fast suites the reverse import graph selects
-#     (scripts/lib/gate-graph-select.mts; kernel/unresolved -> full).
+#     static/tsc/unwired check but only the fast suites near the change (scripts/lib/gate-graph-select.mts).
 #   full: all other diffs, unknown or empty diffs, explicit full requests, and gate shards.
 #   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
 # Usage:
-#   scripts/worker-gate.sh [--app <app> --class <class> [--seed N] [--split dev|heldout]]
+#   scripts/worker-gate.sh
 #   scripts/worker-gate.sh --full        # forces full gate + additionally runs reverify-v5.sh --full
 #   scripts/worker-gate.sh --print-plan  # print resolved fast-lane plan JSON and exit 0
 #   scripts/worker-gate.sh --print-static-checks [--with-unwired]  # print the static-check spec TSV (+ check-unwired) and exit 0
@@ -57,7 +56,7 @@
 # heap OOM-crashes tsc on this repo, which looked like a type error. Overrides: KOVO_GATE_CPUS,
 # KOVO_GATE_MEM_MB, KOVO_TSC_HEAP_MB.
 #
-# Phase report: every phase (each static check, typecheck, unwired, prod-deps, fast suites, slice, full
+# Phase report: every phase (each static check, typecheck, unwired, prod-deps, fast suites, full
 # gate) gets a row in the final `== phase summary` table (status + wall-clock seconds). On failure the
 # gate prints `worker-gate: FAILED_PHASES=<label>; ...` (real FAIL phases only), then `ABORTED_PHASES=` (fail-fast
 # victims) and `INFRA_PHASES=` (KILLED / INFRA) lines when non-empty, plus the last lines of each FAIL / KILLED / INFRA
@@ -78,7 +77,7 @@ KOVO_TMPDIR="${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}"
 mkdir -p "$KOVO_TMPDIR" || { echo "worker-gate: cannot create KOVO_TMPDIR=$KOVO_TMPDIR" >&2; exit 2; }
 TMPDIR="$KOVO_TMPDIR"
 export KOVO_TMPDIR TMPDIR
-# One V8 bytecode cache for tsc, the static lanes, and every gate child (warm across stable gate-slot paths).
+# One V8 bytecode cache for tsc, the static lanes, and every gate child: the checkout's own folder on a pool machine, else the shared one.
 export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$HOME/.cache/kovo/node-compile-cache}"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -93,7 +92,6 @@ PREFLIGHT=0
 PRINT_PRIORITY=0
 DEFER_UNWIRED=0; [[ "${KOVO_GATE_DEFER_UNWIRED:-0}" == "1" ]] && DEFER_UNWIRED=1
 PRINT_UNWIRED_POLICY=0
-SLICE_ARGS=()
 GATE_SHARD=""
 GATE_SHARD_ROLE=""
 SHARD_FILES_CSV=""
@@ -112,7 +110,6 @@ while [[ $# -gt 0 ]]; do
     --print-plan) PRINT_PLAN=1; shift;;
     --scope=graph) shift;; # Legacy option. A protected path always selects the full lane.
     --scope) [[ "${2:-}" == "graph" ]] || { echo "worker-gate: --scope only supports 'graph'" >&2; exit 2; }; shift 2;;
-    --app|--class|--seed|--split) SLICE_ARGS+=("$1" "${2:?}"); shift 2;;
     --print-static-checks) PRINT_STATIC_CHECKS=1; shift;;
     --with-unwired) PRINT_WITH_UNWIRED=1; shift;;
     --print-parallelism) PRINT_PARALLELISM=1; shift;;
@@ -130,8 +127,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if (( PREFLIGHT == 1 )) && (( FULL == 1 || ${#SLICE_ARGS[@]} > 0 )); then
-  echo "worker-gate: --preflight cannot be combined with --full or a targeted slice" >&2
+if (( PREFLIGHT == 1 && FULL == 1 )); then
+  echo "worker-gate: --preflight cannot be combined with --full" >&2
   exit 2
 fi
 # CUTOVER-UNWIRED-DEFER (scripts/lib/dispatch-preflight.mts deferUnwiredForTarget): kovo-dispatch defers check-unwired
@@ -175,8 +172,8 @@ unset KOVO_GATE_DEFER_UNWIRED # resolved above; nested fixture gates never inher
 # Gate role (scripts/lib/worker-gate-roles.sh): which checks / fast suites this process runs. Unsharded = solo (all).
 SHARD_K=1; GATE_ROLE=solo; GATE_RUNS_CHECKS=1; GATE_RUNS_TESTS=1; GATE_ROLE_SKIP_WHY=""
 if [[ -n "$GATE_SHARD$GATE_SHARD_ROLE" ]]; then
-  [[ -n "$GATE_SHARD" ]] && (( PREFLIGHT == 0 && FULL == 0 && ${#SLICE_ARGS[@]} == 0 )) \
-    || { echo "worker-gate: --shard needs <k>/<n> and no --preflight/--full/slice (--shard-role needs --shard)" >&2; exit 2; }
+  [[ -n "$GATE_SHARD" ]] && (( PREFLIGHT == 0 && FULL == 0 )) \
+    || { echo "worker-gate: --shard needs <k>/<n> and no --preflight/--full (--shard-role needs --shard)" >&2; exit 2; }
   # shellcheck source=lib/worker-gate-roles.sh
   source "${GATE_SELF%/*}/lib/worker-gate-roles.sh" 2>/dev/null \
     || { echo "worker-gate: --shard needs scripts/lib/worker-gate-roles.sh (missing / unreadable)" >&2; exit 2; }
@@ -629,7 +626,7 @@ GRAPH_CACHE_LINES=()
 PLAN_ERR="$(mktemp "$KOVO_TMPDIR/kovo-gate-plan-err-XXXXXX")" || exit 2
 SCOPE_PLAN_RC=0
 SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" PREFLIGHT="$PREFLIGHT" \
-  SHARD="$GATE_SHARD" SLICE_COUNT="${#SLICE_ARGS[@]}" node - 2>"$PLAN_ERR" <<'EOF'
+  SHARD="$GATE_SHARD" node - 2>"$PLAN_ERR" <<'EOF'
 const { execFileSync } = require('node:child_process');
 const { lstatSync, readFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
@@ -673,9 +670,16 @@ function paths(raw) {
 let staticBase = null;
 const withStaticBase = (plan) => !staticBase || !plan.baseRef || staticBase === plan.baseRef ? plan : { ...plan,
   baseRef: staticBase, selectBaseRef: plan.baseRef, reason: 'selection base ' + plan.baseRef + '; ' + plan.reason };
+// A forced run reads the diff only to name the changed tests it leaves out: the picker answers it at once.
+async function forcedOrClassified() {
+  if (process.env.FORCE_FULL_SCOPE !== '1') return classify();
+  process.env.KOVO_GATE_FULL = '1';
+  const { reason } = process.env.PREFLIGHT === '1' ? { reason: '' } : await classify();
+  return full(reason.startsWith('forced full gate') ? reason
+    : 'forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
+}
 async function classify() {
-  if (process.env.FORCE_FULL_SCOPE === '1') return full('forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
-  if (process.env.SHARD || process.env.SLICE_COUNT !== '0') return full('gate shard or targeted slice requested');
+  if (process.env.SHARD) return full('gate shard requested');
   let baseRef = null;
   let changedFiles = [];
   try {
@@ -704,57 +708,39 @@ async function classify() {
     const lintable = (file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file);
     const codePath = /^(?:src|worker|packages|\.github|\.githooks|benchmarks|public|drizzle|local-lab|dist|build|node_modules)\//;
     const config = /(?:^\.|^Dockerfile|^docker-compose|^tsconfig.*\.json$|\.config\.|\.(?:json[5c]?|ya?ml|toml|ini|cfg|conf)$)/i;
-    // The gate runner (test-impact-routes `gateRunnerFiles`, the one list) always runs the full lane; the selector's
-    // own code is graph-scoped (gate-lane-plan.mts unions the base selector). Without the selector shipped, every
-    // changed script is hard-protected (nothing can scope it).
-    const machineryPaths = changedFiles.filter((f) => f.startsWith('scripts/') || f === 'docs/reverify-v5.sh');
-    const classifierFiles = !machineryPaths.length ? new Set() : !stat('scripts/lib/test-impact.ts') ? new Set(machineryPaths)
-      : (await import(pathToFileURL(join(root, 'scripts/lib/test-impact.ts')))).gateRunnerFiles();
-    // Data JSON routed by test-impact's dataFileRoute (flat scripts/*.json rows, parity corpus/pin-signatures; non-`full`)
-    // is a code path for every non-preflight gate's graph selector (its guard suites). Other JSON + parity code: hard.
-    // Preflight joins that lane ONLY for a purely additive R3-05 pin diff: every path a flat corpus / pin-signature
-    // JSON file absent at both bases (R305-FLOOD-HOLISTIC-FIX a). Any edit/delete/code/other path stays full.
+    // A preflight joins the graph lane ONLY for a purely additive R3-05 pin diff: every path a flat corpus / pin-signature
+    // JSON file absent at both bases (R305-FLOOD-HOLISTIC-FIX a). Any other code or config path of a preflight is full.
     const parityPin = /^tests\/parity\/(?:corpus|pin-signatures)\/[^/]+\.json$/;
-    const graphEligible = process.env.PREFLIGHT !== '1' || changedFiles.every((f) => parityPin.test(f) &&
+    const graphLane = process.env.PREFLIGHT !== '1' || changedFiles.every((f) => parityPin.test(f) &&
       stat(f)?.isFile() && [baseRef, staticBase].every((ref) => !git('ls-tree', '-z', ref, '--', f).length));
-    const dataJson = graphEligible ? changedFiles.filter((f) => /^(?:scripts|tests\/parity)\/.+\.json$/.test(f) && stat(f)?.isFile()) : [];
-    const { dataFileRoute } = dataJson.length ? await import(pathToFileURL(join(root, 'scripts/lib/test-impact.ts'))) : {};
-    const routedJson = new Set(dataJson.filter((file) => (dataFileRoute(file)?.mode ?? 'full') !== 'full'));
-    const hardProtected = (file) => !routedJson.has(file) && (config.test(basename(file)) || classifierFiles.has(file) ||
-      /^tests\/(?:parity|kernel-prop)\//.test(file) || stat(file)?.isFile() === false);
-    // FAST_LANE / mode= name the exact path that forced the full lane (a hard-protected one wins over plain code).
-    const hardPath = changedFiles.find(hardProtected);
-    // Routed data (e.g. the timings seed the train autofix touches on most batches) is named only when no code path
-    // is in the diff: a full lane forced by co-changed code must not be attributed to an earlier-sorted data file.
-    const protectedPath = hardPath ?? changedFiles.find((file) => codePath.test(file)) ??
-      changedFiles.find((file) => routedJson.has(file));
-    const why = 'touches code/config path: ' + protectedPath + (hardPath ? ' (hard-protected)' : '');
-    if (hardPath || (protectedPath && !graphEligible)) return full(why, baseRef, changedFiles);
+    const hard = (file) => config.test(basename(file)) || /^tests\/(?:parity|kernel-prop)\//.test(file) || stat(file)?.isFile() === false;
     const markdown = (file) => /\.md$/i.test(file);
-    const docs = changedFiles.every((file) => /^(?:\.agents|docs)\//.test(file) ||
-      (!testsOrScripts(file) && markdown(file)));
-    // Every non-preflight diff but a docs-only one (code, routed data, scripts/tests/docs) takes the graph lane: every
-    // check still runs; fast suites come from gate-lane-plan.mts (kernel-core lane for kernel files / modified kernel
-    // tests, base ∪ tip selector for a selector diff). Worker --preflight keeps basename pairing below.
-    if (protectedPath || (process.env.PREFLIGHT !== '1' && !docs)) {
-      const reason = protectedPath ? why : 'script, test and doc paths';
-      const lanePlan = 'scripts/lib/gate-lane-plan.mts';
-      if (!stat(lanePlan)) return full(reason + '; graph selector not shipped', baseRef, changedFiles);
-      const { planGateGraphLane } = await import(pathToFileURL(join(root, lanePlan)));
-      const graph = await planGateGraphLane({ root, changedFiles, baseRef, trustedRef: staticBase });
-      if (graph.kind !== 'graph') return full(routedJson.has(protectedPath) ? graph.reason + ' (routed data ' + protectedPath +
-        ' alone stays scoped)' : reason + '; ' + graph.reason, baseRef, changedFiles);
+    // A config file, a program or a script among the documents has tests that read it: no docs-only diff.
+    const code = /\.(?:[mc]?[jt]sx?|sh|bash|py|ps1)$/;
+    const docs = changedFiles.every((file) => !hard(file) && !codePath.test(file) && !code.test(file) &&
+      (/^(?:\.agents|docs)\//.test(file) || (!testsOrScripts(file) && markdown(file))));
+    // Every other diff of a gate takes the graph lane: every check runs; the fast suites are the ones near the change
+    // (gate-graph-select.mts). Worker --preflight keeps basename pairing below.
+    if (!docs && graphLane) {
+      const selector = 'scripts/lib/gate-graph-select.mts';
+      if (!stat(selector)) return full('graph selector not shipped', baseRef, changedFiles);
+      const { browserSuitesNote, selectGateTests } = await import(pathToFileURL(join(root, selector)));
+      const graph = selectGateTests(root, changedFiles, baseRef);
+      if (graph.kind !== 'graph') return full(graph.reason + browserSuitesNote(root, changedFiles), baseRef, changedFiles);
       const lane = (process.env.KOVO_MERGE_STREAM_BASE ? 'merge gate ' : 'gate ') + graph.reason;
       const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
       return { ...full(lane, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped', scopedTestFiles: graph.selectedTests,
         fastTestCount: graph.fastTestCount, testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
         scriptLintFiles: changedFiles.every(testsOrScripts) ? changedFiles.filter(lintable) : [] };
     }
+    const hardPath = changedFiles.find(hard);
+    const protectedPath = hardPath ?? changedFiles.find((file) => codePath.test(file));
+    if (protectedPath) return full('touches code/config path: ' + protectedPath + (hardPath ? ' (hard-protected)' : ''), baseRef, changedFiles);
     if (!docs && !changedFiles.every(testsOrScripts)) {
       return full('path outside fast-lane allowlists', baseRef, changedFiles);
     }
 
-    // Preflight / docs only here: a kernel file in a graph-eligible diff took the kernel-core lane above.
+    // Preflight / docs only here: every other diff took the graph lane above.
     const { loadKernelManifestStrict } = await import(pathToFileURL(join(root, 'scripts/gen-kernel-manifest.ts')));
     const { files: kernel } = loadKernelManifestStrict(root, { manifestPath: 'scripts/kernel-manifest.json' });
     const kernelFile = changedFiles.find((file) => kernel.has(file));
@@ -852,7 +838,7 @@ function render(plan) {
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
   ].join('\n');
 }
-classify().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
+forcedOrClassified().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
 EOF
 )" || SCOPE_PLAN_RC=$?
 if (( PRINT_PLAN == 1 )); then cat -- "$PLAN_ERR" >&2
@@ -1550,23 +1536,6 @@ else
     && fast_phase_log="$GATE_LOG_DIR/fast-late.log"
   phase_verdict "fast behavioral suites / quarantine / orphan check" "$fast_phase_log" "$fast_phase_t" \
     "fast behavioral suites / quarantine / orphan check" "${FAST_TOKENS[@]}" || true
-fi
-
-if (( ${#SLICE_ARGS[@]} > 0 && (fail != 0 || GATE_INFRA == 1 || GATE_SECONDARY == 1) )); then
-  step "targeted slice"
-  echo "skipped (fail-fast: gate already failed)"
-elif (( ${#SLICE_ARGS[@]} > 0 )); then
-  step "targeted slice"
-  slice_t="$GATE_LOG_DIR/slice.t"
-  _st="$EPOCHREALTIME"
-  slice_rc=0
-  bash scripts/bench-slice.sh "${SLICE_ARGS[@]}" || slice_rc=$?
-  printf '%s %s\n' "$_st" "$EPOCHREALTIME" >"$slice_t"
-  phase_verdict "targeted slice (bench-slice.sh)" "" "$slice_t" \
-    "targeted slice (bench-slice.sh exit ${slice_rc})" "$slice_rc" || true
-else
-  step "targeted slice"
-  echo "skipped (pass --app <app> [--class <class>] to include it)"
 fi
 
 # reverify-v5.sh --full under `newgrp docker`. Retried without newgrp ONLY when newgrp itself cannot run (absent,

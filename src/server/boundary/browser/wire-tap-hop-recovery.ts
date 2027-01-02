@@ -7,7 +7,11 @@
  * the page's `load` event until the navigation times out.
  */
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  HopCustody,
+  RuntimeForkDial,
+  RuntimeHopRound,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { TappedNavigation } from './browser-session-hydration.ts'
@@ -22,6 +26,8 @@ interface RecoverablePageHop {
   readonly runtime: () => HostRuntime
   readonly runId: string | null | undefined
   readonly origin: string
+  /** The lab copy the page's hop dials (`null`: the live target). */
+  readonly forkDial: RuntimeForkDial | null
   readonly pageOrigin: string
   readonly navigation: TappedNavigation
   readonly hasOriginAnswered: (origin: string) => boolean
@@ -55,13 +61,7 @@ export function sendPageHop<T>(hop: RecoverablePageHop, send: () => Promise<T>):
       const sendHop = resendingExploreReset(send, { method, hopCustody }, signal, () => undefined)
       if (!worthWaitingFor(hop)) return sendHop()
       const policyOf = resolveOriginRecoveryPolicies(normalizeRunKey(hop.runId), hop.runtime())
-      return sendThroughOriginRecovery(
-        sendHop,
-        resendScopeOf(false),
-        signal,
-        policyOf(hop.origin),
-        onWait,
-      )
+      return sendThroughOriginRecovery(sendHop, resendScopeOf(false), signal, policyOf(hop), onWait)
     }
     default:
       return assertNever(round, 'RuntimeHopRound')

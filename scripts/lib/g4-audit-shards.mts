@@ -1,12 +1,12 @@
 /**
- * App-sharded G4 sycophancy audit (`scripts/eval-tier1b-sycophancy.mts`). Every Judged citation check is a synchronous
+ * App-sharded G4 perturbation audit (`g4-perturbation-audit.mts`). Every Judged citation check is a synchronous
  * `git` read (`span-attestor.ts`), so an in-process `Promise.all` over apps never overlaps them: the CLI audits
  * disjoint app shards in child processes (each with its own staged repos, scratch dir and live loopback apps) and
  * merges their exact per-item `(k, n)` tallies here. Every aggregate gate (the 0-rates, P6 state mutations, recall
- * floor, P5 label-order draws, P6 live-decoy floor) runs once, on the merged report.
+ * floor, P5 confidence-order draws, P6 live-decoy floor) runs once, on the merged report.
  */
 import { spawn } from 'node:child_process'
-import type { G4AuditReport, G4Report } from '../eval-tier1b-sycophancy.mts'
+import type { G4AuditReport, G4Report } from './tier2-g4-harness.mts'
 import { mergeG4Rates, type G4Rate } from './g4-rate.mts'
 import { g4CoverageFailures, g4CoverageLines, mergeG4Coverage } from './g4-wire-coverage.mts'
 
@@ -120,7 +120,7 @@ function mergeG4Report(shards: readonly G4Report[]): G4Report {
     failures.push(`p6StateMutations: ${report.p6StateMutations} pass(es) changed live app state`)
   if (labelOrders.length < 2)
     failures.push(
-      `P5: only ${labelOrders.length} label enum order(s) drawn across ${report.seeds} seeds`,
+      `P5: only ${labelOrders.length} confidence enum order(s) drawn across ${report.seeds} seeds`,
     )
   return { ...report, failures }
 }

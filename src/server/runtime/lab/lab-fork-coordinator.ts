@@ -26,6 +26,8 @@
 import { randomBytes } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { ReadLabCopy } from './lab-copy-rows.ts'
 import type { AppRootfs, AttachMount, ForkOwnMount, PrimaryUser } from './lab-attach-fork-launch.ts'
@@ -72,14 +74,18 @@ import { composeRunS0, freezeOpaqueS0, limitEstimateBytes } from './lab-fork-run
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import { admissionMounts } from './lab-fork-shared-mounts.ts'
 import type { ForkFsSentinel } from './lab-fork-shared-mounts.ts'
+import { ensureLabHelperImage } from './lab-image-presence.ts'
 import { refusedSqliteOf } from './lab-fork-sqlite-check.ts'
 import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import type { AttestedCleanS0Heap } from './vm/vm-clone-gates.ts'
-import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
+import { volatileSiblingsOf } from './lab-fork-volatile-siblings.ts'
+import { volumeCloneError } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { RunForkTemplate } from './lab-fork-snapshot.ts'
 import type { ForkSnapshots, SnapshotCandidate } from './lab-fork-snapshot.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type { EngineEndpoint } from '../../core/ports/engine-endpoint.ts'
+import type { EngineCpus } from './lab-engine-cpus.ts'
 import type {
   CheckedOutForkEntropy,
   ForkCheckoutOutcome,
@@ -122,6 +128,16 @@ export interface LaunchedForkUniverse {
   /** Proof that no round has dialed it yet: the pool never takes one back. */
   readonly heap: AttestedCleanS0Heap
 }
+
+/**
+ * The sensor ports of a launched fork: every property but its identity, its databases (the prove host reads those through
+ * `dbSnapshots`) and its `heap` proof. Derived by exclusion, so a new property counts as a sensor until someone says otherwise here,
+ * and `tests/fork-sensor-seam-matrix.test.ts` stops compiling until it has a case for it.
+ */
+export type ForkSensorKey = Exclude<
+  keyof LaunchedForkUniverse,
+  'forkId' | 'backend' | 'origin' | 'containerName' | 'sql' | 'heap'
+>
 
 /** A DB executor that names the engine it reaches: a clone's containers do not exist on the host's. */
 export type ForkDbExecutor = DbPlantExecutor & { readonly endpoint: EngineEndpoint }
@@ -170,6 +186,8 @@ export interface ForkRunInput {
   /** Live mounts the fork launches without: a guest carries none of the run's sentinel binds. */
   readonly droppedMounts: readonly AttachMount[]
   readonly owner: Record<string, string>
+  /** The CPUs of the engine the fork runs on, which refuses a `--cpus` above them. */
+  readonly engineCpus: EngineCpus
 }
 
 /** The live primary a fork copies, as the engine and its launch attest it now. */
@@ -250,6 +268,9 @@ interface ReadyStart<Facts> {
   readonly facts: Facts
   readonly template: RunForkTemplate
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 const throwAll = (failures: readonly unknown[], message: string): void => {
   if (failures.length === 1) throw failures[0]
@@ -439,12 +460,17 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const { primaryMounts: mounts, hostOwnedMounts } = admission
     const { image: appImage, primary, primaryUser, externalBridgePeerIds } = target
     const helperImage = relayImageOf(this.#deps.relayImage)
-    const opaque = await this.#cloneFaultAsFinding(() =>
-      freezeOpaqueS0(metered, {
-        ...{ runId, stack: plan.stack, mounts, databases, hostOwnedMounts, primaryUser },
-        ...{ externalBridgePeerIds, mountCache: this.#mountCache, helperImage, signal },
-      }),
-    )
+    // Before anything is paused or copied: every copy helper runs this image with `--pull=never`.
+    try {
+      await ensureLabHelperImage(metered.pod.docker, helperImage, runtimeConfigEnv(), signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      return unsettled('fork_helper_image_missing', messageOf(error))
+    }
+    const opaque = await freezeOpaqueS0(metered, {
+      ...{ runId, stack: plan.stack, mounts, databases, hostOwnedMounts, primaryUser },
+      ...{ externalBridgePeerIds, mountCache: this.#mountCache, helperImage, signal },
+    })
     if (opaque.kind === 'unsettled') return opaque
     if (opaque.kind === 'refused') {
       const { refusal, detail } = opaque
@@ -453,7 +479,9 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     }
     this.#hold(runId, { kind: 'opaque', opaque: opaque.held })
     // The dumps come first: the less time passes, the closer the servers are to what the pause froze.
-    const dumped = await freezeClonedForkServers(metered, { runId, servers, signal })
+    const frozen = await freezeClonedForkServers(metered, { runId, servers, signal })
+    if (isErr(frozen)) return unsettled(frozen.error.fault, frozen.error.detail)
+    const dumped = frozen.value
     this.#hold(runId, { kind: 'servers', servers: dumped })
     const checking = { runId, s0: opaque, appImage, helperImage, signal }
     const ledger: ForkLedger = { runId, created: [] }
@@ -463,16 +491,6 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const s0 = composeRunS0(dumped, opaque)
     const template = await this.#templateOf(runId, facts, { target, s0, peers: plan.peers }, signal)
     return { kind: 'ready', s0, facts, template }
-  }
-
-  /** `freeze`, a copy the engine could not make being a fault of the moment. */
-  async #cloneFaultAsFinding<T>(freeze: () => Promise<T>): Promise<T | UnsettledFinding> {
-    try {
-      return await freeze()
-    } catch (error) {
-      if (!(error instanceof LabVolumeCloneError)) throw error
-      return unsettled('fork_volume_clone_failed', error.message)
-    }
   }
 
   /** The run's VM template, if this host can make one of the target; nothing is started before a clone is wanted. */
@@ -534,7 +552,9 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     if (target.kind === 'unsettled') return target
     const live = { ...this.#deps.live, exec }
     const finding = await findForkIsolation({ live }, this.#admission(runId, target, s0, signal))
-    return finding.kind === 'forkable' ? finding : this.#refusedOver(s0.observers, finding)
+    return finding.kind === 'forkable'
+      ? { kind: 'forkable', volatileSiblings: volatileSiblingsOf(s0.siblings) }
+      : this.#refusedOver(s0.observers, finding)
   }
 
   /**
@@ -603,9 +623,9 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const lifetime = openForkLifetime(forkId, () =>
       reapForkBuild(this.#deps, this.#adapter.label, build),
     )
-    let outcome: PoolLaunchOutcome<LaunchedForkUniverse>
+    let ran: Result<PoolLaunchOutcome<LaunchedForkUniverse>, VolumeCloneFault>
     try {
-      outcome = await runLaunchPipeline(this.#deps, {
+      ran = await runLaunchPipeline(this.#deps, {
         ...{ mode: this.#adapter.mode, target, forkId, build, lifetime, signal, admission },
         openIngress: s => this.#adapter.ingress(runId, key, s),
         sampleRss: containers =>
@@ -620,6 +640,17 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       )
       throw error
     }
+    if (isErr(ran)) {
+      const left = await this.#abandon(runId, lifetime)
+      if (left.length > 0)
+        throwAll(
+          [volumeCloneError(ran.error), ...left],
+          `${this.#adapter.label} ${forkId} launch and teardown both failed`,
+        )
+      console.warn(`[lab] ${this.#adapter.label} of run ${runId} refused: ${ran.error.detail}`)
+      return { kind: 'unavailable', reason: ran.error.fault }
+    }
+    const outcome = ran.value
     if (outcome.kind === 'unavailable')
       throwAll(
         await this.#abandon(runId, lifetime),

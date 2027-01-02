@@ -81,6 +81,7 @@ const leadMoveSchema = z.strictObject({
     'claimed',
     'reopened',
     'acquitted',
+    'reproduced_unadmitted',
     'routed',
     'confirmed',
     'policy_sealed',

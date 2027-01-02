@@ -36,7 +36,7 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + made.id))
     assert.doesNotMatch(out.hint ?? '', READ_ONLY, why)
   })
 
-test('a refusal the AuthZ core lane already worded is not said again', async () => {
+test('a standing the AuthZ core lane already worded is not said again', async () => {
   const { out, counters, why } = await proveOnForks({
     ...{ oracle: 'tenancy_canary', tenants: ONE_WORKSPACE, guard: 'none', universe: 'live' },
     earlier: `
@@ -59,8 +59,8 @@ await kovo.user('olga').fetch('/api/reports/' + id)
 await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `,
   })
-  assert.ok((counters['coding_prove.authz.authz_effect.live_intake.refused'] ?? 0) > 0, why)
-  assert.equal(countOf(out.hint, STANDING), 1, why)
+  assert.ok((counters['coding_prove.authz.authz_effect.live_intake.live_effect'] ?? 0) > 0, why)
+  assert.equal(countOf(out.hint, /for Tier 2 policy review/g), 1, why)
 })
 
 // `/api/settings` stands before the round. The second round creates an object too, but probes another one.

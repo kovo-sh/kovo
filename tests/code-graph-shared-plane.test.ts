@@ -18,7 +18,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
 import {
   isCodingSwarmHostBuiltin,
@@ -54,13 +53,12 @@ type Counters = Record<string, number>
 
 /** Seed a plane from `repoRoot`; the seed resolves beside the build, so `drain` or `codeGraphSettled` ends it. */
 async function seed(
-  repoRoot: string | null,
+  repoRoot: string,
   sharedDir: string,
 ): Promise<{ counters: Counters; drain: () => Promise<void> }> {
   const counters: Counters = {}
   const surface = createSeamSurface({
     timeline: UNRECORDED_TURN0,
-    runtime: liveHostRuntime,
     repoRoot,
     origins: ['http://127.0.0.1:9'],
     externalReport: null,
@@ -153,14 +151,6 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(c['surface.code_graph.build_aborted'], 1, 'drainCodeGraph ended the live build')
     assert.equal(c['surface.code_graph.build_failed'], undefined, 'an abort is not a failure')
     assert.ok(!existsSync(join(aborted, CODE_GRAPH_SUMMARY_FILE)), 'nothing was published')
-  })
-
-  it('a black-box run stages no graph', async () => {
-    const bb = tmp('kovo-cg-bb-')
-    const c = (await seed(null, bb)).counters
-    assert.equal(c['surface.code_graph.built'], undefined)
-    assert.equal(c['surface.code_graph.build_failed'], undefined)
-    assert.equal(codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }), '')
   })
 
   it('the standalone builtin answers read-only queries and refuses --db / build', async () => {

@@ -6,6 +6,8 @@
  */
 import { rmSync } from 'node:fs'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import {
@@ -45,8 +47,10 @@ import {
   copyMountIntoLabVolumeClone,
   createLabVolumeClone,
   dataCloneMount,
+  settleCloneSteps,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { witnessMountsOn } from './lab-fork-witness-mount.ts'
 import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
@@ -162,7 +166,7 @@ async function cloneServerS0(
     readonly helperImage: string
   },
   signal: AbortSignal,
-): Promise<void> {
+): Promise<Result<void, VolumeCloneFault>> {
   const { s0, volume: volumeName, labels, context, helperImage } = input
   const { image, user, dataMount: dataDir } = s0.spec
   switch (s0.layout) {
@@ -243,7 +247,7 @@ export async function startForkIsolation(
     /** Frozen siblings, each image by its ref on the pod's engine. */
     readonly siblings: readonly OpaqueSiblingS0[]
     /** The fork's own copy of everything the siblings mount, which may still be on its way. */
-    readonly sources: Promise<ForkSources>
+    readonly sources: Promise<Result<ForkSources, VolumeCloneFault>>
     /** The relay image on the pod's engine: it copies `clone_subpath` volumes and probes the siblings' ports. */
     readonly helperImage: string
     readonly env: NodeJS.ProcessEnv
@@ -254,7 +258,7 @@ export async function startForkIsolation(
     readonly signal: AbortSignal
   },
   ledger: ForkLedger,
-): Promise<StartedForkIsolation> {
+): Promise<Result<StartedForkIsolation, VolumeCloneFault>> {
   const { runId, signal } = input
   const { bridges, ingress: network, appBridges, toCreate } = planBridges(input)
   // A sinkhole answers on one bridge: with another beside it, a name asked there would go unwitnessed.
@@ -289,15 +293,19 @@ export async function startForkIsolation(
     default:
       resolver = assertNever(input.resolver)
   }
-  const serve = async (s0: ClonedServerS0): Promise<ForkIsolation['clones'][number]> => {
+  type Served = ForkIsolation['clones'][number]
+  const serve = async (s0: ClonedServerS0): Promise<Result<Served, VolumeCloneFault>> => {
     const { spec, adapter } = s0
     const volume = `${adapter.names.cloneVolume}${hex()}`
     const labels = labelArgs(io, runId, adapter.names.cloneRole)
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     ledger.created.push({ kind: 'volume', name: volume })
-    await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
+    const made = await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
+    if (isErr(made)) return made
     const context = `lab fork ${adapter.engine} S_0 clone`
-    await cloneServerS0(io, { s0, volume, labels, context, helperImage: input.helperImage }, signal)
+    const clone = { s0, volume, labels, context, helperImage: input.helperImage }
+    const filled = await cloneServerS0(io, clone, signal)
+    if (isErr(filled)) return filled
     const name = `${adapter.names.clone}${hex()}`
     const [at, ...further] = forkEndpointsOf(spec.networks, bridges)
     if (at === undefined) throw new Error(`lab fork server: ${name} is on no network`)
@@ -309,13 +317,15 @@ export async function startForkIsolation(
     const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
     await requireReady(io, wait, signal)
     const journal = Object.freeze(adapter.statementJournal(name, spec))
-    return { live: spec.live, container: name, journal }
+    return ok({ live: spec.live, container: name, journal })
   }
-  const [clones, sources] = await settleForkSteps(
-    [settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal), input.sources],
+  const copied = await settleCloneSteps(
+    [settleCloneSteps(input.servers.map(serve), 'lab fork server clones', signal), input.sources],
     'lab fork isolation',
     signal,
   )
+  if (isErr(copied)) return copied
+  const [clones, sources] = copied.value
   await connectForkBridgePeers(io, { bridges, peers: input.peers, signal }, ledger)
   const { helperImage, env, readyTimeoutMs, siblings } = input
   const beside = { siblings, bridges, sources, helperImage, env, readyTimeoutMs, signal }
@@ -326,7 +336,7 @@ export async function startForkIsolation(
     const joined = await started.joinPrimary(container, networks)
     return { ...isolation, siblings: [...isolation.siblings, ...joined] }
   }
-  return { ...isolation, joinPrimary }
+  return ok({ ...isolation, joinPrimary })
 }
 
 /** The image of an attach run's proxy and of the mount copy helper: the lab proxy's own, or an operator override. */

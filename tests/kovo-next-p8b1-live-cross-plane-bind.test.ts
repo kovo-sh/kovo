@@ -3,11 +3,11 @@
  * `HostFactLog`, the real lab ext capture planes (`MockSmtpInbox` / `MockHttpSink` / `LabPhysicalSensorJournal` on the
  * ONE process host-order clock) and the untouched kernel composite verifier:
  *   (1) paired vulnerable / clean twin: an anonymous hop mails (SMTP) or posts (webhook `/sink/<canary>`) a token to a
- *       host-minted actor address; `kovo.bindFromHop(hop, ptr, { from: 'smtp' | 'webhook' })` binds it, the decoy-first
- *       ablation runs, and the kernel confirms only when the consumer is value-gated (0 FP on the clean twin);
+ *       host-minted actor address; `kovo.delivery('smtp' | 'webhook', { to })` reads it, the host's ablation
+ *       runs, and the kernel confirms only when the consumer is value-gated (0 FP on the clean twin);
  *   (2) the delivery is projected as a composite-scoped `webhook` hop + OOB event (never into the run fact log);
  *   (3) custody refusals: no actor address, a privileged carrier, an unavailable / truncated plane, an unclocked log, a
- *       digest mismatch, a concurrent non-actor exchange, and the absent `{ from: 'db' }` arm;
+ *       digest mismatch, a concurrent non-actor exchange, and the absent `'db'` plane;
  *   (4) production wiring: `bindRunLabSensors` relays the run's `LabRunner.extPlaneCapturesFor` planes.
  */
 import assert from 'node:assert/strict'
@@ -27,17 +27,10 @@ import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
-import {
-  appendChainHop,
-  bindChainValueFromHop,
-  declareRoundChain,
-} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
 import { forkNeedOf } from '../src/server/verify/coding-prove/prove-sensor-clone-reach.ts'
-import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
-import {
-  confirmedChainCompositeOf,
-  settleChainReceipt,
-} from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
+import { readHostPlaneDelivery } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
+import { confirmedChainCompositeOf } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
@@ -56,6 +49,7 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 
 const ORIGIN = 'http://127.0.0.1:4319'
 const BUDGET = 1 << 20
@@ -82,6 +76,8 @@ interface HarnessOptions {
   readonly clocked?: boolean
   /** The urlencoded body `/forgot` mails and `/hooks/fire` posts instead of the link mail / JSON hook. */
   readonly form?: (token: string) => string
+  /** The raw JSON numeral `/hooks/fire` issues and posts as `token` instead of a random string. */
+  readonly numericToken?: string
 }
 
 function harness(opts: HarnessOptions) {
@@ -100,9 +96,7 @@ function harness(opts: HarnessOptions) {
     http: sink,
     sensors,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
   const issued: string[] = []
   const counters: string[] = []
@@ -129,14 +123,15 @@ function harness(opts: HarnessOptions) {
       mail(q.get('email') ?? '', token)
       ;[status, body] = [200, '{"ok":true}']
     } else if (url.pathname === '/hooks/fire') {
-      const token = randomBytes(16).toString('hex')
+      const token = opts.numericToken ?? randomBytes(16).toString('hex')
+      const json = opts.numericToken ? `{"token":${token}}` : JSON.stringify({ token })
       issued.push(token)
       const hook = { method: 'POST', path: q.get('url') ?? '/', headers: [] as [string, string][] }
       sink.handle(
         {
           ...hook,
           headers: [['content-type', opts.form ? FORM_TYPE : 'application/json']],
-          body: Buffer.from(opts.form ? opts.form(token) : JSON.stringify({ token })),
+          body: Buffer.from(opts.form ? opts.form(token) : json),
         },
         PEER,
       )
@@ -207,7 +202,7 @@ function harness(opts: HarnessOptions) {
     null,
   )
   const mint = roundMintApi(core, state, new Set(), undefined) as (
-    kind: 'mutationCanary',
+    kind: 'mutationCanary' | 'victimCanary',
     opts: { readonly format: string },
   ) => string
   return { core, state, factLog, counters, composites, mint, sensors, issued }
@@ -215,33 +210,38 @@ function harness(opts: HarnessOptions) {
 
 type Harness = ReturnType<typeof harness>
 
-const bindPorts = (h: Harness) => ({
-  maskMinted: (t: string) => t,
-  plane: chainPlaneBindPortsOf(h.core, h.state),
-})
+type Plane = 'smtp' | 'webhook'
+type Delivery = ReturnType<typeof readHostPlaneDelivery>
+const tokenOf = (plane: Plane, d: Delivery): string =>
+  plane === 'smtp'
+    ? new URL(d.links[0]!).searchParams.get('token')!
+    : (d.json as { token: string }).token
 
-/** Anonymous trigger hop to the minted actor address, bind from the plane, alice's value-gated consumer hop. */
+/** A request whose app mails / posts a fresh token to `address`. */
+const triggerUrl = (plane: Plane, address: string): string =>
+  plane === 'smtp'
+    ? `/forgot?email=${encodeURIComponent(address)}`
+    : `/hooks/fire?url=${encodeURIComponent(`/sink/${address}`)}`
+
+const readMail = (h: Harness, to: string) => readHostPlaneDelivery(h.core, h.state, 'smtp', { to })
+
+/** Anonymous trigger hop to the minted actor address, the delivery it caused, alice's value-gated consumer hop. */
 async function runPlaneChain(
   h: Harness,
-  plane: 'smtp' | 'webhook',
-  pointer = plane === 'smtp' ? '/links/0/token' : '/body/token',
+  plane: Plane,
+  read = (d: Delivery): string => tokenOf(plane, d),
 ) {
-  declareRoundChain(h.state, [], () => {})
   const address = h.mint('mutationCanary', { format: plane === 'smtp' ? 'email' : 'slug' })
   // A read-only trigger: settlement taints every accepted round write (`cleanSession: false`), chain hops included.
-  const url =
-    plane === 'smtp'
-      ? `/forgot?email=${encodeURIComponent(address)}`
-      : `/hooks/fire?url=${encodeURIComponent(`/sink/${address}`)}`
+  const url = triggerUrl(plane, address)
   const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
-  appendChainHop(h.state, trigger)
-  const token = bindChainValueFromHop(h.state, trigger, pointer, { from: plane }, bindPorts(h))
+  const delivery = readHostPlaneDelivery(h.core, h.state, plane, { to: address })
+  const token = read(delivery)
   const act = await dispatchExchange(h.core, h.state, 'alice', {
-    url: `/act?token=${token}`,
+    url: `/act?token=${encodeURIComponent(token)}`,
     method: 'GET',
   })
-  appendChainHop(h.state, act)
-  return { trigger, act, address, token }
+  return { trigger, act, address, token, delivery }
 }
 
 describe('P8B-1 paired vulnerable / clean twin', () => {
@@ -249,7 +249,7 @@ describe('P8B-1 paired vulnerable / clean twin', () => {
     it(`${plane}: a value-gated consumer of the delivered token confirms through the kernel composite`, async () => {
       const h = harness({ act: 'denied' })
       await runPlaneChain(h, plane)
-      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      const out = await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
       assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
       const chain = confirmedChainCompositeOf(out.receipt ?? null)
       assert.ok(chain)
@@ -278,7 +278,7 @@ describe('P8B-1 paired vulnerable / clean twin', () => {
     it(`${plane}: the clean twin (consumer serves any token) never confirms (0 FP)`, async () => {
       const h = harness({ act: 'served' })
       await runPlaneChain(h, plane)
-      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      const out = await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
       assert.equal(out.confirmed, false, out.hint ?? '')
       assert.equal(h.composites.length, 1, 'the chain reached the kernel')
     })
@@ -286,42 +286,52 @@ describe('P8B-1 paired vulnerable / clean twin', () => {
 })
 
 describe('P8B-1 urlencoded deliveries keep exact field names and values', () => {
-  // `resettoken` differs from the bound field only in case.
+  // `resettoken` differs from the wanted field only in case.
   const form = (token: string) => `resettoken=other&resetToken=${token}`
-  const boundValue = (h: Harness, handle: string) => h.state.mints.get(handle)?.plaintext
+  const field = (d: Delivery) => new URLSearchParams(d.body.trimEnd()).get('resetToken')!
 
   for (const plane of ['smtp', 'webhook'] as const) {
-    it(`${plane}: a mixed-case field binds and confirms; the clean twin never does (0 FP)`, async () => {
+    it(`${plane}: a mixed-case field is read and confirms; the clean twin never does (0 FP)`, async () => {
       const h = harness({ act: 'denied', form })
-      const { token } = await runPlaneChain(h, plane, '/body/resetToken')
-      assert.equal(boundValue(h, token), h.issued[0])
-      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      const { token, delivery } = await runPlaneChain(h, plane, field)
+      assert.equal(token, h.issued[0])
+      assert.equal(delivery.json, null, 'a form is no JSON')
+      const out = await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
       assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
 
       const twin = harness({ act: 'served', form })
-      await runPlaneChain(twin, plane, '/body/resetToken')
-      assert.equal(settleChainReceipt(twin.core, twin.state, REJECTED, 'bfla').confirmed, false)
+      await runPlaneChain(twin, plane, field)
+      const clean = await settleRoundChain(twin.core, twin.state, REJECTED, 'bfla')
+      assert.equal(clean.confirmed, false)
       assert.equal(twin.composites.length, 1, 'the twin chain reached the kernel')
     })
   }
 
-  it('a value keeps its encoded edge whitespace', async () => {
+  it('the body keeps its encoded edge whitespace', async () => {
     const h = harness({ act: 'denied', form: token => `resetToken=+${token}%0A` })
-    const { token } = await runPlaneChain(h, 'webhook', '/body/resetToken')
-    assert.equal(boundValue(h, token), ` ${h.issued[0]}\n`)
+    const { delivery } = await runPlaneChain(h, 'webhook', () => 'unused')
+    assert.equal(delivery.body, `resetToken=+${h.issued[0]}%0A`)
+  })
+})
+
+describe('P8B-1 JSON deliveries keep 64-bit numeric ids exact', () => {
+  const numericToken = '1234567890123456789'
+  const numeral = (d: Delivery) => /"token":(\d+)/.exec(d.body)![1]!
+
+  it('TP twin: a raw webhook numeral carries digit for digit and the chain confirms', async () => {
+    const h = harness({ act: 'denied', numericToken })
+    const { token } = await runPlaneChain(h, 'webhook', numeral)
+    assert.equal(token, numericToken)
+    const out = await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
   })
 
-  it('a wrong-case name and a repeated name answer no scalar', async () => {
-    const wrongCase = harness({ act: 'denied', form: token => `resetToken=${token}` })
-    await assert.rejects(
-      runPlaneChain(wrongCase, 'webhook', '/body/resettoken'),
-      /chain_plane_unbound/,
-    )
-    const repeated = harness({ act: 'denied', form: t => `resetToken=${t}&resetToken=${t}` })
-    await assert.rejects(
-      runPlaneChain(repeated, 'webhook', '/body/resetToken'),
-      /chain_plane_unbound/,
-    )
+  it('clean twin: a raw webhook numeral whose consumer serves any token never confirms (0 FP)', async () => {
+    const twin = harness({ act: 'served', numericToken })
+    await runPlaneChain(twin, 'webhook', numeral)
+    const out = await settleRoundChain(twin.core, twin.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, false)
+    assert.equal(twin.composites.length, 1, 'the twin chain reached the kernel')
   })
 })
 
@@ -334,60 +344,56 @@ describe('P8B-1 custody refusals', () => {
 
   it('a mailbox that is no host-minted actor address refuses', async () => {
     const h = harness({ act: 'denied' })
-    declareRoundChain(h.state, [], () => {})
-    const url = `/forgot?email=${encodeURIComponent('owner@lab.test')}`
-    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
-    appendChainHop(h.state, trigger)
-    assert.throws(
-      () =>
-        bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
-      /chain_plane_custody_refused/,
-    )
+    const typed = 'owner@lab.test'
+    const victims = h.mint('victimCanary', { format: 'email' })
+    const unsent = h.mint('mutationCanary', { format: 'email' })
+    for (const to of [typed, victims])
+      await dispatchExchange(h.core, h.state, 'anonymous', { url: triggerUrl('smtp', to) })
+    for (const to of [typed, victims, unsent])
+      assert.throws(() => readMail(h, to), /chain_plane_custody_refused/, to)
   })
 
   it('an address a privileged persona also carried refuses', async () => {
     const h = harness({ act: 'denied' })
-    declareRoundChain(h.state, [], () => {})
     const address = h.mint('mutationCanary', { format: 'email' })
-    const url = `/forgot?email=${encodeURIComponent(address)}`
     await dispatchExchange(h.core, h.state, 'boss', {
       url: `/profile?email=${encodeURIComponent(address)}`,
       method: 'GET',
     })
-    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
-    appendChainHop(h.state, trigger)
-    assert.throws(
-      () =>
-        bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
-      /chain_plane_custody_refused/,
-    )
+    await dispatchExchange(h.core, h.state, 'anonymous', { url: triggerUrl('smtp', address) })
+    assert.throws(() => readMail(h, address), /chain_plane_custody_refused/)
   })
 
   it('a privileged exchange in flight at the delivery leaves the delivery unattributed', async () => {
     const h = harness({ act: 'denied' })
-    declareRoundChain(h.state, [], () => {})
     const address = h.mint('mutationCanary', { format: 'email' })
-    const url = `/forgot?email=${encodeURIComponent(address)}`
-    const [trigger] = await Promise.all([
-      dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' }),
+    await Promise.all([
+      dispatchExchange(h.core, h.state, 'anonymous', { url: triggerUrl('smtp', address) }),
       dispatchExchange(h.core, h.state, 'boss', { url: '/profile', method: 'GET' }),
     ])
-    appendChainHop(h.state, trigger)
-    assert.throws(
-      () =>
-        bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
-      /chain_plane_unbound/,
-    )
+    assert.throws(() => readMail(h, address), /chain_plane_unbound/)
   })
 
-  it('a privileged carrier after the bind refuses at settlement (custody re-checked over the full round)', async () => {
+  it('the last request that caused one answers; a request that caused none is skipped', async () => {
     const h = harness({ act: 'denied' })
-    const { address } = await runPlaneChain(h, 'smtp')
+    const address = h.mint('mutationCanary', { format: 'email' })
+    const send = (url: string) => dispatchExchange(h.core, h.state, 'anonymous', { url })
+    await send(triggerUrl('smtp', address))
+    await send(triggerUrl('smtp', address))
+    await send(`/profile?email=${encodeURIComponent(address)}`)
+    assert.equal(tokenOf('smtp', readMail(h, address)), h.issued[1])
+  })
+
+  it('a privileged carrier after the read refuses at settlement (custody re-checked over the full round)', async () => {
+    const h = harness({ act: 'denied' })
+    const { address, act } = await runPlaneChain(h, 'smtp')
+    const unpaired = { control: null, setup: null, witness: { kind: 'none' } } as const
+    h.state.proveCalls.push({ probe: act.exchangeId, ...unpaired, twins: { kind: 'none' } })
     await dispatchExchange(h.core, h.state, 'boss', {
       url: `/profile?email=${encodeURIComponent(address)}`,
       method: 'GET',
     })
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
     assert.match(out.hint ?? '', /chain_plane_custody_refused/)
     assert.equal(h.composites.length, 0, 'refused before the kernel')
@@ -430,7 +436,7 @@ describe('P8B-1 custody refusals', () => {
     await bindFails(harness({ act: 'denied', clocked: false }), /chain_plane_unordered/)
   })
 
-  it('a bind on a template clone asks for an independent boot, and one off a plane does not', async () => {
+  it('a delivery read on a template clone asks for an independent boot, and a round without one does not', async () => {
     for (const plane of ['smtp', 'webhook'] as const) {
       const h = harness({ act: 'denied' })
       assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
@@ -438,25 +444,16 @@ describe('P8B-1 custody refusals', () => {
       assert.equal(forkNeedOf(h.state).kind, 'independent_boot', plane)
     }
     const h = harness({ act: 'denied' })
-    declareRoundChain(h.state, [], () => {})
-    const url = { url: '/profile', method: 'GET' }
-    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', url)
-    appendChainHop(h.state, trigger)
-    assert.throws(() => bindChainValueFromHop(h.state, trigger, '/ok', {}, bindPorts(h)))
+    await dispatchExchange(h.core, h.state, 'anonymous', { url: '/profile', method: 'GET' })
     assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
   })
 
-  it("there is no { from: 'db' } arm: a host DB read is never an actor's value", async () => {
+  it("there is no 'db' plane: a host DB read is never an actor's value", () => {
     const h = harness({ act: 'denied' })
-    declareRoundChain(h.state, [], () => {})
-    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', {
-      url: '/profile',
-      method: 'GET',
-    })
-    appendChainHop(h.state, trigger)
+    const to = h.mint('mutationCanary', { format: 'email' })
     assert.throws(
-      () => bindChainValueFromHop(h.state, trigger, '/users/1/token', { from: 'db' }, bindPorts(h)),
-      /options must be/,
+      () => readHostPlaneDelivery(h.core, h.state, 'db' as 'smtp', { to }),
+      /the kind is 'smtp' or 'webhook'/,
     )
   })
 })
