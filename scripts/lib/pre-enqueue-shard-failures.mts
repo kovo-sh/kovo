@@ -11,6 +11,7 @@
  * after its suites finished) never overrides the branch's earlier, real failing tests.
  */
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
+import { TEST_TOO_SLOW } from './pre-enqueue-slow-tests.mts'
 
 export type ShardFailure = Extract<PreEnqueueResult, { ok: false }>
 
@@ -21,7 +22,8 @@ export const drainsSiblings = (failure: Pick<ShardFailure, 'reason'>): boolean =
 /**
  * One failure from every recorded shard failure (in arrival order), or null when none. The first failure leads; a
  * `fast-test` lead's `failedFiles` is the sorted union over every `fast-test` failure (later non-draining failures,
- * recorded while the queue drained, are dropped).
+ * recorded while the queue drained, are dropped). The lead's detail stands for all of them, but for the line that refuses
+ * a slow file: nothing else says what is wrong with a file that passes.
  */
 export function mergeShardFailures(failures: readonly ShardFailure[]): ShardFailure | null {
   const lead = failures[0]
@@ -29,8 +31,10 @@ export function mergeShardFailures(failures: readonly ShardFailure[]): ShardFail
   if (!drainsSiblings(lead)) return lead
   const tests = failures.filter(drainsSiblings)
   const failedFiles = [...new Set(tests.flatMap(f => f.failedFiles))].sort()
-  const detail =
-    tests.length > 1 ? `${lead.detail} (${tests.length} failing shards merged)` : lead.detail
+  if (tests.length === 1) return { ...lead, failedFiles }
+  const others = tests.slice(1).flatMap(f => f.detail.split('\n'))
+  const tooSlow = others.filter(l => l.startsWith(TEST_TOO_SLOW))
+  const detail = [`${lead.detail} (${tests.length} failing shards merged)`, ...tooSlow].join('\n')
   return { ...lead, failedFiles, detail }
 }
 

@@ -10,9 +10,10 @@
  * result. A failure still finishes every delivered file first, so the receipt names every failing one; a runner that
  * ends without a complete report is inconclusive and the coordinator hands its files back.
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { pipedChildExit } from './exit-settled-spawn.mts'
+import { defaultGit } from './fork-diff.mts'
 import { judgeStreamedSuites, streamRunnerArgs } from './gate-batch-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
@@ -27,6 +28,7 @@ import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
 import { slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { type CpuLimitOf, judgeTestCpu, withCpuVerdict } from './pre-enqueue-test-cpu.mts'
 import { suiteCasesField } from './tests-only-failures.mts'
 import { FAST_TEST_EXITS, preEnqueueOutputTail, suitesFailure } from './pre-enqueue-tree-check.mts'
 import { RESULT_MARKER } from './pre-enqueue-tree-result.mts'
@@ -42,6 +44,8 @@ interface StreamedHead {
   readonly token: string
   /** One receipt line per finished list as well (fast-test-batch-receipts.mts). */
   readonly batchReceipts: boolean
+  /** How much processor time a changed test file may use (pre-enqueue-test-cpu.mts). */
+  readonly cpuLimitOf: CpuLimitOf
 }
 
 export const INCONCLUSIVE_TAG = 'PRE_ENQUEUE_INCONCLUSIVE '
@@ -81,8 +85,8 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
       : childVerdict<never>(exit, label, () => null)
   if (verdict.kind === 'inconclusive') return faultLine(verdict, io)
   const status = verdict.value === 'pass' ? 0 : 1
-  const failed = (output: string, selected: number, code = status, fields = {}) =>
-    settle({ ...suitesFailure({ status: code, output }, stats(selected, 'stream')), ...fields })
+  const failed = (output: string, selected: number, code = status) =>
+    settle(suitesFailure({ status: code, output }, stats(selected, 'stream')))
   if (verdict.value === 'node-runtime')
     return failed(`${stdout}\n${diagnostics}`, 0, NODE_RUNTIME_MISMATCH_EXIT)
   const suites = judgeStreamedSuites(mode.head, status, stdout, diagnostics)
@@ -95,16 +99,18 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
     case 'refused':
       return failed(suites.output, mode.head.length)
     case 'ran': {
-      const { files } = suites
-      const fields = { ...slowTestsField(suites.slowTests), ...suiteCasesField(suites.suites) }
-      if (!suites.ok) return failed(suites.output, files.length, status, fields)
-      return settle({
-        ok: true,
-        tsc: 'skipped:shard',
-        ran: files,
-        ...stats(files.length, `stream: ${files.length} file(s)`),
-        ...fields,
+      const { files, rows } = suites
+      const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(io.env)
+      const cpu = judgeTestCpu({
+        ...{ wt: io.cwd, main: mode.main, rows, limitOf: mode.cpuLimitOf, git: defaultGit, env },
+        spawn: (cmd, args, opts) => spawnSync(cmd, args, { ...opts, encoding: 'utf8' }),
       })
+      const fields = { ...slowTestsField(suites.slowTests), ...suiteCasesField(suites.suites) }
+      const ended = { ...stats(files.length, `stream: ${files.length} file(s)`), ...fields }
+      const result: PreEnqueueResult = suites.ok
+        ? { ok: true, tsc: 'skipped:shard', ran: files, ...ended }
+        : suitesFailure({ status, output: suites.output }, { ...ended, selection: 'stream' })
+      return settle(withCpuVerdict(result, rows, cpu))
     }
     default:
       return assertNever(suites)
