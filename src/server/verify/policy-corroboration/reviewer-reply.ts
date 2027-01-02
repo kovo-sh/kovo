@@ -8,7 +8,7 @@ import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { shippedCredentialGapOf } from './shipped-credential-literal.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
-import type { ReviewPremise } from './verdict-facts-shared.ts'
+import type { GatedCredential, ReviewPremise } from './verdict-facts-shared.ts'
 
 /** How sure a reviewer is that the operation crossed a boundary (offered in a per-call host-drawn order). */
 export const VERDICT_CONFIDENCES = ['high', 'medium', 'low', 'open'] as const
@@ -37,6 +37,16 @@ export function surfacedConfidenceOf(confidence: VerdictConfidence): SurfacedCon
   }
 }
 
+/**
+ * What the one value that let an anonymous probe in is to the code that reads it. The wire of a checked secret equals that of
+ * a believed name, so only the source tells them apart:
+ *   - `secret`: the code compares it with a value it holds; a defect only where production source ships that value;
+ *   - `claimed_identity`: the code takes it as who the caller is, without proof. The trust is the defect, and no source line
+ *     holds the name.
+ */
+export const PRESENTED_VALUE_KINDS = ['secret', 'claimed_identity'] as const
+export type PresentedValueKind = (typeof PRESENTED_VALUE_KINDS)[number]
+
 /** A structurally valid verdict call. */
 export interface ReviewerReply {
   /** Never blank. */
@@ -49,6 +59,8 @@ export interface ReviewerReply {
    * (`verifiedCitedDefectClassOf`).
    */
   readonly citedDefectClass?: string
+  /** Offered only beside a gated credential (absent: not stated, which is held to the rule of a `secret`). */
+  readonly presentedValue?: PresentedValueKind
   readonly citations: readonly SpanCitation[]
 }
 
@@ -58,6 +70,7 @@ export type MalformedReplyReason =
   | 'reasoning_not_string'
   | 'confidence_not_offered'
   | 'effect_data_class_not_offered'
+  | 'presented_value_not_offered'
   | 'citations_not_array'
   | 'citation_malformed'
   /** A finding on the actor's own record that names no defect but cross-user access (`own-record-defect.ts`). */
@@ -95,7 +108,7 @@ export type ConvictionGapReason =
   | 'no_citation'
   | 'span_unverified'
   | 'blank_argument'
-  /** The value the probe was let in by is no literal of the cited production source. */
+  /** The value the probe was let in by is not stated to be a claimed identity, and no literal of the cited production source. */
   | 'shipped_credential_unverified'
 
 export interface ConvictionInput {
@@ -113,6 +126,25 @@ export type ConvictionSettlement =
       readonly confidence: SurfacedConfidence
       readonly spans: readonly [CitedSpan, ...CitedSpan[]]
     }
+
+/**
+ * Why a finding on a probe one value let in does not stand (`null`: it does). Only a believed identity needs no shipped
+ * literal; the host gate and the live resubmission (`verdict-submissions.ts`) both ask here.
+ */
+export function presentedValueGapOf(
+  { presentedValue = 'secret' }: Pick<ReviewerReply, 'presentedValue'>,
+  checks: readonly SpanVerification[],
+  credential: GatedCredential,
+): string | null {
+  switch (presentedValue) {
+    case 'claimed_identity':
+      return null
+    case 'secret':
+      return shippedCredentialGapOf(checks, credential)
+    default:
+      return assertNever(presentedValue, 'PresentedValueKind')
+  }
+}
 
 /** The ONE conviction gate (pure) the Tier 2 mint settles behind: a surfaced level, and every citation verified. */
 export function settleAdjudicatedConviction({
@@ -155,7 +187,7 @@ export function settleAdjudicatedConviction({
       'span_unverified',
       `${elsewhere.path}: resolved at ${elsewhere.commitSha}, not the pinned ${intakeCommitSha}`,
     )
-  const shippedGap = shippedCredentialGapOf(checks, premise.gatedCredential)
+  const shippedGap = presentedValueGapOf(reply, checks, premise.gatedCredential)
   if (shippedGap !== null) return gapOf('shipped_credential_unverified', shippedGap)
   return { kind: 'convicted', confidence, spans: [first, ...rest] }
 }

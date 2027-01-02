@@ -24,8 +24,7 @@ import {
   type AttorneyInvocation,
   type SubmitVerdictCall,
 } from './attorney-runner.ts'
-import { surfacedConfidenceOf, type ReviewerReply } from './reviewer-reply.ts'
-import { shippedCredentialGapOf } from './shipped-credential-literal.ts'
+import { presentedValueGapOf, surfacedConfidenceOf, type ReviewerReply } from './reviewer-reply.ts'
 import {
   rejectedSpanText,
   verifyCitedSpans,
@@ -76,8 +75,9 @@ function comparedArgumentsOf(rawArguments: string): unknown {
 function citationFaultOf(
   { gatedCredential }: AttorneyBrief,
   { repo, liveness }: CitationSource,
-  { confidence, citations }: ReviewerReply,
+  reply: ReviewerReply,
 ): string | null {
+  const { confidence, citations } = reply
   const surfaces = surfacedConfidenceOf(confidence) !== null
   if (!surfaces && confidence !== 'open') return null
   const checks = verifyCitedSpans(liveness, repo, citations)
@@ -96,13 +96,14 @@ function citationFaultOf(
       ...rejected,
       'Re-read the cited files and correct or remove every such citation.',
     ].join('\n')
-  const shipped = shippedCredentialGapOf(checks, gatedCredential)
+  const shipped = presentedValueGapOf(reply, checks, gatedCredential)
   return shipped === null
     ? null
     : [
         `rejected (shipped_credential_unverified): ${shipped}.`,
         'If production source commits the value as a literal, cite the line that holds it. If each deployment or operator sets ' +
-          'the value, or only a test, a seed, a document or an example holds it, the guard accepted a credential by design.',
+          'the value, or only a test, a seed, a document or an example holds it, the guard accepted a credential by design. If the code compares it with no secret and takes it as who the ' +
+          'caller is, state presentedValue claimed_identity and cite the lines that trust it.',
       ].join('\n')
 }
 
