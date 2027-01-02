@@ -6,7 +6,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
-import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
+import { keyPlace, keyReceived, keyReceivedText, noteKeyWord, withReceivedKey } from './model-key-state.mjs'
 import {
   aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish,
 } from './model-providers.mjs'
@@ -19,7 +19,6 @@ import {
   advance,
   agentDriven,
   applyOutcome,
-  endKeyUnsaid,
   initialSetupState,
   isPassed,
   loadSetupState,
@@ -139,8 +138,8 @@ import { explicitApp, setupDeps } from './setup-deps.mjs'
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
-/** The options that say something about a key. */
-const KEY_WORDS = ['key-stdin', 'model-key', 'found-key', 'skip-model-key', 'model-provider', 'browser-signin']
+/** The options that say something about a key. Noted at the door of setup: the call can end long before it has its turn. */
+const KEY_WORDS = ['key-stdin', 'key-prompt', 'model-key', 'found-key', 'skip-model-key', 'model-provider', 'browser-signin', 'reset']
 /** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
 /** @param {object} overrides setup port overrides for hermetic flow tests */
@@ -235,6 +234,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       const isForStep = code === '' || codeEnd?.kind === 'key' || codeEnd?.kind === 'failed' || !hasKey(ctx, home)
       flags = { ...flags, 'signin-code': '', ...(isForStep ? { 'model-key': true } : {}) }
     }
+    if (KEY_WORDS.some(flag => flags[flag] !== undefined)) noteKeyWord(home)
     /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
     const keepWithoutTurn = async () => {
       if (!flags['key-stdin']) return null
@@ -417,7 +417,6 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     rmSync(pendingKeyFile(home), { force: true })
   }
 
-  if (KEY_WORDS.some(flag => flags[flag] !== undefined)) endKeyUnsaid(home, ctx.now())
   let state = loadSetupState(home, ctx.now())
   // An agent's call marks setup agent-driven: a `--key-prompt` in the user's terminal then saves the key and stops.
   const driven = recordDriver(state, surface, ctx.now())

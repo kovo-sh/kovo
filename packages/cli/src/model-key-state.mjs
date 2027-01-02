@@ -1,6 +1,8 @@
 // Where the model key of this install stands, worked out from what is on disk. Every answer of `kovo setup` and `kovo status`
 // carries it (`setup-envelope.mjs`), so an agent sees at once that a key arrived, also while Kovo itself cannot run yet.
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileDurable } from './durable-write.mjs'
 import { keyLine } from './key-line.mjs'
 import { keyName, wantedPlace } from './model-providers.mjs'
 import { listenerFailure, pendingKeyFile, pendingKeyPlace, signInNow, signInStatePath } from './openrouter-signin.mjs'
@@ -71,14 +73,24 @@ export function modelKeyState(ctx, home) {
   if (failure !== undefined && KEY_STAGES.includes(failure.stage)) return { kind: 'refused', failure }
   if (listener?.kind === 'waiting') return { kind: 'waiting' }
   if (step.status === 'skipped' || state.modelKeyChoice === 'skip') return { kind: 'skipped' }
-  return { kind: state.keptKey !== undefined || serverMayHaveKey(home, state) ? 'earlier_install' : 'missing' }
+  return { kind: serverMayHaveKey(home, state) ? 'earlier_install' : 'missing' }
 }
 
-/**
- * This Kovo has a server, maybe from before setup, and the user has said nothing about a key: only then one that is there counts. A key
- * that was refused while another setup was at work is on record only as the line. @param {string} home @param {SetupState} state
- */
-export const serverMayHaveKey = (home, state) => state.keyUnsaid === true && keyLine(home) === null && existsSync(sessionPath(home))
+/** There once the user has said anything about a key in this home, in whatever call. Only a purge deletes it. @param {string} home */
+const keyWordFile = home => join(home, 'key-word')
+
+/** Needs no turn at setup. @param {string} home */
+export function noteKeyWord(home) {
+  try {
+    if (!existsSync(keyWordFile(home))) writeFileDurable(keyWordFile(home), '', 0o600)
+  } catch (error) {
+    throw new CliError(`Kovo stopped, because it cannot write to its folder ${home}: ${/** @type {Error} */ (error).message}`)
+  }
+}
+
+/** May a key count that the server has already: one of setup's own, or any? @param {string} home @param {SetupState} state */
+export const serverMayHaveKey = (home, state) =>
+  state.keptKey !== undefined || (state.isFirst === true && !existsSync(keyWordFile(home)) && existsSync(sessionPath(home)))
 
 /** @param {string} kind @param {string | number | null} at when @returns {End} */
 const keyEnd = (kind, at) => ({ thing: MODEL_KEY, mark: `${kind} ${at}` })

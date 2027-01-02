@@ -74,7 +74,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
  *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
- *   keyUnsaid?:true,
+ *   isFirst?:true,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -89,7 +89,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
  *   `namedApp` is the app an option named, until the app step has run;
- *   `keyUnsaid`: no setup was on record when this state was made, and nobody has said anything about a key since ({@link endKeyUnsaid});
+ *   `isFirst`: the first setup in this home, which a reset ends and an uninstall does not (`serverMayHaveKey` in `model-key-state.mjs`);
  *   `setupId` names this setup together with the server it has ({@link withNewId}); absent for the first one
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
@@ -246,7 +246,7 @@ export function validateSetupState(value) {
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
-  if (value.keyUnsaid !== undefined && value.keyUnsaid !== true) return 'invalid keyUnsaid'
+  if (value.isFirst !== undefined && value.isFirst !== true) return 'invalid isFirst'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
   if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
@@ -381,7 +381,7 @@ export function loadSetupState(kovoHome, nowMs) {
   try {
     raw = readPrivateFile(path)
   } catch (error) {
-    if (error && error.code === 'ENOENT') return { ...initialSetupState(nowMs), keyUnsaid: true }
+    if (error && error.code === 'ENOENT') return { ...initialSetupState(nowMs), isFirst: true }
     throw new CliError(`Cannot read ${path}: ${error.message}`, {
       hint: 'kovo setup --reset --json',
     })
@@ -434,12 +434,6 @@ export function saveSetupState(kovoHome, state) {
   writeFileDurable(setupStatePath(kovoHome), `${JSON.stringify(state, null, 2)}\n`, 0o600)
 }
 
-/** A word about a key, or the key step has its turn: from now on a key that the server has already does not count by itself. */
-export function endKeyUnsaid(/** @type {string} */ home, /** @type {number} */ nowMs) {
-  const { keyUnsaid, ...state } = loadSetupState(home, nowMs)
-  if (keyUnsaid) saveSetupState(home, state)
-}
-
 /** Load, apply `outcome` to `step`, persist atomically; returns the new state. `workedMs`: see {@link applyOutcome}. */
 export function advance(kovoHome, step, outcome, nowMs, workedMs = null) {
   const next = applyOutcome(loadSetupState(kovoHome, nowMs), step, outcome, nowMs, workedMs)
@@ -456,7 +450,7 @@ export function advance(kovoHome, step, outcome, nowMs, workedMs = null) {
 export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const before = loadSetupState(kovoHome, nowMs)
   const key = before.steps.model_key
-  const keptKey = key.status === 'done' ? key.details : before.keptKey
+  const keptKey = before.declinedKeyPlace !== undefined ? undefined : key.status === 'done' ? key.details : before.keptKey
   const engine = linuxEngine(before)
   const answers = {
     ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
@@ -464,9 +458,9 @@ export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
     ...(before.usedModels === undefined ? {} : { usedModels: before.usedModels }),
     ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
   }
-  // Without a file a later setup begins for the first time, which it does not once the user has said something about a key.
-  if (before.keyUnsaid && Object.keys(answers).length === 0) rmSync(setupStatePath(kovoHome), { force: true })
-  else saveSetupState(kovoHome, { ...initialSetupState(nowMs), ...answers })
+  // With nothing to keep the home is as before setup, also for `kovo up`. One that was not the first stays so.
+  if (before.isFirst && Object.keys(answers).length === 0) rmSync(setupStatePath(kovoHome), { force: true })
+  else saveSetupState(kovoHome, { ...initialSetupState(nowMs), isFirst: before.isFirst, ...answers })
 }
 
 /**

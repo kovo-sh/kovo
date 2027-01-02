@@ -5,11 +5,17 @@
 import assert from 'node:assert/strict'
 import fs, { existsSync, readFileSync, rmSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
 import test from 'node:test'
 import { MODEL_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
 import { prepareOpenRouter } from '../packages/cli/src/openrouter-auth.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
-import { loadSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
+import {
+  initialSetupState,
+  loadSetupState,
+  resetKeepingAnswers,
+  saveSetupState,
+} from '../packages/cli/src/setup-state.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { limitsOf, withModelServer } from './helpers/cli-model-server.ts'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
@@ -110,24 +116,29 @@ test('after a reinstall, a key of another provider the user names still switches
 
 const V1017 = 'deepseek/deepseek-v4.1-flash-1017'
 
+/** As in the home of a Kovo from before setup: no record of one, and no word about a key. */
+function forgetSetup(h) {
+  rmSync(h.stateFile)
+  rmSync(join(h.home, 'key-word'), { force: true })
+}
 /** The server of a Kovo in use, with the one model `own` (1017), and nothing on record of a setup. */
 async function withoutRecord(t, first = []) {
   const h = await withModelServer(t, first)
   if (first.length === 0) await h.edit(h.own, { model: V1017 })
-  rmSync(h.stateFile)
+  forgetSetup(h)
   h.events.length = 0
   const ids = () => h.on().map(({ id }) => id)
   const asked = name => h.events.filter(event => event === name).length
   return { ...h, ids, asked }
 }
 /** A plain uninstall, which keeps the data. */
-async function uninstall(h) {
+async function uninstall(h, ...args) {
   const runner = async () => ({ code: 1, stdout: '', stderr: '' })
-  const out = await h.cli(['uninstall', '--json'], { runner })
+  const out = await h.cli(['uninstall', '--json', ...args], { runner })
   assert.equal(out.envelope.status, 'ok', out.stdout)
 }
 /** Setup went on without a question about a key. */
-const goesOn = out => assert.equal(out.data.next.step, 'app', out.stdout)
+const goesOn = out => assert.equal(out.data.next?.step, 'app', out.stdout)
 const asksForKey = out => {
   assert.equal(out.envelope.status, 'needs_human', out.stdout)
   assert.equal(out.data.next.step, 'model_key', out.stdout)
@@ -162,6 +173,8 @@ const REFUSED = async () => ({
   ...{ kind: 'needs_human', stage: 'key_check', action: 'Retry.', url: null },
   reason: 'OpenRouter rejected that key; sign in again or paste a different key.',
 })
+/** The user is asked for a key to type, and this is what comes of it. */
+const typed = end => ({ setup: { promptKey: async () => ({ kind: end }) } })
 /** All that says something about a key without giving Kovo one that works. */
 const WORDS = {
   'a sign-in link that was asked for': h => h.run(['--model-key']),
@@ -170,17 +183,87 @@ const WORDS = {
   'a yes, with no key there': h => h.run(['--found-key', 'yes']),
   'another provider': h => h.run(['--model-provider', 'fireworks']),
   'a reset': h => h.run(['--reset']),
+  'a typed key that is cancelled': h => h.run(['--key-prompt'], typed('cancelled')),
+  'a typed key that is none': h => h.run(['--key-prompt'], typed('invalid')),
+  'a typed key without a terminal': h => h.run(['--key-prompt'], typed('no_tty')),
   'a piped key that is refused': h =>
     h.run(['--key-stdin'], { setup: { prepareOpenRouter: REFUSED } }),
   'a key in the environment that is refused': h =>
     h.run([], { env: { OPENROUTER_API_KEY: SECOND }, setup: { prepareOpenRouter: REFUSED } }),
-  'a piped key that is refused while another setup is at work': async h => {
-    const lock = acquireSetupLock(h.home, Date.now(), process.ppid)
-    await h.run(['--key-stdin'], { setup: { prepareOpenRouter: REFUSED } })
-    lock.release()
-    return h.run([])
+}
+
+/** While another setup is at work. */
+async function whileBusy(h, call) {
+  const lock = acquireSetupLock(h.home, Date.now(), process.ppid)
+  const out = await call()
+  lock.release()
+  return out
+}
+/** The ends of a call that never has its turn at setup. */
+const EARLY_ENDS = {
+  'another setup is at work': async (h, args, more) => {
+    const out = await whileBusy(h, () => h.run(args, more))
+    // A piped key that is refused is the news then.
+    if (args[0] !== '--key-stdin') assert.equal(out.data.setupRun?.kind, 'already_running')
+  },
+  'the app folder is refused': async (h, args, more) => {
+    const cwd = '\\\\wsl.localhost\\Ubuntu\\home\\me\\shop'
+    const out = await h.run(args, { ...more, platform: 'win32', cwd })
+    if (args[0] !== '--key-stdin') assert.equal(out.data.next?.step, 'app', out.stdout)
   },
 }
+/** Every option that says something about a key. */
+const KEY_ARGS = [
+  ['--found-key', 'no'],
+  ['--found-key', 'yes'],
+  ['--model-key'],
+  ['--browser-signin'],
+  ['--model-provider', 'fireworks'],
+  ['--skip-model-key'],
+  ['--reset'],
+  ['--key-stdin'],
+]
+
+test('a word about a key counts in the next call, also when its own call ended before its turn at setup', async t => {
+  const h = await withoutRecord(t)
+  for (const [end, call] of Object.entries(EARLY_ENDS))
+    for (const args of KEY_ARGS) {
+      t.diagnostic(`${args.join(' ')}: ${end}`)
+      await call(h, args, { setup: { prepareOpenRouter: REFUSED } })
+      asksForKey(await h.run([]))
+      assert.deepEqual(h.ids(), [h.own])
+      forgetSetup(h)
+    }
+  for (const call of Object.values(EARLY_ENDS)) await call(h, [], {})
+  goesOn(await h.run([]))
+})
+
+test('a no in another call, while setup asks the server for its models, still counts', async t => {
+  const h = await withoutRecord(t)
+  const { listModels } = h.answers
+  let other
+  h.answers.listModels = async () => {
+    h.answers.listModels = listModels
+    // To the other call the one at work is another process.
+    rmSync(join(h.home, 'run', 'setup.lock'))
+    other = await whileBusy(h, () => h.run(['--found-key', 'no']))
+    return listModels()
+  }
+  const out = await h.run([])
+  assert.equal(other.data.setupRun?.kind, 'already_running', other.stdout)
+  asksForKey(out)
+  assert.doesNotMatch(out.data.message, /Kovo uses/)
+})
+
+test('a key piped while another setup is at work is gone with an uninstall, and the older one of the server is not used', async t => {
+  const h = await withoutRecord(t)
+  const out = await whileBusy(h, () => h.pipe(SECOND))
+  assert.match(out.data.message, /^Your OpenRouter key was received/)
+  await uninstall(h)
+  asksForKey(await h.run([]))
+  await uninstall(h, '--purge')
+  assert.ok(!existsSync(join(h.home, 'key-word')), 'a purge forgets that, too')
+})
 
 test('after any word about a key setup asks for one, also in the next call and after an uninstall that keeps the data', async t => {
   const h = await withoutRecord(t)
@@ -191,19 +274,40 @@ test('after any word about a key setup asks for one, also in the next call and a
     await uninstall(h)
     asksForKey(await h.run([]))
     assert.deepEqual(h.ids(), [h.own], 'it is used until there is another')
-    rmSync(h.stateFile)
+    forgetSetup(h)
   }
+  saveSetupState(h.home, initialSetupState(0))
+  await uninstall(h)
+  asksForKey(await h.run([]))
+  forgetSetup(h)
   resetKeepingAnswers(h.home, 0, false)
   assert.ok(!existsSync(h.stateFile), 'an uninstall without a setup on record makes none')
+  const runtime = { setting: 'vm', engine: 'vm' }
+  saveSetupState(h.home, { ...loadSetupState(h.home, 0), runtime })
+  resetKeepingAnswers(h.home, 0, true)
+  assert.deepEqual(h.state().runtime, runtime)
   goesOn(await h.run([]))
 })
 
-test('a no to the key that an uninstall had kept holds after the next uninstall', async t => {
-  const h = await withModelServer(t)
-  await uninstall(h)
-  asksForKey(await h.run(['--found-key', 'no']))
-  await uninstall(h)
-  asksForKey(await h.run([]))
+test('a no to a key that was there holds after an uninstall, also when setup had taken that key', async t => {
+  const kept = await withModelServer(t)
+  await uninstall(kept)
+  const taken = await withModelServer(t)
+  await uninstall(taken)
+  goesOn(await taken.run([]))
+  const ofServer = await withoutRecord(t, ['--model-provider', 'fireworks'])
+  goesOn(await ofServer.run([]))
+  for (const h of [kept, taken, ofServer]) {
+    const no = await h.run(['--found-key', 'no'])
+    asksForKey(no)
+    if (h === ofServer) assert.match(no.data.message, /Fireworks provides it/)
+    await uninstall(h)
+    asksForKey(await h.run([]))
+    assert.ok(h.find(h.own).enabled, 'it is used until there is another')
+  }
+  goesOn(await taken.pipe(SECOND))
+  await uninstall(taken)
+  goesOn(await taken.run([]))
 })
 
 test('a "later" is heard: the provider the user named stays the wanted one, and the model of the server stays on', async t => {
@@ -228,27 +332,44 @@ test('a key from the environment comes before the one of the server, and a model
   assert.ok(h.ids().includes(mine))
 })
 
-test('a reset that cannot write its new state leaves the old one as it was', async t => {
-  const h = await withoutRecord(t)
-  goesOn(await h.run([]))
-  const before = readFileSync(h.stateFile, 'utf8')
+/** What `call` answers while the disk has no space for a new `file`. */
+async function withoutSpaceFor(file, call) {
   const { openSync } = fs
   let failed = 0
   fs.openSync = (path, ...rest) => {
-    if (!String(path).startsWith(`${h.stateFile}.`)) return openSync(path, ...rest)
+    if (!String(path).startsWith(`${file}.`)) return openSync(path, ...rest)
     failed++
     throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
   }
   syncBuiltinESMExports()
   try {
-    assert.equal((await h.run(['--reset'])).envelope.status, 'error')
+    const out = await call()
+    assert.equal(out.envelope.status, 'error', out.stdout)
+    assert.equal(failed, 1)
+    return out
   } finally {
     fs.openSync = openSync
     syncBuiltinESMExports()
   }
-  assert.equal(failed, 1)
+}
+
+test('a reset that cannot write its new state leaves the old one as it was', async t => {
+  const h = await withoutRecord(t)
+  goesOn(await h.run([]))
+  const before = readFileSync(h.stateFile, 'utf8')
+  await withoutSpaceFor(h.stateFile, () => h.run(['--reset']))
   assert.equal(readFileSync(h.stateFile, 'utf8'), before)
   asksForKey(await h.run(['--reset']))
+})
+
+test('a word about a key that Kovo cannot note ends the call at once, with the reason', async t => {
+  const h = await withoutRecord(t)
+  const no = () => h.run(['--found-key', 'no'])
+  const out = await withoutSpaceFor(join(h.home, 'key-word'), no)
+  const said = `Kovo stopped, because it cannot write to its folder ${h.home}: ENOSPC: no space left on device`
+  assert.equal(out.data.message ?? out.envelope.error?.message, said, out.stdout)
+  assert.deepEqual(h.events, [])
+  assert.ok(!existsSync(h.stateFile))
 })
 
 test('of several models that are switched on, the first in use decides, and all stay on', async t => {
@@ -261,6 +382,21 @@ test('of several models that are switched on, the first in use decides, and all 
   assert.doesNotMatch(out.data.message, /is not limited to/)
   assert.equal(h.state().steps.model_key.details.profileId, first)
   assert.deepEqual(h.ids(), on)
+})
+
+test("a first model in use at an address of the user is not setup's to judge, so setup asks; one that is off or has lost its key does not count", async t => {
+  const gateway = { name: 'Gateway', endpoint: 'https://gateway.example.com/v1', key: SECOND }
+  const h = await withoutRecord(t)
+  const first = await h.add(h.own, { ...gateway, priority: 200 })
+  assert.deepEqual(h.ids(), [first, h.own])
+  asksForKey(await h.run([]))
+  for (const spoil of [h.loseKey, id => h.toggle(id, false)]) {
+    forgetSetup(h)
+    await spoil(first)
+    const out = await h.run([])
+    goesOn(out)
+    assert.match(out.data.message, /^Kovo uses the OpenRouter key of the AI model "OpenRouter /)
+  }
 })
 
 test('a refused key, a model that is off, and a server that does not say all of it: setup asks as before', async t => {
