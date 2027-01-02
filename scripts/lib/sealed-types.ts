@@ -108,9 +108,11 @@ export function sealedImportResolver(
     const path = join(root, rel)
     const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
     const names = new Set(
-      [...text.matchAll(/^\s*(?:export\s+)?(?:declare\s+)?(?:abstract\s+)?(?:type|interface|class|enum)\s+([\w$]+)/gm)].map(
-        m => m[1]!,
-      ),
+      [
+        ...text.matchAll(
+          /^\s*(?:export\s+)?(?:declare\s+)?(?:abstract\s+)?(?:type|interface|class|enum)\s+([\w$]+)/gm,
+        ),
+      ].map(m => m[1]!),
     )
     declared.set(rel, names)
     return names

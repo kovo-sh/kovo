@@ -75,8 +75,7 @@ export const wireOpId = Object.freeze({
     return brandOpId(`${RPC_BATCH_PREFIX}${members.join(',')}`)
   },
   rpcInvalidMember: brandOpId(`${RPC_CALL_PREFIX}${INVALID_MEMBER}`),
-  /** The op id of a JSON-RPC request a WebSocket frame carried. */
-  inWs: (rpc: CodecRequestMatch<'jsonrpc'>): WireOpId => brandOpId(`msg:${rpc.opId}`),
+  inWs: (opId: WireOpId): WireOpId => brandOpId(`msg:${opId}`),
   /** A wire type spelling a codec sentinel (`handshake`, `unknown`) takes a leading `\`, which no other token yields. */
   wsTyped: (type: string): WireOpId => brandOpId(`msg:${escWsToken(type)}`),
   wsGraphql: (typed: WireOpId, gqlOpId: string): WireOpId => brandOpId(`${typed}|${gqlOpId}`),
@@ -154,7 +153,7 @@ export function jsonRpcArgsDecodable(bodyJson: unknown): boolean {
  */
 export function decodeJsonRpcRequest(
   req: ProtocolRequestView,
-): CodecRequestMatch<'jsonrpc'> | null {
+): (CodecRequestMatch<'jsonrpc'> & { readonly opId: WireOpId }) | null {
   const bodyJson = bodyJsonOf(req.body)
   const isBatch = Array.isArray(bodyJson)
   const all: readonly unknown[] = isBatch ? bodyJson : [bodyJson]
@@ -191,9 +190,9 @@ export function decodeJsonRpcRequest(
   }
 }
 
-/** The sub-operation id of one decoded call (`jsonrpc:+invalid` for an undecodable member). */
-export const rpcCallOpId = (c: JsonRpcDecodedCall): string =>
-  c.kind === 'call' ? c.opId : wireOpId.rpcInvalidMember
+/** The sub-operation id of one decoded call, which {@link decodeJsonRpcRequest} made (`jsonrpc:+invalid` for an undecodable member). */
+export const rpcCallOpId = (c: JsonRpcDecodedCall): WireOpId =>
+  c.kind === 'call' ? (c.opId as WireOpId) : wireOpId.rpcInvalidMember
 
 /** A batch that keeps no exact member list refuses its whole reply. */
 export const rpcBatchRefused = (

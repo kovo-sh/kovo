@@ -57,8 +57,7 @@ export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
 }
 
 /** A section without a header (and without a prototype), for a caller that adds lower-cased names itself. */
-export const emptyLowerCaseHeaders = (): LowerCaseHeaders =>
-  Object.create(null) as LowerCaseHeaders
+export const emptyLowerCaseHeaders = (): LowerCaseHeaders => Object.create(null) as LowerCaseHeaders
 
 /** A header map under the broker value ceiling, with the names whose value was cut (empty = every value is whole). */
 export interface ClippedHeaderPlane {

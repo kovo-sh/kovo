@@ -140,7 +140,9 @@ function loadScanContext(
     const where = `${REGISTRY_FILE} brand ${JSON.stringify(name)}`
     const elsewhere = sealedByName.get(name) ?? []
     if (!IDENT_RE.test(name) || (!exported.has(name) && elsewhere.length === 0))
-      throw new Error(`${where} is not exported by ${registry.brandsFile} or sealed in another file`)
+      throw new Error(
+        `${where} is not exported by ${registry.brandsFile} or sealed in another file`,
+      )
     if (!existsSync(join(root, entry.ownerFile)))
       throw new Error(`${where} ownerFile missing: ${entry.ownerFile}`)
     if (exported.has(name)) {

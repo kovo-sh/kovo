@@ -475,7 +475,9 @@ export async function sendWsAnonReplay(
     text: t => outbound(blankSecretsExcept(resolver.text(t), state, plan.keepSecrets) ?? ''),
     jsonText: t =>
       outbound(
-        blankedJsonText(resolver.jsonText(t), text => blankSecretsExcept(text, spelled, spelledKeep)),
+        blankedJsonText(resolver.jsonText(t), text =>
+          blankSecretsExcept(text, spelled, spelledKeep),
+        ),
       ),
   }
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')

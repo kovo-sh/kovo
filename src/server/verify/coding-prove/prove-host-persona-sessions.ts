@@ -10,7 +10,10 @@ import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import { setCookiePairs } from '../../core/http/html-wire-codec.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
-import { maskWsHeaders, type RedactedWsHeaders } from '../../boundary/transport/broker-ws-redaction.ts'
+import {
+  maskWsHeaders,
+  type RedactedWsHeaders,
+} from '../../boundary/transport/broker-ws-redaction.ts'
 import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
 import { assertNever } from '../../run-status.ts'
 import type {

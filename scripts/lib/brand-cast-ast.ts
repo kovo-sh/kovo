@@ -93,7 +93,8 @@ function sealedIn(type: ts.Node | undefined, names: SealedNames): Set<SealedType
     } else if (ts.isImportTypeNode(node) && node.qualifier !== undefined) {
       const { argument: arg, qualifier } = node
       const tail = ts.isIdentifier(qualifier) ? qualifier : qualifier.right
-      const from = ts.isLiteralTypeNode(arg) && ts.isStringLiteral(arg.literal) ? arg.literal.text : undefined
+      const from =
+        ts.isLiteralTypeNode(arg) && ts.isStringLiteral(arg.literal) ? arg.literal.text : undefined
       addMember(from, tail.text)
     }
     ts.forEachChild(node, walk)
@@ -120,7 +121,8 @@ function sealedNamesOf(rel: string, sf: ts.SourceFile, ctx: ScanContext): Sealed
     }
     for (const el of named.elements) {
       const imported = (el.propertyName ?? el.name).text
-      const hit = ctx.brands.get(imported) ?? ctx.importedSeal(imported, st.moduleSpecifier.text, rel)
+      const hit =
+        ctx.brands.get(imported) ?? ctx.importedSeal(imported, st.moduleSpecifier.text, rel)
       if (hit !== undefined) local.set(el.name.text, new Set([hit]))
     }
   }
