@@ -136,8 +136,11 @@ async function answer(
       )
       return [200, `<html><body>${shown.map(t => `<p>${t}</p>`).join('')}</body></html>`]
     }
-    default:
-      return [404, { error: 'not_found' }]
+    default: {
+      // The host asks whether the sender may read a note itself: only its author may, in both twins.
+      const note = notes[Number(route.replace('GET /notes/', ''))]
+      return note?.author === persona ? [200, { text: note.text }] : [404, { error: 'not_found' }]
+    }
   }
 }
 

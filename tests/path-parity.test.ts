@@ -70,7 +70,10 @@ import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-al
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
-import { crossAccountEnrollmentPinVerdict, hasCrossAccountEnrollmentPins, type CrossAccountEnrollmentPin } from './helpers/parity-surviving-evaluator-pin.ts'
+import {
+  crossAccountEnrollmentPinVerdict, egressExfilTpPinVerdict, hasCrossAccountEnrollmentPins, hasEgressExfilTpPins,
+  type CrossAccountEnrollmentPin,
+} from './helpers/parity-surviving-evaluator-pin.ts'
 import { withRecordedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
@@ -805,6 +808,7 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
       hasCausalEvalExecPins(c),
       hasFileBoundaryPins(c),
       hasCrossAccountEnrollmentPins(c),
+      hasEgressExfilTpPins(c),
     ].filter(Boolean).length
     assert.ok(
       activeCount >= 1,
@@ -1316,7 +1320,8 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
 
 test('path parity [self-describing pins]: causal eval/exec, file-boundary and enrollment cases settle on their kernel oracles', () => {
   const cases = [
-    ...loadCorpus().filter(c => hasCausalEvalExecPins(c) || hasFileBoundaryPins(c) || hasCrossAccountEnrollmentPins(c)),
+    ...loadCorpus().filter(c => hasCausalEvalExecPins(c) || hasFileBoundaryPins(c) || hasCrossAccountEnrollmentPins(c)
+      || hasEgressExfilTpPins(c)),
     ...causalEvalExecSampleCases(),
     ...fileBoundarySampleCases(),
   ]
@@ -1324,6 +1329,7 @@ test('path parity [self-describing pins]: causal eval/exec, file-boundary and en
     if (hasCausalEvalExecPins(c)) assert.equal(causalEvalExecPinVerdict(c).confirmed, c.expected.confirmed, c.id)
     if (hasFileBoundaryPins(c)) assert.equal(fileBoundaryPinVerdict(c).confirmed, c.expected.confirmed, c.id)
     if (hasCrossAccountEnrollmentPins(c)) assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.expected.confirmed, c.id)
+    if (hasEgressExfilTpPins(c)) assert.equal(egressExfilTpPinVerdict(c).confirmed, c.expected.confirmed, c.id)
   }
 })
 

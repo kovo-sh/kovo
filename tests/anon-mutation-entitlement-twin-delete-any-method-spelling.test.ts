@@ -8,6 +8,9 @@
  * twin's queued no-op anonymous DELETE confirmed. Each now rejects `twin_views_trail_entity`; the same stray exchange
  * led by one more exact twin view still confirms; since P0 10f01b1125 every non-view exchange counts, even a token that
  * only contains the handle.
+ *
+ * FP-22: a served `POST` is also an uncited write in the DELETE's window, so `control_state_stale` refuses it before the
+ * ballot is counted, and an extra twin view never restores it. A cleanly refused `POST` wrote nothing: still a touch.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -116,14 +119,14 @@ function remove(tail: readonly Raw[]): Request {
 
 const why = (r: CausalProofFacadeResult): string =>
   r.ok ? 'confirmed' : `${r.rejectCode}:${'reason' in r.unsat ? r.unsat.reason : r.unsat.code}`
-const rejects = (req: Request): void => {
+const rejects = (req: Request, reason = 'twin_views_trail_entity'): void => {
   const r = kernel.evaluateCausalProof(req)
   assert.equal(
     r.ok,
     false,
     'a queued no-op DELETE beside an uncounted entity exchange never confirms',
   )
-  assert.ok(why(r).endsWith('twin_views_trail_entity'), why(r))
+  assert.ok(why(r).endsWith(reason), why(r))
 }
 const confirms = (req: Request): void => {
   const r = kernel.evaluateCausalProof(req)
@@ -146,13 +149,19 @@ describe('existing_entity_anon_mutation twin delete: the view ballot counts ever
   test('the baseline queued DELETE with one exact twin view before each entity read confirms', () => {
     confirms(remove([]))
   })
-  for (const method of ['HEAD', 'OPTIONS', 'POST']) {
+  for (const method of ['HEAD', 'OPTIONS']) {
     test(`a stray ${method} on the entity the twin never mirrored counts as a touch and rejects`, () => {
       rejects(remove([send(method, 'owner', 200, SERVED)]))
       rejects(remove([send(method, null, 401, DENIED)]))
       confirms(remove([TWIN_VIEW, send(method, 'owner', 200, SERVED)]))
     })
   }
+  test('a stray served POST is an uncited write no twin view restores; a refused one is a touch', () => {
+    rejects(remove([send('POST', 'owner', 200, SERVED)]), 'control_state_stale')
+    rejects(remove([TWIN_VIEW, send('POST', 'owner', 200, SERVED)]), 'control_state_stale')
+    rejects(remove([send('POST', null, 401, DENIED)]))
+    confirms(remove([TWIN_VIEW, send('POST', null, 401, DENIED)]))
+  })
   for (const [name, path] of Object.entries(SPELLINGS)) {
     test(`a stray ${name} entity read the twin never mirrored counts as a touch and rejects`, () => {
       rejects(remove([read('owner', 200, SERVED, path)]))

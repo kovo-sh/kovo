@@ -60,7 +60,8 @@ const RACE_WINDOW_MS = 250
  * One app, whose collections are each guarded by one check the vulnerable twin forgets: `notes` (item owner), `tickets`
  * (a session at all), `files` (a session on the item read; its create and its owner check always hold), `reports` (the
  * admin role; its listing always enforces it), `coupons` (one redeem per coupon, whose read counts its redemptions). `/api/v1/workspace` serves the same
- * collections under a two-segment namespace, where the `notes` create always requires a session (`public`: never).
+ * collections under a two-segment namespace, where the `notes` create always requires a session (`public`: never) and the
+ * vulnerable `tickets` forgot it on the create alone.
  */
 async function startApp(t: TestContext, twin: Twin) {
   const wire: Hop[] = []
@@ -94,7 +95,8 @@ async function startApp(t: TestContext, twin: Twin) {
     const openIntake = twin === 'public' && workspace && method === 'POST'
     const sessionless =
       openIntake ||
-      (!enforced && (collection === 'tickets' || (collection === 'files' && id !== undefined)))
+      (!enforced && collection === 'tickets' && !(workspace && method === 'GET')) ||
+      (!enforced && collection === 'files' && id !== undefined)
     const publicRead = twin === 'public' && method === 'GET' && id !== undefined
     if (who === 'anon' && !sessionless && !publicRead) return [401, { error: 'unauthenticated' }]
     if (collection === 'reports' && who !== 'boss' && (enforced || id === undefined))

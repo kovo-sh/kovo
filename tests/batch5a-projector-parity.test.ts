@@ -66,6 +66,8 @@ async function answer(
       return vuln || member
         ? [201, { id: `rec-${++state.records}`, created: true }]
         : [401, { error: 'unauthorized' }]
+    case 'GET /admin/records':
+      return member ? [200, { items: [] }] : [401, { error: 'unauthorized' }]
     // terminal (oob_custody): fetches any URL and echoes the body (vuln) or allowlists none (clean).
     case 'GET /preview': {
       if (!vuln) return [200, { fetched: null, allowlisted: false }]
