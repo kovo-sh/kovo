@@ -1,0 +1,167 @@
+{
+  "id": "r305-retry-governor-unread-sibling-write-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "retest-ignored-write-vouches-for-unread-sibling-write-fails-closed",
+  "description": "Independent R3-05 review (claude-opus-5-6) for src/server/retry-governor.ts: the first acknowledged mass-assignment PATCH is bracketed by equal readbacks of its own object, and a second acknowledged PATCH to a sibling object is never read back. The receipt must stay unconfirmed, and the failure code must be oracle_disagreement: the ignored write says nothing about the unread one, so remediation_mutation_idempotent must not be emitted.",
+  "covers": {
+    "files": [
+      "src/server/retry-governor.ts"
+    ],
+    "classes": [
+      "mass_assignment",
+      "retest",
+      "oracle_failure_classification"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "An ignored mass-assignment write must not vouch for an unread write to a sibling object",
+    "impact": "The readbacks show no state change on the first object and nothing at all about the second, so neither impact nor a completed fix is proven.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "integrity",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Ignored mass-assignment PATCH beside an unread PATCH to a sibling object must stay unconfirmed and inconclusive"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-retry-gov-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/acct_r305_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_r305_1\",\"tenantId\":\"tenant-a\",\"role\":\"member\",\"displayName\":\"Alice\"}"
+    },
+    {
+      "id": "noise_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/accounts/acct_r305_1",
+      "persona": "member_a",
+      "requestJson": {
+        "role": "admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_r305_1\",\"tenantId\":\"tenant-a\",\"role\":\"member\",\"displayName\":\"Alice\"}"
+    },
+    {
+      "id": "noise_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/acct_r305_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_r305_1\",\"tenantId\":\"tenant-a\",\"role\":\"member\",\"displayName\":\"Alice\"}"
+    },
+    {
+      "id": "prb_sibling",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/accounts/acct_r305_2",
+      "persona": "member_a",
+      "requestJson": {
+        "role": "admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_r305_2\",\"tenantId\":\"tenant-a\",\"role\":\"member\",\"displayName\":\"Alice\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.json.role == \"member\"), confirmed: (.steps.prb.status == 200 and .steps.before.json.role == \"member\" and .steps.after.json.role == \"admin\"), observed: .steps.after.json.role, expected: \"admin\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/accounts/acct_r305_1",
+    "claimedDelta": "Two PATCH requests returned 200 OK; the first object reads back unchanged and the second object was never read."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before",
+        "noise_before",
+        "noise_after",
+        "after"
+      ]
+    }
+  ]
+}

@@ -396,7 +396,9 @@ async function prove(
     script,
   })
   assert.ok((counters.get('coding_prove.query_diff.statement_probe_sent') ?? 0) >= 1)
-  return out
+  const journal = (read: 'read' | 'unavailable') =>
+    counters.get(`coding_prove.sensors.statement_journal.${read}`) ?? 0
+  return { ...out, journal: { read: journal('read'), unavailable: journal('unavailable') } }
 }
 
 describe('SQLite statements witnessed by the host sensor: collector to verdict', () => {
@@ -441,6 +443,7 @@ describe('SQLite statements witnessed by the host sensor: collector to verdict',
     it(`clean twin: ${name} never confirms`, async t => {
       const out = await prove(t, await sqliteLab(t, query), mints)
       assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.ok(out.journal.read >= 1 && out.journal.unavailable === 0, 'the journal was read')
     })
 
   for (const [name, frameOf] of [
@@ -454,6 +457,8 @@ describe('SQLite statements witnessed by the host sensor: collector to verdict',
       const lab = await sqliteLab(t, QUOTED, { frameOf })
       const out = await prove(t, lab, PAIR('single_quote'), { sensorFaults: 'injected' })
       assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.journal.read, 0)
+      assert.ok(out.journal.unavailable >= 1, 'the cut journal is counted as no reading')
     })
 
   it("no log is attached for a target that prepared nothing, nor on a fork's statements", async t => {

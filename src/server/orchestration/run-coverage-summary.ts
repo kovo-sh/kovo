@@ -10,6 +10,7 @@ import {
   type RunCoverageOutcomeClass,
   type RunCoverageSummary,
   type RunCoverageSurface,
+  type RunSensorHealth,
 } from '../../shared/coverage-summary.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { concreteIdentityOf, OperationTemplateIndex } from '../core/coverage/operation-identity.ts'
@@ -43,6 +44,7 @@ import {
   observedRunExchangeGroups,
   type ObservedExchangeGroup,
 } from '../storage/repos/run-coverage-reads.ts'
+import { collectRunSensorHealth } from './run-sensor-health-summary.ts'
 
 /** Only terminal classes are settled: a transient, blocked or open verdict decided nothing. */
 function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
@@ -92,6 +94,7 @@ export interface RunCoverageSummaryInput {
   /** The run's secrets, removed from every route name. */
   readonly secrets: readonly NamedSecret[]
   readonly stopReason: string
+  readonly sensorHealth: RunSensorHealth
 }
 
 /**
@@ -339,6 +342,7 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
     gtC: n === 0 ? null : 1 - f1 / n,
     hasUninspectedModules: inspectedFiles.size < moduleFiles.size,
     surface: saved === null ? { kind: 'not_recorded' } : coverageSurfaceOf(saved, input),
+    sensorHealth: input.sensorHealth,
   }
 }
 
@@ -365,6 +369,7 @@ export function collectRunCoverageSummary(
     checkpoint,
     secrets: session.secrets,
     stopReason,
+    sensorHealth: collectRunSensorHealth(graph.storage.db, run.id),
   })
 }
 

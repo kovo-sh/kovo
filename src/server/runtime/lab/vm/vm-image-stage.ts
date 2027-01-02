@@ -9,7 +9,7 @@
  * Docker gives the same image), so nothing in the guest is run by a host ref: only by what its own engine loaded.
  */
 import { channel } from 'node:diagnostics_channel'
-import { rm } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assertNever } from '../../../../shared/run-status.ts'
 import {
@@ -21,6 +21,7 @@ import type { ImageStageSide } from '../sandbox-rule-image-stage.ts'
 import type { VmArch } from '../sandbox-rule-vm.ts'
 import { assertSandboxRuleArgv } from '../sandbox-rule.ts'
 import { assertSafeLabImageReference } from '../lab-proxy-spec.ts'
+import { startLapClock } from './vm-clone-materializer.ts'
 import { errorText, runHostToolCapture } from './vm-guest-engine.ts'
 import type { KvmSnapshotHost, VmGuestEngine } from './vm-guest-engine.ts'
 import { vmGuestImageProblem } from './vm-guest-image.ts'
@@ -142,9 +143,17 @@ function loadedImage(output: string, image: string): string {
   return ref
 }
 
+/** What moving one image into the guest cost. It never names the image: that can name a customer's app. */
+export interface ImageStage {
+  readonly saveMs: number
+  readonly loadMs: number
+  readonly archiveBytes: number
+}
+
 /**
  * Copy `images` from the host's engine into the guest's, one archive in `scratchDir` at a time (gone afterwards). One of
- * `cachedImages` the host's engine cannot save is reported and left out: {@link guestImageOf} then knows no ref of it.
+ * `cachedImages` the host's engine cannot save is reported and left out: {@link guestImageOf} then knows no ref of it,
+ * and `imageStages`, in the order the images were staged, has no entry for it.
  */
 export async function stageImagesIntoGuest(input: {
   readonly images: readonly string[]
@@ -153,12 +162,14 @@ export async function stageImagesIntoGuest(input: {
   readonly hostEnv: NodeJS.ProcessEnv
   readonly scratchDir: string
   readonly signal: AbortSignal
-}): Promise<GuestImages> {
+}): Promise<{ readonly guestImages: GuestImages; readonly imageStages: readonly ImageStage[] }> {
   const { guest, hostEnv, signal } = input
   const needed = new Set(input.images)
   const loaded = new Map<string, string>()
+  const imageStages: ImageStage[] = []
   const archive = join(input.scratchDir, 'image.tar')
   for (const image of new Set([...needed, ...input.cachedImages])) {
+    const clock = startLapClock()
     try {
       try {
         await stage(['image', 'save', '--output', archive, image], 'host_engine', hostEnv, signal)
@@ -168,11 +179,14 @@ export async function stageImagesIntoGuest(input: {
         cachedImageNotStaged.publish({ by: 1, image, detail: errorText(err) })
         continue
       }
+      const saveMs = clock.lap()
+      const { size: archiveBytes } = await stat(archive)
       const load = ['image', 'load', '--input', archive]
       loaded.set(image, loadedImage(await stage(load, 'guest_engine', guest.env, signal), image))
+      imageStages.push({ saveMs, loadMs: clock.lap(), archiveBytes })
     } finally {
       await rm(archive, { force: true })
     }
   }
-  return loaded
+  return { guestImages: loaded, imageStages }
 }

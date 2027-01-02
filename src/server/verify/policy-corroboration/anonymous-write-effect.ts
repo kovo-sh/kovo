@@ -31,6 +31,7 @@ import {
   type ReadbackChange,
   type ReadWindow,
 } from './readback-delta.ts'
+import { ridesIssuedSession } from './issued-session.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   decodedRequestOf,
@@ -99,6 +100,8 @@ export function anonymousWriteEffectOf(
   probe: KisFact,
 ): AnonymousWriteEffect | null {
   if (!claimsAnonymousAccess(snapshot) || !isCredentialFree(snapshot, probe)) return null
+  // The broker adds a jar's cookie after the recorded request headers, so only the sealed custody shows that session.
+  if (ridesIssuedSession(snapshot, probe)) return null
   // A form write answers with a redirect; one to the login page turned the caller away.
   if (!mayHaveLandedWrite(outcomeExchangeOf(probe)) || decodedRequestOf(probe).isReadOperation)
     return null

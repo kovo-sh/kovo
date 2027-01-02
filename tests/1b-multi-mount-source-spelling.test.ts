@@ -96,6 +96,7 @@ function appServing(...mounts: string[]) {
     /** The routes the report found: the source one, under each mount it counts at. */
     report: () => {
       const { surface } = buildRunCoverageSummary({
+        sensorHealth: { kind: 'not_recorded' },
         ...{ routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' },
         checkpoint: { kind: 'loaded', surface: ledger.snapshot() },
       })

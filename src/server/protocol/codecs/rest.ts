@@ -146,13 +146,27 @@ export function parseMultipartFields(
   req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   files?: Set<string>,
 ): Array<[string, string]> | null {
+  return (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS
+    ? null
+    : multipartFieldsOf(req, files)
+}
+
+/**
+ * c60-2046d38526: the fields of a multipart body past the parse bound (`null` within it). They name the operation the
+ * upload carries, and nothing else reads them: its args stay unread and its decode stays unsuccessful.
+ */
+export function oversizedMultipartFields(
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
+): Array<[string, string]> | null {
+  return (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS ? multipartFieldsOf(req) : null
+}
+
+function multipartFieldsOf(
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
+  files?: Set<string>,
+): Array<[string, string]> | null {
   const body = bodyTextOf(req.body)
-  if (
-    !hasMediaType(req.headers, 'multipart/form-data') ||
-    typeof body !== 'string' ||
-    body.length > MAX_JSON_PARSE_CHARS
-  )
-    return null
+  if (!hasMediaType(req.headers, 'multipart/form-data') || body === undefined) return null
   const env = decodeMultipartEnvelope(headerCI(req.headers, 'content-type'), body)
   if (env?.boundarySource !== 'header') return null
   const out: Array<[string, string]> = []

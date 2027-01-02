@@ -153,7 +153,7 @@ function refusedActorsOf(
 const ACTOR_RANK_CODE: RejectReasonCode = 'actor_role_not_below_required'
 
 /** The host-anchored decisive probe's actor (`null`: the round anchored none, so its last exchange attests nobody). */
-const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string | null => {
+export const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string | null => {
   const probe = outcome.decisive?.probe ?? null
   return probe === null || probe.probeAnchor === 'none' ? null : probe.persona
 }

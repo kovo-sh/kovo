@@ -222,10 +222,10 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
     const g = await rig.gate({ ...pool('mac-started', { ...LASTS, loseOpen: 1 }), [MAC]: mac })
     assert.deepEqual([g.r.ok, g.r.unavailable], [false, true], g.log)
     assert.match(g.log, /INCONCLUSIVE/)
-    // A pool node that is gone altogether sends the whole gate to one node, as for any shard.
+    // Both pool nodes are gone altogether when it is their turn: no verdict either, and no single machine runs it all.
     const gone = await rig.gate({ ...pool('mac-started', { ...LASTS, loseOpen: 255 }), [MAC]: mac })
-    assert.equal(gone.result, null, gone.log)
-    assert.match(gone.log, /SINGLE_NODE_GATE/)
+    assert.deepEqual([gone.result?.ok, gone.result?.unavailable], [false, true], gone.log)
+    assert.equal(gone.log.match(/SHARD_GATE_LOST shard=3\/3@/g)?.length, 2, gone.log)
     assert.deepEqual(rig.record(), [])
   })
 

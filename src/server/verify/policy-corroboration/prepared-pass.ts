@@ -48,8 +48,9 @@ export type IntakePass = Pick<
   | 'secrets'
 > & { readonly source: SourceReviewFactsOfRun }
 
-export const operationOf = (lead: StoredVerificationLead): string =>
-  `${lead.method.toUpperCase()} ${lead.pathTemplate}`
+export const operationOf = (
+  lead: Pick<StoredVerificationLead, 'method' | 'pathTemplate'>,
+): string => `${lead.method.toUpperCase()} ${lead.pathTemplate}`
 
 const confidenceOrderOf = (draw: HostDraw): ConfidenceOrder => {
   const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)

@@ -49,8 +49,8 @@
  *      its siblings (process-group SIGTERM, SIGKILL after a grace) and heads the unified gate log, unless it failed on
  *      timeouts alone: then its siblings run on while its files re-run on another host (those that time out there too once
  *      more, alone on a calm node), and a pass there keeps the gate going (sharded-gate-cross-host-retry.mts); a killed or
- *      lost shard is inconclusive (`unavailable`), never a blamed FAIL; a shard exiting 75 (node unreachable
- *      before its gate ran) falls back to the single-node gate;
+ *      crashed shard is inconclusive (`unavailable`), never a blamed FAIL; the files of a shard exiting 75 (its node is
+ *      lost) run on another node, and with none left the gate is inconclusive, never one machine's;
  *      Tests-only machines (tests-only-gate.mts, `ShardedGateDeps.testsOnly`) take the longest queued work that pays there beside
  *      the shards. They are leased beside step 1, which never counts them, but a gate that holds some starts only the
  *      fewest shards that beside them are predicted to need no longer than all of its shards alone (`fewestShards`),
@@ -1362,7 +1362,7 @@ export function defaultShardedGateDeps(
  * that frees attaches as the next provisional shard while the queued work pays for it. A plan the pool refused for
  * capacity (`DeferredSelection`) places shard 1 first and plans on its node, then shards the same way. Resolves
  * `null` when the single-node gate must run instead (custom gate command, a lane without fast suites, plan
- * unavailable or faulted, or a shard node unreachable); every lease taken here is released and a late-join demand
+ * unavailable or faulted); every lease taken here is released and a late-join demand
  * cleared before returning. A gate the train dropped (`req.dropped`) is `unavailable`, never null: no other gate runs.
  */
 export async function runShardedRemoteGate(
@@ -1669,7 +1669,6 @@ export async function runShardedRemoteGate(
     }
     const outcome = await runShardSet(run)
     if (isDropped() || outcome.kind === 'dropped') return droppedGate()
-    if (outcome.kind === 'unreachable') return fallback(`shard node ${outcome.node} unreachable`)
     return outcome.result
   } finally {
     open = false

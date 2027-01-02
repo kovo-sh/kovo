@@ -1,7 +1,7 @@
 /**
- * @kernel A serial `429` that carries `Retry-After` (RFC 9110 §10.2.3) states a passing throttle, never the ledger's own
- * limit, so `economic_conservation` must not read the serial success count as what the state admits.
- *   - Kernel: the pinned held-`429` quota round confirms as is; the same round with `Retry-After` on its refusals must not.
+ * @kernel A serial `429`, with or without `Retry-After`, may come from a rate limiter, so `economic_conservation` must
+ * not read the serial success count as what the state admits.
+ *   - Kernel: the pinned held-`429` quota round never confirms; the same round refused with `409` does.
  *   - Live (a `kovo.sync` probe over loopback forks): an atomic wallet whose every accepted spend debits exactly
  *     1, behind a route rate limiter, must never confirm. Two limiters: one outside the forked universe that both twins
  *     share, and one inside each fork whose counter store is read before it is written.
@@ -47,15 +47,18 @@ interface PinnedInput {
 }
 const CORPUS = './parity/corpus/r305-c23-fp-conservation-indeterminate-burst-and-envelope.json'
 
-/** The pinned round: serial 200, 429, 429 (+10) and burst 200 x3 (+30), so every accepted write moved exactly 10. */
-function quotaRound(throttle: Readonly<Record<string, string>>): EconomicConservationInput {
+/** A pinned round: serial 200, refused, refused (+10) and burst 200 x3 (+30), so every accepted write moved exactly 10. */
+function quotaRound(
+  id: 'clean-twin-429-quota-over-admission' | 'clean-twin-409-quota-over-admission',
+  throttle: Readonly<Record<string, string>> = {},
+): EconomicConservationInput {
   const { c23Pins } = JSON.parse(readFileSync(new URL(CORPUS, import.meta.url), 'utf8')) as {
     readonly c23Pins: readonly {
       readonly id: string
       readonly request: { readonly input: PinnedInput }
     }[]
   }
-  const pin = c23Pins.find(p => p.id === 'clean-twin-429-quota-over-admission')
+  const pin = c23Pins.find(p => p.id === id)
   assert.ok(pin)
   const { input } = pin.request
   for (const m of input.serialTwin.mutations)
@@ -63,14 +66,20 @@ function quotaRound(throttle: Readonly<Record<string, string>>): EconomicConserv
   return brandWitnessed(input) as unknown as EconomicConservationInput
 }
 
-test('@kernel TP twin: a held serial 429 with no Retry-After still proves over-admission', () => {
-  const v = evaluateEconomicConservation(quotaRound({}))
-  assert.equal(v.confirmed, true, v.reason)
-  assert.equal(v.subRule, 'over_admission')
+test('@kernel a held serial 429 with no Retry-After never proves over-admission', () => {
+  const v = evaluateEconomicConservation(quotaRound('clean-twin-429-quota-over-admission'))
+  assert.deepEqual([v.confirmed, v.rejectedBy], [false, 'async_mutation_unsettled'], v.reason)
+})
+
+test('@kernel TP twin: the same round refused with a held 409 still proves over-admission', () => {
+  const v = evaluateEconomicConservation(quotaRound('clean-twin-409-quota-over-admission'))
+  assert.deepEqual([v.confirmed, v.subRule], [true, 'over_admission'], v.reason)
 })
 
 test('@kernel a trailing serial 429 with Retry-After is a throttle, never a state limit', () => {
-  const v = evaluateEconomicConservation(quotaRound({ 'retry-after': '30' }))
+  const v = evaluateEconomicConservation(
+    quotaRound('clean-twin-429-quota-over-admission', { 'retry-after': '30' }),
+  )
   assert.equal(v.confirmed, false, `${v.subRule}: ${v.reason}`)
 })
 
@@ -110,6 +119,19 @@ test('@kernel every heldSerialThrottle variant applies to each confirming round 
         rejectedBy: 'async_mutation_unsettled',
       })
     }
+})
+
+test('@kernel the bare 429 variant leaves a recorded lost update alone', () => {
+  const file = 'r305-econ-control-refusal-before-identical-success-fp.json'
+  const url = new URL(`./parity/corpus/${file}`, import.meta.url)
+  const seed = conservationSeedsOf(file, JSON.parse(readFileSync(url, 'utf8'))).find(s =>
+    s.fixture.endsWith('#passing-409-does-not-hide-a-lost-update'),
+  )
+  const bare = CLEAN_TWIN_MUTATORS.find(
+    m => mutatorCategoryOf(m.name) === 'r305_bl_held_serial_throttle' && m.variant === 'bare_429',
+  )
+  assert.ok(seed && bare)
+  assert.equal(bare.mutate(seed.subject).applied, false)
 })
 
 // --- live: race twins of a wallet behind a rate limiter ---------------------------------------------------------
