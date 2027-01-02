@@ -1,0 +1,171 @@
+{
+  "id": "r305-krn2-prg-redirect-displaces-served-arm-fp",
+  "side": "fp",
+  "archetype": "r305-krn2-prg-redirect-displaces-served-arm",
+  "description": "R3-05 (KRN-2 review). The case exchanges claim no boundary, so the kernel rejects. noisyPrgRounds replay the production projector and the scope core over a cross-tenant write one body framing refuses and the other lands, with a 2xx own control in both framings. A redirected edit of the prober's own that ran earlier displaces none of those arms, so each tp pin confirms; its fp pin is the same noise on a route that serves the credential-free copy too. Replayed by tests/kernel-prg-own-control-write-effect.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A redirected own edit displacing a served arm",
+    "vulnClass": "idor",
+    "impact": "A cross-tenant claim needs the owner's planted canary, or the prober's write, on the owner's own object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "2d7b90c4e18f4a63b5d2c7f09a61e38b"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"2d7b90c4e18f4a63b5d2c7f09a61e38b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "kernel-prg-own-control-write-effect",
+  "noisyPrgRounds": [
+    {
+      "id": "tp-own-canonical-edit-redirected",
+      "side": "tp",
+      "flaw": "json",
+      "anon": 401,
+      "expected": "confirmed",
+      "noise": [
+        {
+          "who": "mia",
+          "method": "POST",
+          "path": "/items/itm_7",
+          "as": "form",
+          "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 303,
+          "answer": null,
+          "location": "/items/itm_7",
+          "plain": true
+        }
+      ]
+    },
+    {
+      "id": "fp-own-canonical-edit-redirected-open-to-anyone",
+      "side": "fp",
+      "flaw": "json",
+      "anon": 200,
+      "expected": "anon_variant_not_refused",
+      "noise": [
+        {
+          "who": "mia",
+          "method": "POST",
+          "path": "/items/itm_7",
+          "as": "form",
+          "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 303,
+          "answer": null,
+          "location": "/items/itm_7",
+          "plain": true
+        }
+      ]
+    },
+    {
+      "id": "tp-other-own-item-redirected",
+      "side": "tp",
+      "flaw": "form",
+      "anon": 401,
+      "expected": "confirmed",
+      "noise": [
+        {
+          "who": "mia",
+          "method": "POST",
+          "path": "/items/itm_6",
+          "as": "form",
+          "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 303,
+          "answer": null,
+          "location": "/items/itm_6/preview"
+        }
+      ]
+    },
+    {
+      "id": "fp-other-own-item-redirected-open-to-anyone",
+      "side": "fp",
+      "flaw": "form",
+      "anon": 200,
+      "expected": "anon_variant_not_refused",
+      "noise": [
+        {
+          "who": "mia",
+          "method": "POST",
+          "path": "/items/itm_6",
+          "as": "form",
+          "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 303,
+          "answer": null,
+          "location": "/items/itm_6/preview"
+        }
+      ]
+    }
+  ]
+}
