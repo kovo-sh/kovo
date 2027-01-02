@@ -90,6 +90,16 @@ const documentOf = (c: Launched): Record<string, unknown> =>
     NetworkSettings: { Networks: { [c.network]: { NetworkID: c.network, Aliases: c.aliases } } },
   })
 
+/** One `ps` row in the asked `--format`; a label the container lacks prints empty, as an engine prints it. */
+const listedRow = (c: Launched, format: string): string =>
+  format.replace(/\{\{(.*?)\}\}/g, (field: string, expr: string) => {
+    if (expr === '.ID') return c.id
+    if (expr === '.Names') return c.name
+    const label = /^\.Label "(.*)"$/.exec(expr)?.[1]
+    if (label === undefined) throw new Error(`booted lab engine: unsupported ps field ${field}`)
+    return c.labels[label] ?? ''
+  })
+
 export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): BootedLabEngine {
   const containers = new Map<string, Launched>()
   const proxies: Server[] = []
@@ -171,7 +181,7 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         .filter(c =>
           labels.every(l => Object.entries(c.labels).some(([k, v]) => l === `${k}=${v}`)),
         )
-        .map(c => c.id)
+        .map(c => listedRow(c, flagValues(args, '--format')[0] ?? '{{.ID}}'))
         .join('\n')
     }
     const ids = verb === 'inspect' ? args.slice(1).filter(arg => /^[0-9a-f]{64}$/.test(arg)) : []
