@@ -94,7 +94,7 @@ const CASES = [
     name: 'a member read above their role',
     round: { ...LIVE, oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE },
     script: roleScript,
-    rejectedFirst: [REJECTED_TOKEN, SIGNED_OUT],
+    rejectedFirst: { first: REJECTED_TOKEN, last: SIGNED_OUT },
     settled: 'coding_prove.projector.pure_settled.wire_rbac',
   },
   {
@@ -102,7 +102,7 @@ const CASES = [
     round: { ...LIVE, oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES },
     script: crossScript,
     // The isolation check of a live round admits no extra request between the owner's write and the probe.
-    rejectedFirst: ['', REJECTED_TOKEN + SIGNED_OUT],
+    rejectedFirst: { first: '', last: REJECTED_TOKEN + SIGNED_OUT },
     settled: 'coding_prove.projector.pure_settled.authz_effect',
   },
 ] as const
@@ -115,7 +115,7 @@ for (const { name, round, script, rejectedFirst, settled } of CASES)
     })
 
     test('TP twin: a rejected token sent first does not hide the signed-out request', async () => {
-      const { out, counters, why } = await prove({ ...round, script: script(...rejectedFirst) })
+      const { out, counters, why } = await prove({ ...round, script: script(rejectedFirst.first, rejectedFirst.last) })
       assert.equal(out.confirmed, true, why)
       assert.ok((counters[settled] ?? 0) > 0, why)
     })
