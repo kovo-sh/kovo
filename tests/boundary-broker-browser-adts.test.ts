@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { canonicalizeCallerHeaders } from '../src/server/boundary/transport/broker-helpers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import {
   attestedAnonReplayHeaders,
   factRequestHeadersWithDeclaredRouting,
@@ -21,6 +22,7 @@ import {
   applyHeaderProfile,
   canonicalizeUniqueHeaders,
 } from '../src/server/boundary/transport/transport-config.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 
 const CRED_RE = /^(?:authorization|cookie|x-api-key)$/i
 const ROUTING = { 'x-tenant-id': { value: 'tenant-a', source: 'declared_routing' as const } }
@@ -77,11 +79,12 @@ describe('anonymous replay projections over HeaderBag', () => {
   })
 
   test('fact headers from null sent / scrubbed bags carry no routing header', () => {
+    // @ts-expect-error the types take no null; at run time it still reads as empty
     assert.deepEqual(factRequestHeadersWithDeclaredRouting(null, null, ROUTING), {})
     assert.deepEqual(
       factRequestHeadersWithDeclaredRouting(
-        { Accept: 'a' },
-        { 'X-Tenant-Id': 'tenant-a' },
+        asRawCallerHeaders({ Accept: 'a' }),
+        sentHeadersOf({ 'X-Tenant-Id': 'tenant-a' }),
         ROUTING,
       ),
       { Accept: 'a', 'x-tenant-id': 'tenant-a' },
