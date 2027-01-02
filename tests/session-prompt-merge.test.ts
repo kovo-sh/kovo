@@ -49,10 +49,15 @@ test('two prompt edits on different lines merge into the text of the merged prom
     copyFileSync(join(REPO_ROOT, SCRIPT), join(root, SCRIPT))
     writeFileSync(join(root, 'hook.mjs'), editHook(edits))
     const run = (t: TestContext, ...args: string[]) =>
-      spawnAsync(t, process.execPath, ['--import', join(root, 'hook.mjs'), join(root, SCRIPT), ...args], {
-        cwd: root,
-        signal: t.signal,
-      })
+      spawnAsync(
+        t,
+        process.execPath,
+        ['--import', join(root, 'hook.mjs'), join(root, SCRIPT), ...args],
+        {
+          cwd: root,
+          signal: t.signal,
+        },
+      )
     const stale = await run(t)
     assert.equal(stale.status, 1, 'a prompt without its committed text fails')
     assert.match(stale.stderr, /session-prompt-tokens child_prover: text differs/)
