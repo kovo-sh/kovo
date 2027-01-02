@@ -15,9 +15,13 @@ import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { InstalledLabCopies } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
-import { proveAutoForkDialOf } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
+import {
+  copyDialError,
+  proveAutoForkDialOf,
+} from '../src/server/verify/coding-prove/prove-auto-fork.ts'
 import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
@@ -25,6 +29,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { readScript } from './helpers/authz-core-loopback.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 import type { Answer } from './helpers/fake-lab-copy-gate.ts'
+import { failureOf } from './helpers/result-arms.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -212,21 +217,24 @@ test('a proof whose first round was on a copy gets no second one on the lab, and
   type Round = Parameters<typeof proveAutoForkDialOf>[1]
   const dialOf = (state: unknown) =>
     proveAutoForkDialOf(core, state as Round, new URL(gate.at.origin).origin)
+  const served = (dial: Awaited<ReturnType<typeof dialOf>>) => unwrapOrThrow(dial, copyDialError)
   const first = round([])
-  assert.equal((await dialOf(first))?.kind, 'fork')
+  assert.equal(served(await dialOf(first))?.kind, 'fork')
 
   gate.dies('copy', 'out_of_memory')
   const attempt = { exchanges: [], mints: [] }
   const second = round([{ ...attempt, onFork: true }])
-  await assert.rejects(
-    dialOf(second),
+  const refusal = failureOf(await dialOf(second))
+  assert.equal(refusal.kind, 'no_copy')
+  assert.match(
+    copyDialError(refusal).message,
     /fork_unavailable — run_has_no_lab: The fake says out_of_memory/,
   )
   const fresh = round([])
-  assert.equal(await dialOf(fresh), null)
+  assert.equal(served(await dialOf(fresh)), null)
   const { plan } = fresh.fork.universe
   assert.ok(plan.kind === 'shared_recon_readonly')
   assert.equal(plan.unforkable?.standingReason, 'run_has_no_lab')
   // Its later rounds stay there.
-  assert.equal(await dialOf(round([{ ...attempt, onFork: false }])), null)
+  assert.equal(served(await dialOf(round([{ ...attempt, onFork: false }]))), null)
 })

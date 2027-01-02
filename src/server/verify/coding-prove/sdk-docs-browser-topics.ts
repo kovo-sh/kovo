@@ -203,12 +203,12 @@ export const browserPlaywright = (): readonly string[] =>
 
 export const websockets = (): readonly string[] =>
   prose(
-    '`kovo.ws(persona, { url, messages, ... })` runs one host-brokered WebSocket conversation and returns its',
+    '`kovo.ws(user, { url, messages, ... })` runs one host-brokered WebSocket conversation and returns its',
     'recorded frames (`out.connected`, `out.frames`) and `exchangeId`. Run it inside a block to mark it. A cross-site `origin`',
     'must be a `kovo.mint("corsCanaryOrigin")` value.',
     '',
     ...fence(
-      "const listen = (user: KovoUser) => () => kovo.ws(user.id, { url: '/ws', messages: [{ type: 'subscribe', topic }] })",
+      "const listen = (user: KovoUser) => () => kovo.ws(user, { url: '/ws', messages: [{ type: 'subscribe', topic }] })",
       'await kovo.control(listen(owner))',
       'await kovo.probe(listen(outsider))',
     ),

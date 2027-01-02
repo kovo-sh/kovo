@@ -118,9 +118,12 @@ function bannedSites(sf: ts.SourceFile, tier: Tier): string[] {
   return out
 }
 
+const bannedIn = (ctx: RepoInvariantContext, rel: string, tier: Tier): string[] =>
+  ctx.scan(import.meta.url, `banned:${tier}`, rel, (_rel, _text, sf) => bannedSites(sf(), tier))
+
 /** The relative modules `rel` loads at runtime (type-only imports carry no table). */
-function valueImports(ctx: RepoInvariantContext, rel: string): string[] {
-  return ctx.sourceFile(rel).statements.flatMap(st => {
+function valueImports(rel: string, sf: ts.SourceFile): string[] {
+  return sf.statements.flatMap(st => {
     const spec =
       ts.isImportDeclaration(st) || ts.isExportDeclaration(st) ? st.moduleSpecifier : undefined
     if (spec === undefined || !ts.isStringLiteral(spec) || !spec.text.startsWith('.')) return []
@@ -142,8 +145,13 @@ function valueImports(ctx: RepoInvariantContext, rel: string): string[] {
 
 function closureOf(ctx: RepoInvariantContext, roots: readonly string[]): ReadonlySet<string> {
   const seen = new Set(roots)
-  // A `Set` iterates members added while it is walked; an absent module makes `ctx.sourceFile` throw (fail closed).
-  for (const rel of seen) for (const dep of valueImports(ctx, rel)) seen.add(dep)
+  // A `Set` iterates members added while it is walked; an absent module makes `ctx.scan` throw (fail closed).
+  for (const rel of seen) {
+    const deps = ctx.scan(import.meta.url, 'value-imports', rel, (_rel, _text, sf) =>
+      valueImports(rel, sf()),
+    )
+    for (const dep of deps) seen.add(dep)
+  }
   return seen
 }
 
@@ -186,18 +194,18 @@ function check(ctx: RepoInvariantContext): string[] {
     ['pure', pureFiles],
     ['producer', PRODUCERS],
   ] as const)
-    for (const rel of files)
-      for (const site of bannedSites(ctx.sourceFile(rel), tier)) out.push(`${rel}:${site}`)
+    for (const rel of files) for (const site of bannedIn(ctx, rel, tier)) out.push(`${rel}:${site}`)
   const roots = [...pureFiles, ...PRODUCERS]
   for (const rel of closureOf(ctx, roots)) {
     if (legacy.has(rel) || roots.some(root => root === rel)) continue
-    for (const site of bannedSites(ctx.sourceFile(rel), 'closure'))
+    for (const site of bannedIn(ctx, rel, 'closure'))
       out.push(`${rel}:${site}: a new rank-table reader in the scoped RBAC import closure`)
   }
   const sources = [...ctx.files('src'), ...(ctx.exists('worker') ? ctx.files('worker') : [])]
   for (const rel of sources) {
     if (!rel.endsWith('.ts') || rel.endsWith('.d.ts') || legacy.has(rel)) continue
-    if (ctx.read(rel).includes('ROLE_RANK') && importsRoleRank(ctx.sourceFile(rel)))
+    if (!ctx.read(rel).includes('ROLE_RANK')) continue
+    if (ctx.scan(import.meta.url, 'role-rank', rel, (_rel, _text, sf) => importsRoleRank(sf())))
       out.push(`${rel}: a new importer of the legacy ROLE_RANK table`)
   }
   return out

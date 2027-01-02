@@ -255,7 +255,7 @@ describe('preflight (static, 0 sends)', () => {
       `kovo.user('alice').fetch('/x', { method: 'POST', json: {} })`,
       `kovo.user('alice').fetch('/x')`,
       `kovo.user('alice').newPage()`,
-      `kovo.ws('alice', '/socket')`,
+      `kovo.ws('alice', { url: '/socket' })`,
     ]) {
       assert.equal(await lint(script), null, script)
     }
@@ -440,7 +440,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       const valid = { displayName: 'ctl-name-1', csrf: token }
       await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', json: valid }))
       await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }))
-      const headers = { origin: 'https://fixture-d.invalid' }
+      const headers = { origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
       await kovo.probe(() => kovo.user('victim').fetch(url, {
         method: 'POST',
         form: { displayName: c },

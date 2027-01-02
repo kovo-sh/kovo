@@ -40,7 +40,7 @@ import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/p
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
-import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { V9BrokerHttpTransport, V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
@@ -63,7 +63,7 @@ import {
   requestCustodyOf,
 } from './prove-probed-input.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
-import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
+import { notAskedRefusal, recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
 import {
   resendingExploreReset,
@@ -230,8 +230,6 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
       err,
       circuitScopeText(err),
     )
-  if (err instanceof HostQuarantinedError)
-    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err, 'scope=origin')
   if (isBrokerDenied(err))
     return new SeamBrokerRefusal('BROKER_DENIED', origin, err.reasonCode ?? null, err)
   // Pre-broker admission (zero wire bytes): a persona outside its origin scope is a principal-scope refusal; a
@@ -427,7 +425,6 @@ export function createSeamSend(
     hold?: V9QuiesceHold,
   ): Promise<RuntimeHttpResponse> => {
     const url = new URL(req.url)
-    if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
     // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
     const follow = proveHop && req.followRedirects === true
     // A path the target may read differently than the host goes out verbatim, on one hop (`admitted-request-target.ts`).
@@ -483,7 +480,7 @@ export function createSeamSend(
       ...(req.caller !== undefined ? { caller: req.caller } : {}),
       originKind: proveHop ? 'prove_round' : 'explore', // EP-W1 M4c telemetry (never a verdict input)
     }
-    let res: EngineHttpResponse
+    let sent: Awaited<ReturnType<V9BrokerHttpTransport>>
     try {
       // A prove hop (round signal) or an explore send (run signal) waits out a transient origin open / restart connect
       // refusal on the run's shared recovery gate instead of surfacing a raw `BROKER_CIRCUIT_OPEN`. An explore send
@@ -500,9 +497,11 @@ export function createSeamSend(
         waitSignal,
         () => st.bump('broker.explore_reset_resent'),
       )
-      res = await (waitSignal === undefined
+      sent = await (waitSignal === undefined
         ? exchange()
-        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(dialed), bump))
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(dialed), bump, r =>
+            isErr(r) ? r.error : null,
+          ))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {
@@ -513,6 +512,8 @@ export function createSeamSend(
       if (err instanceof BrokerThrottled) st.bump('broker.throttled')
       throw err
     }
+    if (isErr(sent)) return refuse(notAskedRefusal(sent.error, url.origin))
+    const res = sent.value
     st.visited.add(url.origin.toLowerCase())
     const { status, headers = {} } = res
     const { exchangeId } = res

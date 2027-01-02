@@ -172,7 +172,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: 'scripts/static-invariants/static-check-findings-cache.mts',
     kind: 'array_literal_elements',
     anchor: 'FINDINGS_CACHE_DEBT',
-    ceiling: 30,
+    ceiling: 29,
     remediation:
       'route the per-file scan through the findings cache (StaticCheckContext.findings) instead of pinning new debt',
   },

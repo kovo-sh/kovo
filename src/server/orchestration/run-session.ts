@@ -235,6 +235,7 @@ export function runOobTargetScope(
   if (lab === undefined) return OOB_DIRECT_TARGET
   return {
     kind: 'lab',
+    labRunId: lab.labRunId,
     origins: new Set(lab.origins.map(o => o.toLowerCase())),
     targetContainers: () => new Set(lab.targetContainerIds()),
     relay: lab.egressRelay,
@@ -462,10 +463,7 @@ export function openRunSession(
     originBudgetBreaker,
     v9TransportDeadOrigins(priorQuarantine),
     approvedOrigins,
-    (msg, detail) => {
-      originBudgetBreaker.takeUnsaid(String(detail.origin))
-      sayPaused(msg, detail)
-    },
+    sayPaused,
   )
   // A site the run's own first requests gave up, or finished giving up, is said here.
   for (const origin of approvedOrigins) {

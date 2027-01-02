@@ -77,7 +77,11 @@ function gqlCsrf(controlQuery: string, probeQuery: string): CsrfBypassInput {
       requestJson: { query: probeQuery, variables: { bio: CANARY, text: CANARY } },
       responseJson: { data: { ok: true } },
       // EXP-UNIVERSAL-S8: a CORS simple (`text/plain`) cross-site POST riding a SameSite=None session cookie.
-      requestHeaders: { 'content-type': 'text/plain' },
+      requestHeaders: {
+        origin: CROSS,
+        'sec-fetch-site': 'cross-site',
+        'content-type': 'text/plain',
+      },
     } as Partial<ProtocolExchange>),
     afterReadback: ex('gql-after', 5, 'GET', READ_QUERY, 200, {
       principalId: 'victim',

@@ -16,7 +16,9 @@ Maximise **landed commits/hour** and minimise **enqueue→land latency** without
 - `origin/main` green and pushed (fast-forward only, never force-push); `main-red.lock` stops the train.
 - R3-05 kernel review per [`r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6: always before landing. Never weakened for speed.
 - Gate (tests / static / typecheck) is never skipped or sampled; speed comes from selection, sharding,
-  pipelining, caching — not from running less of what matters. The only exception is operator force-land (`node scripts/lib/merge-train-queue.mjs force-land`, rules in `scripts/lib/merge-train-force-land.mts`): a failed ticket touching only `scripts/**` and `tests/**` (no kernel path) with a passing pre-enqueue receipt, whose every gate failure is base-red or flaky, or whose last attempt hit a no-verdict infra fault with zero failing tests; it needs `--branch`, `--by` and `--reason`.
+  pipelining, caching — not from running less of what matters. The pre-enqueue check refuses a new or changed test file that
+  needs more processor time than `FILE_LIMIT_MS`, unless main's version does too (`scripts/lib/pre-enqueue-test-cpu.mts`).
+  The only exception to the gate is operator force-land (`node scripts/lib/merge-train-queue.mjs force-land`, rules in `scripts/lib/merge-train-force-land.mts`): a failed ticket touching only `scripts/**` and `tests/**` (no kernel path) with a passing pre-enqueue receipt, whose every gate failure is base-red or flaky, or whose last attempt hit a no-verdict infra fault with zero failing tests; it needs `--branch`, `--by` and `--reason`.
 - Non-kernel Opus review is post-merge; open P0s are auto-owned (§1) and block release cuts only (`check-post-merge-review --fail-on-open`).
 - Never drain or exclude a pool worker for a release: refuse the request and send the asking room to `@pino` for a burst Azure VM.
 - Held branches stay held; caps only from `run-safety-budgets.ts`; governance items escalate to `@coordinator`.
@@ -54,7 +56,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
 
 1. Drain: every failed entry gets exactly one owner (its dispatcher, the orphan sweeper, or Merge Ops).
 2. Triage by failure class, not by branch: `MAIN_RED` → fix main first; `CONFLICT` → rebase repair; `GATE_FAILED` → real
-   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix: leave it, `@perf-velocity-ops` shortens it, and one real failure brings the fix worker back); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
+   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix, so no fix worker starts. Once it costs two merge groups within a week, an hourly Merge Ops timer files one p1 ticket: speed it up, split it, or delete it if another test covers it. Never set it aside); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
    `POST_MERGE_P0` → §1 auto-ownership (triage only `next_in=never`, `claim=needs_owner` or age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a

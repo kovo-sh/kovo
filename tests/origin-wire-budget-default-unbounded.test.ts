@@ -96,6 +96,7 @@ async function recoveringSends(t: TestContext, originBudgetBreaker: OriginBudget
       signal,
       { graceMs: 3_000, pollMs: 20, now: () => performance.now() },
       () => void (waits += 1),
+      () => null,
     )
     return res.status
   }

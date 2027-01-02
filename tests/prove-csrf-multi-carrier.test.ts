@@ -167,7 +167,7 @@ const script = (probeFields: string): string => `
   await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit' }))
   await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   const fresh = await fields()
-  const headers = { origin: 'https://fixture-m.invalid' }
+  const headers = { origin: 'https://fixture-m.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
   await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', form: { ...(${probeFields}), bio: c }, headers, csrf: 'omit' }))
   await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`
 

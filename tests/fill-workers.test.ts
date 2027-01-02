@@ -116,7 +116,6 @@ describe('gate floors stay where they were', () => {
       ['merge-gate', { minHeadroom: 0.05 }, 0.72, 0.73],
       ['worker-gate', {}, 0.72, 0.73],
       ['pre-enqueue-check', {}, 0.72, 0.73],
-      ['preflight-review', {}, 0.6, 0.61],
     ]
     for (const [job, opts, last, first] of limits)
       assert.deepEqual(
@@ -126,6 +125,20 @@ describe('gate floors stay where they were', () => {
       )
     const held = { cleanHeldShards: 0, fitHeldShards: 0 }
     assert.equal(selectShardFloorNode([node(1)], {}, held).action, 'place')
+  })
+
+  it('the check of a joining job finds room up to the same share, and past it takes the least loaded node', () => {
+    const at = (busy: number) => {
+      const d = selectNode([node(busy)], 'preflight-review', {}, {})
+      return [d.action, d.reason]
+    }
+    assert.deepEqual(
+      [at(0.6), at(0.61)],
+      [
+        ['place', undefined],
+        ['place', 'floor'],
+      ],
+    )
   })
 
   it('a waiting gate still holds coding jobs, and a running one keeps its cores', () => {

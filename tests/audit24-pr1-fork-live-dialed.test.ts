@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
-  openPageDialOf,
+  scriptPageDialOf,
   pageHopDialOf,
   runInFork,
   runTwinForks,
@@ -135,7 +135,7 @@ describe('a dial commits the round to one universe before its response lands', (
 
   it('a page opened first and a kovo.fork after it share one fork, and a twin page never outlives its own', async t => {
     const paged = await harness(t, async () => {})
-    const page = await openPageDialOf(paged.core, paged.state)
+    const page = await scriptPageDialOf(paged.core, paged.state)
     assert.equal(page.kind, 'fork')
     await enterFork(paged, () => dispatchExchange(paged.core, paged.state, 'alice', { url: '/x' }))
     assert.equal(paged.forks.length, 1)
@@ -150,7 +150,7 @@ describe('a dial commits the round to one universe before its response lands', (
       'usage',
       i => (['race_parallel', 'race_serial'] as const)[i] ?? null,
       async () => {
-        opened.push(await openPageDialOf(twins.core, twins.state))
+        opened.push(await scriptPageDialOf(twins.core, twins.state))
         const [first, latest] = [opened[0]!, opened.at(-1)!]
         const hop = (dial: HopDial) =>
           pageHopDialOf(twins.core, twins.state, dial, twins.live.origin)
