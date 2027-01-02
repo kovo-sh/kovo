@@ -444,8 +444,8 @@ function settleClickjackingRound(
     return rejectedSettlement(path, code, judged.reason, stage)
   }
   // The kernel confirms only over the sealed framed document, so its request is always there.
-  const navigatedTarget = judged.framedRequest
-  if (navigatedTarget === null)
+  const framedDocument = judged.framedRequest
+  if (framedDocument === null)
     throw new TypeError('browser_clickjacking: confirmed without a framed document')
   count('confirmed')
   const { record } = entry
@@ -460,7 +460,7 @@ function settleClickjackingRound(
       actionSite: judged.actionSite,
       reason: judged.reason,
     },
-    navigatedTarget,
+    framedDocument,
     exchangeIds: entry.readbackExchangeIds,
   })
 }

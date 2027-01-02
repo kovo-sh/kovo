@@ -16,7 +16,7 @@ import type { NonAuthzObligationRelay } from '../inline/non-authz-dispatch.ts'
 
 /**
  * Which request proved a confirmed round: an exchange the receipt cites, or, where no recorded exchange is it, the page the
- * mint ran on, the socket, the request Chromium sent, or the composite chain. `probeExchangeId` is a probe the settlement
+ * mint ran on, the socket, the request Chromium sent, the document it framed, or the composite chain. `probeExchangeId` is a probe the settlement
  * chose itself: a universal proof also tells two claims apart by it, so a claim on the round's marked probe (or a host
  * replay of it) names its request as `decidingExchangeId`, which only gives the finding its address.
  */
@@ -30,6 +30,7 @@ export type DecidingRequest =
       >
     }
   | { readonly navigatedTarget: ProofNavigatedTarget }
+  | { readonly framedDocument: ProofNavigatedTarget }
   | { readonly chainId: string }
 
 /** The host receipt of a confirmed round. It always names its deciding request: the finding's address is read off it. */

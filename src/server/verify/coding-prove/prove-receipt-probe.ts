@@ -6,7 +6,7 @@
  * A name outside the receipt's own citations is ignored. Only a receipt that names no exchange (a `browser_exec` page,
  * whose planting write it cites) is read through the round's anchor, over its cited exchanges alone; one that cites none
  * names no probe (`null`).
- * A receipt stamped with a `navigatedTarget` (`browser_csrf`) was decided by Chromium's own request: the exchanges it
+ * A receipt stamped with a `navigatedTarget` (`browser_csrf`) or a `framedDocument` (`browser_clickjacking`) was decided by Chromium's own request: the exchanges it
  * cites are readbacks, so it names no probe exchange.
  */
 import { unadjudicated, type RoundProbeSource } from './prove-round-probe.ts'
@@ -27,7 +27,8 @@ export function receiptProbeExchangeIdOf<
   round: RoundProbeSource<E>,
   receipt: Readonly<Record<string, unknown>> | null | undefined,
 ): string | null {
-  if (receipt?.['navigatedTarget'] !== undefined) return null
+  if (receipt?.['navigatedTarget'] !== undefined || receipt?.['framedDocument'] !== undefined)
+    return null
   const cited = receiptExchangeIdsOf(receipt)
   if (cited.size === 0) return null
   for (const settled of [receipt?.['probeExchangeId'], receipt?.['decidingExchangeId']])

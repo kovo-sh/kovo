@@ -121,8 +121,8 @@ export interface HostReceiptWebSocketEndpoint {
  * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
  * executing page (never an HTTP hop that merely came last); `browser_cswsh` confirms on a WebSocket, so its finding
  * names the socket's endpoint (never an `observe` readback hop); `browser_csrf` confirms on a cross-site page's request, so
- * its finding names that request (never a readback hop either), as do `browser_sso` on a page-minted callback and
- * `browser_clickjacking` with the document it framed; every other route names its decisive probe exchange.
+ * its finding names that request (never a readback hop either), as does `browser_sso` on a page-minted callback;
+ * `browser_clickjacking` names the document it framed; every other route names its decisive probe exchange.
  * `unattributed`: the round names a page or socket the host cannot read, or no request at all (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
  * `sentinel_probe`: a decisive probe exchange whose round crossed to a file or directory the host planted.
@@ -137,6 +137,7 @@ export type HostReceiptTarget =
   | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
   | { readonly kind: 'websocket_endpoint'; readonly endpoint: HostReceiptWebSocketEndpoint }
   | { readonly kind: 'navigated_request'; readonly target: ProofNavigatedTarget }
+  | { readonly kind: 'framed_document'; readonly target: ProofNavigatedTarget }
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'chain_composite'; readonly chain: ConfirmedChainComposite }
 
@@ -214,6 +215,10 @@ export function hostReceiptTargetOf(
   if (confirmingRound && Object.hasOwn(confirmingRound, 'navigatedTarget')) {
     const target = navigatedTargetIn(confirmingRound['navigatedTarget'])
     return target ? { kind: 'navigated_request', target } : { kind: 'unattributed' }
+  }
+  if (confirmingRound && Object.hasOwn(confirmingRound, 'framedDocument')) {
+    const target = navigatedTargetIn(confirmingRound['framedDocument'])
+    return target ? { kind: 'framed_document', target } : { kind: 'unattributed' }
   }
   if (!probeExchangeId) return { kind: 'unattributed' }
   const sentinel = plantedSentinelOf(confirmingRound?.['sentinelPath'])
@@ -382,8 +387,9 @@ function resolveReceiptTarget(
           }
         : null
     case 'navigated_request':
+    case 'framed_document':
       // Chromium chose which cookies rode, so no readback lends the request an actor.
-      return settlesOnNavigatedRequest(r)
+      return settlesOnBrowserRequest(r.oracle, t.kind)
         ? {
             origin: t.target.origin,
             pathAndQuery: t.target.path,
@@ -424,12 +430,18 @@ function resolveReceiptTarget(
   }
 }
 
-/** Only these settle on a request Chromium sent (`browser_sso`: on a page-minted callback). */
-const settlesOnNavigatedRequest = (r: HostConfirmedProofReceipt): boolean => {
-  const canonical = resolveOracleRoute(r.oracle)?.canonical
-  return [BROWSER_CSRF_ROUTE, BROWSER_SSO_ROUTE, BROWSER_CLICKJACKING_ROUTE].some(
-    ({ route }) => route[0] === canonical,
-  )
+/** The routes that settle on a request Chromium sent (`browser_sso`: on a page-minted callback), by what it was. */
+const BROWSER_REQUEST_ROUTES = {
+  navigated_request: [BROWSER_CSRF_ROUTE, BROWSER_SSO_ROUTE],
+  framed_document: [BROWSER_CLICKJACKING_ROUTE],
+} as const
+
+const settlesOnBrowserRequest = (
+  oracle: string,
+  kind: keyof typeof BROWSER_REQUEST_ROUTES,
+): boolean => {
+  const canonical = resolveOracleRoute(oracle)?.canonical
+  return BROWSER_REQUEST_ROUTES[kind].some(({ route }) => route[0] === canonical)
 }
 
 /** Only `browser_cswsh` settles on a host-sealed WebSocket: its endpoint never attributes another oracle's receipt. */
@@ -450,6 +462,7 @@ function citesNoExchangeByConstruction(r: HostConfirmedProofReceipt): boolean {
     case 'probe_exchange':
     case 'sentinel_probe':
     case 'navigated_request':
+    case 'framed_document':
     case 'unattributed':
     case 'chain_composite':
       return false
