@@ -23,7 +23,7 @@ import { proveReq } from './helpers/prove-render-req.ts'
 const exchange = (id: string): RecordedProveExchange =>
   withHostHop(
     { exchangeId: id } as Pick<RecordedProveExchange, 'exchangeId'> as RecordedProveExchange,
-    new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }),
+    new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent'),
   )
 
 describe('unsat call-site table', () => {

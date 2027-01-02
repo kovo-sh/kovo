@@ -38,6 +38,7 @@ import { roundMintApi } from './prove-host-mints.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { sendableOf } from './prove-sendable-request.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
 import {
   type RoundExecutionResult,
@@ -86,7 +87,9 @@ async function resend(
   part: Partial<Pick<PreparedExchange, 'sessionKey' | 'hostCookieCustody'>>,
   swaps: readonly HandleSwap[] = [],
 ): Promise<Result<RecordedProveExchange, ReplayFailure>> {
-  const replay = swappedRequestOf(src, swaps)
+  const source = sendableOf(src)
+  if (isErr(source)) return source
+  const replay = swappedRequestOf(source.value, swaps)
   if (isErr(replay)) return replay
   const request = { ...replay.value, role: ABLATION_ROLE }
   return sendExchange(core, state, src.actorPersona, request, { ...part, disableAutoReauth: true })

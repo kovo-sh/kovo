@@ -403,7 +403,7 @@ function read(over: Partial<RecordedProveExchange>, sent: number): RecordedProve
       responseBody: '',
       ...over,
     } as unknown as RecordedProveExchange,
-    new HostHop({ kind: 'stamped', sentOrder: sent, doneOrder: sent + 1 }),
+    new HostHop({ kind: 'stamped', sentOrder: sent, doneOrder: sent + 1 }, 'can_be_sent'),
   )
   recordExchangeHostSpan(ex, { sent, done: sent + 1 })
   return ex

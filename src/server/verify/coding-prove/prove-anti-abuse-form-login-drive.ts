@@ -50,6 +50,7 @@ import { type HostJarHop, replayRequestOf, sendOnHostJar } from './prove-control
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { sendableOf } from './prove-sendable-request.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import type { NoAnswer } from './prove-transport-error.ts'
 
@@ -130,7 +131,6 @@ export async function driveFormLoginAntiAbuseRound(
     sessionKey,
     cookieCustody: { kind: 'none' },
   })
-  const verbatim = { ...replayRequestOf(control), body: slot.body }
   const fail = (reason: string): FormLoginDriveResult => {
     count(`preflight_failed.${reason}`)
     return { kind: 'preflight_failed', reason }
@@ -139,6 +139,9 @@ export async function driveFormLoginAntiAbuseRound(
     count('transport_failed')
     return { kind: 'transport_failed', reason: message }
   }
+  const source = sendableOf(control)
+  if (isErr(source)) return unanswered(source.error)
+  const verbatim = { ...replayRequestOf(source.value), body: slot.body }
   const primes: AntiAbuseDriveArm[] = []
   for (const jar of [jarA, jarB]) {
     const primed = await send(

@@ -36,6 +36,7 @@ import type { ProveHopRequest } from '../src/server/core/ports/kovo-scan-runtime
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { sendableRow } from './helpers/committed-row.ts'
 
 const ORIGIN = 'https://app-a.omit-atom.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -403,7 +404,7 @@ test('the host replays a recorded write verbatim on the frozen fork, without ano
   const jar = state.personaSessionOf('owner')
   const omit = omits('cookie:csrftoken')
   const resent = await sendOnHostJar(
-    ...([core, state, source.actorPersona, replayRequestOf(source)] as const),
+    ...([core, state, source.actorPersona, replayRequestOf(sendableRow(source))] as const),
     {
       sessionKey: roundReadbackJarSessionKey(state.session),
       cookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: jar },

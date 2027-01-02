@@ -71,7 +71,7 @@ function round() {
     } as unknown as RecordedProveExchange
     const sent = ++tick
     const done = ++tick
-    const hop = new HostHop({ kind: 'stamped', sentOrder: sent, doneOrder: done })
+    const hop = new HostHop({ kind: 'stamped', sentOrder: sent, doneOrder: done }, 'can_be_sent')
     const ex = withHostHop(fields, hop)
     recordHostOrder(state, ex.exchangeId, sent, done)
     recordExchangeHostSpan(ex, { sent, done })
