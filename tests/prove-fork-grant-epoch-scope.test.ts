@@ -28,7 +28,7 @@ import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-
 import { listenDisposable } from './helpers/disposable.ts'
 import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import { settlingForkLedger } from './helpers/round-universes.ts'
-import { FORK_IDLE, FRESH_FORK_POD, OWN_BOOT } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { realGrant } from './helpers/real-grant.ts'
@@ -277,8 +277,10 @@ describe('the epoch filter reads one universe', () => {
   const core = { roleWitnesses: witnesses, onCounter: undefined }
   const forkOf = (forkId: string): Pick<RoundForkLedger, 'universe'> => {
     const fork = {
-      ...{ forkId, origin: 'http://127.0.0.1:4101', entropy: OWN_BOOT },
-    } as ProveForkUniverse
+      ...{ forkId, origin: 'http://127.0.0.1:4101', dbSnapshots: NO_FORK_DB },
+      ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
+      dispose: async () => undefined,
+    } satisfies ProveForkUniverse
     return settlingForkLedger(fork, ORIGIN, null, 0, witnesses)
   }
   const kept = (fork: Pick<RoundForkLedger, 'universe'>): number => {

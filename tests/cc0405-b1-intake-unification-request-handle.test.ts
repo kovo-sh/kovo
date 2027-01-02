@@ -245,7 +245,7 @@ const fellShort = (row: SealedKisRow): SealedKisRow => ({
 useAuthzLoopbackHost()
 
 describe('1. one settlement admits a lead and reviews it', () => {
-  it('admission and the thin wire name the same effect, or neither has one', async () => {
+  it('admission and the thin wire name the same effect, a write that was only accepted included', async () => {
     const row = await sealed(EXPORT)
     const { snapshot: s } = row
     const settled = thinWireEffectOf(s, WIRE_ONLY)
@@ -257,9 +257,10 @@ describe('1. one settlement admits a lead and reviews it', () => {
       row,
       without(f => f.path.startsWith('/api/exports/')),
     )
-    assert.equal(admissibleKindOf(bare, probeOf(bare)), 'none')
+    assert.equal(admissibleKindOf(bare, probeOf(bare)), 'accepted_write')
+    // Accepted alone never lifts a rejection: only a witnessed effect opens a lead on an attempt that fell short.
     assert.equal(selectionClassOf(bare, probeOf(bare), 'glue', 'missing_witness_role'), 'glue')
-    assert.equal(reviewOf({ ...row, snapshot: bare }).wire, 'served_only')
+    assert.equal(reviewOf({ ...row, snapshot: bare }).wire, 'accepted_write')
   })
 })
 
@@ -353,7 +354,7 @@ describe('2. a handle the probe was issued', () => {
       assert.equal(issuedHandleReachOf(twin.snapshot, probeOf(twin.snapshot)), null, why)
       assert.deepEqual(
         reviewOf(fellShort(twin)),
-        { leads: 0, drops: ['reject_class_not_admissible'], wire: 'served_only' },
+        { leads: 0, drops: ['reject_class_not_admissible'], wire: 'accepted_write' },
         why,
       )
     }

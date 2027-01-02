@@ -68,6 +68,7 @@ import {
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { reviewCase } from '../src/server/verify/policy-corroboration/first-review.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { isOwnRecord } from '../src/server/verify/policy-corroboration/own-record-defect.ts'
 import { packetOf } from '../src/server/verify/policy-corroboration/review-packet.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
@@ -217,7 +218,7 @@ export function dryRun(
       const keys = Object.keys(args)
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
-      const ownRecord = brief.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
+      const ownRecord = isOwnRecord(brief.writtenRecordOwner) ? { citedDefectClass: 'bfla' } : {}
       for (const confidence of VERDICT_CONFIDENCES) {
         const call = JSON.stringify({ ...args, ...ownRecord, confidence })
         if (checkSubmitVerdictCall(brief, call).kind !== 'accepted')

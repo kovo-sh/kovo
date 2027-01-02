@@ -235,12 +235,13 @@ async function disclosed(round: Round, plane: 'a mail' | 'an HTTP callback', lin
   return r
 }
 
-/** Nothing was sealed, and the lead stays unwitnessed. */
+/** Nothing was sealed, so the review argues a write that was only accepted and the case names no delivery. */
 async function unwitnessed(round: Round) {
   const { sealed, intake, why } = await reviewed(round)
   assert.deepEqual(sealed, [], why)
-  assert.ok(intake.kind === 'excluded', JSON.stringify(intake))
-  assert.equal(intake.reason, 'unwitnessed_source_only')
+  assert.ok(intake.kind === 'review', JSON.stringify(intake))
+  assert.equal(intake.case.effect.kind, 'accepted_write')
+  assert.equal(intake.case.doc.delivery, 'none')
 }
 
 const TO_SUPPLIED = /it went to an address no other recorded request sent/
@@ -459,11 +460,12 @@ describe('4. a sealed row', () => {
     const settle = (delivery: SealedDeliveryFact, capsule = snapshot) => {
       const port = { kind: 'deliveries', deliveriesOf: () => [delivery] } as const
       const settled = thinWireEffectOf(capsule, { runId, port })
-      return settled.kind === 'refused' ? settled.reason : settled.kind
+      if (settled.kind === 'refused') return settled.reason
+      return settled.kind === 'live_effect' ? settled.effect.kind : settled.kind
     }
-    assert.equal(settle(fact), 'live_effect')
-    assert.equal(settle({ ...fact, forkId: 'kovo_fork_9999999999999999' }), 'source_only')
-    assert.equal(settle({ ...fact, causeExchangeId: 'another' }), 'source_only')
+    assert.equal(settle(fact), 'disclosure')
+    assert.equal(settle({ ...fact, forkId: 'kovo_fork_9999999999999999' }), 'accepted_write')
+    assert.equal(settle({ ...fact, causeExchangeId: 'another' }), 'accepted_write')
     const refusedProbe = {
       ...snapshot,
       facts: snapshot.facts.map(f => (f.exchangeId === probeId ? { ...f, status: 403 } : f)),

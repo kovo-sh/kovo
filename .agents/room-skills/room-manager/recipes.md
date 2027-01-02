@@ -90,7 +90,7 @@ Runs `opencode run --format json -m opencode-go/deepseek-v4.1-flash --auto --arc
 ## 4. Cadence, Merge Train, Greening, Babysitter & Lease Recipes
 
 ```bash
-# Push main (`@merge-ops` / non-`~/guardian` rooms only) via local keyring credential helper (never print/store tokens; legacy ~/.config/guardian-git/github.pat,
+# Push main of a closed-source repo (never `~/guardian`: its merge train pushes) via local keyring credential helper (never print/store tokens; legacy ~/.config/guardian-git/github.pat,
 # app vault $KOVO_DATA_DIR/credentials/github.pat, opt-in ~/.config/kovo-fixtures/github.pat, and
 # ~/.config/guardian-fixtures/*.key all stay local-only — see .agents/skills/pool-onboarding/SKILL.md)
 git -c credential.helper='!gh auth git-credential' push origin main

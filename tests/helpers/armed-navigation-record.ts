@@ -107,11 +107,11 @@ export async function sweptNavigation(
   const visit = await sweepVisit(runtime, nav, timeoutMs)
   assert.ok(visit.kind === 'loaded', JSON.stringify(visit))
   const { persona, url, nonce, role } = nav
-  const { documentLoad, startedAtMs, endedAtMs, attestation, finalUrl } = visit
+  const { documentLoad, startedAtMs, endedAtMs, attestation, finalUrl, subresources } = visit
   return sweptRecordOf(
     armedState(nonce),
     {
-      ...{ persona, url, documentLoad, startedAtMs, endedAtMs, attestation },
+      ...{ persona, url, documentLoad, startedAtMs, endedAtMs, attestation, subresources },
       ...{ attestationNonce: nonce, finalPageUrl: finalUrl, priorExchangeCount: 0 },
     },
     role,

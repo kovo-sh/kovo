@@ -5,6 +5,7 @@
  * with it.
  */
 import { UNIVERSAL_PROVE_ORACLE } from '../../../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { unprovedAsServedOnly } from '../../../src/server/verify/policy-corroboration/accepted-write.ts'
 import { thinWireEffectOf } from '../../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   type FixtureReply,
@@ -76,7 +77,8 @@ export async function proveOnLoopback(
         const sealed = kis.read(row)
         return (
           sealed?.verdict.reasonCode === OPEN_POLICY &&
-          thinWireEffectOf(sealed, NO_SENSOR).kind === 'live_effect'
+          // An accepted write shows no effect, on either twin: the script still owes the readback.
+          unprovedAsServedOnly(thinWireEffectOf(sealed, NO_SENSOR)).kind === 'live_effect'
         )
       }) === true
     const verdict = reviewable ? 'tier2_effect' : (out.reasonCode ?? 'rejected')

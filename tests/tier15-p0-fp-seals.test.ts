@@ -128,12 +128,12 @@ const mint = (purpose: string, ownerPersona: string, value = MINT): KisCanary =>
   mintedSeq: null,
 })
 
-/** `ok` (a live effect), `source_only` (only a status), or the thin wire's refusal reason. */
+/** `ok` (a witnessed effect), `accepted_write` (only a 2xx), `source_only`, or the thin wire's refusal reason. */
 function gate(snapshot: KernelInputSnapshotV1): string {
   const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
   switch (settled.kind) {
     case 'live_effect':
-      return 'ok'
+      return settled.effect.kind === 'accepted_write' ? ACCEPTED : 'ok'
     case 'source_only':
       return settled.kind
     case 'refused':
@@ -156,6 +156,7 @@ function caseOf(
 }
 
 const PUBLIC = 'anonymous_public_object'
+const ACCEPTED = 'accepted_write'
 const SOURCE_ONLY = 'source_only'
 const NO_DATA = 'wire_read_lacks_counterparty_data'
 
@@ -189,21 +190,21 @@ test('F1: an object served to the unflagged reserved anonymous persona is public
   }
   const restricted = [...OPEN_WRITE, PEER_REFUSED]
   assert.equal(admitted(restricted), 1)
-  assert.equal(gate(capsule(restricted)), SOURCE_ONLY)
+  assert.equal(gate(capsule(restricted)), ACCEPTED)
 })
 
-test('F2: a write that shows only a status is never a live effect, whatever anybody else was answered', () => {
-  assert.equal(gate(capsule(OPEN_WRITE)), SOURCE_ONLY)
+test('F2: a write that shows only a status is an accepted write at most, whatever anybody else was answered', () => {
+  assert.equal(gate(capsule(OPEN_WRITE)), ACCEPTED)
   for (const status of [302, 303, 409, 422])
     assert.equal(
       gate(capsule([PROBE, OWNER_SERVED, archive('anonymous', status)])),
-      SOURCE_ONLY,
+      ACCEPTED,
       `anonymous ${status}`,
     )
   for (const status of [409, 422])
     assert.equal(
       gate(capsule([...OPEN_WRITE, archive('editor_a', status)])),
-      SOURCE_ONLY,
+      ACCEPTED,
       `an authenticated ${status} is a state conflict, no refusal`,
     )
   // Post-Redirect-Get: the probe's own 303 is no served differential either.
@@ -229,7 +230,7 @@ test('F2: a write that shows only a status is never a live effect, whatever anyb
         mutate('anonymous', refused),
       ]),
     ),
-    SOURCE_ONLY,
+    ACCEPTED,
   )
 })
 

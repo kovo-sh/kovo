@@ -81,6 +81,8 @@ export type RealPersona = {
 
 /** What an operator sets for a run. */
 export interface RealGrantSetup {
+  /** The run's id, for a lab that was booted under it; a fresh one when absent. */
+  readonly runId?: string
   /** The approved origins, the run's target first. */
   readonly origins: readonly [target: string, ...others: string[]]
   readonly personas?: readonly RealPersona[]
@@ -153,7 +155,7 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
   const candidates = origins.map(origin => ({
     ...{ id: randomUUID(), origin, source: 'operator', thirdParty: false },
   }))
-  const runId = randomUUID()
+  const { runId = randomUUID() } = setup
   const ended = new AbortController()
   const canaryBroker = new CanaryBroker({ storage: store })
   // Real TLS to an app of a test never has a certificate that this computer trusts.

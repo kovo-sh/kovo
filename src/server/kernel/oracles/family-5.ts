@@ -710,21 +710,11 @@ export interface IneligibleDiscountInput extends EconomicBase {
   /** c60-3f2f61a5d5: the baseline readback's own discount (the observed `before`); `undefined` = unobserved. */
   baselineDiscount: number | undefined
 }
-export interface QuantityConservationInput extends EconomicBase {
-  equation: 'quantity_conservation'
-  quantitySelector?: string
-  quantityBefore?: number
-  quantityAfter?: number
-  controlDelta?: number
-  controlSuccessCount?: number
-  authorizedDelta?: number
-}
 export type LegacyEquationConservationInput =
   | OverRefundInput
   | BalanceMintingInput
   | UnderpaidFulfillmentInput
   | IneligibleDiscountInput
-  | QuantityConservationInput
 const econOp = (
   before: number,
   after: number,

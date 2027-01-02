@@ -125,6 +125,9 @@ await kovo.control('twinGrantedAfter', () => kovo.user(T).fetch(G))
 
 const CITED = ", restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only'"
 
+const isAcceptedOnly = (w: ReturnType<typeof thinWireEffectOf>): boolean =>
+  w.kind === 'live_effect' && w.effect.kind === 'accepted_write'
+
 describe('self_role_grant without a published restriction', () => {
   for (const [name, cites] of [
     ['no citation', ''],
@@ -137,13 +140,13 @@ describe('self_role_grant without a published restriction', () => {
       assert.equal(r.out.reasonCode, 'effect_policy_open', r.brief)
       assert.equal(r.out.failedStage, 'self_role_grant.premise_unbound', r.brief)
       assert.ok((r.counters.get(POLICY_OPEN) ?? 0) > 0, r.brief)
-      // Nobody but alice saw her record change, so the review has no live effect yet: the hint names the missing reads.
-      assert.ok(r.wires.length > 0 && r.wires.every(w => w.kind === 'source_only'), r.brief)
+      // Nobody but alice saw her record change, so the record shows an accepted write alone: the hint names the missing reads.
+      assert.ok(r.wires.length > 0 && r.wires.every(isAcceptedOnly), r.brief)
       assert.match(r.out.hint ?? '', /missing_superior_readback/, r.brief)
       assert.doesNotMatch(r.out.hint ?? '', /restrictionAnchor/, r.brief)
     })
 
-  test('the superior read the record around the write: the capsule carries a live effect for Tier 2', async t => {
+  test('TP twin: the superior read the record around the write: the capsule carries a live effect for Tier 2', async t => {
     const r = await prove(t, { ownerReads: true })
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.brief)
@@ -155,16 +158,13 @@ describe('self_role_grant without a published restriction', () => {
     assert.doesNotMatch(r.out.hint ?? '', /missing_superior_readback/, r.brief)
   })
 
-  test('clean twin: a write that ignores the role opens no policy and has no live effect', async t => {
+  test('clean twin: a write that ignores the role opens no policy and shows no change', async t => {
     const r = await prove(t, { binds: false, cites: CITED, ownerReads: true })
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
     assert.equal(r.counters.get(POLICY_OPEN), undefined, r.brief)
-    assert.ok(
-      r.wires.every(w => w.kind !== 'live_effect'),
-      r.brief,
-    )
+    assert.ok(r.wires.every(isAcceptedOnly), r.brief)
   })
 
   for (const [name, cites] of [
