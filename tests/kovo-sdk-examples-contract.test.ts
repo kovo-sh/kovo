@@ -155,6 +155,11 @@ describe('/kovo-sdk/examples proof scripts', () => {
       assert.equal(out.confirmed, false, detail) // the stub is no vulnerable app
       // This host binds no rendered browser: kovo.browser fails closed before any visit.
       if (out.reasonCode === 'browser_unavailable') continue
+      // Nor a cross-site origin: these two reach that exact refusal (`cross-site-transport-helpers.test.ts` runs them for real).
+      if (e.oracle === 'browser_csrf' || e.oracle === 'browser_cswsh') {
+        assert.match(out.hint, /cross_site_unavailable: test_no_rendered_browser/, detail)
+        continue
+      }
       assert.equal(out.errorClass, undefined, detail)
     }
   })

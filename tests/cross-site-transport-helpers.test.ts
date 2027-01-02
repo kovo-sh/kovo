@@ -17,6 +17,7 @@ import {
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { KOVO_SDK_EXAMPLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-examples.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -267,11 +268,12 @@ async function prove(
   defense: Defense,
   sameSite: SameSite,
   script: string,
+  mode?: string,
 ) {
   const app = await startApp(defense)
   apps.push(app)
   const bound = hostFor(t, app, sameSite)
-  const result = await bound.host.runProofScript({ oracle, script })
+  const result = await bound.host.runProofScript({ oracle, script, ...(mode && { mode }) })
   return { app, ...bound, result, text: JSON.stringify(result, null, 2) }
 }
 
@@ -374,6 +376,24 @@ describe('kovo.crossSite.ws + browser_cswsh (real Chromium)', { concurrency: 3 }
       assert.equal(result.confirmed, false, text)
       assert.equal(result.reasonCode, reasonCode, text)
     })
+})
+
+/** A shipped `/kovo-sdk/examples/` script, its placeholder routes moved onto this file's app. */
+const shipped = (file: string): string =>
+  (KOVO_SDK_EXAMPLE_DOCS[`examples/${file}`] ?? assert.fail(file))().replaceAll('/fixture-a', '')
+
+describe('the shipped cross-site examples (real Chromium)', { concurrency: 3 }, () => {
+  for (const [file, oracle, mode, cleanReason] of [
+    ['a01-cross-site-form-csrf.ts', 'browser_csrf', 'write', 'browser_csrf_request_refused'],
+    ['a01-cross-site-websocket.ts', 'browser_cswsh', 'read', 'cswsh_not_upgraded'],
+  ] as const)
+    for (const defense of ['none', 'origin_check'] as const)
+      test(`${file}: ${defense === 'none' ? 'vulnerable twin confirms' : 'clean twin (0 FP)'}`, async t => {
+        if (chromiumGap) return t.skip(chromiumGap)
+        const { result, text } = await prove(t, oracle, defense, 'None', shipped(file), mode)
+        assert.equal(result.confirmed, defense === 'none', text)
+        if (defense === 'origin_check') assert.equal(result.reasonCode, cleanReason, text)
+      })
 })
 
 describe('what the transports send and return (real Chromium)', { concurrency: 3 }, () => {
