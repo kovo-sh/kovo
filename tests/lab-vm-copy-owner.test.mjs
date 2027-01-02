@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
 import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
+import { givenInput } from './helpers/given-input.mjs'
 
 const IMAGE = 'kovo:test'
 const USER = { uid: 1234, gid: 1235 }
@@ -70,7 +71,8 @@ function engine(t) {
   }
   let container = null
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-  const docker = async (args, { input } = {}) => {
+  const docker = async (args, options) => {
+    const input = givenInput(options)
     switch (args[0]) {
       case 'create': {
         const root = mkdtempSync(join(scratch, 'container-'))
@@ -176,7 +178,8 @@ test(
   'on a real engine the copy has the owners a mounted folder has, and a container of that user can write there',
   { skip: !REQUIRE_DOCKER },
   async t => {
-    const docker = async (args, { input } = {}) => {
+    const docker = async (args, options) => {
+      const input = givenInput(options)
       const got = spawnSync('docker', args, { input, maxBuffer: 2 ** 28 })
       return { code: got.status ?? 1, stdout: String(got.stdout), stderr: String(got.stderr) }
     }

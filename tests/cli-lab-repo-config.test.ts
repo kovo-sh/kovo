@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { givenInput } from './helpers/given-input.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -75,8 +76,9 @@ function fakeEngine(
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
-    docker: async (args: string[], options?: { input?: Buffer }) => {
-      if (options?.input) tars.push(options.input)
+    docker: async (args: string[], options?: Parameters<typeof givenInput>[0]) => {
+      const input = givenInput(options)
+      if (input) tars.push(input)
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { givenInput } from './helpers/given-input.mjs'
 
 const boot: any = await import('../packages/cli/src/lab-boot.mjs' as string)
 const build: any = await import('../packages/cli/src/lab-boot-build.mjs' as string)
@@ -67,9 +68,9 @@ test('the copy in the server replaces the old one and belongs to the server user
   const { repo } = app(t, '.my app')
   const calls: { line: string; input?: Buffer }[] = []
   const engine = (answer: (line: string) => object) => ({
-    docker: async (args: string[], options?: { input: Buffer }) => {
+    docker: async (args: string[], options?: Parameters<typeof givenInput>[0]) => {
       const line = args.join(' ')
-      calls.push({ line, input: options?.input })
+      calls.push({ line, input: givenInput(options) })
       return answer(line)
     },
   })
