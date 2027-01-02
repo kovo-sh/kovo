@@ -22,20 +22,14 @@ export function sessionOwnsRun(
 }
 
 /**
- * `true` while the run row is `stopped` straight from the session opened at `pinned` (the epoch trigger bumps it exactly
- * once) and that session's deadline has passed: its deadline stop, never an earlier operator stop or a successor.
+ * `true` while the run row is `stopped` and no session followed the one opened at `pinned` (the epoch trigger bumped it
+ * exactly once). `stopped` is terminal, so none ever will: that session is the last one that can settle the run's leads.
  */
-export function stoppedAtSessionDeadline(
+export function stoppedFromSession(
   pinned: Pick<Run, 'sessionEpoch'>,
   fresh: Pick<Run, 'status' | 'sessionEpoch'>,
-  deadlineMs: number,
-  nowMs: number,
 ): boolean {
-  return (
-    nowMs >= deadlineMs &&
-    fresh.status === 'stopped' &&
-    fresh.sessionEpoch === pinned.sessionEpoch + 1
-  )
+  return fresh.status === 'stopped' && fresh.sessionEpoch === pinned.sessionEpoch + 1
 }
 
 /** `true` while `fresh` is still at the task's revisions (a task without a scope pin tracks the goal only). */
