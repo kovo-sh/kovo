@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { selectMergeGateTests } from '../scripts/lib/gate-graph-select.mts'
+import { selectGateTests } from '../scripts/lib/gate-graph-select.mts'
 import { parityShardOf } from '../scripts/lib/test-impact-parity-routes.ts'
 import { computeImpactedTests, type ImpactResult } from '../scripts/lib/test-impact.ts'
 import { SHARD_COUNT, shardOf } from './helpers/dj-prove-cross-oracle-parity.ts'
@@ -120,8 +120,6 @@ const addCase = (root: string): void =>
 const impact = (root: string, changed: string[], ref: string | null = 'HEAD'): ImpactResult =>
   computeImpactedTests(root, changed, {
     env: {},
-    kernelScope: 'pre-enqueue-closure',
-    maxClosureRatio: 1,
     changeBase: ref === null ? { kind: 'unknown' } : { kind: 'git', ref },
   })
 const shardsOf = (selected: readonly string[]): string[] =>
@@ -132,6 +130,16 @@ function assertKeepsAll(r: ImpactResult): void {
   assert.deepEqual(shardsOf(r.selectedTests), ALL_SHARDS, r.reason)
   assert.ok(r.selectedTests.includes(INDEX_PIN), r.reason)
   assert.ok(r.kernelTouched, r.reason)
+}
+
+/** The gate's own pick of a kernel co-change: every shard and every kernel test, not every test. */
+function assertGateKeepsAll(root: string, changed: string[]): void {
+  const sel = selectGateTests(root, changed, 'HEAD')
+  assert.equal(sel.kind, 'graph', sel.reason)
+  const picked = sel.kind === 'graph' ? sel.selectedTests : []
+  assert.deepEqual(shardsOf(picked), ALL_SHARDS, sel.reason)
+  assert.ok(picked.includes('tests/kernel-core.test.ts'), sel.reason)
+  assert.ok(!picked.includes('tests/unrelated-0.test.ts'), sel.reason)
 }
 
 describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', () => {
@@ -156,7 +164,7 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     assert.match(r.reason, /; added parity corpus: tests\/parity\/corpus\/new-case-fp\.json -> /)
     assert.ok(r.selectedTests.length < SHARD_COUNT, `${r.selectedTests.length} selected`)
 
-    const sel = selectMergeGateTests(root, [NEW_CASE], 'HEAD')
+    const sel = selectGateTests(root, [NEW_CASE], 'HEAD')
     assert.equal(sel.kind, 'graph', sel.reason)
     assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own])
     for (const walker of [FUZZER, SHADOW])
@@ -179,7 +187,7 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     for (const skip of ['tests/unrelated-0.test.ts', 'tests/kernel-core.test.ts'])
       assert.ok(!r.selectedTests.includes(skip), `${skip} not selected`)
     assert.equal(r.kernelTouched, false, r.reason)
-    const sel = selectMergeGateTests(root, [NEW_CASE, NEW_SIG], 'HEAD')
+    const sel = selectGateTests(root, [NEW_CASE, NEW_SIG], 'HEAD')
     assert.equal(sel.kind, 'graph', sel.reason)
     assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own])
   })
@@ -200,13 +208,13 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     assertKeepsAll(impact(root, [NEW_CASE, PIN_SIG]))
   })
 
-  test('G1: a paired added case + signature beside a kernel edit keeps every shard (merge gate FULL)', t => {
+  test('G1: a paired added case + signature beside a kernel edit keeps every shard', t => {
     const root = fixture(t)
     addCase(root)
     write(root, NEW_SIG, JSON.stringify({ id: 'new-case-fp' }))
     write(root, KERNEL, 'export const k = 2\n')
     assertKeepsAll(impact(root, [NEW_CASE, NEW_SIG, KERNEL]))
-    assert.equal(selectMergeGateTests(root, [NEW_CASE, NEW_SIG, KERNEL], 'HEAD').kind, 'full')
+    assertGateKeepsAll(root, [NEW_CASE, NEW_SIG, KERNEL])
   })
 
   test('a deleted case keeps every shard and the index pin', t => {
@@ -222,12 +230,12 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     assertKeepsAll(impact(root, [NEW_CASE, PIN_SIG]))
   })
 
-  test('an added case beside a kernel edit keeps every shard (the merge-gate selector is FULL)', t => {
+  test('an added case beside a kernel edit keeps every shard', t => {
     const root = fixture(t)
     addCase(root)
     write(root, KERNEL, 'export const k = 2\n')
     assertKeepsAll(impact(root, [NEW_CASE, KERNEL]))
-    assert.equal(selectMergeGateTests(root, [NEW_CASE, KERNEL], 'HEAD').kind, 'full')
+    assertGateKeepsAll(root, [NEW_CASE, KERNEL])
   })
 
   test('no git change base, an unresolvable base, or a symlinked case keeps every shard', t => {
@@ -285,7 +293,7 @@ describe('PARITY-PIN-SCOPE: a modified corpus case selects its owning shard', ()
       /; modified corpus file: tests\/parity\/corpus\/case-a-fp\.json -> tests\/dj-prove/,
     )
 
-    const sel = selectMergeGateTests(root, [CASE_A], 'HEAD')
+    const sel = selectGateTests(root, [CASE_A], 'HEAD')
     assert.equal(sel.kind, 'graph', sel.reason)
     assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own(CASE_A)])
   })
@@ -340,7 +348,7 @@ describe('PARITY-PIN-SCOPE: a modified corpus case selects its owning shard', ()
     rmSync(join(root, SIG_A))
     write(root, KERNEL, 'export const k = 2\n')
     assertKeepsAll(impact(root, [CASE_A, KERNEL]))
-    assert.equal(selectMergeGateTests(root, [CASE_A, KERNEL], 'HEAD').kind, 'full')
+    assertGateKeepsAll(root, [CASE_A, KERNEL])
   })
 
   test('a modified case whose base blob is not a JSON object keeps every shard (unclassifiable)', t => {

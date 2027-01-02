@@ -34,8 +34,6 @@ const PLAN_FAULT_EXIT = 75
 export interface ShardPlan {
   readonly tests: string[]
   readonly selection: string
-  /** Affected tests over the budget, for tests-only machines alone (pre-enqueue-extra-tests.mts); absent: none. */
-  readonly extra?: readonly string[]
 }
 /** The `PRE_ENQUEUE_PLAN` body: the selection (null = do not shard) and the plan's own wall on the node. */
 export interface PlanLine {
@@ -85,10 +83,7 @@ export function parsePlanLine(text: string): PlanLine | string {
   const p = o.plan as Record<string, unknown> | undefined
   const tests = p && typeof p === 'object' ? parseShardTestList(JSON.stringify(p.tests)) : null
   if (!tests || typeof p?.selection !== 'string') return 'plan line is off-contract'
-  if (p.extra === undefined) return { plan: { tests, selection: p.selection }, planMs }
-  const extra = parseShardTestList(JSON.stringify(p.extra))
-  if (!extra) return 'plan line names unsafe extra files'
-  return { plan: { tests, selection: p.selection, extra }, planMs }
+  return { plan: { tests, selection: p.selection }, planMs }
 }
 
 /** One node-side child: its relayed stdout lines go to `onLine`; `done` is its end. */

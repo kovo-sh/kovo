@@ -2,10 +2,9 @@
 /**
  * The test selection of `scripts/worker-self-check.sh`, and the recorded gate failures the dispatcher hands a worker.
  *
- * Selection: `selectPreflightTests`, the function the pre-enqueue check selects with (`preflightPick`,
- * pre-enqueue-test-scope.mts), under the self-check's smaller wall-clock budget. It never adds the check's floor suites
- * or the whole impact graph: the pool runs those right after the worker exits, and running them here too costs a
- * worker minutes per run. What it adds to the budget is the selector's own must-run set, which needs the train's
+ * Selection: `selectPreflightTests`, the nearest tests under the self-check's wall-clock budget. It never adds what the
+ * check before queueing always runs (gate-graph-select.mts): the pool runs that right after the worker exits, and running
+ * it here too costs a worker minutes per run. What it adds to the budget is the selector's own must-run set, which needs the train's
  * failure history: a suite that keeps failing other branches ranks far from most diffs, so the budget alone defers it.
  *
  * Every selected test carries its class (`classByTest`); `worker-self-check-run.mts` runs them and holds the budget by

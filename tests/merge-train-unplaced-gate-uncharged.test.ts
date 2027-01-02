@@ -55,13 +55,21 @@ interface DrainOpts {
   readonly customCmd?: string
   /** Every member's R3-05 verdict. */
   readonly review?: object
+  /** KOVO_GATE_FULL of the consumer. */
+  readonly forced?: boolean
 }
 
 /** Drain two queued branches for at most RETRY_BUDGET cycles. */
 async function drain(
   t: TestContext,
   probe: string | null,
-  { gate = '', remoteGate = 'auto', customCmd, review = { kind: 'pass' } }: DrainOpts = {},
+  {
+    gate = '',
+    remoteGate = 'auto',
+    customCmd,
+    review = { kind: 'pass' },
+    forced = false,
+  }: DrainOpts = {},
 ): Promise<Drain> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-unplaced-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -93,6 +101,7 @@ async function drain(
     'KOVO_POOL_OFF',
   ]
   for (const k of ambient) delete env[k]
+  env.KOVO_GATE_FULL = forced ? '1' : '0'
   if (customCmd) env.KOVO_MERGE_BATCH_GATE_CMD = customCmd
   writeFileSync(
     join(state, 'compute-pool.json'),
@@ -249,9 +258,15 @@ describe('merge-train settlement of a gate without a verdict', { concurrency: tr
     const gate = `makeDefaultGate({ repo, base: 'main', stateDir, remoteGate: 'off' }, {
       runLogged: async (cmd, args) => (process.stderr.write('GATE_CHILD ' + [cmd, ...args].join(' ') + '\\n'), 0),
     })`
-    const r = await drain(t, IDLE_PROBE, { gate, remoteGate: 'local' })
-    assert.match(r.stderr, new RegExp(`GATE_CHILD .*remote-gate.*${NODE}`))
-    for (const x of r.tickets) assert.equal(x.state, 'landed', `${JSON.stringify(x)}\n${r.stderr}`)
+    // A forced full gate tells the node, which picks the tests.
+    for (const forced of [false, true]) {
+      const r = await drain(t, IDLE_PROBE, { gate, remoteGate: 'local', forced })
+      assert.match(r.stderr, new RegExp(`GATE_CHILD .*remote-gate.*${NODE}`))
+      const told = /GATE_CHILD .*export KOVO_GATE_FULL='1'; .*worker-gate\.sh/.test(r.stderr)
+      assert.equal(told, forced, r.stderr)
+      for (const x of r.tickets)
+        assert.equal(x.state, 'landed', `${JSON.stringify(x)}\n${r.stderr}`)
+    }
   })
 
   test('a custom gate command refused because local is parked is charged and bounded', async t => {
