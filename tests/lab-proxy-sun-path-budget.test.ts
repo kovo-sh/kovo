@@ -37,7 +37,7 @@ function baseOfBytes(t: TestContext, bytes: number): string {
 }
 
 function proxyDir(t: TestContext, base: string): string {
-  const dir = createLabProxyDir(RUN_ID, USER, base)
+  const dir = createLabProxyDir(RUN_ID, () => {}, USER, base)
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -112,11 +112,11 @@ test('a root that may not give the dir to the container user fails at once and l
   const { getuid } = process
   t.after(() => void (process.getuid = getuid))
   process.getuid = () => 0
-  assert.throws(() => createLabProxyDir(RUN_ID, `${uid + 1}:${uid + 1}`, base), {
+  assert.throws(() => createLabProxyDir(RUN_ID, () => {}, `${uid + 1}:${uid + 1}`, base), {
     code: 'EPERM',
     syscall: 'chown',
   })
   assert.deepEqual(readdirSync(base), [])
-  const dir = createLabProxyDir(RUN_ID, USER, base)
+  const dir = createLabProxyDir(RUN_ID, () => {}, USER, base)
   assert.equal(statSync(dir).uid, uid)
 })
