@@ -293,6 +293,7 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
     await tapped(broker, 'bob', 'GET', `${origin}/feed`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.deepEqual(jarOf(broker, 'bob'), ['csrf'])

@@ -245,6 +245,7 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
             signal: AbortSignal.timeout(30_000),
             universe: CANONICAL_LOGIN,
             requestGuard: UNGUARDED_REQUESTS,
+            onCounter: () => undefined,
           },
           attestationNonce: 'buttonsReviewNonce0123456789abcdefABC',
         },
@@ -317,6 +318,7 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
         signal: AbortSignal.timeout(30_000),
         universe: CANONICAL_LOGIN,
         requestGuard: consulted,
+        onCounter: () => undefined,
       },
       attestationNonce: 'buttonsReviewNonce0123456789abcdefABC',
     })

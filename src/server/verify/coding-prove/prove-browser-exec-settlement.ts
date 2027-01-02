@@ -285,7 +285,7 @@ const sweepRosterOf = (personas: readonly string[]): readonly string[] => [
 ]
 
 export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): BrowserExecRenderSweep {
-  const emitCounter = (name: string) => core.onCounter?.(name)
+  const emitCounter = (name: string, delta?: number) => core.onCounter?.(name, delta)
   const browser = roundBrowserOf(core, state)
   switch (browser.kind) {
     case 'unavailable':

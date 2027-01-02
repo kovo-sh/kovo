@@ -333,6 +333,7 @@ describe("a lab app's page that needs its script, in a real Chromium", () => {
       ...{
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         timeoutMs: 15_000,
         signal: undefined,
       },

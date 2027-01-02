@@ -14,7 +14,7 @@ export type RuntimeBrowserStep =
   | { readonly kind: 'waitForXhr'; readonly urlPattern?: string; readonly timeoutMs?: number }
   /** Same-page navigation to an absolute in-scope URL. */
   | { readonly kind: 'navigate'; readonly url: string }
-  /** Full rendered DOM written to the visit's scratch dir (requires {@link RuntimeBrowserVisitOptions.scratch}). */
+  /** Full rendered DOM written to the page's scratch dir (requires a bound {@link RuntimeBrowserScratch}). */
   | { readonly kind: 'domSnapshot' }
   /** In-memory screened upload into one `<input type="file">` (never a host path); see {@link RuntimeBrowserInputFile}. */
   | {
@@ -49,8 +49,6 @@ export interface RuntimeBrowserVisitOptions {
   readonly attest?: boolean
   /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
   readonly signal: AbortSignal | undefined
-  /** Persist every captured wire frame (`<visitId>.jsonl`) under this scratch dir. */
-  readonly scratch?: RuntimeBrowserScratch
 }
 
 /**
@@ -283,11 +281,6 @@ export interface RuntimeBrowserVisitResult {
    * was observed settled, so only there is a silent binding (zero callbacks) evidence of absence.
    */
   readonly hydration: RuntimeBrowserHydration
-  /**
-   * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
-   * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.
-   */
-  readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
 /** The facts every source lead carries. */
