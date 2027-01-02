@@ -187,8 +187,9 @@ export function renderWorkerEventsLegend(): string {
     'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
     `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
     'While workers run, triage: fill idle slots, steer a warm worker with message_worker, preempt one with stop_worker. ' +
-    'With every slot busy and nothing to steer, reply with brief text only: while active_children > 0 ' +
-    'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
+    'When all slots are occupied with high-impact work and nothing needs steering, reply with a brief text-only line ' +
+    '(zero tool calls) to park at zero cost: while active_children > 0, ' +
+    'never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
     'seals a proof, posts a lead or note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +
     'that turn. With active_children=0 nothing will wake you: go on with the review, or finish the scan.'
   )

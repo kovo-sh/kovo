@@ -471,7 +471,10 @@ test('the host starts no worker on a lead: no tool offers a mode and every sessi
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   assert.ok(spawn)
   assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
-  assert.match(spawn.description, /The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself/)
+  assert.match(
+    spawn.description,
+    /The host starts no worker on a lead: to have an open one proved, pass it as lead, or message_worker it to a warm prover/,
+  )
   for (const kind of ['root', 'child_prover'] as const)
     assert.match(
       workerPrompt(kind),

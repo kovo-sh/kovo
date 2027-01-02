@@ -13,6 +13,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { renderWorkerEventsLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import {
   RootOrchestrator,
@@ -453,6 +455,22 @@ describe('spawn_worker on a lead', () => {
 })
 
 describe('the raw facts of the Root', () => {
+  it('spawn_worker and the events legend tell the Root to triage and park, never to prove alone', () => {
+    const legend = renderWorkerEventsLegend()
+    for (const text of [legend, SPAWN_WORKER_PI_TOOL.description])
+      for (const solo of [
+        'Keep working while workers run',
+        'while you investigate something else',
+        'or prove it yourself',
+      ])
+        assert.equal(text.includes(solo), false, solo)
+    const park =
+      'When all slots are occupied with high-impact work and nothing needs steering, reply with a brief ' +
+      'text-only line (zero tool calls) to park at zero cost: '
+    assert.ok(legend.includes(park), legend)
+    assert.ok(SPAWN_WORKER_PI_TOOL.description.includes(park))
+  })
+
   it('names a Critical foothold beside the others', () => {
     const row = { workerId: 'w1', oracle: 'bola', operationKey: REPORT }
     const at = (receiptId: string, severity: 'critical' | 'high') => ({
