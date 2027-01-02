@@ -19,8 +19,9 @@
  * own state. A malformed value is an error, never an empty history.
  *
  * CLI (one JSON `PreflightTestSelection`; exit 2 on a usage error):
- *   node scripts/lib/worker-self-check-select.mts --changed a.ts,b.ts --budget-ms N
+ *   node scripts/lib/worker-self-check-select.mts --changed-from <file, one path per line> --budget-ms N
  */
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -51,16 +52,20 @@ function historyOf(root: string, env: Env): GateFailureHistory {
 const withoutRepeats = (history: GateFailureHistory, changed: readonly string[]) =>
   ({ ...promotableGateFailures(history, changed), kind: 'sent', recent: [] }) as const
 
+/** The changed paths in `file`, one per line; none without a file. */
+export const readChangedList = (file: string | undefined): readonly string[] =>
+  file ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+
 function main(argv: readonly string[], env: Env): number {
   const { values } = parseArgs({
     args: [...argv],
-    options: { changed: { type: 'string' }, 'budget-ms': { type: 'string' } },
+    options: { 'changed-from': { type: 'string' }, 'budget-ms': { type: 'string' } },
   })
   const budgetMs = Number(values['budget-ms'])
-  if (!values.changed || !(budgetMs > 0))
-    throw new Error('--changed <files> and a positive --budget-ms are required')
+  const changed = readChangedList(values['changed-from'])
+  if (changed.length === 0 || !(budgetMs > 0))
+    throw new Error('a non-empty --changed-from <file> and a positive --budget-ms are required')
   const root = process.cwd()
-  const changed = values.changed.split(',')
   const selection = selectPreflightTests(root, changed, {
     budgetMs,
     jobs: resolveFastTestJobs(root, env),

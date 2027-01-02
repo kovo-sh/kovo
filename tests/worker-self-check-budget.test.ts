@@ -73,6 +73,21 @@ test('a selection estimated inside the budget that really runs far past it stops
   assert.match(out, /worker-self-check: COST .*\nworker-self-check: OK in \d+s\s*$/)
 })
 
+test('a change of more paths than one argument can hold still selects and runs its tests', t => {
+  const [only] = names(1, 'reached')
+  const data = Array.from(
+    { length: 1700 },
+    (_, i) => `tests/data/${'deleted-case-'.repeat(6)}${i}.json`,
+  )
+  assert.ok(data.join(',').length > 128 * 1024, 'Linux refuses a longer argument')
+  const c = selfCheckCheckout(t, { [HUB]: VALUE, [only!]: suite(1), ...all(data, '{}') })
+  c.put(HUB, 'export const hub = 2\n')
+  rmSync(join(c.wt, 'tests/data'), { recursive: true })
+  const { status, out } = c.selfCheck()
+  assert.equal(status, 0, out)
+  assert.deepEqual([cost(out).chosen, cost(out).run], [1, 1], out)
+})
+
 test('must-run tests all run when the budget is already spent; a failing one still fails the check', t => {
   const near = names(3, 'near')
   const [changed, own, broken] = [

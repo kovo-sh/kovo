@@ -114,9 +114,11 @@ describe('a repair knows the tests its pre-queue check failed on', () => {
     assert.ok(sent.kind === 'lines')
     const print = `${sent.lines.join('\n')}\nprintf %s "\${KOVO_JOB_GATE_FAILURES:-}"`
     const value = execFileSync('bash', ['-c', print], { env, encoding: 'utf8' })
+    const list = join(state, 'changed-files.txt')
+    writeFileSync(list, `${CHANGED}\n`)
     const r = spawnSync(
       process.execPath,
-      [SELECT, '--changed', CHANGED, '--budget-ms', '1000'], // an untimed suite counts as 1 s: NEAR alone fits
+      [SELECT, '--changed-from', list, '--budget-ms', '1000'], // an untimed suite counts as 1 s: NEAR alone fits
       {
         cwd: wt,
         env: { ...env, ...workerGateFailuresEnv({ KOVO_JOB_GATE_FAILURES: value }) },
