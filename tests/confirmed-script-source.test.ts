@@ -220,7 +220,11 @@ describe('a row that a finding replaced', () => {
     const [row, ...more] = s.leads()
     assert.ok(row !== undefined && more.length === 0, 'the page has one row')
     return {
-      ...{ id: row.id, rounds: storedWitnessSnapshotIds(row.evidence), said: row.operatorDisposition },
+      ...{
+        id: row.id,
+        rounds: storedWitnessSnapshotIds(row.evidence),
+        said: row.operatorDisposition,
+      },
       ...{ probedIn: row.kisSnapshotId, isReplaced: row.supersededByFindingId !== null },
     }
   }
@@ -230,10 +234,7 @@ describe('a row that a finding replaced', () => {
       test(`TP twin: it opens for a later stored script and is argued (${source}, ${when})`, async t => {
         const { s, session, id } = await replacedLead(t, source)
         const round = s.seal(await rejected('stored'))
-        const { argued } = await s.close(
-          when === 'in one session' ? session : s.open(),
-          'complete',
-        )
+        const { argued } = await s.close(when === 'in one session' ? session : s.open(), 'complete')
         const open = { id, rounds: [round], said: 'open', probedIn: round, isReplaced: false }
         assert.deepEqual(rowOf(s), open)
         assert.deepEqual(argued, [id])
