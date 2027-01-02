@@ -103,13 +103,11 @@ test('kovo scan: --budget with --budget-usd, or an unknown preset, is a usage er
   )
 })
 
-test('the install guide has the user asked about the budget before the first scan, and says how to change it', () => {
+test('the install guide asks the user yes or no before the first scan, and lists no budgets', () => {
   const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   assert.match(
     guide.replace(/\s+/g, ' '),
     /ask the user the question in `data\.question`.*start nothing without a yes/,
   )
-  assert.ok(guide.includes('`--budget quick|standard|deep`'))
-  // The dashboard chips are labelled by dollar amount only (BUDGET_CHIPS in ProjectNewRunSheet.tsx).
-  assert.ok(guide.includes('pick the matching `$10`, `$25` or `$50` budget chip'))
+  assert.doesNotMatch(guide, /--budget quick|\$10|\$50/)
 })

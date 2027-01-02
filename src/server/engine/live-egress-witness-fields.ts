@@ -15,6 +15,7 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
+import { recordFactRequestBinary } from '../verify/fact-request-custody.ts'
 import { recordFactResponseBinary } from '../verify/fact-response-custody.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { EgressUniverse } from '../core/ports/universe-dial.ts'
@@ -121,6 +122,7 @@ export function stampLiveEgressExchange(
     : Object.freeze({ kind: 'anonymous' })
   recordFactCredentialCustody(hop.fact, credentialCustody)
   if (hop.res.rawResponseBodyBase64 !== undefined) recordFactResponseBinary(hop.fact)
+  recordFactRequestBinary(hop.fact, hop.res.requestBinaryCustody)
   const stamp: LiveEgressStamp = Object.freeze({
     exchangeId: hop.exchangeId,
     factLogSeq: hop.fact.seq,

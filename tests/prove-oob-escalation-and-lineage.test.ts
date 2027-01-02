@@ -64,6 +64,7 @@ import {
 } from './helpers/oob-boundary-causal-replay.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const GRACE_MS = 15_000
 const TARGET = 'http://127.0.0.1:4998'
@@ -148,7 +149,7 @@ function storedFlow(flow: StoredFlow) {
     listenerDropsBetween: () => [],
   }
   const facts = log.orderedExchanges()
-  const assembled = assembleOobCustodyFromTrace('ssrf', facts, collector, RUN)
+  const assembled = valueOf(assembleOobCustodyFromTrace('ssrf', facts, collector, RUN))
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   const created: OobCustodyInput = assembled.request.input
   const bound = bindStoredTriggerLineage({
@@ -394,18 +395,18 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
     assert.deepEqual(out, attested)
     assert.deepEqual(
       f.mints.slice(1).map(m => m.carrier),
-      ['json', 'internal', 'redirect', 'imds'],
+      ['json', 'redirect', 'imds'],
     )
     assert.deepEqual(
       f.sent.map(r => JSON.parse(r.body ?? '{}').url),
-      ['json', 'internal', 'redirect', 'imds'].map((c, i) => mintValue(c, i + 1)),
+      [mintValue('json', 1), mintValue('redirect', 2), mintValue('imds', 3)],
     )
     for (const r of f.sent) assert.equal(r.role, 'setup')
     const sent = f.counters.filter(c => c === 'coding_prove.auto_armer.oob_escalation_sent')
-    assert.equal(sent.length, 4, 'the internal refusal twin is sent, never attested on its own')
+    assert.equal(sent.length, 3)
   })
 
-  it('attests internal on its own only on a disjoint attestation and nothing without an internal base', async () => {
+  it('admits internal only on a disjoint attestation and nothing without an internal base', async () => {
     const disjoint = fakePort({
       verdicts: [
         rejected('oob_external_blind_webhook_only'),

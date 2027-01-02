@@ -10,6 +10,7 @@ import { WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { findModelKey, keyEnding, keyMark } from './found-model-key.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { noteKeyLine, noteKeyRefused } from './key-line.mjs'
+import { forgetKeyRefusal, GIVEN, isGivenKey } from './key-refusal.mjs'
 import { creditWarning } from './model-credit.mjs'
 import { hasLostKey, lostKeys, lostKeysOfAll, orNotSaid, savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
 import { keyReceived, noteKeyWord, serverMayHaveKey } from './model-key-state.mjs'
@@ -215,8 +216,6 @@ export const openKeyState = (ctx, home) => ({ kind: signInNow(home, ctx.now())?.
 
 const USE_IT = 'kovo setup --json --found-key yes'
 const ANOTHER = 'kovo setup --json --found-key no'
-/** Where a key comes from that was not there already. */
-const GIVEN = Object.freeze(['oauth', 'stdin'])
 
 /** @typedef {import('./model-providers.mjs').ModelPlace} ModelPlace */
 
@@ -332,7 +331,7 @@ export async function wantsOtherKey(ctx, home, state, flags, deps, notKnown) {
     if (found.kind === 'environment') return true
   }
   if (creditWarning(state) !== null) return false
-  if (GIVEN.includes(String(step.details.source))) return false
+  if (isGivenKey(state)) return false
   return declined || (await hasSavedKey(ctx, home, deps, 'save')) || (Boolean(flags['model-key']) && readSignInState(home) !== null)
 }
 
@@ -354,6 +353,36 @@ export async function declineWaitingKey(ctx, home, state, deps) {
   if (GIVEN.includes(source)) return state
   passOver(ctx, home, key)
   dropPendingKey(home, record)
+  return loadSetupState(home, ctx.now())
+}
+
+/**
+ * Note in the setup state that the user wants neither the kept key nor the one in use.
+ * @param {{ now: () => number }} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {ModelPlace} place of this call
+ */
+function saveRefusal(ctx, home, state, place) {
+  const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
+  // Without the kept key nothing else would say that the user has chosen its provider.
+  const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: wantedPlace(state) }
+  const refusedKept = keptKey === undefined ? {} : { declinedKey: keptKey }
+  // The server still has that key, and uses it until there is another.
+  const refused = keptKey ?? rest.steps.model_key.details
+  const declinedKeyPlace = refused === undefined ? undefined : recordedPlace(refused)
+  const declined = declinedKeyPlace === undefined
+    ? rest
+    : withUsedModel({ ...rest, declinedKeyPlace }, declinedKeyPlace.provider, String(refused?.profileId))
+  saveSetupState(home, { ...choice, ...declined, ...refusedKept, ...(passedKeys === undefined ? {} : { passedKeys }) })
+}
+
+/**
+ * A "later" after a no that was still open: nobody is asked for another key now, and the refused one does not come back.
+ * @param {{ now: () => number }} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {Record<string, unknown>} flags @returns {import('./setup-state.mjs').SetupState}
+ */
+export function settleRefusalForLater(ctx, home, state, flags) {
+  if (!isGivenKey(state)) saveRefusal(ctx, home, state, placeOfCall(flags, state))
+  forgetKeyRefusal(home)
   return loadSetupState(home, ctx.now())
 }
 
@@ -434,6 +463,8 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     // It can be of another provider: the user typed it while a setup was at work.
     const at = pendingKeyPlace(home)
     const saved = await saveKeptKey(ctx, home, deps, before)
+    // That key is the other one the user wanted.
+    if (flags['found-key'] === 'no' && saved.kind === 'ready') forgetKeyRefusal(home)
     return { ...ends(saved, at), mark: saved.mark }
   }
   // A sign-in that is finished is newer than all that was there before.
@@ -458,24 +489,16 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   let agreed = loadSetupState(home, ctx.now()).askedKey
   if (flags['found-key'] !== undefined) {
     // A yes also takes back an earlier no to that key; a no is also about the kept key, and about the one in use.
-    const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
-    // Without the kept key nothing else would say that the user has chosen its provider.
-    const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: wantedPlace(state) }
-    const refusedKept = keptKey === undefined ? {} : { declinedKey: keptKey }
-    // The server still has that key, and uses it until there is another.
-    const refused = keptKey ?? rest.steps.model_key.details
-    const declinedKeyPlace = refused === undefined ? undefined : recordedPlace(refused)
-    const declined = declinedKeyPlace === undefined
-      ? rest
-      : withUsedModel({ ...rest, declinedKeyPlace }, declinedKeyPlace.provider, String(refused?.profileId))
-    if (declines) saveSetupState(home, { ...choice, ...declined, ...refusedKept, ...(passedKeys === undefined ? {} : { passedKeys }) })
+    if (declines) saveRefusal(ctx, home, state, place)
     else {
+      const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
       const stillPassed = passedAfterYes({ passedKeys, askedKey: agreed })
       saveSetupState(home, { ...rest, passedKeys: stillPassed, ...(keptKey === undefined ? {} : { keptKey }) })
     }
   }
   let found = await look()
   for (; declines && 'key' in found; found = await look()) passOver(ctx, home, found.key)
+  if (declines) forgetKeyRefusal(home)
   for (; ; found = await look()) {
     // Another key, a question or a link comes before the key of the server, in later calls too.
     if (found.kind !== 'kept') noteKeyWord(home)

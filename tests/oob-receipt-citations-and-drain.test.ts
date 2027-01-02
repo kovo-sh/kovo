@@ -56,6 +56,7 @@ import {
   type HostOobPeerAttestation,
 } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. Bounded terminal receipt citations
@@ -767,11 +768,8 @@ describe('peerAttestation wiring into oob_custody arms', () => {
   ) {
     const round = oobArmsRound(peer, controlCalledBack)
     const collector = { ...round.collector, targetScope: scope }
-    const { request } = assembleOobCustodyFromTrace(
-      'ssrf',
-      round.log.orderedExchanges(),
-      collector,
-      RUN,
+    const { request } = valueOf(
+      assembleOobCustodyFromTrace('ssrf', round.log.orderedExchanges(), collector, RUN),
     )
     if (request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
     return request.input

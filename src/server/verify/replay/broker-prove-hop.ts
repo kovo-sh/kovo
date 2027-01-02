@@ -66,6 +66,7 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../fact-credential-custody.ts'
+import { recordFactRequestBinary } from '../fact-request-custody.ts'
 import { recordFactResponseBinary } from '../fact-response-custody.ts'
 
 /** Activation signal: a retest hop's multipart / raw binary request was sent and recorded (`onWireBodyRecorded`). */
@@ -236,6 +237,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...hostCustodyFactStamps(
       hop.scriptRequest.hostCookieCustody,
       recordedRequestHeaders(req, res.reqHeaders),
+      raw?.requestCookie,
       // As `live-egress.ts`: the answer as the wire spelled it, never its masked octets.
       { status: res.status, body: res.bodyTruncated ? '' : (wire?.body ?? projected) },
     ),
@@ -286,6 +288,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
   // EP-PROBE-ISO P0-2: the hop's immutable exchange-time credential custody (the identity `priorRunGrants` read).
   recordFactCredentialCustody(fact, credentialCustodySnapshotOf(res))
   if (res.rawResponseBodyBase64 !== undefined) recordFactResponseBinary(fact)
+  recordFactRequestBinary(fact, res.requestBinaryCustody)
   const scriptView: RuntimeHttpResponse = {
     status: res.status,
     headers: { ...view.headers, ...mark, [EXCHANGE_ID_HEADER]: hop.exchangeId },

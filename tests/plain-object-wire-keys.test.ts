@@ -25,7 +25,9 @@ import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types
 import { canonicalJson } from '../src/server/kernel/support/json-leaves.ts'
 import { mergeEditedLoginConfig } from '../src/server/boundary/custody/vault-login-config-merge.ts'
 import { loginRequestHeaders } from '../src/server/boundary/custody/vault-login-headers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { factRequestHeadersWithDeclaredRouting } from '../src/server/boundary/transport/broker-request-send.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
 import type { PersonaLoginConfig, PersonaLoginConfigPatch } from '../src/domain.ts'
 import { formRecordOf } from '../src/server/protocol/request-body-encoder.ts'
@@ -315,7 +317,11 @@ describe('non-kernel query / form decoders keep Object.prototype-named keys', ()
     assert.deepEqual(Object.entries(mergeEditedLoginConfig(null, patch)), expected)
     const h2 = h2Headers(new URL('http://127.0.0.1/p'), 'GET', own)
     assert.deepEqual(Object.entries(h2).slice(-2), expected)
-    const sent = factRequestHeadersWithDeclaredRouting(own, {}, {})
+    const sent = factRequestHeadersWithDeclaredRouting(
+      asRawCallerHeaders(own),
+      sentHeadersOf({}),
+      {},
+    )
     assert.deepEqual(Object.entries(sent), expected)
   })
 })

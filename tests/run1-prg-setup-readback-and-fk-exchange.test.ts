@@ -105,7 +105,7 @@ describe('setup_prg_readback_missing names what was read back', () => {
   ]
   for (const [name, reads, gap] of rows)
     it(name, () => {
-      const out = missingOwnerCanaryDiagnostic(seeds(), [redirectCreate(1), ...reads])
+      const out = missingOwnerCanaryDiagnostic(seeds(), [redirectCreate(1), ...reads], 'read')
       assert.equal(out.reasonCode, 'setup_prg_readback_missing')
       assert.ok(out.hint.startsWith('setup_prg_readback_missing: #1 [victimSetup] HTTP 303: '))
       assert.match(out.hint, gap)
@@ -114,11 +114,11 @@ describe('setup_prg_readback_missing names what was read back', () => {
     })
 
   it('states the gap of each redirect create', () => {
-    const { hint } = missingOwnerCanaryDiagnostic(seeds(), [
-      redirectCreate(1),
-      ex(2, { status: 404 }),
-      redirectCreate(3),
-    ])
+    const { hint } = missingOwnerCanaryDiagnostic(
+      seeds(),
+      [redirectCreate(1), ex(2, { status: 404 }), redirectCreate(3)],
+      'read',
+    )
     assert.match(hint, /after #1, the owner read #2 .* HTTP 404 .*; after #3, no owner read ran/)
   })
 })

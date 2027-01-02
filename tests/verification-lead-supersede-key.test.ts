@@ -16,6 +16,7 @@ import {
   leadOperationKeyCovers,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
+import type { LeadToSettle } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
   createConfirmedOperationLedger,
@@ -29,7 +30,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 const CREATE = 'gql:mutation:createWidget'
 const DELETE = 'gql:mutation:deleteUser'
 /** The finding settles exactly the class every lead of `storeHarness` carries. */
-const isBola = (leadClass: string): boolean => leadClass === 'bola'
+const isBola = ({ vulnClass }: LeadToSettle): boolean => vulnClass === 'bola'
 
 const by = (id: string) => storedFindingIdOf({ id })
 

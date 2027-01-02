@@ -3,6 +3,7 @@
  * over recorded host facts; importers read it through `wire-facts.ts`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH } from '../../kernel/support/bounded-json-walk.ts'
@@ -24,11 +25,7 @@ import {
 import { isRecord } from '../../protocol/wire-error.ts'
 import { multiplexedEnvelopeServesNoData } from '../../protocol/wire-outcome-control.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  type ScalarLeaf,
-} from '../coding-prove/support/json-leaves.ts'
+import { scalarLeaves, type ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import { perFact } from './per-fact-memo.ts'
 import { replyServingOf, type ReplyServing } from './reply-serving.ts'
 import { scalarsWithinCeiling } from './settled-view.ts'
@@ -141,12 +138,8 @@ export function emptyJsonRootOf(f: KisFact): 'container' | 'null_value' | null {
       ? parseJsonSafe(f.responseBody)
       : { ok: true as const, value: f.responseJson }
   if (!parsed.ok) return null
-  try {
-    if (scalarLeaves(parsed.value).length > 0) return null
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
+  const leaves = scalarLeaves(parsed.value)
+  if (isErr(leaves) || leaves.value.length > 0) return null
   return parsed.value === null ? 'null_value' : 'container'
 }
 

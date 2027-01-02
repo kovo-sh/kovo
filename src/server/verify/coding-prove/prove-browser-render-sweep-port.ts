@@ -18,7 +18,7 @@ import type { RoundBrowserPort } from './prove-round-browser.ts'
 export function scopedRenderSweepPort(
   runtime: Pick<RoundBrowserPort, 'visitPage'>,
   roundSignal: AbortSignal,
-  emitCounter: (name: string) => void,
+  emitCounter: (name: string, delta?: number) => void,
 ): RenderSweepBrowserPort {
   return Object.freeze({
     async visit(req: Parameters<RenderSweepBrowserPort['visit']>[0]): Promise<RenderSweepVisit> {
@@ -54,6 +54,7 @@ export function scopedRenderSweepPort(
         timeoutMs: req.timeoutMs,
         signal: AbortSignal.any([roundSignal, stop.signal]),
         requestGuard,
+        onCounter: emitCounter,
       }
       const outcome = await runtime.visitPage(req.persona, req.url, opts).then(
         result => ({ ok: true as const, result }),

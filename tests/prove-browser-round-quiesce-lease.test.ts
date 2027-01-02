@@ -218,6 +218,7 @@ async function harness(
     const visit = (persona: string, path: string) =>
       browser.port.visitPage(persona, `${origin}${path}`, {
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         signal: undefined,
       })
     return { state, visit }

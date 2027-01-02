@@ -12,8 +12,8 @@
  * (`scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 import { anonymousWriteRefsOf, type AnonymousWriteRefs } from './anonymous-write-effect.ts'
+import { leadClaimOf, storedNameOf } from '../leads/lead-claim.ts'
 import {
-  kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisClaims,
   type KisFact,
@@ -592,7 +592,7 @@ export function reviewerFactsOf(
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries: shielded.filter(c => !withheld.has(c)),
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf },
-    oracle: kisOracleIdentityOf(snapshot),
+    oracle: storedNameOf(leadClaimOf(snapshot)),
     opId: snapshot.opId,
     mode: claims.mode ?? null,
     priorRunGrants: [

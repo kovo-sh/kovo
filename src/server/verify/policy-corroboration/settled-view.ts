@@ -3,25 +3,17 @@
  * sealed facts. What drifts is measured from repeated reads alone, never told by a field's name.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { unwrapOr } from '../../core/fx/result.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { isRecord } from '../../protocol/wire-error.ts'
 import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import { wireBodyOf } from '../../protocol/wire-payload.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  type ScalarLeaf,
-} from '../coding-prove/support/json-leaves.ts'
+import { scalarLeaves, type ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 
 /** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
 export function scalarsWithinCeiling(json: unknown): readonly ScalarLeaf[] | null {
-  try {
-    return scalarLeaves(json)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
+  return unwrapOr(scalarLeaves(json), null)
 }
 
 /** The complete JSON state of a served read, with exact numerals, duplicate keys or a body past the ceiling left uncredited. */

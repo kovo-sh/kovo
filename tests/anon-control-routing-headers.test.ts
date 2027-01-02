@@ -19,11 +19,13 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it, type TestContext } from 'node:test'
 
 import { personaRoutingHeaders } from '../src/server/boundary/custody/vault-secret-needles.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import {
   attestedAnonReplayHeaders,
   factRequestHeadersWithDeclaredRouting,
   preWireAnonReplayHeaders,
 } from '../src/server/boundary/transport/broker-request-send.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { watchedRun } from './helpers/watched-run.ts'
@@ -53,15 +55,15 @@ describe('factRequestHeadersWithDeclaredRouting', () => {
 
   it('adds the declared routing header from the scrubbed wire and nothing else', () => {
     const out = factRequestHeadersWithDeclaredRouting(
-      { accept: 'application/json' },
-      {
+      asRawCallerHeaders({ accept: 'application/json' }),
+      sentHeadersOf({
         accept: 'application/json',
         authorization: '[redacted]',
         cookie: '[redacted]',
         'x-csrf-token': '[redacted]',
         'user-agent': 'kovo',
         [routing]: 'default',
-      },
+      }),
       att,
     )
     assert.deepEqual(out, { accept: 'application/json', [routing]: 'default' })
@@ -69,8 +71,8 @@ describe('factRequestHeadersWithDeclaredRouting', () => {
 
   it('the broker wire value replaces a script copy of the routing name', () => {
     const out = factRequestHeadersWithDeclaredRouting(
-      { [ROUTING]: 'script-value', accept: '*/*' },
-      { [routing]: 'default', accept: '*/*' },
+      asRawCallerHeaders({ [ROUTING]: 'script-value', accept: '*/*' }),
+      sentHeadersOf({ [routing]: 'default', accept: '*/*' }),
       att,
     )
     assert.deepEqual(out, { accept: '*/*', [routing]: 'default' })
@@ -78,16 +80,19 @@ describe('factRequestHeadersWithDeclaredRouting', () => {
 
   it('fails closed: a redacted, differing, or absent wire value never lands', () => {
     for (const wire of [{ [routing]: '[redacted]' }, { [routing]: 'other' }, {}]) {
-      assert.deepEqual(factRequestHeadersWithDeclaredRouting({ accept: '*/*' }, wire, att), {
-        accept: '*/*',
-      })
+      const out = factRequestHeadersWithDeclaredRouting(
+        asRawCallerHeaders({ accept: '*/*' }),
+        sentHeadersOf(wire),
+        att,
+      )
+      assert.deepEqual(out, { accept: '*/*' })
     }
   })
 
   it('identity_extra attestations and credential-candidate names are never copied', () => {
     const out = factRequestHeadersWithDeclaredRouting(
-      {},
-      { 'x-forwarded-user': 'alice', authorization: 'Bearer abc' },
+      asRawCallerHeaders({}),
+      sentHeadersOf({ 'x-forwarded-user': 'alice', authorization: 'Bearer abc' }),
       { 'X-Forwarded-User': identityExtra('alice'), Authorization: declared('Bearer abc') },
     )
     assert.deepEqual(out, {})

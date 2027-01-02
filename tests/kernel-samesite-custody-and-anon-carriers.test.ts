@@ -43,6 +43,7 @@ import {
   attestVaultCookieSameSite,
   VaultCookieReissueLedger,
 } from '../src/server/boundary/transport/broker-vault-cookie-samesite.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
 import { extractSameSiteFromHeaders, HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
@@ -322,7 +323,7 @@ async function hopSameSite(
     method: res.method,
     pathAndQuery: res.pathAndQuery,
     status: res.status,
-    requestHeaders: { ...res.reqHeaders },
+    requestHeaders: sentHeaderFields(res.reqHeaders),
     responseHeaders: rawHeaders,
     rawResponseBody: res.body,
     actor: 'member',

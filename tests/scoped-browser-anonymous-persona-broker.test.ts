@@ -166,6 +166,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
       const opts = {
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         signal: undefined,
       }
       assert.equal((await runtime.visitPage(alias, `${app}/home`, opts)).title, 'Public')
@@ -183,6 +184,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
     await runtime.visitPage('anon', `${app}/home`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.deepEqual([trace.visit, trace.broker, trace.routes], [['-'], ['-', '-'], OK_ROUTES])
@@ -193,6 +195,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
     await runtime.visitPage('owner', `${app}/home`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     // A browser attaches no `Authorization` to a document it loads: only the page's own fetch carries the token.
@@ -207,6 +210,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
     await runtime.visitPage('mallory', `${app}/home`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.deepEqual(trace.routes, ['aborted:document', 'aborted:fetch'])
