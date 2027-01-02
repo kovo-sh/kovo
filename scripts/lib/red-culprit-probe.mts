@@ -8,7 +8,12 @@
  * lane too: a Linux pool worker with its images, and after a failure a second one. The tags of the commit under test name the
  * images. Without a verdict (a missing image, no worker, out of time) the run is `lost`.
  *
- *   node scripts/lib/red-culprit-probe.mts '<JSON of root and run>'     (started by `probeCommits` only)
+ * The merge train asks it about one suite on a landing group's base (`suite_on_main`, merge-batch-known-red-container.mts), in
+ * a landing's lane and for every tagged suite, also one that needs KVM, Podman or its tree's worker image. The answer is
+ * how often each case passed and failed on both of two workers; a failure that only one of them found, or without named cases,
+ * is no result.
+ *
+ *   node scripts/lib/red-culprit-probe.mts '<JSON of root and run>'     (started by `probeCommits` and the merge train)
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -32,7 +37,12 @@ import {
 import { REMOTE_RESCUE_GRACE_MS } from './kovo-dispatch-timeout-rescue.mjs'
 import { assertNever, verdictExits } from './merge-infra-verdict.mts'
 import { redact } from './log-redact.mts'
-import { plainDockerSuites } from './mac-docker-suites.mts'
+import { dockerSuites } from './mac-docker-suites.mts'
+import {
+  type BaseAnswer,
+  inBothRuns,
+  type MainSuiteRun,
+} from './merge-batch-known-red-container.mts'
 import { runDockerSuite } from './merge-docker-suite.mts'
 import { renewPlacementLease } from './pool-leases.mjs'
 import { POST_JOB_KIND, withPostJobPlacement } from './post-job-placement.mts'
@@ -130,24 +140,47 @@ function runOnPool(root: string, run: GateRun): Ran {
 const passedCases = (output: string): number =>
   Number([...output.matchAll(/^ℹ pass (\d+)$/gm)].at(-1)?.[1] ?? 0)
 
-function runDocker(root: string, run: DockerRun, placement: HealPlacement): Ran {
+type SuiteRun = ReturnType<typeof runDockerSuite>
+/** No run of the suite: `untold` when its tags do not allow one, else `lost`. */
+interface NoRun {
+  readonly kind: 'untold' | 'lost'
+  readonly why: string
+}
+
+function runSuiteAt(
+  root: string,
+  run: DockerRun | MainSuiteRun,
+  placement: HealPlacement,
+): SuiteRun | NoRun {
   const { sha, suite } = run
-  if (placement.kind === 'unplaced') return lost(run, placement.reason)
+  if (placement.kind === 'unplaced') return { kind: 'lost', why: placement.reason }
   if (placement.kind === 'local' && process.platform !== 'linux')
-    return lost(run, 'a Docker suite runs on Linux only, and no pool takes the runs of this host')
-  const images = plainDockerSuites(root, [sha]).get(suite)
-  if (!images) return [{ kind: 'untold', why: 'its tags do not make it a plain Docker suite' }]
+    return {
+      kind: 'lost',
+      why: 'a Docker suite runs on Linux only, and no pool takes the runs of this host',
+    }
+  const onMain = run.kind === 'suite_on_main'
+  const tagged = dockerSuites(root, [sha]).get(suite)
+  if (!tagged?.images.length)
+    return { kind: 'untold', why: 'its tags do not make it a Docker suite' }
+  const { images, needs } = tagged
+  if (!onMain && needs.size > 0)
+    return { kind: 'untold', why: 'its tags do not make it a plain Docker suite' }
   const at = (checkout: string, commit: string | null) =>
     runDockerSuite({
-      ...{ lane: 'pre-queue', root: checkout, commit, suite, images },
-      ...{ needsKvm: false, needsPodman: false, macRun: () => null },
+      ...{ lane: onMain ? 'landing' : 'pre-queue', root: checkout, commit, suite, images },
+      ...{ needsKvm: needs.has('KVM'), needsPodman: needs.has('Podman'), macRun: () => null },
       log: line => void process.stderr.write(`${redact(line)}\n`),
     })
   const got =
     placement.kind === 'remote'
       ? at(root, sha)
       : withScratchWorktree(scratchOf(root, sha), checkout => at(checkout, null))
-  if ('failed' in got) return lost(run, `no checkout: ${got.stderr}`)
+  return 'failed' in got ? { kind: 'lost', why: `no checkout: ${got.stderr}` } : got
+}
+
+function runDocker(root: string, run: DockerRun, placement: HealPlacement): Ran {
+  const got = runSuiteAt(root, run, placement)
   switch (got.kind) {
     case 'passed':
       return passedCases(got.output) > 0
@@ -159,9 +192,25 @@ function runDocker(root: string, run: DockerRun, placement: HealPlacement): Ran 
       return lost(run, 'it ran out of its time on two workers')
     case 'no_verdict':
       return lost(run, redact(got.why))
+    case 'untold':
+    case 'lost':
+      return [{ kind: got.kind, why: got.why }]
     default:
       return assertNever(got)
   }
+}
+
+function runOnMain(root: string, run: MainSuiteRun, placement: HealPlacement): BaseAnswer {
+  const got = runSuiteAt(root, run, placement)
+  if (got.kind === 'passed')
+    return passedCases(got.output) > 0
+      ? { kind: 'answered', cases: [] }
+      : { kind: 'no_result', why: 'none of its cases passed or failed' }
+  if (got.kind !== 'failed') return { kind: 'no_result', why: redact(got.why) }
+  const [first, second, ...more] = got.runs
+  if (!first || !second || more.length > 0)
+    return { kind: 'no_result', why: `no two runs that name their cases: ${redact(got.why)}` }
+  return { kind: 'answered', cases: inBothRuns(first, second) }
 }
 
 /**
@@ -218,13 +267,18 @@ export async function probeCommits(
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === SELF) {
-  const { root, run } = JSON.parse(process.argv[2] ?? '') as { root: string; run: CommitRun }
+  const { root, run } = JSON.parse(process.argv[2] ?? '') as {
+    root: string
+    run: CommitRun | MainSuiteRun
+  }
   const placement = placementNow()
   const ran =
-    run.kind === 'docker'
-      ? runDocker(root, run, placement)
-      : placement.kind === 'remote'
-        ? runOnPool(root, run)
-        : runAt(root, run, placement)
+    run.kind === 'suite_on_main'
+      ? runOnMain(root, run, placement)
+      : run.kind === 'docker'
+        ? runDocker(root, run, placement)
+        : placement.kind === 'remote'
+          ? runOnPool(root, run)
+          : runAt(root, run, placement)
   process.stdout.write(JSON.stringify(ran))
 }
