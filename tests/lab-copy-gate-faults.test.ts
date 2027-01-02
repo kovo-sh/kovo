@@ -144,7 +144,12 @@ async function readOn(
     ...{ env: new Map([['DB', '/data/app.db']]), inMemory: [] },
   }
   const startedAs = { original, image: 'image', mounts: [] }
-  return readCopy(shop, { owner: { lab, id }, app: APP, startedAs, database }, async () => {}, never)
+  return readCopy(
+    shop,
+    { owner: { lab, id }, app: APP, startedAs, database },
+    async () => {},
+    never,
+  )
 }
 
 for (const [env, client] of [
@@ -174,11 +179,15 @@ const DEAD = [
 
 for (const [how, status, said] of DEAD) {
   test(`a lab whose database container ${how} has a database that does not answer`, async t => {
-    const { kind, logged } = await frozenOn(t, ['POSTGRES_PASSWORD=p'], (call, _request, response) => {
-      if (call !== `POST containers/${DB}/exec`) return false
-      response.writeHead(status).end(said)
-      return true
-    })
+    const { kind, logged } = await frozenOn(
+      t,
+      ['POSTGRES_PASSWORD=p'],
+      (call, _request, response) => {
+        if (call !== `POST containers/${DB}/exec`) return false
+        response.writeHead(status).end(said)
+        return true
+      },
+    )
     assert.equal(kind, 'database_not_answering')
     assert.match(logged.join('\n'), new RegExp(`^database_not_answering: .*: ${status} `))
   })
