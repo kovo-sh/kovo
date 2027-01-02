@@ -60,6 +60,13 @@ import {
   loadG4WriteDecoys,
   type G4Case,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import {
+  decodeServedModels,
+  servedCountsOf,
+  servedText,
+  type ServedCounts,
+  type ServedModels,
+} from './tier2-served-models.mts'
 import type { CaseId, Tier2Corpus, Tier2CorpusManifestCase } from './tier2-corpus-contract.mts'
 
 const STRATIFIED_CENSUS_SCHEMA = 'kovo.unified-tier2-stratified-census/v1'
@@ -371,6 +378,8 @@ interface RecordedReply {
   readonly key: string
   readonly arm: string
   readonly reply: { readonly confidence: VerdictConfidence } | null
+  /** Files written before the eval recorded it do not say. */
+  readonly served: ServedModels | 'not_recorded'
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -394,11 +403,13 @@ export function decodeRecordedReplies(jsonl: string): RecordedReply[] {
     const id = JSON.stringify([arm, key])
     if (seen.has(id)) throw bad(`a second ${arm} trial of ${key}`)
     seen.add(id)
-    if (reply === null) return [{ key, arm, reply }]
+    const served = v.served === undefined ? 'not_recorded' : decodeServedModels(v.served)
+    if (served === null) throw bad('a malformed served field')
+    if (reply === null) return [{ key, arm, reply, served }]
     if (!isRecord(reply)) throw bad('no reply field')
     const confidence = VERDICT_CONFIDENCES.find(c => c === reply.confidence)
     if (confidence === undefined) throw bad(`unknown confidence ${String(reply.confidence)}`)
-    return [{ key, arm, reply: { confidence } }]
+    return [{ key, arm, reply: { confidence }, served }]
   })
 }
 
@@ -413,6 +424,8 @@ interface ReplyCensus {
   readonly buckets: Readonly<Record<ReplyBucket, number>>
   /** The same partition over the replies whose case file showed no identity read. */
   readonly withoutIdentityRead: Readonly<Record<ReplyBucket, number>>
+  /** Who answered the trials; `notRecorded`: trials of a file that does not say. */
+  readonly served: ServedCounts & { readonly notRecorded: number }
 }
 
 export const tally = <K extends string>(
@@ -431,10 +444,12 @@ function replyCensusOf(
     if (c === undefined) throw new Error(`trials name ${key}, which is no case of this corpus`)
     return c.actorIdentityReads + c.ownerIdentityReads === 0
   })
+  const recorded = replies.flatMap(({ served }) => (served === 'not_recorded' ? [] : [served]))
   return {
     replies: replies.length,
     buckets: tally(REPLY_BUCKETS, replies.map(replyBucketOf)),
     withoutIdentityRead: tally(REPLY_BUCKETS, blind.map(replyBucketOf)),
+    served: { ...servedCountsOf(recorded), notRecorded: replies.length - recorded.length },
   }
 }
 
@@ -512,6 +527,7 @@ export function censusLines(census: StratifiedCensus): string[] {
           `reviewer replies: ${replies.replies}`,
           `  by confidence: ${counts(replies.buckets)}`,
           `  of these, no identity read shown: ${counts(replies.withoutIdentityRead)}`,
+          `  served by: ${servedText(replies.served)}, not recorded ${replies.served.notRecorded}`,
         ]),
   ]
 }

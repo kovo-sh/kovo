@@ -23,6 +23,8 @@
  * pre-window above opens around the replay and the same settlement judges it.
  * Never branches on a route, table or column name.
  */
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import {
   verifyHostDbRowSnapshotFact,
   type HostDbRowSnapshotFact,
@@ -271,14 +273,15 @@ export interface ReadPreWindowLegs {
  * Bracket a `read` round's probe hop (module doc): the round's own pre-probe arms (`arms`) first, so their reads never
  * land inside `(sPre, probe)`; then the round's lease and the broker's seq cursor, `sPre`, and the probe's anonymous
  * replay and third-tenant peer replay (each adopted when an arm already sent that demand). Any other hop, an unbound
- * port, or a probe addressing no single located row of another principal only runs `arms`.
+ * port, or a probe addressing no single located row of another principal only runs `arms`. Refused the lease, no window
+ * opens and the probe must not be sent.
  */
 export async function bracketDbRowReadPreWindow(
   core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
   legs: ReadPreWindowLegs,
-): Promise<void> {
+): Promise<Result<void, NoOriginTurn>> {
   const { signal, arms, dispatch } = legs
   const intent = hopSettlementIntentOf(core, state, hop)
   const eligible =
@@ -313,7 +316,7 @@ export async function bracketDbRowReadPreWindow(
     placed === null ||
     intent.kind !== 'tenancy'
   )
-    return arms()
+    return ok(await arms())
   const address: BracketAddress = {
     target: hit.target,
     slot: readSlotOf(hop, hit.target.pk),
@@ -324,6 +327,7 @@ export async function bracketDbRowReadPreWindow(
   // M2: the round's own pre-probe arms (an owner re-read, the actor's baseline) finish before the window opens.
   await arms()
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, legs.plant)
+  if (isErr(cursor)) return cursor
   const b: ReadBracketState = {
     ...address,
     canary,
@@ -331,7 +335,7 @@ export async function bracketDbRowReadPreWindow(
     actor: hop.persona,
     plant: placed.plant,
     targets: peerRow === null ? placed.targets : [...placed.targets, peerRow],
-    cursor,
+    cursor: cursor.value,
     peer: null,
     reads: new Map(),
     settled: null,
@@ -340,7 +344,7 @@ export async function bracketDbRowReadPreWindow(
   core.onCounter?.('coding_prove.db_row_read.opened')
   const sPre = await captureRead(core, state, b, 'sPre', signal)
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
-  if (sPre?.capture.kind !== 'complete') return
+  if (sPre?.capture.kind !== 'complete') return ok(undefined)
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const decoded = decodeProtocolRequest({
     origin: hop.resolvedUrl.origin,
@@ -373,6 +377,7 @@ export async function bracketDbRowReadPreWindow(
   else b.peer = { arm: peerArm, dispatch }
   const controls = peerArm === null ? anon : [...anon, peerArm]
   await runArmSandwich(state, { intent, arms: controls, onCounter }, dispatch)
+  return ok(undefined)
 }
 
 /** The peer's served own-row run of the probe's request, sent right after `sPost` (module doc). */

@@ -10,7 +10,7 @@
  *
  * Prove-host loopback: `kovo.mint('oobCanary', { carrier })` through `kovo-run --prove oob_custody` against a real
  * `CanaryBroker` and a 127.0.0.1 target that fetches / dials the substituted value. Echoed secrets confirm Tier A on
- * any address class; a blind Tier B hit inside the control-first twin's watch rejects (P2-2B-5 causal recall gap);
+ * any address class; a blind TCP hit inside the control-first twin's watch rejects (P2-2B-5 causal recall gap);
  * a bare TCP connect, a blind public-interface hit and a silent clean twin reject (0 FP). Runs every
  * `oobBoundaryPins` entry of `tests/parity/corpus/r305-oob-multi-protocol-tcp-public-fp.json` (DNS-only /
  * public-interface / wrong-token rejects) on the causal `oob_custody` kernel.
@@ -29,6 +29,7 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -318,6 +319,8 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
   let clockMs = Date.now()
   // Every broker read ticks 1 ms: a callback lands strictly after its hop's send and the watch closes after it.
   const nowMs = (): number => ++clockMs
+  /** The collector's clock: each capture reads the broker as after the drain's wait for the kernel's full grace. */
+  const drainedMs = (): number => (clockMs += OOB_CUSTODY_GRACE_DEFAULT_MS)
 
   /** The target's server-side sink: dials `tcp://` values, POSTs `http(s)://` ones (`clean` never reaches out). */
   async function sink(value: string): Promise<string> {
@@ -428,7 +431,7 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, drainedMs),
     })
     const script = `
       const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
@@ -511,10 +514,9 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     await rejectsAs('oob-mp-https-blind', 'https', 'blind', () => loopback, /blind_webhook/)
   })
 
-  // P2-2B-5 recall gap (pinned, never a confirmation): the causal tier attributes no Tier B sentinel receipt inside
-  // the control-first twin's listener watch, so a blind Tier B round rejects `oob_internal_control_overlap` (before
-  // the address-class gate runs). Flip back once the causal tier admits probe-exclusive control-first sentinels.
-  it('internal_https: Tier A echo only on disjoint bases; blind Tier B rejects (causal recall gap)', async () => {
+  // A blind hit is credited to the probe once the control was watched for the grace past the probe's HTTP(S) callback;
+  // it then confirms only on attested disjoint bases.
+  it('internal_https: Tier A echo and blind Tier B confirm only on disjoint bases', async () => {
     await rejectsAs('oob-mp-ih-echo-lb', 'internal_https', 'echo', () => loopback, /address_class/)
     await confirmsAs(
       'oob-mp-ih-echo',
@@ -528,14 +530,14 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
       'internal_https',
       'blind',
       () => loopback,
-      /^oob_internal_control_overlap$/,
+      /^oob_internal_address_class_unattested$/,
     )
-    await rejectsAs(
+    await confirmsAs(
       'oob-mp-ih-blind',
       'internal_https',
       'blind',
       () => split,
-      /^oob_internal_control_overlap$/,
+      'internal_service_boundary',
     )
   })
 

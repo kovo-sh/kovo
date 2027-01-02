@@ -308,10 +308,10 @@ test("nothing connects to a lab whose name leads to this computer, by Kovo's own
     ...{ egress: defaultEgressBoundary, killSwitch: new GlobalKillSwitch(), timeoutMs: 5_000 },
   })
   const scope = { allowlist: [origin], plaintext: 'local_lab' } as const
-  await assert.rejects(
-    transport.assertCredentialTarget(`${origin}/login`, scope, 'JSON login URL'),
-    /the lab is not running/,
-  )
+  const target = await transport.assertCredentialTarget(`${origin}/login`, scope, 'JSON login URL')
+  assert.ok(isErr(target))
+  assert.equal(target.error.kind, 'not_connected')
+  assert.match(target.error.message, /the lab is not running/)
   const recovery = await awaitOriginRecovery(`${origin}/home`, 1)
   assert.ok(recovery.kind === 'unrecovered', recovery.kind)
   assert.match(recovery.lastError, /the lab is not running/)

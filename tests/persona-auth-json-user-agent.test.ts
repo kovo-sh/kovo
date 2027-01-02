@@ -121,12 +121,12 @@ function loopbackDeps(): PersonaAuthStrategyDeps {
     beginWrites: () => () => undefined,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
-      ({
+      ok({
         url: new URL(rawUrl),
         addresses: ['127.0.0.1'],
         exactAllowlisted: true,
-      }) as ValidatedCredentialTarget,
-    credentialFetch: async (url, init) => await loopbackFetch(url, init),
+      } as ValidatedCredentialTarget),
+    credentialFetch: async (url, init) => ok(await loopbackFetch(url, init)),
     finishSession: (_sessionPath, session) => session,
     browserHostSafety: async () => ok({ safe: true, addresses: [] }),
     createFormLoopbackProxy: async () => {

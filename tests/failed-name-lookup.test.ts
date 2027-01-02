@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { CredentialTransport } from '../src/server/boundary/auth/credential-transport.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   defaultResolveHost,
   resolveAndValidateHost,
@@ -77,13 +76,10 @@ test('a password is not sent, and the reason is the lookup', async t => {
   >[1]
   const refusal = async (code: string) => {
     systemDns(t, dnsError(code))
-    const target = passwords.assertCredentialTarget(`${ORIGIN}/login`, scope, 'Login URL')
-    const error = await target.then(
-      () => assert.fail('no address, and yet a target'),
-      (err: unknown) => err,
-    )
-    assert.ok(error instanceof PersonaAuthError)
-    return error.message
+    const target = await passwords.assertCredentialTarget(`${ORIGIN}/login`, scope, 'Login URL')
+    assert.ok(isErr(target), 'no address, and yet a target')
+    assert.equal(target.error.kind, 'not_connected')
+    return target.error.message
   }
   assert.match(await refusal('EAI_AGAIN'), FAILED)
   assert.match(await refusal('ENOTFOUND'), /did not resolve/)

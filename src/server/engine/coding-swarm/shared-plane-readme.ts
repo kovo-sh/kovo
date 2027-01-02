@@ -97,6 +97,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       '`--param query:<name>`, `--param body:<name>` (a nested field as meta.source) or `--param header:<name>`, repeated, ' +
       'before the guard. They stay inputs of that one operation, and kovo-board open lists them as unsentParams= until sent. ' +
       'The host checks each file:line against /repos, and that the anchored file spells each input; ' +
+      'an input read in another file takes that line: `--param query:<name>@file:line`; ' +
       'valid rows are registered and each refused one is named with its reason (resend only those); exit 2 means no row ' +
       'was valid. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`; " +

@@ -1,7 +1,7 @@
 /**
  * The sensor lines of one explore round's output: what the host saw out of band, in a browser, and on the planted
  * file. They state observations only; a proof takes a `kovo.probe` script. An unarmed sensor has no line, and neither has
- * the database: an explore round brackets no write.
+ * the database: an explore round brackets no write. A landed callback is also a wire anomaly of the run's surface.
  */
 import type {
   ExploreOobCredit,
@@ -9,6 +9,8 @@ import type {
   HostSensorDigest,
 } from '../../core/ports/host-sensor-digest.ts'
 import { assertNever } from '../../run-status.ts'
+import type { WireAnomalyOrigin } from './seam-surface-anomaly.ts'
+import type { UnboundAnomaly } from './seam-surface-helpers.ts'
 
 /** How the output names an exchange: its row number (`#2`). */
 type ExchangeLabel = (exchangeId: string) => string
@@ -52,6 +54,34 @@ function oobLinesOf(
       ]
     case 'landed_unattributed':
       return ['oob: a callback landed, but not exactly one exchange carried its token', ...others]
+    default:
+      return assertNever(oob, 'HostSensorDigest.oob')
+  }
+}
+
+/**
+ * The callbacks that landed in one explore round, as the run's surface keeps them (`RunSurfaceAdapter.foldCallbacks`): one
+ * per exchange that carried a called-back token, and one citing no exchange when the host could tie them to none.
+ */
+export function oobCallbackAnomaliesOf(
+  sensors: ExploreSensorFacts | undefined,
+  round: Omit<Extract<WireAnomalyOrigin, { readonly kind: 'round' }>, 'kind'>,
+): readonly UnboundAnomaly[] {
+  if (sensors === undefined) return []
+  const { digest, universe } = sensors
+  const { oob } = digest
+  const callback = (exchangeIds: readonly string[], tier: string): UnboundAnomaly => ({
+    ...{ kind: 'oob_callback', exchangeIds, origin: { kind: 'round', ...round } },
+    detail: `callback landed tier=${tier} universe=${universe}`,
+  })
+  switch (oob.kind) {
+    case 'none':
+    case 'minted_silent':
+      return []
+    case 'landed':
+      return oob.hits.map(h => callback([h.exchangeId], h.tier))
+    case 'landed_unattributed':
+      return [callback([], 'unattributed')]
     default:
       return assertNever(oob, 'HostSensorDigest.oob')
   }

@@ -219,8 +219,9 @@ describe('a default credential in a committed configuration file', () => {
     assert.equal(crossingOf(snapshot), 'gated_credential')
     assert.deepEqual(selectionOf(row), { admitted: 1, drops: [] })
 
-    const credential = gatedCredentialOf(snapshot, [])?.credential
-    assert.ok(credential)
+    const gated = gatedCredentialOf(snapshot, [])
+    assert.ok(gated.kind === 'found')
+    const { credential } = gated.reading
     const gapOn = (path: string): string | null =>
       shippedCredentialGapOf(
         verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ path, startLine: 1, endLine: 2 }]),
@@ -242,7 +243,7 @@ describe('a default credential in a committed configuration file', () => {
 
   it('CLEAN: a value the application handed to somebody', async () => {
     const row = await sealed({ first: "await kovo.user('mia').fetch('/api/token')" })
-    assert.ok(gatedCredentialOf(row.snapshot, []))
+    assert.equal(gatedCredentialOf(row.snapshot, []).kind, 'found')
     assert.equal(crossingOf(row.snapshot), null)
     assert.deepEqual(selectionOf(row), DROPPED)
   })
@@ -258,9 +259,13 @@ describe('a default credential in a committed configuration file', () => {
 describe('a credential that stands in the path', () => {
   it('TP: is read off a swapped segment and the path without it', async () => {
     const { snapshot } = await sealed({ edge: 'auth_bypass', carrier: 'path' })
-    assert.equal(gatedCredentialOf(snapshot, [])?.refs.carrier, 'path segment 3')
+    const gated = gatedCredentialOf(snapshot, [])
+    assert.ok(gated.kind === 'found')
+    assert.equal(gated.reading.refs.carrier, 'path segment 3')
     assert.equal(crossingOf(snapshot), 'gated_credential')
-    assert.equal(gatedCredentialOf(snapshot, [PERSONA_SECRET]), null)
+    assert.deepEqual(gatedCredentialOf(snapshot, [PERSONA_SECRET]), {
+      kind: 'excluded_persona_secret',
+    })
 
     const wrong = (f: KisFact): boolean => f.path.endsWith(WRONG)
     const bare = (f: KisFact): boolean => f.path === '/api/in'
@@ -284,7 +289,7 @@ describe('a credential that stands in the path', () => {
       }),
     }
     for (const [why, twin] of Object.entries(twins))
-      assert.equal(gatedCredentialOf(twin, []), null, why)
+      assert.deepEqual(gatedCredentialOf(twin, []), { kind: 'none' }, why)
   })
 })
 

@@ -20,6 +20,7 @@ import {
 import type { ResponseBodyDecoding } from './gateway-headers.ts'
 import { readBoundedStreamBody, streamBodyCodecOf } from './gateway-sse.ts'
 import { EgressDeniedError } from './gateway-types.ts'
+import { stampWireFailure } from './wire-stream.ts'
 
 /** Wire + settle-once hooks for {@link readWireBody}; the caller owns settlement state. */
 export interface WireBodyRead {
@@ -256,7 +257,8 @@ export function openPullWireReadableStream(read: PullWireRead): ReadableStream<U
       source.on('data', (chunk: Buffer) => {
         if (done) return
         if (decoding.kind === 'unsupported') {
-          return fail(unsupportedContentEncodingError(decoding.contentEncoding))
+          const unsupported = unsupportedContentEncodingError(decoding.contentEncoding)
+          return fail(stampWireFailure(unsupported, 'unreadable_body'))
         }
         total += chunk.byteLength
         if (total > maxBytes) {
@@ -270,12 +272,13 @@ export function openPullWireReadableStream(read: PullWireRead): ReadableStream<U
         controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
         if ((controller.desiredSize ?? 0) <= 0) source.pause()
       })
-      const failCut = () => fail(new Error(`${label} closed prematurely mid-body.`))
+      const failCut = (how = 'closed prematurely') =>
+        fail(stampWireFailure(new Error(`${label} ${how} mid-body.`), 'body_cut'))
       const close = () => {
         if (settle()) controller.close()
       }
       onBodyEnd(read, source, close, failCut)
-      wire.once('aborted', () => fail(new Error(`${label} aborted mid-body.`)))
+      wire.once('aborted', () => failCut('aborted'))
       wire.once('close', () => {
         if (!read.wireComplete()) failCut()
       })

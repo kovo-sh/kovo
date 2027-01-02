@@ -14,6 +14,7 @@ import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { TriagedFinding } from '../core/dedup/finding-codec.ts'
 import { isGate6AdvisoryEligible } from '../core/dedup/gate6-advisory-band.ts'
+import { unwrapOrThrow } from '../core/fx/result.ts'
 import { runSpendMeter } from '../engine/llm-spend-ledger.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import {
@@ -32,7 +33,7 @@ import type { LabTargetHandle } from '../lab-runner.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { PatchProposal, Run, Store } from '../store.ts'
 import type { ActiveJobs } from './active-jobs.ts'
-import { resolveRuntimeModelProfiles } from './resolve-runtime-profiles.ts'
+import { noUsableModelText, resolveRuntimeModelProfiles } from './resolve-runtime-profiles.ts'
 
 /** Gate-6 certified patch: the post-patch dynamic retest no longer reproduces and the reviewer did not reject/withhold it. */
 export function isGate6CertifiedPatch(
@@ -261,7 +262,10 @@ async function runPatchWorkflowOnce(
     hydratedFinding.codeLocations?.[0]?.repo,
     mountedRepos,
   )
-  const { profiles, provenance } = resolveRuntimeModelProfiles(host.storage)
+  const { profiles, provenance } = unwrapOrThrow(
+    resolveRuntimeModelProfiles(host.storage),
+    failure => new Error(noUsableModelText(failure)),
+  )
   host.safeEvent(
     run.id,
     'llm.runtime_profile.resolved',

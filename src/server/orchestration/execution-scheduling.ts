@@ -21,9 +21,10 @@ import { and, eq } from 'drizzle-orm'
 import { demoteFindingAndRestoreDependents } from '../verify/inline/exec-verify-finding-store.ts'
 import { RETIRED_LEGACY_SPEC_REASON } from '../verify/replay/replay-verifier.ts'
 import { OnWorker } from '../storage/assignment-machine.ts'
-import { redact } from '../redact.ts'
+import { hiddenText, type HiddenText } from '../core/redact/hidden-text.ts'
 import type { ExecAdmittedJob } from './exec-exchange.ts'
 import { AddressRefusedError, requireOwnAddresses } from './run-own-addresses.ts'
+import { shownRunError } from './run-secrets.ts'
 
 type Active = ExecAdmittedJob
 
@@ -86,7 +87,9 @@ export function reapOrphanedAssignments(ctx: ExecutionContext, run: Run): number
         run,
         w,
         w.phase === 'retest' ? 'retest' : 'worker',
-        w.phase === 'retest' ? 'Retest lease expired' : 'Verification lease expired',
+        w.phase === 'retest'
+          ? hiddenText`Retest lease expired`
+          : hiddenText`Verification lease expired`,
         reason,
       )
     },
@@ -220,7 +223,7 @@ function claimAndDispatchWorker(
   run: Run,
   worker: Assignment,
   eventPrefix: 'worker' | 'retest',
-  failureLabel: string,
+  failureLabel: HiddenText,
   work: (job: Active) => Promise<void>,
   skipIfUnauthorized: boolean,
 ): boolean {
@@ -265,8 +268,7 @@ function claimAndDispatchWorker(
       const refused = error instanceof AddressRefusedError
       // The run is paused, and nothing was tried: `claim.release()` below queues the verification again.
       if (refused && eventPrefix === 'worker') return
-      const reason = error instanceof Error ? error.message : String(error)
-      const msg = refused ? reason : redact(reason).slice(0, 400)
+      const msg = refused ? error.refusal : shownRunError(ctx.storage, run, error, 400)
       if (skipIfUnauthorized) {
         // A storage fault here is no answer, so the failure is still recorded: the write below is the lease holder's only.
         const allowed = settleOrReport(
@@ -320,7 +322,7 @@ function startVerificationWorker(ctx: ExecutionContext, run: Run, worker: Assign
     run,
     worker,
     'worker',
-    'Verification failed',
+    hiddenText`Verification failed`,
     job => ctx.verifier.verifyBaselineJob(job),
     true,
   )
@@ -332,7 +334,7 @@ export function startRetestWorker(ctx: ExecutionContext, run: Run, worker: Assig
     run,
     worker,
     'retest',
-    'Verify Fix retest failed',
+    hiddenText`Verify Fix retest failed`,
     job => ctx.verifier.runRetestJob(job),
     false,
   )

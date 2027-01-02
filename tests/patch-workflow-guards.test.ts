@@ -51,6 +51,7 @@ import {
   seedPatchRun,
   seedPricedModel,
 } from './helpers/patch-budget-run.ts'
+import { Execution } from '../src/server/execution.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -220,6 +221,25 @@ test('a patch that fails for another reason keeps the words of that failure', as
   assert.ok(!(settled.reason instanceof PatchOverBudgetError))
   assert.equal(settled.reason.message, 'The provider rejected the API key.')
   assert.ok(calls > 0)
+})
+
+test('a patch without a usable model tells the person who asked which key failed', async t => {
+  const dir = storeScratchDir('kovo-patch-no-model-')
+  const storage = openPrimedStore(dir)
+  const { runId, findingId } = await seedPatchRun(storage, 4)
+  t.after(() => {
+    disposeRunScope(runId)
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await seedPricedModel(storage, 'http://127.0.0.1:9/v1')
+  rmSync(join(dir, 'credentials'), { recursive: true })
+  const execution = new Execution(storage)
+  t.after(() => execution.stop())
+  await assert.rejects(
+    execution.runPatchWorkflow(runId, findingId),
+    /^Error: V9_MODEL_REQUIRED: None of the 1 enabled.*'Priced model': The saved API key is gone/,
+  )
 })
 
 test('Gate-6 setup failure: event,failed claim settle or queued-row cancel, proposal withheld', () => {
