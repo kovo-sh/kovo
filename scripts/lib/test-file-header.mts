@@ -33,3 +33,16 @@ export function parseWatchesFolderHeader(source: string, file: string): HeaderMa
     throw new Error(`${file}: @watches-folder needs a reason (\`// @watches-folder: <reason>\`)`)
   return mark
 }
+
+/** The comments before the first line of code. */
+const LEADING_COMMENTS_RE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/
+/** The line `docker-suite-pick.mts` finds a container suite by. */
+const LANDING_IMAGES_RE = /^ \* @landing-docker-images \S/m
+
+/**
+ * Whether the file is a container suite: its header has the ` * @landing-docker-images <refs>` line. A test that holds
+ * the line as text of a fixture is none.
+ */
+export function isContainerSuite(source: string): boolean {
+  return LANDING_IMAGES_RE.test(LEADING_COMMENTS_RE.exec(source)?.[0] ?? '')
+}
