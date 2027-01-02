@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { runs } from '../src/server/storage/schema.ts'
+import { brokerExchanges, runs } from '../src/server/storage/schema.ts'
 import { isHeldFor } from './helpers/browser-session-test-factory.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { APP, refresherInputsStore as setup } from './helpers/refresher-inputs-store.ts'
@@ -75,4 +75,27 @@ test('a refresh for no run takes every active run’s scope; a refresh for one r
   const { scopePolicy: own } = inputs(newer)
   assert.equal(own.runId, newer)
   assert.deepEqual([...own.authOrigins!], ['https://idp-b.example'])
+})
+
+test('the stored writes of the asked runs come back, however the method is spelled; reads and other runs do not', t => {
+  const { store, startRun, write } = setup(t)
+  const asked = startRun(1_000)
+  const other = startRun(2_000)
+  const spelled = {
+    [asked]: ['POST', 'patch', ' Delete ', 'PURGE', '', 'GET', 'get', ' HEAD ', 'OPTIONS', 'QUERY'],
+    [other]: ['PUT', 'GET'],
+  }
+  for (const [runId, methods] of Object.entries(spelled))
+    for (const [i, method] of methods.entries()) {
+      const pathAndQuery = `/${runId}/${i}`
+      write(runId, pathAndQuery)
+      const row = eq(brokerExchanges.pathAndQuery, pathAndQuery)
+      store.db.update(brokerExchanges).set({ method }).where(row).run()
+    }
+  const writesOf = (...runIds: string[]) =>
+    store.boundaryRows.runWriteExchanges(runIds).map(row => row.method)
+  assert.deepEqual(writesOf(asked).sort(), ['', ' Delete ', 'POST', 'PURGE', 'patch'])
+  assert.deepEqual(writesOf(other), ['PUT'])
+  assert.equal(writesOf(asked, other).length, 6)
+  assert.deepEqual(writesOf(), [])
 })
