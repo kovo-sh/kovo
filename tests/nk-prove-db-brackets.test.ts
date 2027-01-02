@@ -387,8 +387,9 @@ describe('R5A-NA-02: an auth-sink redirect is the DB insert bracket sibling guar
     const unguarded = count('unarmed.db_insert_sibling_guard_missing')
     assert.ok(unguarded >= 1, debug)
     assert.equal(count('confirmed'), 0, debug)
-    // The reads are sealed for policy review alone: the kernel refuses every one of them for its uncited guard.
-    assert.equal(count('vetoed.arm_uncited'), unguarded, debug)
+    // The reads are sealed for policy review alone: the absent guard is expected, never an uncited-arm defect.
+    assert.equal(count('no_sibling_guard_captured'), unguarded, debug)
+    assert.equal(count('vetoed.arm_uncited'), 0, debug)
     assert.equal(count('read.complete'), 7 * unguarded, debug)
   })
 

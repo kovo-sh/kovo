@@ -7,6 +7,7 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { isRecord } from '../../protocol/wire-error.ts'
 import { scalarLeaves, type ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import { clockOf } from './counterparty-witness.ts'
@@ -50,6 +51,14 @@ type Step =
       readonly at: number
       readonly now: unknown
     }
+
+/** The leaves of a list entry. Every caller checked the depth of the whole document, so a deeper entry is our bug. */
+const entryLeavesOf = (entry: unknown): readonly ScalarLeaf[] =>
+  unwrapOrThrow(
+    scalarLeaves(entry),
+    ({ maxDepth }) =>
+      new Error(`A list entry nests past ${maxDepth} levels: its document was not checked.`),
+  )
 
 export const textOf = (value: ScalarLeaf[1]): string => String(value).trim().toLowerCase()
 
@@ -125,17 +134,18 @@ export function collectionChangeOf(was: unknown, now: unknown): CollectionChange
 /** The leaves of the entries gained or lost, by name; an entry that shows only a clock has none. */
 export const runLeavesOf = (runs: readonly EntryRun[]): readonly string[] =>
   runs.flatMap(({ path, entries, at, count }) =>
-    entries
-      .slice(at, at + count)
-      .flatMap((entry, i) => scalarLeaves(entry, [...path, String(at + i)]))
-      .filter(([, value]) => clockOf(textOf(value)) === null)
-      .map(([leaf]) => leaf.join('.')),
+    entries.slice(at, at + count).flatMap((entry, i) =>
+      entryLeavesOf(entry)
+        .filter(([, value]) => clockOf(textOf(value)) === null)
+        .map(([leaf]) => [...path, at + i, ...leaf].join('.')),
+    ),
   )
 
 /** Every entry as its scalars by field, each as id text. */
 const idRowsOf = (entries: readonly unknown[]): readonly ReadonlyMap<string, string | null>[] =>
   entries.map(
-    entry => new Map(scalarLeaves(entry).map(([p, value]) => [JSON.stringify(p), idTextOf(value)])),
+    entry =>
+      new Map(entryLeavesOf(entry).map(([p, value]) => [JSON.stringify(p), idTextOf(value)])),
   )
 
 /** Every list a JSON value holds, at any depth. */
@@ -199,7 +209,7 @@ export function vanishedEntryOf(
   if (change.kind !== 'removed') return []
   const [{ path, entries, at, count }, ...others] = change.runs
   if (others.length > 0 || count !== 1 || !isNamedEntry(entries, at, ids)) return []
-  return scalarLeaves(entries[at]).map(([p]) => [...path, at, ...p].join('.'))
+  return entryLeavesOf(entries[at]).map(([p]) => [...path, at, ...p].join('.'))
 }
 
 /**
@@ -218,7 +228,7 @@ export function changedEntryOf(
     return []
   const [old, shown] = [entries[at], step.now].map(
     entry =>
-      new Map(scalarLeaves(entry).map(([p, value]) => [[...path, at, ...p].join('.'), value])),
+      new Map(entryLeavesOf(entry).map(([p, value]) => [[...path, at, ...p].join('.'), value])),
   )
   if (old!.size !== shown!.size || ![...old!.keys()].every(leaf => shown!.has(leaf))) return []
   return [...shown!].flatMap(([leaf, value]) => {

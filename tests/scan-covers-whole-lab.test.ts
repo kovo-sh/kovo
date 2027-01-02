@@ -134,7 +134,7 @@ async function world(t: TestContext) {
   }
   /** Start a scan from a folder; `approved`: what the server approved for its run. */
   const scan = async (cwd: string, ...argv: string[]) => {
-    const answer = await cli(cwd, 'scan', '--no-wait', '--budget', 'quick', ...argv)
+    const answer = await cli(cwd, 'scan', '--no-wait', '--yes', ...argv)
     const { runId } = answer.data
     if (answer.status !== 'ok') return { ...answer, runId, approved: [] }
     const run = db.run(runId)

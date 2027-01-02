@@ -35,12 +35,8 @@ import type { BodyNotBuilt } from '../prove-http-body.ts'
 import { swapRecordedWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  tryParseJson,
-} from '../support/json-leaves.ts'
-import { isRefusalTwinStep, noCallbackAddressError, planOobEscalation } from './carrier-mint.ts'
+import { scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
+import { noCallbackAddressError, planOobEscalation } from './carrier-mint.ts'
 import {
   OOB_EXTERNAL_BLIND_WEBHOOK_ONLY,
   type OobCarrierRung,
@@ -121,12 +117,9 @@ function probeCarriage(port: OobHostArmPort): ProbeCarriage {
 /** String / number scalar leaves of a JSON document; `null` = unreadable past the verify leaf-depth ceiling. */
 function valueLeaves(json: unknown): string[] | null {
   if (json === undefined || json === null) return []
-  try {
-    return scalarLeaves(json).flatMap(([, v]) => (typeof v === 'boolean' ? [] : [String(v)]))
-  } catch (err) {
-    if (!(err instanceof NonAuthzLeafDepthExceededError)) throw err
-    return null
-  }
+  const leaves = scalarLeaves(json)
+  if (isErr(leaves)) return null
+  return leaves.value.flatMap(([, v]) => (typeof v === 'boolean' ? [] : [String(v)]))
 }
 /**
  * Whether trigger `t` carries, as an exact decoded path segment, query value, header value or JSON body leaf, a scalar
@@ -369,8 +362,7 @@ export interface OobEscalationPort {
 
 /**
  * Escalate a blind-webhook rejection of a probe flow that carried `probeCarrier`: walk the planned rungs, each a
- * fresh broker mint replayed in the probe's place then re-settled by the kernel; the first non-rejected verdict wins. A
- * co-hosted `internal` rung is only sent: it is the refusal twin the `redirect` rung is settled with.
+ * fresh broker mint replayed in the probe's place then re-settled by the kernel; the first non-rejected verdict wins.
  */
 export async function escalateOobArms(
   port: OobEscalationPort,
@@ -398,12 +390,6 @@ export async function escalateOobArms(
       continue
     }
     port.onCounter('coding_prove.auto_armer.oob_escalation_sent')
-    // A refusal twin is judged beside the redirect that follows it. A refused one never calls back, so awaiting it here
-    // would spend the round's one drain window.
-    if (isRefusalTwinStep(step, att)) {
-      port.onCounter(`${counter}.refusal_twin_sent`)
-      continue
-    }
     const next = await port.attest(mint)
     // A rung whose own carrier base cannot route (`drain_rejected`) moves on to the next rung, like a rejection.
     if (next.kind === 'drain_rejected') {

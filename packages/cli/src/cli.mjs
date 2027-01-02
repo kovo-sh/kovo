@@ -367,7 +367,7 @@ Exits 1 if any required check fails.`,
       ...DIR, ...CONN,
       origin: { type: 'string', multiple: true },
       project: str, goal: str, tier: str, persona: { type: 'string', multiple: true },
-      budget: str, 'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
+      budget: str, 'budget-usd': str, yes: bool, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
       sarif: str, markdown: str, json: bool, 'fail-on': str,
     },
     load: runs,
@@ -399,6 +399,7 @@ Options:
   --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
+  --yes                 The user has said yes to the first scan of the app. Without it, --json asks first (exit 3), except in CI
   --max-rps <n>         Max requests per second per origin (default 5)
   --no-wait             Print the run id and return immediately
   --timeout <sec>       Overall timeout (default 3600); the run is stopped on timeout

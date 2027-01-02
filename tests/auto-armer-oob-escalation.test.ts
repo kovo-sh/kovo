@@ -5,7 +5,7 @@
  *     refused, IPv4-mapped literals classify by their embedded IPv4 address.
  *   - Real `CanaryBroker`: beside a public base the internal sentinel co-binds only on a verified non-wildcard
  *     private/loopback OS address (a wildcard bind is closed, never served); a co-bound sentinel reports
- *     `externalIsPrivate: null` (a co-hosted `198.18/15` relay: `internal` is only the redirect's refusal twin).
+ *     `externalIsPrivate: null` (redirect + imds only, never a blind `internal` hit on a co-hosted `198.18/15` relay).
  *   - Planner + executor (fake port): Tier-A `live -> json`, Tier-B admission, `declined('tls_sentinel_absent')`.
  *   - Loopback (real broker + host + untouched kernel): an egress-allowlisted JSON-only echoing importer confirms only
  *     through the Tier-A json rung; the same by-design webhook that never echoes stays rejected (0 FP).
@@ -148,10 +148,10 @@ describe('socket-verified internal sentinel bind', () => {
     assert.deepEqual(ac, { externalIsPrivate: null, internalIsPrivate: true })
     const att = attestOobAddressClass(ac)
     assert.equal(att, COHOSTED)
-    // A blind internal hit never confirms on the co-hosted relay base: `internal` is the redirect's refusal twin.
+    // Redirect + imds only: a blind internal hit can never confirm on the co-hosted relay base.
     assert.deepEqual(planOobEscalation('live', broker.internalSentinelPort(), att), {
       kind: 'ladder',
-      steps: ['json', 'internal', 'redirect', 'imds'],
+      steps: ['json', 'redirect', 'imds'],
     })
     await broker.stopImdsListener()
     assert.deepEqual(broker.internalSentinelPort(), { kind: 'unavailable', reason: 'not_bound' })

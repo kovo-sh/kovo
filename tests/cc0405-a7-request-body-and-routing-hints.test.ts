@@ -303,18 +303,18 @@ describe('c) changed mint handle', () => {
     })
 
   it('a changed handle gets the format hint; an unsent one keeps the read-only pivot', () => {
-    const changed = missingOwnerCanaryDiagnostic(seed, [setup(handle.toLowerCase())])
+    const changed = missingOwnerCanaryDiagnostic(seed, [setup(handle.toLowerCase())], 'read')
     assert.equal(changed.reasonCode, 'victim_canary_handle_not_transmitted')
     assert.match(changed.hint, /#1 \[victimSetup\] HTTP 400: .*verbatim.*format: 'slug'/)
     assert.doesNotMatch(changed.hint, /read-only/)
-    const unsent = missingOwnerCanaryDiagnostic(seed, [setup('{}')])
+    const unsent = missingOwnerCanaryDiagnostic(seed, [setup('{}')], 'read')
     assert.equal(unsent.reasonCode, 'victim_canary_handle_not_transmitted')
     assert.match(unsent.hint, /read-only seeded resources/)
     assert.doesNotMatch(unsent.hint, /verbatim/)
   })
 
   it('a handle sent verbatim and refused is a refused setup', () => {
-    const { hint } = missingOwnerCanaryDiagnostic(seed, [setup(handle, [handle])])
+    const { hint } = missingOwnerCanaryDiagnostic(seed, [setup(handle, [handle])], 'read')
     assert.equal(hint, 'setup_rejected_non2xx: #1 [victimSetup] HTTP 400')
   })
 })

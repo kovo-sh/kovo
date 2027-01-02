@@ -1,11 +1,11 @@
 /**
- * Rung 1 (< 5s, `$0`): the host's control watch and its co-hosted escalation order.
+ * Rung 1 (< 5s, `$0`): the host's control watch and its co-hosted escalation ladder.
  *
  *   - `pendingControlWatchMs` asks for the kernel's full grace past the probe's first HTTP callback when the broker
  *     served an internal hit or a 3xx hop, and the drain never waits past its registered window.
  *   - Through the real broker, prove host and kernel, that wait turns a blind internal hit on attested disjoint bases
  *     into `internal_service_boundary`; the same target that never fetches stays rejected.
- *   - On a co-hosted private base the host sends `internal` before `redirect`, as its refusal twin.
+ *   - On a co-hosted private base the host never sends an `internal` rung: no round's drain window could credit it.
  *   - The inert control is brokered only after the kernel said `oob_control_missing`.
  */
 import assert from 'node:assert/strict'
@@ -153,13 +153,17 @@ describe('pendingControlWatchMs: the grace an internal or redirect receipt needs
 const ROUND_AGE_MS = GRACE_MS - 500
 const roundNow = (): number => Date.now() - ROUND_AGE_MS
 
-function recordedSend(factLog: HostFactLog, runId: string): CodingProveHostOptions['send'] {
+function recordedSend(
+  factLog: HostFactLog,
+  runId: string,
+  now: () => number,
+): CodingProveHostOptions['send'] {
   let seq = 0
   return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
     // Real hops never share a millisecond: the kernel reads an equal stamp as no order.
     await new Promise(resolve => setTimeout(resolve, 3))
-    const startedAt = roundNow()
+    const startedAt = now()
     const { method, headers = {}, body: sent } = req
     const res = await fetch(url, { method, headers, body: sent ?? null, signal })
     const body = await res.text()
@@ -171,7 +175,7 @@ function recordedSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
     }
     const reply = {
       ...{ ...wire, status: res.status, reqHeaders: wire.headers, respHeaders, body },
-      ...{ bodyPreview: body, bodyTruncated: false, durationMs: roundNow() - startedAt },
+      ...{ bodyPreview: body, bodyTruncated: false, durationMs: now() - startedAt },
     }
     factLog.recordBrokerExchange(exchangeId, wire as never, reply as never, {
       ...{ actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
@@ -182,22 +186,25 @@ function recordedSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
   }
 }
 
-async function proveBlindInternal(t: TestContext, runId: string, fetches: boolean) {
-  const listener = {
-    ...{ host: '127.0.0.1', port: 0, publicBaseUrl: 'http://198.18.0.7:8080' },
-    imds: { host: '127.0.0.1', port: 0 },
-  }
-  const broker = await startedBroker(t, listener, roundNow)
-  assert.deepEqual(broker.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
+/** One `/hook` round of `script` through the real broker, prove host and kernel; `reply` is the target's handler. */
+async function proveHook(
+  t: TestContext,
+  a: {
+    readonly runId: string
+    readonly broker: CanaryBroker
+    readonly now: () => number
+    readonly reply: (url: string) => Promise<{ readonly status: number; readonly body: string }>
+    readonly script: string
+  },
+) {
+  const { runId, broker } = a
   const target = createServer((req, res) => {
     void (async () => {
       let raw = ''
       for await (const chunk of req) raw += String(chunk)
-      const { url } = JSON.parse(raw) as { url: string }
       await new Promise(resolve => setTimeout(resolve, 3))
-      if (fetches && url.startsWith('http://'))
-        await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
-      res.writeHead(202, { 'content-type': 'application/json' }).end('{"queued":true}')
+      const { status, body } = await a.reply((JSON.parse(raw) as { url: string }).url)
+      res.writeHead(status, { 'content-type': 'application/json' }).end(body)
     })()
   })
   await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
@@ -207,7 +214,8 @@ async function proveBlindInternal(t: TestContext, runId: string, fetches: boolea
   })
   const targetOrigin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
   const factLog = createProveHostFactLog()
-  const recording = bindRecordedEvidence(factLog, recordedSend(factLog, runId))
+  const recording = bindRecordedEvidence(factLog, recordedSend(factLog, runId, a.now))
+  const counters: string[] = []
   const host = createCodingProveHost({
     ...{ runId, targetOrigin, send: recording.send, kernel: createProveHostKernel() },
     personas: attestedPersonas([
@@ -215,14 +223,36 @@ async function proveBlindInternal(t: TestContext, runId: string, fetches: boolea
     ]),
     ...proveHostTestPorts(recording.evidence),
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
+    onCounter: name => counters.push(name),
   })
-  const script = `
+  const outcome = await host.runProofScript({ oracle: 'oob_custody', script: a.script })
+  return { outcome, counters, events: JSON.stringify(factLog.listOobEvents()) }
+}
+
+const pairedScript = (liveMint: string): string => `
     const send = url => kovo.user('alice').fetch('/hook', { method: 'POST', json: { url } })
     await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' })))
-    await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' })))
+    await kovo.probe(() => send(${liveMint}))
   `
-  const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
-  return { outcome, events: JSON.stringify(factLog.listOobEvents()) }
+
+const fetchText = async (url: string): Promise<string> =>
+  (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+
+async function proveBlindInternal(t: TestContext, runId: string, fetches: boolean) {
+  const listener = {
+    ...{ host: '127.0.0.1', port: 0, publicBaseUrl: 'http://198.18.0.7:8080' },
+    imds: { host: '127.0.0.1', port: 0 },
+  }
+  const broker = await startedBroker(t, listener, roundNow)
+  assert.deepEqual(broker.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
+  return proveHook(t, {
+    ...{ runId, broker, now: roundNow },
+    reply: async url => {
+      if (fetches && url.startsWith('http://')) await fetchText(url)
+      return { status: 202, body: '{"queued":true}' }
+    },
+    script: pairedScript("kovo.mint('oobCanary', { carrier: 'internal' })"),
+  })
 }
 
 describe('a blind internal hit through the real broker, prove host and kernel', () => {
@@ -262,7 +292,6 @@ function cohostedRound(verdicts: ProveOobRoundAttestation[]) {
   const mints = [mintOf('live', 0)]
   const xs = [exchange('p', JSON.stringify({ url: mints[0]!.value }))]
   const log: string[] = []
-  const counters: string[] = []
   const port: OobHostArmPort = {
     internalSentinel: () => BOUND,
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: true }),
@@ -285,30 +314,58 @@ function cohostedRound(verdicts: ProveOobRoundAttestation[]) {
       return verdicts.shift() ?? assert.fail('unexpected attest')
     },
     sinkPersonasOf: () => [],
-    onCounter: name => counters.push(name),
+    onCounter: () => {},
   }
-  return { port, log, counters }
+  return { port, log }
 }
 
 describe('co-hosted escalation', () => {
-  it('plans internal before redirect on a co-hosted private base', () => {
+  it('plans no internal rung on a co-hosted private base', () => {
     assert.deepEqual(planOobEscalation('live', BOUND, COHOSTED), {
       kind: 'ladder',
-      steps: ['json', 'internal', 'redirect', 'imds'],
+      steps: ['json', 'redirect', 'imds'],
     })
   })
 
-  it('sends the internal twin before the redirect and never awaits it on its own', async () => {
-    const blind = rejected('oob_external_blind_webhook_only')
-    const f = cohostedRound([blind, blind, blind, blind])
-    assert.deepEqual(await attestOobRoundWithHostArms(f.port), blind)
-    assert.deepEqual(f.log, [
-      ...['attest:script', 'send:json', 'attest:json', 'send:internal'],
-      ...['send:redirect', 'attest:redirect', 'send:imds', 'attest:imds'],
-    ])
-    const twin = 'coding_prove.auto_armer.oob_escalation.internal.refusal_twin_sent'
-    assert.ok(f.counters.includes(twin), f.counters.join())
-  })
+  // The kernel credits a refused direct-internal twin only once it was watched for the grace past its own end. A twin
+  // the host sends after round close ends after the drain window's anchor, so that one window never covers it.
+  for (const { shape, echoes, redirectCode } of [
+    { shape: 'blind', echoes: false, redirectCode: 'oob_internal_control_overlap' },
+    { shape: 'full-read', echoes: true, redirectCode: 'oob_redirect_direct_internal_unrefused' },
+  ])
+    it(`sends a ${shape} redirect follower no direct internal URL (real broker, host and kernel)`, async t => {
+      using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
+      const publicBaseUrl = 'http://198.18.0.10:8080'
+      const broker = await startedBroker(t, { host: '127.0.0.1', port: 0, publicBaseUrl })
+      assert.deepEqual(broker.addressClass(), { externalIsPrivate: null, internalIsPrivate: true })
+      const relay = broker.listenerInfo().localBaseUrl ?? assert.fail('the broker listens')
+      const refused: string[] = []
+      const { outcome, counters } = await proveHook(t, {
+        ...{ runId: `t1-oob-cohosted-${shape}`, broker, now: Date.now },
+        reply: async url => {
+          if (!url.startsWith('http://')) return { status: 202, body: '{"queued":true}' }
+          if (!url.startsWith(publicBaseUrl)) {
+            refused.push(url)
+            return { status: 403, body: '{"error":"private address"}' }
+          }
+          // The public base relays to the loopback listener; a 3xx from there is followed without a second check.
+          const res = await fetch(url.replace(publicBaseUrl, relay), {
+            signal: AbortSignal.timeout(2_000),
+          })
+          const body = await res.text()
+          const fetched = echoes && res.redirected ? body : null
+          return { status: 202, body: JSON.stringify({ queued: true, fetched }) }
+        },
+        script: pairedScript("kovo.mint('oobCanary')"),
+      })
+      const rung = 'coding_prove.auto_armer.oob_escalation'
+      assert.equal(outcome.confirmed, false)
+      assert.ok(counters.includes(`${rung}.redirect.${redirectCode}`), counters.join())
+      assert.equal(refused.length, 1, 'only the metadata rung addresses a private URL')
+      assert.match(refused[0]!, /\/latest\/meta-data\//)
+      const sent = counters.filter(c => c === `${rung}_sent`)
+      assert.equal(sent.length, 3, 'json, redirect, imds')
+    })
 })
 
 describe('the inert control stays reactive', () => {

@@ -32,6 +32,7 @@ import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/caus
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ALICE_KEY = 'alice-vault-api-key-3f9a7c21e8b4'
 const BOB_KEY = 'bob-vault-api-key-5d2e8f61a0c7'
@@ -282,7 +283,9 @@ function runOob(s: OobScenario) {
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
     listenerDropsBetween: () => [],
   }
-  const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
+  const assembled = valueOf(
+    assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN),
+  )
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   const input = assembled.request.input
   return { input, verdict: causalRound(input), t0, probeAt, settle }

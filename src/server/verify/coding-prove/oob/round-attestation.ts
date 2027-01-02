@@ -9,6 +9,7 @@ import type {
   OobRoundCausalSettlement,
 } from '../prove-causal-oob-producer.ts'
 import type { ProveOobMint } from '../prove-host-ports.ts'
+import type { CarrierUnplaced } from './causal-assembly.ts'
 import type { OobRoundCapture, OobRoundDrain } from './round-drain.ts'
 
 /** Host code: the registered drain window closed before the control watch the kernel needs (`inconclusive`). */
@@ -78,6 +79,20 @@ export function oobRoundDrainReject(
       return assertNever(d, 'OobRoundDrain')
   }
 }
+
+/** The typed `[reasonCode, hint]` of a round with an address of ours somewhere in a body too deep to read by field. */
+export const carrierUnplacedReject = ({
+  exchangeId,
+  method,
+  pathTemplate,
+  maxDepth,
+}: CarrierUnplaced): readonly ['payload_leaf_depth_exceeded', string] => [
+  'payload_leaf_depth_exceeded',
+  `The JSON body of ${method} ${pathTemplate} (${exchangeId}) holds a callback address of this round and nests ` +
+    `deeper than the ${maxDepth} levels the host reads by field, so the host cannot say which field carried the ` +
+    'address. Send the address in a less deeply nested body, or in the query. A deep document that holds no address ' +
+    'may stay in the script.',
+]
 
 /** Host attestation of one OOB-rule round (an ADT: `none` = the receipt carries no OOB citation). */
 export type ProveOobRoundAttestation =

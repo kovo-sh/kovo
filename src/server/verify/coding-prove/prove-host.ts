@@ -98,6 +98,7 @@ import {
   confirmedOraclesOf,
   type ConfirmedRound,
 } from './prove-confirmed-claims.ts'
+import type { ScriptPhaseOutcome } from './prove-script-phase-outcome.ts'
 import {
   roundRecordOf,
   runRoundInQuietWindow,
@@ -194,9 +195,16 @@ function readRoundFailureInRealm(
   }).finally(() => clock.end())
 }
 
+/** The round's own end, a misused `kovo.*` call or a hop nothing answered (read in the realm: `err` is script-controlled). */
+const isHostRefusal = (err: unknown): boolean =>
+  err instanceof ProveRoundCancelledError ||
+  isProveTimeoutError(err) ||
+  err instanceof ProveSandboxApiMisuseError ||
+  err instanceof ProveHttpTransportError
+
 /**
- * Run the round's script to completion, then halt it (`roundAbort`); returns a rejecting result on script failure (or
- * a refused quiet window or page request), else null. The failure reason is script-controlled (getters, `toString`, Proxy traps), so it is classified only by
+ * Run the round's script to completion, then halt it (`roundAbort`), and say how it ended ({@link ScriptPhaseOutcome}: a
+ * refused quiet window or page request is a refusal whatever the script did). The failure reason is script-controlled (getters, `toString`, Proxy traps), so it is classified only by
  * {@link readRoundFailureInRealm}, after the halt: never on the host stack, and a getter it reaches cannot send.
  */
 async function runRoundScriptPhase(
@@ -212,7 +220,7 @@ async function runRoundScriptPhase(
     readonly cancel: AbortSignal | null
     readonly clearTimers: () => void
   },
-): Promise<RoundExecutionResult | null> {
+): Promise<ScriptPhaseOutcome> {
   const { roundAbort, timeoutMs, cancel } = opts
   const filename = `kovo-prove-r${round}.js`
   // Counted after the read: a read that fails, or runs out of time, past such a code still counts it.
@@ -247,42 +255,52 @@ async function runRoundScriptPhase(
       onCounter: core.onCounter,
     })
   } catch (err) {
-    return haltAndRead(() => scriptFailureOf(err))
+    return haltAndRead(() => scriptFailureOf(err), { err })
   }
   const floating = scope.unhandled()
   if (floating) {
-    return haltAndRead(() => ({
-      confirmed: false,
-      pathTemplate: inferPathTemplate(input, state),
-      failedStage: 'script_execution',
-      reasonCode: 'unhandled_script_rejection',
-      errorClass: 'script_error',
-      hint: `Unawaited promise rejected: ${describeRejection(floating.reason)}; await every kovo.* call`,
-    }))
+    return haltAndRead(
+      () => ({
+        confirmed: false,
+        pathTemplate: inferPathTemplate(input, state),
+        failedStage: 'script_execution',
+        reasonCode: 'unhandled_script_rejection',
+        errorClass: 'script_error',
+        hint: `Unawaited promise rejected: ${describeRejection(floating.reason)}; await every kovo.* call`,
+      }),
+      { err: floating.reason },
+    )
   }
-  return haltAndRead(null)
+  return haltAndRead(null, null)
 
   /** Halt the script, then read the failure that counts: a refusal, else the script's own (`ran`), else a late write. */
   async function haltAndRead(
     ran: (() => RoundExecutionResult) | null,
-  ): Promise<RoundExecutionResult | null> {
+    thrown: { readonly err: unknown } | null,
+  ): Promise<ScriptPhaseOutcome> {
     roundAbort.abort(new Error('verification script phase ended'))
     const own = ran ?? lateWriteFailure()
     // C96 SC-1: a refused quiet window rejects the round whatever the script did with its failed hop. So does a page
     // request the host withheld: every later read of the round would show a target that write never reached.
     const refusal = quietWindowRefusalOf(core, state.session) ?? withheldPageWriteOf(state)
     const read = refusal === null ? own : () => scriptFailureOf(refusal)
-    if (read === null) return null
-    const failure = await readRoundFailureInRealm(
+    if (read === null) return { kind: 'completed' }
+    // Settled once the failure was read: one whose read fails or runs out of time stays a refusal.
+    let kind: 'refused' | 'script_fault' = 'refused'
+    const result = await readRoundFailureInRealm(
       scope,
       state.clock,
       timeoutMs,
-      read,
+      () => {
+        const failure = read()
+        if (refusal === null && thrown !== null && !isHostRefusal(thrown.err)) kind = 'script_fault'
+        return failure
+      },
       () => inferPathTemplate(input, state),
       core.onCounter,
     )
     if (unregisteredMisuse) core.onCounter?.('coding_prove.misuse_code_unregistered')
-    return failure
+    return { kind, result }
   }
 
   /** T2/T3: a script write to the probed route after its probe (a `finally` restore) fails closed before settlement. */

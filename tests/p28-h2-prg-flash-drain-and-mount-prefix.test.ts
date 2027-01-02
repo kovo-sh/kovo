@@ -198,9 +198,9 @@ describe('missingOwnerCanaryDiagnostic: a proven PRG create is never setup_rejec
     { kind: 'victimCanary', handle: MINT.handle, plaintext: CANARY } as unknown as ProveCanaryMint,
   ]
   it('names the unproven PRG as missing its readback, and a readback-proven one as an accepted send', () => {
-    const unproven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2)])
+    const unproven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2)], 'read')
     assert.equal(unproven.reasonCode, 'setup_prg_readback_missing')
-    const proven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2), echo(3)])
+    const proven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2), echo(3)], 'read')
     assert.notEqual(proven.reasonCode, 'setup_rejected_non2xx', JSON.stringify(proven))
     assert.notEqual(proven.reasonCode, 'setup_prg_readback_missing', JSON.stringify(proven))
   })

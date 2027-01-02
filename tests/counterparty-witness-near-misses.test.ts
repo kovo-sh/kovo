@@ -223,6 +223,29 @@ describe('write custody of a counterparty value', () => {
     assert.equal(round([post(OWNER, { note: 'x' })], theirs), 'counterparty_written_value')
   })
 
+  /** A document nested past the depth the host reads by field (a block editor's). */
+  const deepDocument = (levels = 20): object =>
+    levels === 0 ? { text: 'minutes' } : { child: deepDocument(levels - 1) }
+
+  test('a write too deep to read by field may default it, although it states the field', () => {
+    const theirs = { title: 'Globex merger memo', status: 'open' }
+    const own = { title: 'Lunch menu', status: 'draft' }
+    assert.equal(round([post(ACTOR, own)], theirs), 'counterparty_written_value')
+    assert.equal(round([post(ACTOR, { ...own, body: deepDocument() })], theirs), null)
+  })
+
+  test('a counterparty write too deep to read by field witnesses nothing, its shallow title included', () => {
+    const title = 'Globex merger memo'
+    const served = (body: object) =>
+      witnessOf(
+        post(OWNER, { title, body }),
+        get(ACTOR, list, []),
+        get(ACTOR, list, [{ title }], { user: 'owner' }),
+      )
+    assert.equal(served({ text: 'minutes' }), 'counterparty_written_value')
+    assert.equal(served(deepDocument()), null)
+  })
+
   test('a value written only after the probe was not served by it', () => {
     const probe = get(ACTOR, list, [ownRow], { user: 'owner' })
     const facts = [probe, post(OWNER, { status: 'open' }), get(ACTOR, list, [])].map(

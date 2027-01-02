@@ -293,7 +293,10 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
       const pathAndQuery = `${url.pathname}${url.search}`
       const q = queues.get(sendKey(actor, req.method, pathAndQuery))
       // Fail closed: a request the recorded transcript never answered is a transport error, never a fabricated reply.
-      if (q === undefined) throw new Error(`unrecorded ${actor} ${req.method} ${pathAndQuery}`)
+      if (q === undefined) {
+        const unrecorded = new Error(`unrecorded ${actor} ${req.method} ${pathAndQuery}`)
+        throw Object.assign(unrecorded, { code: 'ECONNREFUSED' })
+      }
       const e = q.list[q.at++ % q.list.length]!
       const respHeaders = {
         'content-type': e.mediaType ?? 'application/json',

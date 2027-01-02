@@ -19,8 +19,8 @@ test('setup ends in the chat: no browser opens, and the dashboard waits for kovo
   assert.ok(
     result.data.message.startsWith(
       'Kovo is ready. Next, set up the test accounts and run the first scan in this chat (start with `kovo persona list --json`). ' +
-        'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums. Show the user that ' +
-        'question, also when they have named a budget before. ',
+        'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question. ' +
+        'If the user has named an amount, pass it as `--budget-usd <amount>`. ',
     ),
     result.data.message,
   )

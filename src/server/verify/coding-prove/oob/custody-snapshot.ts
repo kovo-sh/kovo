@@ -13,13 +13,14 @@ import type { LabRunId } from '../../../../shared/brands.ts'
 import { tokenPattern } from '../../../boundary/transport/canary-broker-callback.ts'
 import { callbackEchoScanCut } from '../../../boundary/transport/canary-broker-egress-capture.ts'
 import type { CanaryCallbackCapture } from '../../../boundary/transport/canary-broker-types.ts'
+import { err, isErr, ok, type Result } from '../../../core/fx/result.ts'
 import { pollUntil, SYSTEM_POLL_CLOCK } from '../../../core/async/poll-until.ts'
 import { textOf } from '../../../core/ids/lab-ids.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import type { OobAddressClass } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { ProveOobCallback } from '../prove-host-ports.ts'
-import { scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
+import { type BodyTooDeep, scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
 
 /**
  * Host topology of a run's OOB callback peers. `lab`: the run's target is a lab this host booted (`LabRunner`): its
@@ -206,9 +207,19 @@ const collectorKeys = new WeakMap<object, Uint8Array>()
 
 export const pathOnly = (pathAndQuery: string): string => pathAndQuery.split('?')[0] ?? pathAndQuery
 
+/** One request-plane value under its structural slot. */
+export type RequestSlot = readonly [slot: string, value: string]
+
+/** The body nests too deep to be read by field; the query, path and header slots beside it are readable. */
+export interface RequestBodyTooDeep extends BodyTooDeep {
+  readonly besideBody: readonly RequestSlot[]
+}
+
 /** Every request-plane value of an exchange, keyed by its structural slot. */
-export function requestSlots(fact: Readonly<HostExchangeFact>): [string, string][] {
-  const out: [string, string][] = []
+export function requestSlots(
+  fact: Readonly<HostExchangeFact>,
+): Result<readonly RequestSlot[], RequestBodyTooDeep> {
+  const out: RequestSlot[] = []
   const q = fact.pathAndQuery.indexOf('?')
   if (q >= 0)
     for (const [k, v] of new URLSearchParams(fact.pathAndQuery.slice(q + 1)))
@@ -220,14 +231,16 @@ export function requestSlots(fact: Readonly<HostExchangeFact>): [string, string]
   if (headers !== null)
     for (const [k, v] of Object.entries(headers)) out.push([`header:${k.toLowerCase()}`, v])
   const body = fact.rawRequestBody ?? ''
-  if (!body) return out
+  if (!body) return ok(out)
   const json = tryParseJson(body)
   const form = (headers?.['content-type'] ?? '').includes('x-www-form-urlencoded')
-  if (json !== null && typeof json === 'object')
-    for (const [path, v] of scalarLeaves(json)) out.push([`json:${path.join('.')}`, String(v)])
-  else if (form) for (const [k, v] of new URLSearchParams(body)) out.push([`form:${k}`, v])
+  if (json !== null && typeof json === 'object') {
+    const leaves = scalarLeaves(json)
+    if (isErr(leaves)) return err({ ...leaves.error, besideBody: out })
+    for (const [path, v] of leaves.value) out.push([`json:${path.join('.')}`, String(v)])
+  } else if (form) for (const [k, v] of new URLSearchParams(body)) out.push([`form:${k}`, v])
   else out.push(['body', body])
-  return out
+  return ok(out)
 }
 
 /** Host wall-clock window of one live exchange, as stamped on `HostExchangeFact.startedAt` / `endedAt`. */

@@ -133,12 +133,11 @@
 
 - Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
-- Before the first scan ask the user about its budget, and start nothing without a yes. «Do not ask about a scan or a budget yourself» «ask the user the question in `data.question`, also when they have named a budget before» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- Before the first scan ask the user one yes-or-no question, and start nothing without a yes; an amount only when the user names it. «Do not ask about a scan or a budget yourself» «named an amount before, add `--budget-usd <amount>`» «ask the user the question in `data.question` word for word, offer only yes and no, name no other budget yourself» «start nothing without a yes» «On a no, run nothing.»
 - The user says stop: `kovo runs stop` at once. «When the user says stop, run `kovo runs stop <run-id> --json` at once» «ending the wait does not end the scan»
 - Look first whether the app has a sign-in: without one no account page is opened; tell the user. «Look in the app's code whether anybody signs in to the app at all.» «If nobody does, open neither page»
 - The parts of the report by their names. «"Found but not requested"» «"Not tested"»
-- The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
-- Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
+- Credit below the scan cap: the scan still starts; tell the user the warning. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
 - The rule for the smallest sensible budget; tell the user the warning, the scan still starts. «it must pay for the first calls and for judging what they» «`budget_too_small`»
 - Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json --no-wait`» «run `kovo wait <run-id> --json` with its `data.runId`»

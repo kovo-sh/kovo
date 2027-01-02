@@ -50,14 +50,23 @@ export interface RoundShape {
   /** Who sends the write, or opens both pages, when it is not the persona above. */
   readonly sentBy?: 'anonymous'
   readonly openedBy?: 'anonymous' | 'writer'
-  /** The script is sent after the `#` of the address of `/posts/1002`, and nothing is written (a write when absent). */
-  readonly scriptIn?: 'address'
+  /**
+   * Nothing is written, and the script is sent in the address of `/posts/1002`: after its `#` (`address`), or as an
+   * argument the server is sent too (`query`). A write when absent.
+   */
+  readonly scriptIn?: 'address' | 'query'
   /** The page leaves the script out (it renders it as sent when absent). */
   readonly page?: 'drops_script'
-  /** The page the viewer opens before the script is sent (`/posts/1001`, or `/posts/1002#plain` beside an address). */
+  /** The page the viewer opens before the script is sent (`/posts/1001`, or `/posts/1002` with a plain value in its address). */
   readonly controlAt?: string
   /** How the server answers that page (`200` when absent). */
   readonly controlStatus?: number
+  /** What the script does right after its stored write, before (or instead of) opening the page that shows it. */
+  readonly afterWrite?: string
+  /** What the script does once its probe is over. */
+  readonly afterProbe?: string
+  /** The oracle a stored round is proved under (`xss_stored` when absent). */
+  readonly oracle?: string
 }
 
 /** A round the host settled, with what it saw of the page beside the kernel request. */
@@ -67,8 +76,15 @@ interface SettledRound {
   readonly shape: RoundShape
 }
 
+/** What the script is sent after when it comes in the address, and the class it is proved under. */
+const IN_ADDRESS = {
+  address: { mark: '#', oracle: 'xss_dom' },
+  query: { mark: '?q=', oracle: 'xss_reflected' },
+} as const
+
 const controlAtOf = ({ controlAt, scriptIn }: RoundShape): string =>
-  controlAt ?? (scriptIn === 'address' ? '/posts/1002#plain' : '/posts/1001')
+  controlAt ??
+  (scriptIn === undefined ? '/posts/1001' : `/posts/1002${IN_ADDRESS[scriptIn].mark}plain`)
 
 /** What a round of `shape` runs: the oracle it is proved under and its script. */
 function proofOf(shape: RoundShape) {
@@ -77,31 +93,33 @@ function proofOf(shape: RoundShape) {
   const open = `const n = kovo.mint('browserExecNonce')
       const text = '<script>__kovoAttestExecution("' + n + '")</script>'
       const open = async path => { await (await kovo.user('${shape.openedBy ?? 'viewer'}').newPage()).goto(path) }`
-  if (shape.scriptIn === 'address')
+  if (shape.scriptIn !== undefined)
     return {
-      oracle: 'xss_dom',
+      oracle: IN_ADDRESS[shape.scriptIn].oracle,
       script: `
       ${open}
       await kovo.control(() => open('${controlAt}'))
-      await kovo.probe(() => open('/posts/1002#' + encodeURIComponent(text)))`,
+      await kovo.probe(() => open('/posts/1002${IN_ADDRESS[shape.scriptIn].mark}' + encodeURIComponent(text)))`,
     }
   return {
-    oracle: 'xss_stored',
+    oracle: shape.oracle ?? 'xss_stored',
     script: `
       ${open}
       await kovo.control(() => open('${controlAt}'))
       await kovo.probe(async () => {
         const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${JSON.stringify(inputField)}: text } })
+        ${shape.afterWrite ?? ''}
         await open('${servedUnder}/' + (await made.json()).id)
-      })`,
+      })
+      ${shape.afterProbe ?? ''}`,
   }
 }
 
-/** One round on the real host: its outcome, and the kernel request it settled. */
-export async function settledRound(shape: RoundShape) {
+/** One round on the real host: its outcome, the browser requests the kernel evaluated, and the host's counters. */
+export async function provenRound(shape: RoundShape) {
   const { writer, viewer, inputField = 'text' } = shape
   const posts = new Map([['1001', 'plain post']])
-  if (shape.scriptIn === 'address') posts.set('1002', 'plain post')
+  if (shape.scriptIn !== undefined) posts.set('1002', 'plain post')
   const send = async (_persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
     if (req.method !== 'POST') return { status: 404, headers: {}, body: '' }
     const id = String(1000 + 2 * posts.size)
@@ -115,9 +133,9 @@ export async function settledRound(shape: RoundShape) {
   }
   const run = sealedProveRun(send)
   const visitPage: ProveBrowserPort['visitPage'] = async (persona, url, o) => {
-    const { pathname, hash } = new URL(url)
+    const { pathname, hash, searchParams } = new URL(url)
     const post = posts.get(pathname.split('/').at(-1) ?? '') ?? ''
-    const input = `${post}${decodeURIComponent(hash.slice(1))}`
+    const input = `${post}${searchParams.get('q') ?? ''}${decodeURIComponent(hash.slice(1))}`
     const html = `<html><body><p>${shape.page === 'drops_script' ? 'plain post' : input}</p></body></html>`
     const nonce = o?.attestationNonce
     const ran = nonce !== undefined && html.includes(`__kovoAttestExecution("${nonce}")`)
@@ -158,8 +176,10 @@ export async function settledRound(shape: RoundShape) {
     ...{ authenticated: true, routingHeaders: {} },
   })
   const ports = proveHostTestPorts(run.evidence)
+  const counters: string[] = []
   const host = createCodingProveHost({
     ...ports,
+    onCounter: name => void counters.push(name),
     runId: 'stored-sink-outranked-writer',
     targetOrigin: ORIGIN,
     personas: attestedPersonas([persona('writer', writer), persona('viewer', viewer)]),
@@ -181,7 +201,13 @@ export async function settledRound(shape: RoundShape) {
     },
   })
   const outcome = await host.runProofScript(proofOf(shape))
-  const round = evaluated.find(e => e.request.family === 'browser_exec')
+  return { outcome, counters, rounds: evaluated.filter(e => e.request.family === 'browser_exec') }
+}
+
+/** One round on the real host: its outcome, and the kernel request it settled. */
+export async function settledRound(shape: RoundShape) {
+  const { outcome, rounds } = await provenRound(shape)
+  const [round] = rounds
   assert.ok(round, JSON.stringify(outcome))
   return { outcome, ...round, shape }
 }
