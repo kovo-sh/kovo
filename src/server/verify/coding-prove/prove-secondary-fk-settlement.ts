@@ -273,8 +273,7 @@ function redirectedSetupHint(
   probe: RecordedProveExchange,
 ): string {
   const read = exchanges.findLast(
-    e =>
-      e.seq > create.seq && e.seq < probe.seq && isReadMethod(e) && samePrincipal(e, create),
+    e => e.seq > create.seq && e.seq < probe.seq && isReadMethod(e) && samePrincipal(e, create),
   )
   const ran = !read
     ? 'no owner read ran between it and the probe'

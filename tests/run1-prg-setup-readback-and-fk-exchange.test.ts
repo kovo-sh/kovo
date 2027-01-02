@@ -62,6 +62,12 @@ const redirectCreate = (seq: number, over: Partial<RecordedProveExchange> = {}) 
     ...over,
   })
 
+/** The same create outside `kovo.setup`: it fills no slot. */
+function unmarkedRedirectCreate(seq: number): RecordedProveExchange {
+  const { roleTag: _marked, ...create } = redirectCreate(seq)
+  return create
+}
+
 describe('setup_prg_readback_missing names what was read back', () => {
   const shows = { responseBody: `<p>${CANARY}</p>` }
   const rows: ReadonlyArray<readonly [string, readonly RecordedProveExchange[], RegExp]> = [
@@ -136,13 +142,14 @@ describe('derived copy: an unbound owner seed', () => {
   it('a refused create is named', () => {
     const out = reject(plan([redirectCreate(1, { status: 422, responseHeaders: {} }), probe]))
     assert.equal(out.reasonCode, 'missing_victim_canary')
-    assert.match(out.hint, /was sent at #1 \[victimSetup\] HTTP 422, but none of these is an accepted/)
+    assert.match(
+      out.hint,
+      /was sent at #1 \[victimSetup\] HTTP 422, but none of these is an accepted/,
+    )
   })
 
   it('a redirect create names its step and the missing readback, marked or not', () => {
-    for (const roleTag of ['victimSetup', undefined]) {
-      const create = redirectCreate(1)
-      if (roleTag === undefined) delete create.roleTag
+    for (const create of [redirectCreate(1), unmarkedRedirectCreate(1)]) {
       const out = reject(plan([create, probe]))
       assert.equal(out.reasonCode, 'missing_victim_setup_exchange')
       assert.match(out.hint, /#1 \[(victimSetup|-)\] HTTP 303\) answered with a redirect/)
@@ -176,8 +183,7 @@ describe('foreign-key write: the setup that is no owner exchange', () => {
   const create = (over: Partial<RecordedProveExchange> = {}) =>
     ex(1, { method: 'POST', path: '/notes', status: 201, responseJson: { id: ID }, ...over })
   const marked = { roleTag: 'victimSetup' }
-  const unmarkedRedirect = redirectCreate(1)
-  delete unmarkedRedirect.roleTag
+  const unmarkedRedirect = unmarkedRedirectCreate(1)
 
   const rows: ReadonlyArray<readonly [string, readonly RecordedProveExchange[], RegExp]> = [
     ['nothing recorded', [], /^No request is marked as the setup, and no owner response/],
@@ -244,7 +250,10 @@ describe('foreign-key write: the setup that is no owner exchange', () => {
     })
 
   it("a setup by the probe's own user keeps its own code", () => {
-    assert.equal(reject(plan([create({ ...marked, ...A })])).reasonCode, 'same_tenant_non_peer_probe')
+    assert.equal(
+      reject(plan([create({ ...marked, ...A })])).reasonCode,
+      'same_tenant_non_peer_probe',
+    )
   })
 
   it('a marked owner create, or the marked readback the hint asks for, binds', () => {
@@ -369,12 +378,14 @@ const copyScript = (readback: string) => `
 describe('loopback: a round that follows the first rejection gets past it', () => {
   const rows = [
     {
-      ...{ mode: 'secondary_fk_write', script: fkScript },
+      mode: 'secondary_fk_write',
+      script: fkScript,
       gap: /HTTP 303 answered with a redirect.*the owner read #2 \[beforeRead\] HTTP 200 is not marked/,
       follow: "await kovo.control('victimSetup', () => owner.fetch(at));",
     },
     {
-      ...{ mode: 'derived_copy', script: copyScript },
+      mode: 'derived_copy',
+      script: copyScript,
       gap: /HTTP 303\) answered with a redirect.*no owner read ran/,
       follow: 'await owner.fetch(at); await owner.fetch(at);',
     },
