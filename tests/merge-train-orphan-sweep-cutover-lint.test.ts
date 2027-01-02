@@ -209,6 +209,7 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
     mergePriority: 'normal' as never,
     criticalReason: null,
     openP0: null,
+    joinHead: null,
   }
   const [plain] = orphanDispatchManifest({ ...base, kernel: false }).jobs
   assert.equal('model' in plain, false)

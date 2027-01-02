@@ -53,7 +53,11 @@ import { MirrorSpecError, resolveTargetMirror } from './oss-mirror-cache.mjs'
 import { QUOTA_LANES } from './pool-disk-quota.mjs'
 import { normalizeExtraRefs, validateBranchName } from './pool-remote-script.mts'
 import { normalizeProofGtJobFields, PROOF_GT_JOB_KEYS } from './proof-gt-enqueue-gates.mts'
-import { REPEAT_PATCH_FLAG_KEYS, repeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
+import {
+  BRANCH_JOIN_KEY,
+  REPEAT_PATCH_FLAG_KEYS,
+  repeatPatchExemptionFields,
+} from './repeat-patch-tripwire.mts'
 import type { RunMode } from './merge-train-pressure-ledger.mts'
 import type { ModelEntry } from './kovo-dispatch-usage.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
@@ -97,6 +101,7 @@ JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sn
 JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
 JOB_KEYS.add('originRoom').add('milestoneId') // design-jam sign-off ledger key (kovo-dispatch-signoff.mts)
 for (const key of Object.values(REPEAT_PATCH_FLAG_KEYS)) JOB_KEYS.add(key) // repeat-patch-tripwire.mts exemptions
+JOB_KEYS.add(BRANCH_JOIN_KEY) // the orphan repair that joins a finished branch with main (same module)
 /** Fleet lane: `critical|high|normal|low` or a case-insensitive `p0..p3` alias, normalized to the canonical lane. */
 export const parseLane = (raw: unknown, where: string) =>
   parseMergePriority(normalizeTicketPriority(raw), where, KovoDispatchUsageError)

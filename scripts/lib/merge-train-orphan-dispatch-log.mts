@@ -6,10 +6,12 @@
  * only the bare reason code. A `pool_unavailable` placement rejection happens after `DAG_START` and has no such line.
  * The dispatcher announces itself with a `[kovo-dispatch]` line before any work, so a slice without one never started,
  * whatever its launcher wrote there (a `systemd-run` refused after its probe passed, a node startup crash).
- * `dispatchEnd` types how the exited dispatch ended; `dispatchFault` names the ends that are infra faults (refunded).
+ * `dispatchEnd` types how the exited dispatch ended; `launchRefusal` names the ends that are the dispatcher's verdict on
+ * the job itself (escalated, never retried); `dispatchFault` names the other ends that did no work (refunded).
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { clipBytes, LINE_MAX_BYTES } from './kovo-dispatch-compact-output.mts'
+import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 
 /** How one exited dispatch ended, read from its own log slice and the branch head. */
@@ -87,6 +89,24 @@ export function dispatchEnd(
     const why = err instanceof Error ? err.message : String(err)
     return { kind: 'log_unreadable', detail: `dispatch_log_unreadable: ${why}` }
   }
+}
+
+/** Startup reasons that judge the job (its manifest or brief): the same repair is refused the same way every time. */
+const JOB_REFUSALS: ReadonlySet<string> = new Set(['usage', 'brief_lint'])
+
+/**
+ * A launch check that could not read git or the kernel manifest judged nothing (repeat-patch-tripwire.mts,
+ * kovo-dispatch-kernel-launch.mts).
+ */
+const HOST_READ_FAULT_RE = /^error: [A-Z_]+: cannot read the /
+
+/** The escalation of a repair the dispatcher refused at launch (null: it ran, or a later try may pass). */
+export function launchRefusal(end: DispatchEnd): EscalateDecision | null {
+  if (end.kind !== 'rejected' || !JOB_REFUSALS.has(end.reason)) return null
+  if (end.error !== null && HOST_READ_FAULT_RE.test(end.error)) return null
+  const why = end.error === null ? '' : ` ${end.error}`
+  const detail = `dispatch_rejected:${end.reason}${why}`
+  return { kind: 'escalate', reason: 'repair_refused', detail }
 }
 
 /**

@@ -15,6 +15,10 @@
  *     that block is for, so such a P0 needs a redesign report, not another automatic patch (its supervisor stops
  *     retrying and tells the owner room, post-merge-p0-repeat-patch.mts). While `main-red.lock` is
  *     on disk the red-main exemption applies to it instead, kernel files included.
+ * A `"branchJoin": "<sha>"` job (host-written only: the orphan repair of a CONFLICT_DEFERRED ticket) joins the finished
+ * branch `agents/<stream>` at that head with main. The join is no new bugfix of the files the branch already changed, so
+ * those are not counted (kernel files included: the kernel lane still reviews the result). Git decides which files they
+ * are (`joinedFiles`), never the job, and every other leased hot file still trips.
  * A malformed exemption (missing report, a ref-bearing emergency without a ref) is rejected even when no leased file is hot.
  *
  * "Bugfix" is the shared `isFixCommit` (repeat-hit-adt-gate.mts), minus every other conventional-commit type (`feat:`,
@@ -49,6 +53,9 @@ export const REPEAT_PATCH_FLAG_KEYS = {
   [EMERGENCY_FLAG]: 'emergency',
   [EMERGENCY_REF_FLAG]: 'emergencyRef',
 } as const
+
+/** DAG job key of a branch join (no CLI flag). */
+export const BRANCH_JOIN_KEY = 'branchJoin'
 
 /** The deliberate refusal of an automatic P0 fix (post-merge-p0-repeat-patch.mts reads it back from the dispatch log). */
 export const POST_MERGE_P0_KERNEL_REFUSAL = `${EMERGENCY_FLAG} post-merge-p0 never covers a kernel file`
@@ -96,6 +103,8 @@ export interface RepeatPatchExemptionFields {
   readonly systemicRedesign?: string
   readonly emergency?: Emergency
   readonly emergencyRef?: string
+  /** Full sha of the finished `agents/<stream>` head this job joins with main. */
+  readonly branchJoin?: string
 }
 interface TripwireJob extends RepeatPatchExemptionFields {
   readonly stream: string
@@ -119,13 +128,15 @@ export function repeatPatchExemptionFields(
   raw: Readonly<Record<string, unknown>>,
   o: { mode: string; baseDir: string; where: string; UsageError: UsageErrorCtor },
 ): RepeatPatchExemptionFields {
-  const { systemicRedesign: report, emergency, emergencyRef: ref } = raw
+  const { systemicRedesign: report, emergency, emergencyRef: ref, branchJoin: join } = raw
   const bad = (why: string): never => {
     throw new o.UsageError(`${o.where}: ${why}`)
   }
-  if (report === undefined && emergency === undefined && ref === undefined) return {}
+  if ([report, emergency, ref, join].every(v => v === undefined)) return {}
   if (o.mode !== 'implement')
-    return bad('systemicRedesign / emergency / emergencyRef only apply to implement jobs')
+    return bad(
+      'systemicRedesign / emergency / emergencyRef / branchJoin only apply to implement jobs',
+    )
   const text = (key: string, v: unknown): string =>
     typeof v === 'string' && v.trim() ? v.trim() : bad(`${key} must be a non-empty string`)
   const named = EMERGENCIES.find(e => e === emergency)
@@ -134,12 +145,15 @@ export function repeatPatchExemptionFields(
       `emergency must be one of ${EMERGENCIES.join('|')} (got ${JSON.stringify(emergency)})`,
     )
   if (ref !== undefined && !named) return bad('emergencyRef needs an emergency')
+  if (join !== undefined && !(typeof join === 'string' && /^[0-9a-f]{40}$/.test(join)))
+    return bad(`${BRANCH_JOIN_KEY} must be a full commit sha (got ${JSON.stringify(join)})`)
   return {
     ...(report === undefined
       ? {}
       : { systemicRedesign: resolve(o.baseDir, text('systemicRedesign', report)) }),
     ...(named ? { emergency: named } : {}),
     ...(ref === undefined ? {} : { emergencyRef: text('emergencyRef', ref) }),
+    ...(typeof join === 'string' ? { branchJoin: join } : {}),
   }
 }
 
@@ -265,6 +279,17 @@ export function readRepeatPatchedFiles(repoDir: string): RepeatPatchHit[] {
     .sort((a, b) => a.file.localeCompare(b.file))
 }
 
+/**
+ * The files the unlanded branch `agents/<stream>` already changed since it left main: all its join with main may touch.
+ * Null when `head` is not that branch's head (the claim names no such join). Throws when git cannot say.
+ */
+function joinedFiles(repoDir: string, stream: string, head: string): ReadonlySet<string> | null {
+  const branch = `refs/heads/agents/${stream}^{commit}`
+  if (git(repoDir, ['rev-parse', '--verify', branch]).trim() !== head) return null
+  const diff = ['diff', '--name-only', '-z', '--no-renames', `refs/heads/main...${head}`]
+  return new Set(git(repoDir, diff).split('\0').filter(Boolean))
+}
+
 export const leasesServerFiles = (lease: readonly string[]): boolean =>
   lease.some(g => leaseGlobsOverlap(g, `${SERVER_DIR}/**`))
 
@@ -363,6 +388,26 @@ export function assertRepeatPatchTripwire(
     const message = `${REPEAT_PATCH_TRIPWIRE_TRIGGERED}: ${why}`
     throw Object.assign(new o.UsageError(message), { code: REPEAT_PATCH_TRIPWIRE_TRIGGERED })
   }
+  /** `hits` the join does not explain: new edits, still counted. */
+  const beyondJoin = (stream: string, head: string, hits: RepeatPatchHit[]): RepeatPatchHit[] => {
+    let files: ReadonlySet<string> | null
+    try {
+      files = joinedFiles(o.repoDir, stream, head)
+    } catch (err) {
+      return fail(
+        `cannot read the branch agents/${stream}: ${err instanceof Error ? err.message : err}`,
+      )
+    }
+    if (files === null)
+      return fail(`job ${stream}: ${BRANCH_JOIN_KEY} ${head} is not the head of agents/${stream}`)
+    const joined = hits.filter(h => files.has(h.file))
+    if (joined.length)
+      o.notice(
+        `[kovo-dispatch] REPEAT_PATCH_TRIPWIRE_EXEMPT stream=${stream} via=branch-join head=${head} ` +
+          `files=${joined.map(h => h.file).join(',')}`,
+      )
+    return hits.filter(h => !files.has(h.file))
+  }
   const jobs = nodes
     .filter(n => n.job.mode === 'implement')
     .map(n => {
@@ -371,23 +416,27 @@ export function assertRepeatPatchTripwire(
       return {
         stream,
         named: namedExemption(n.job, fail),
+        join: n.job.branchJoin,
         lease: n.lease ?? (briefText === null ? [] : briefLeasePaths(briefText)),
         gated: isBugfixShapedJob({ stream, briefText }),
       }
     })
-  let tripped: { stream: string; named: Exemption; hits: RepeatPatchHit[] }[] = []
+  let tripped: { stream: string; named: Exemption; join?: string; hits: RepeatPatchHit[] }[] = []
   try {
     const leased = jobs.filter(j => j.gated && leasesServerFiles(j.lease))
     if (!leased.length) return
     const hot = readRepeatPatchedFiles(o.repoDir)
     tripped = leased
-      .map(({ stream, named, lease }) => ({ stream, named, hits: leasedHits(hot, lease) }))
+      .map(({ lease, ...j }) => ({ ...j, hits: leasedHits(hot, lease) }))
       .filter(j => j.hits.length > 0)
   } catch (err) {
     fail(
       `cannot read the bugfix history of ${o.repoDir}: ${err instanceof Error ? err.message : err}`,
     )
   }
+  tripped = tripped
+    .map(j => (j.join === undefined ? j : { ...j, hits: beyondJoin(j.stream, j.join, j.hits) }))
+    .filter(j => j.hits.length > 0)
   if (!tripped.length) return
   const redMain = readRedLock(join(resolveKovoStatePath('gate', { ...o.env }), 'main-red.lock'))
   const blocked: string[] = []
