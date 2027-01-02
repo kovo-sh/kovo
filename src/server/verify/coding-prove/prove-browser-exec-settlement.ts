@@ -614,7 +614,7 @@ export async function sweptNavigationsOf(
  * round's read templates as `principal_b` after the planting write and supplies the swept render as the judged probe
  * (with its pre-write twin, else the `control` visit); nothing swept settles as the missing-probe reject.
  * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
- * round browser, whose uncalled page is the clean twin of a round that tagged none; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no browser.
+ * round browser, whose uncalled page (or plain replay, on a client-routed page) is the clean twin of a round that tagged none; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no browser.
  */
 export async function sealBrowserExecRoundWithRenderSweep(
   state: RoundState,
@@ -666,8 +666,8 @@ export async function sealBrowserExecRoundWithRenderSweep(
           : await reflectedInertGate(state, input, judged, controlBrowser)
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite, isAttested)
-      const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control') ?? gate?.inertTwin ?? null
-      return sealViewed({ probe: judged, twin })
+      const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control')
+      return sealViewed({ probe: judged, twin: twin ?? (await gate?.hostTwin()) ?? null })
     }
     return manualProbeReopens(state, input, probe)
       ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, sealManual)
@@ -696,7 +696,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
       // A control page that called the binding always holds the slot; a silent one never hides a recorded `control` visit.
       const called = page !== null && (page.callbackCount > 0 || page.rejectedAttempts > 0)
       const tagged = called ? page : cleanTwinOf(judged, twinSlot, page, 'control')
-      return seal({ probe: judged, twin: tagged ?? gate?.inertTwin ?? null })
+      return seal({ probe: judged, twin: tagged ?? (await gate?.hostTwin()) ?? null })
     }
     selected = selected.executedElsewhere
   }

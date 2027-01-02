@@ -199,7 +199,7 @@ function openForkRoles(
   }
 }
 
-/** Commit the round (uncommitted, or between its main and twin fork) to `fork`, which no round dialed before. */
+/** Commit the uncommitted round to `fork`, which no round dialed before. */
 export function installProveFork(
   core: Pick<AutoForkCore, 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
   { fork: ledger, hostClock }: Pick<AutoForkRound, 'fork' | 'hostClock'>,

@@ -22,12 +22,9 @@ import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-co
 import type { TerminalEvidence } from '../projector/builders/terminal.ts'
 import { settlesLiveConservation } from '../prove-conservation-producer.ts'
 import { drainCrossSiteRound, settlesCrossSite } from '../prove-cross-site-settlement.ts'
-import {
-  credentialFingerprintOf,
-  kernelVulnClassOf,
-  type ProveHostCore,
-} from '../prove-host-core.ts'
+import { credentialFingerprintOf, type ProveHostCore } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { kernelVulnClassOf } from '../prove-oracle-routing.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
 import { internalSentinelOf } from '../prove-host-ports.ts'

@@ -6,10 +6,10 @@
  * write or of its replant) that the kernel refuses only because its clean twin is another page.
  * Telemetry never carries nonce or marker plaintext.
  */
-import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import type { SealedBrowserExecRound } from '../../prove-causal-browser-exec-producer.ts'
-import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
-import type { RoundExecutionResult } from '../../prove-round-state.ts'
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import type { SealedBrowserExecRound } from '../prove-causal-browser-exec-producer.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import type { RoundExecutionResult } from '../prove-round-state.ts'
 
 export const STORED_SINK_COUNTER = 'coding_prove.auto_armer.stored_sink'
 
