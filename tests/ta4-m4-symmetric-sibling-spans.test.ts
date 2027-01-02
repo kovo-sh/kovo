@@ -307,6 +307,7 @@ describe('2b. what a second review settles, by what it answered', () => {
     [null, NO_REPLY, 'first', 'first'],
     [reviewOf('attorney_failed', null), NO_REPLY, 'first', 'first'],
     [reviewOf('malformed_reply', null), NO_REPLY, 'first', 'first'],
+    [reviewOf('actor_owns_record', null), NO_REPLY, 'first', 'first'],
     ...[
       'acquittal_uncited',
       'label_insufficient_evidence',

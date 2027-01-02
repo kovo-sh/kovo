@@ -137,6 +137,7 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'blank_argument':
     case 'shipped_credential_unverified':
     case 'effect_served_only':
+    case 'actor_owns_record':
     case 'own_record_defect_unverified':
     case 'read_impact_unquoted':
     case 'probe_unrecorded':

@@ -158,6 +158,8 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
       return { kind: 'acquitted' }
     case 'attorney_failed':
     case 'malformed_reply':
+    // Its call named no defect the host could settle, so none was decoded.
+    case 'actor_owns_record':
       return { kind: 'undecided', reason: 'no_reply' }
     case 'acquittal_uncited':
     case 'label_insufficient_evidence':

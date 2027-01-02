@@ -176,6 +176,6 @@ describe('2. the real run close', () => {
     assert.deepEqual(await closedOver(t, MANAGER), { judged: 1 })
   })
   test("CLEAN: the actor's own key, with no defect named, abstains", async t => {
-    assert.deepEqual(await closedOver(t, MEMBER), { 'abstain.malformed_reply': 1 })
+    assert.deepEqual(await closedOver(t, MEMBER), { 'abstain.actor_owns_record': 1 })
   })
 })
