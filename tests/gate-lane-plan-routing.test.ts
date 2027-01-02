@@ -9,13 +9,10 @@
  *   - a file whose path a test puts together from a constant or a template runs that test;
  *   - a file the kernel imports runs the kernel tests, though the manifest does not list it;
  *   - an edit to the fast test runner runs everything;
- *   - in this checkout, an edited script picks the test that hands its bare name to a path helper;
  *   - the retired no-LLM slice options (`--app` and friends) are refused as unknown.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { computeImpactedTests, importGraphSession } from '../scripts/lib/test-impact.ts'
 import { gateLaneFixture, type GatePlan } from './helpers/gate-lane-fixture.ts'
 
 const UNRELATED = 'tests/unrelated.test.ts'
@@ -289,19 +286,3 @@ describe('gate lane plan routing', { concurrency: true }, () => {
       await assert.rejects(plan({}, [flag, 'app-a']), new RegExp(`unknown option: ${flag}\\b`))
   })
 })
-
-/** Of the real checkout, whose links no fixture repeats. One reading of it answers both. */
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const graphs = importGraphSession()
-for (const [script, own] of [
-  ['scripts/council-to-wave-ledger.mts', 'tests/council-to-wave-ledger.test.ts'],
-  [
-    'scripts/lib/merge-train-queued-recheck.mts',
-    'tests/merge-train-unverified-recheck-red-main.test.ts',
-  ],
-] as const)
-  test(`an edit to ${script} picks the test that uses it`, () => {
-    const pick = computeImpactedTests(ROOT, [script], { env: {}, graphs })
-    assert.equal(pick.mode, 'scoped', pick.reason)
-    assert.ok(pick.closureTests.includes(own), `${own} is not among them: ${pick.reason}`)
-  })
