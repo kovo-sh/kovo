@@ -412,13 +412,14 @@ export function grantAuditHook(
         if (!ctx.circuitNotified.has(notifyKey)) {
           ctx.circuitNotified.add(notifyKey)
           const at = hideSecrets(origin, auditSecrets)
+          const opened = hiddenText`Defensive circuit breaker opened for ${at} due to elevated 5xx/429 responses.`
           ctx.storage.message(
             run.id,
             fresh.coordinatorId,
             'kovo',
             action === 'pause_run'
-              ? hiddenText`Defensive circuit breaker opened for ${at} due to elevated 5xx/429 responses. Run paused to protect target availability.`
-              : hiddenText`Defensive circuit breaker opened for ${at} due to elevated 5xx/429 responses. Further traffic to ${at} is blocked while healthy hosts continue.`,
+              ? hiddenText`${opened} Run paused to protect target availability.`
+              : hiddenText`${opened} Further traffic to ${at} is blocked while healthy hosts continue.`,
           )
           ctx.board.postBrokerBlocker(fresh, origin, status)
         }

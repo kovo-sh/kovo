@@ -371,11 +371,12 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         added,
       },
     )
+    const hosts = approved.length === 1 ? hiddenText`host` : hiddenText`hosts`
     this.session.message(
       run.id,
       run.coordinatorId,
       'kovo',
-      hiddenText`Scope revision ${scopeRevision} approved for ${approved.length} ${approved.length === 1 ? hiddenText`host` : hiddenText`hosts`} at Tier ${capabilityTier}.`,
+      hiddenText`Scope revision ${scopeRevision} approved for ${approved.length} ${hosts} at Tier ${capabilityTier}.`,
     )
   }
 
