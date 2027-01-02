@@ -12,7 +12,8 @@ import { test } from 'node:test'
 import type { AuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { classifyInteractiveCapturedOrigins } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { isAssetOriginAllowed } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import { EgressDeniedError, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
+import { resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { TransportConfigError } from '../src/server/boundary/transport/transport-config.ts'
@@ -22,14 +23,11 @@ import { withEnv } from './helpers/with-env.ts'
 
 const resolveTo = (address: string) => async () => [address]
 
-async function deniedCode(promise: Promise<unknown>): Promise<string | null> {
-  try {
-    await promise
-    return null
-  } catch (err) {
-    assert.ok(err instanceof EgressDeniedError, String(err))
-    return err.code
-  }
+async function deniedCode(
+  checking: ReturnType<typeof resolveAndValidateHost>,
+): Promise<string | null> {
+  const checked = await checking
+  return isErr(checked) ? checked.error.code : null
 }
 
 test('P1-5 gateway: local-lab admits non-public dials only for literals or explicitly granted origins', async () => {

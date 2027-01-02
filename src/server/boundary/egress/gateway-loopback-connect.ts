@@ -5,6 +5,7 @@
 import type { IncomingMessage } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import type { Socket as NetSocket } from 'node:net'
+import { isErr } from '../../core/fx/result.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -33,7 +34,7 @@ import {
   killSwitchScopeLabel,
 } from './gateway-loopback-flow-guards.ts'
 import { routeConnect, targetSocketOf, type LoopbackRoute } from './gateway-target-dial.ts'
-import { EgressDeniedError, type EgressDenyCode, type PinnedAddress } from './gateway-types.ts'
+import type { EgressDenyCode } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
 import { parseConnectAuthority, plaintextTwinOrigin } from './wire-target.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
@@ -165,18 +166,16 @@ export async function handleLoopbackConnect(
         }
       : policy
 
-  let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
-  try {
-    validated = await resolveAndValidateHost(
-      plaintextLoopbackGranted ? httpAltOrigin : candidateOrigin,
-      effectivePolicy,
-      'CONNECT',
-    )
-  } catch (err) {
-    const code = err instanceof EgressDeniedError ? err.code : 'proxy_connect_denied'
-    writeConnectError(clientSocket, 403, 'Forbidden', code)
+  const checked = await resolveAndValidateHost(
+    plaintextLoopbackGranted ? httpAltOrigin : candidateOrigin,
+    effectivePolicy,
+    'CONNECT',
+  )
+  if (isErr(checked)) {
+    writeConnectError(clientSocket, 403, 'Forbidden', checked.error.code)
     return
   }
+  const validated = checked.value
 
   // Where a plaintext origin is granted, the tunnel may carry a `ws://` socket the gate must read.
   const cargo = tunnelCargoOf(policy, new URL(candidateOrigin))

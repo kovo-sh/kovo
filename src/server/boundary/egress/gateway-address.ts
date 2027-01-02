@@ -6,6 +6,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import ipaddr from 'ipaddr.js'
 import { resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
+import { err, ok, type Err, type Result } from '../../core/fx/result.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   isLoopbackLiteral,
@@ -18,9 +19,11 @@ import {
 import { isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import { EgressDeniedError } from './gateway-types.ts'
 import type {
+  AddressRefusal,
   DetailedAddressClass,
   AddressClass,
   EgressDenyCode,
+  EgressRefusal,
   PinnedAddress,
 } from './gateway-types.ts'
 import type { EgressPolicy } from './gateway.ts'
@@ -387,34 +390,36 @@ export function isLoopbackOriginGranted(
   )
 }
 
-export function denyWithAudit(
+/** Audits one refusal and returns it. */
+export function denyWithAudit<C extends EgressDenyCode>(
   policy: EgressPolicy,
   destination: URL | { readonly unparsed: string },
-  code: EgressDenyCode,
+  code: C,
   reason: string,
-): never {
+): Err<EgressRefusal<C>> {
   const { url, origin } =
     destination instanceof URL
       ? { url: destination.href, origin: destination.origin }
       : { url: destination.unparsed, origin: '' }
   policy.onDenied?.({ url, origin, code, reason })
-  throw new EgressDeniedError(code, reason)
+  return err({ code, reason })
 }
 
 /**
  * Validate scheme, userinfo, denylist, origin scope, DNS resolution, and every resolved IP
- * address against `policy`. Returns the pinned address list that MUST be dialed verbatim.
+ * address against `policy`. Returns the pinned address list that MUST be dialed verbatim,
+ * or why no connection may be made.
  */
 export async function resolveAndValidateHost(
   urlInput: string | URL,
   policy: EgressPolicy = {},
   method = 'GET',
-): Promise<{ url: URL; hostname: string; addresses: PinnedAddress[] }> {
+): Promise<Result<{ url: URL; hostname: string; addresses: PinnedAddress[] }, AddressRefusal>> {
   let url: URL
   try {
     url = urlInput instanceof URL ? new URL(urlInput.toString()) : new URL(urlInput)
   } catch {
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       { unparsed: String(urlInput) },
       'invalid_url',
@@ -423,10 +428,15 @@ export async function resolveAndValidateHost(
   }
 
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    denyWithAudit(policy, url, 'scheme_blocked', `Unsupported egress URL scheme ${url.protocol}.`)
+    return denyWithAudit(
+      policy,
+      url,
+      'scheme_blocked',
+      `Unsupported egress URL scheme ${url.protocol}.`,
+    )
   }
   if (url.username || url.password) {
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'userinfo_blocked',
@@ -436,11 +446,11 @@ export async function resolveAndValidateHost(
 
   const hostname = normalizeHostname(stripBracketsAndZone(url.hostname))
   if (!hostname) {
-    denyWithAudit(policy, url, 'invalid_url', 'Egress URL is missing a valid hostname.')
+    return denyWithAudit(policy, url, 'invalid_url', 'Egress URL is missing a valid hostname.')
   }
 
   if (matchesHostList(hostname, policy.deniedHosts)) {
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'host_denied',
@@ -450,11 +460,13 @@ export async function resolveAndValidateHost(
 
   // Docker daemon / socket-proxy endpoints are denied unconditionally (even `allowLocalLab`).
   const port = effectivePort(url)
-  const refuseDockerEndpoint = async (pinned: readonly PinnedAddress[] | null): Promise<void> => {
+  const dockerRefusal = async (
+    pinned: readonly PinnedAddress[] | null,
+  ): Promise<Err<AddressRefusal> | null> => {
     const verdict = await hitsDockerControlEndpoint(hostname, port, pinned, policy)
-    if (verdict.kind === 'clear') return
+    if (verdict.kind === 'clear') return null
     const endpoint = `${verdict.endpoint.host}:${verdict.endpoint.port}`
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'host_denied',
@@ -464,7 +476,8 @@ export async function resolveAndValidateHost(
             `(${endpoint}), whose name lookup failed (${verdict.cause}); refusing the connection.`,
     )
   }
-  await refuseDockerEndpoint(null)
+  const byName = await dockerRefusal(null)
+  if (byName !== null) return byName
 
   const origin = requireCanonicalOrigin(url.origin)
   const allowLocalLab = Boolean(policy.allowLocalLab)
@@ -474,7 +487,7 @@ export async function resolveAndValidateHost(
 
   // H10-egress: intersect `allowedOrigins` AND `allowOrigin` (never OR) when both are specified.
   if (policy.allowedOrigins !== undefined && !exactOriginAllowed) {
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'scope_denied',
@@ -489,7 +502,7 @@ export async function resolveAndValidateHost(
         typeof verdict === 'object' && verdict.reason
           ? verdict.reason
           : `Egress origin "${origin}" is outside scope.`
-      denyWithAudit(policy, url, 'scope_denied', detail)
+      return denyWithAudit(policy, url, 'scope_denied', detail)
     }
   }
 
@@ -503,7 +516,7 @@ export async function resolveAndValidateHost(
         loopbackOriginGranted ||
         (loopbackHost && (privateHostAllowed || loopbackOnlyHostAllowed))))
   if (url.protocol === 'http:' && !httpPermitted) {
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'scheme_blocked',
@@ -522,16 +535,25 @@ export async function resolveAndValidateHost(
 
   const labTarget = policy.labTargetOrigin?.(origin) === true
 
-  const rawAddresses =
-    policy.pinnedAddresses && policy.pinnedAddresses.length > 0
-      ? [...policy.pinnedAddresses]
-      : await (policy.resolveHost ?? defaultResolveHost)(hostname).catch((err: unknown) => {
-          if (err instanceof EgressDeniedError) denyWithAudit(policy, url, err.code, err.message)
-          throw err
-        })
+  let rawAddresses: readonly string[]
+  if (policy.pinnedAddresses && policy.pinnedAddresses.length > 0) {
+    rawAddresses = policy.pinnedAddresses
+  } else {
+    try {
+      rawAddresses = await (policy.resolveHost ?? defaultResolveHost)(hostname)
+    } catch (cause) {
+      // The two refusals of `defaultResolveHost`, which still throws them: sign-ins and the build proxy share it.
+      if (
+        cause instanceof EgressDeniedError &&
+        (cause.code === 'dns_failed' || cause.code === 'lab_not_running')
+      )
+        return denyWithAudit(policy, url, cause.code, cause.message)
+      throw cause
+    }
+  }
   const pinned = toPinnedAddresses(rawAddresses)
   if (pinned.length === 0) {
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'dns_empty',
@@ -539,12 +561,13 @@ export async function resolveAndValidateHost(
     )
   }
 
-  await refuseDockerEndpoint(pinned)
+  const byAddress = await dockerRefusal(pinned)
+  if (byAddress !== null) return byAddress
 
   for (const entry of pinned) {
     const kind = classifyDetailedAddress(entry.address)
     if (kind === 'metadata_or_link_local') {
-      denyWithAudit(
+      return denyWithAudit(
         policy,
         url,
         'metadata_blocked',
@@ -553,7 +576,7 @@ export async function resolveAndValidateHost(
     }
     if (kind === 'public') {
       if (!labTarget) continue
-      denyWithAudit(
+      return denyWithAudit(
         policy,
         url,
         'public_ip_blocked',
@@ -563,7 +586,7 @@ export async function resolveAndValidateHost(
     if (kind === 'loopback') {
       if (localLabGranted || privateHostAllowed || loopbackOnlyHostAllowed || loopbackOriginGranted)
         continue
-      denyWithAudit(
+      return denyWithAudit(
         policy,
         url,
         'loopback_blocked',
@@ -572,14 +595,14 @@ export async function resolveAndValidateHost(
     }
     if (kind === 'private') {
       if (localLabGranted || privateHostAllowed) continue
-      denyWithAudit(
+      return denyWithAudit(
         policy,
         url,
         'private_ip_blocked',
         `Egress host "${hostname}" resolved to private/ULA address (${entry.address}); refused by SSRF policy.`,
       )
     }
-    denyWithAudit(
+    return denyWithAudit(
       policy,
       url,
       'private_ip_blocked',
@@ -587,5 +610,5 @@ export async function resolveAndValidateHost(
     )
   }
 
-  return { url, hostname, addresses: pinned }
+  return ok({ url, hostname, addresses: pinned })
 }

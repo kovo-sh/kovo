@@ -13,7 +13,7 @@ import {
   dockerControlEndpoints,
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway-address.ts'
-import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
+import { isErr, isOk } from '../src/server/core/fx/result.ts'
 import * as facade from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { scanTrustedLabRunRecords } from '../src/server/runtime/sandbox/container-supervisor-records.ts'
 
@@ -45,12 +45,10 @@ const labPolicy = (addr: string) => ({
 })
 
 async function assertDockerDenied(url: string, addr: string): Promise<void> {
-  await assert.rejects(resolveAndValidateHost(url, labPolicy(addr)), (err: unknown) => {
-    assert.ok(err instanceof EgressDeniedError)
-    assert.equal(err.code, 'host_denied')
-    assert.match(err.message, /Docker control endpoint/)
-    return true
-  })
+  const checked = await resolveAndValidateHost(url, labPolicy(addr))
+  assert.ok(isErr(checked))
+  assert.equal(checked.error.code, 'host_denied')
+  assert.match(checked.error.reason, /Docker control endpoint/)
 }
 
 describe('egress Docker control-endpoint denylist', () => {
@@ -58,14 +56,13 @@ describe('egress Docker control-endpoint denylist', () => {
     withEnv('DOCKER_HOST', undefined, async () => {
       await assertDockerDenied('http://docker-proxy:2375/containers/json', '172.18.0.3')
       // Same proxy reached by its resolved IP literal.
-      await assert.rejects(
-        resolveAndValidateHost('http://172.18.0.3:2375/', {
-          allowLocalLab: true,
-          allowHttp: true,
-          resolveHost: async host => (host === 'docker-proxy' ? ['172.18.0.3'] : [host]),
-        }),
-        /Docker control endpoint/,
-      )
+      const byAddress = await resolveAndValidateHost('http://172.18.0.3:2375/', {
+        allowLocalLab: true,
+        allowHttp: true,
+        resolveHost: async host => (host === 'docker-proxy' ? ['172.18.0.3'] : [host]),
+      })
+      assert.ok(isErr(byAddress))
+      assert.match(byAddress.error.reason, /Docker control endpoint/)
     }))
 
   test('custom DOCKER_HOST=tcp://127.0.0.1:2375 is denied by literal and loopback alias', () =>
@@ -81,13 +78,15 @@ describe('egress Docker control-endpoint denylist', () => {
   test('ordinary local-lab target ports keep working', () =>
     withEnv('DOCKER_HOST', 'tcp://127.0.0.1:2375', async () => {
       const ok = await resolveAndValidateHost('http://127.0.0.1:3000/', labPolicy('127.0.0.1'))
-      assert.equal(ok.hostname, '127.0.0.1')
+      assert.ok(isOk(ok))
+      assert.equal(ok.value.hostname, '127.0.0.1')
       // B5: a lab DNS name reaches a private address only as an explicitly granted origin.
       const proxyOtherPort = await resolveAndValidateHost('http://lab-app:8080/', {
         ...labPolicy('172.18.0.4'),
         allowLocalLabOrigin: (origin: string) => origin === 'http://lab-app:8080',
       })
-      assert.equal(proxyOtherPort.addresses[0]?.address, '172.18.0.4')
+      assert.ok(isOk(proxyOtherPort))
+      assert.equal(proxyOtherPort.value.addresses[0]?.address, '172.18.0.4')
     }))
 
   test('unix socket DOCKER_HOST adds no extra endpoint', () =>

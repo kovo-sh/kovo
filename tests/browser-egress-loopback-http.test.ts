@@ -6,6 +6,7 @@
  * granted. Sibling loopback ports, RFC1918, cloud metadata, DNS names resolving to loopback, and plaintext
  * public hosts still fail closed.
  */
+import { isErr, isOk } from '../src/server/core/fx/result.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -21,15 +22,17 @@ import {
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { resolveAndValidateHost } from '../src/server/boundary/egress/gateway-address.ts'
-import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
+import type { EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const GRANTED = requireCanonicalOrigin('http://127.0.0.1:13501')
 
-function deniedWith(code: string) {
-  return (err: unknown) => err instanceof EgressDeniedError && err.code === code
+async function assertRefused(url: string, policy: EgressPolicy, code: string): Promise<void> {
+  const checked = await resolveAndValidateHost(url, policy)
+  assert.ok(isErr(checked), url)
+  assert.equal(checked.error.code, code, url)
 }
 
 function withoutLocalLab(t: TestContext): void {
@@ -84,50 +87,24 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
   test('gateway admits only the exact granted loopback origin; everything else fails closed', async () => {
     const policy = { allowLoopbackOrigin: (o: string) => o === GRANTED }
     const ok = await resolveAndValidateHost(`${GRANTED}/projects/1/data/`, policy)
+    assert.ok(isOk(ok))
     assert.deepEqual(
-      ok.addresses.map(a => a.address),
+      ok.value.addresses.map(a => a.address),
       ['127.0.0.1'],
     )
 
-    await assert.rejects(
-      resolveAndValidateHost('http://127.0.0.1:13502/', policy),
-      deniedWith('scheme_blocked'),
-    )
-    await assert.rejects(
-      resolveAndValidateHost('https://127.0.0.1:13502/', policy),
-      deniedWith('loopback_blocked'),
-    )
-    await assert.rejects(
-      resolveAndValidateHost('http://example.com/', policy),
-      deniedWith('scheme_blocked'),
-    )
+    await assertRefused('http://127.0.0.1:13502/', policy, 'scheme_blocked')
+    await assertRefused('https://127.0.0.1:13502/', policy, 'loopback_blocked')
+    await assertRefused('http://example.com/', policy, 'scheme_blocked')
     // A predicate that says yes to everything still never widens past loopback literals.
     const lenient = { allowLoopbackOrigin: () => true, resolveHost: async () => ['127.0.0.1'] }
-    await assert.rejects(
-      resolveAndValidateHost('http://rebind.example/', lenient),
-      deniedWith('scheme_blocked'),
-    )
-    await assert.rejects(
-      resolveAndValidateHost('https://rebind.example/', lenient),
-      deniedWith('loopback_blocked'),
-    )
+    await assertRefused('http://rebind.example/', lenient, 'scheme_blocked')
+    await assertRefused('https://rebind.example/', lenient, 'loopback_blocked')
     const literal = { allowLoopbackOrigin: () => true }
-    await assert.rejects(
-      resolveAndValidateHost('https://10.0.0.5/', literal),
-      deniedWith('private_ip_blocked'),
-    )
-    await assert.rejects(
-      resolveAndValidateHost('http://10.0.0.5/', literal),
-      deniedWith('scheme_blocked'),
-    )
-    await assert.rejects(
-      resolveAndValidateHost('http://169.254.169.254/', literal),
-      deniedWith('scheme_blocked'),
-    )
-    await assert.rejects(
-      resolveAndValidateHost('https://169.254.169.254/', literal),
-      deniedWith('metadata_blocked'),
-    )
+    await assertRefused('https://10.0.0.5/', literal, 'private_ip_blocked')
+    await assertRefused('http://10.0.0.5/', literal, 'scheme_blocked')
+    await assertRefused('http://169.254.169.254/', literal, 'scheme_blocked')
+    await assertRefused('https://169.254.169.254/', literal, 'metadata_blocked')
   })
 
   test('shared browser rule + WireTap classifier agree on the granted port only', () => {
