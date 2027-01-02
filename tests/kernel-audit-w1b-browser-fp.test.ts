@@ -69,12 +69,15 @@ for (const [family, key, evaluate] of FAMILIES)
       assert.ok(pins.filter(p => p.side === 'tp').length >= 2)
       assert.ok(pins.filter(p => p.side === 'fp').length >= 5)
     })
-    for (const { id, side, input, expected } of pins)
-      it(`${side.toUpperCase()} ${id}`, () => {
-        const { confirmed, reasonCode, reason } = evaluate(input)
-        assert.deepEqual({ confirmed, reasonCode }, expected, reason)
-        assert.equal(confirmed, side === 'tp')
-      })
+    const judge = ({ side, input, expected }: Pin) => {
+      const { confirmed, reasonCode, reason } = evaluate(input)
+      assert.deepEqual({ confirmed, reasonCode }, expected, reason)
+      assert.equal(confirmed, side === 'tp')
+    }
+    for (const p of pins.filter(x => x.side === 'tp'))
+      it(`TP twin: audit pin ${p.id}`, () => judge(p))
+    for (const p of pins.filter(x => x.side === 'fp'))
+      it(`clean twin: audit pin ${p.id}`, () => judge(p))
   })
 
 const SITE = 'https://app-a.example.test'

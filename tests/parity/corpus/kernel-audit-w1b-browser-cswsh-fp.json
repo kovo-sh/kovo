@@ -5,7 +5,8 @@
   "description": "Rejecting cases for browser_cswsh: a signed-in socket refreshes a last-seen heartbeat, so the digest of the protected state moves although no message wrote anything. Without a host-minted value the socket itself carried, created or removed between the readbacks, the change is not attributable and never confirms. The same socket confirms when the value it sent is stored, or when the target it named is removed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-cswsh.ts"
+      "src/server/kernel/oracles/browser-cswsh.ts",
+      "src/server/kernel/support/browser-stack-custody.ts"
     ],
     "classes": [
       "cswsh"

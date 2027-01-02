@@ -5,7 +5,8 @@
   "description": "Rejecting cases for browser_csrf: a changed digest of the protected state is not the cross-site write. A page view that only updates a recently-viewed list, a refused form that rotates a token or sets a flash line, a 200 answer that says the write failed, a request carrying a token no cross-site page could know, and a round with another request inside the readback bracket all move the digest or look accepted, so none confirms. The same request confirms when the one host-minted value it carries is created, or removed, by it alone.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-csrf.ts"
+      "src/server/kernel/oracles/browser-csrf.ts",
+      "src/server/kernel/support/browser-stack-custody.ts"
     ],
     "classes": [
       "csrf"

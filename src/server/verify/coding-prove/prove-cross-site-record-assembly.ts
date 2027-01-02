@@ -169,7 +169,9 @@ export function carriedMutationCanaries(
 const MIN_ISSUED_TOKEN_CHARS = 16
 // @syntactic-regex: rfc RFC 7235 §2.1 token68 — one unbroken opaque credential value
 const TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/
-const mixesLettersAndDigits = (v: string): boolean => /[A-Za-z]/.test(v) && /[0-9]/.test(v)
+const isDigit = (c: string): boolean => c >= '0' && c <= '9'
+const isLetter = (c: string): boolean => c.toLowerCase() !== c.toUpperCase()
+const mixesLettersAndDigits = (v: string): boolean => [...v].some(isDigit) && [...v].some(isLetter)
 
 /**
  * The opaque values of `exchange` (an anti-forgery token under any name, a secret link, a random object id) that an
