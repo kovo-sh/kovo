@@ -16,7 +16,6 @@ import {
   type PublicAddress,
 } from '../src/server/boundary/transport/broker-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
@@ -54,10 +53,6 @@ function startRun(t: TestContext, { verifyPath = null as string | null, recordSt
   const broker = new SealedRunBroker({
     reauth,
     runtime: liveRuntimeAtWall(() => clock),
-    storage: {
-      insertSecondOrderCanary: () => assert.fail('no canary'),
-      event: () => {},
-    } as unknown as SecondOrderStore,
     resolve: async () => [address],
     circuit5xxThreshold: 3,
     transport: async (url, _address, _signal, options) => {

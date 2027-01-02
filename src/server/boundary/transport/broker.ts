@@ -403,7 +403,10 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
 
       const retryAfterWait =
         slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(lane, state, routeTemplate, now)
-      if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) return err({ kind: 'throttled', origin, retryAfterMs: retryAfterWait, detail: 'Retry-After exceeds the admission budget' })
+      if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) {
+        const detail = 'Retry-After exceeds the admission budget'
+        return err({ kind: 'throttled', origin, retryAfterMs: retryAfterWait, detail })
+      }
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
       const admissible = retryAfterWait <= 0 && concurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
@@ -557,7 +560,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   /** One HTTP exchange. One whose hop got no slot is an `Err`: a caller that reads the app's answer must tell it apart. */
-  protected async tryExecutePreparedHttp(
+  protected async executePreparedHttp(
     prepared: ReturnType<RequestBroker['prepareHttpRequest']> | null,
     req: BrokerHttpRequest,
     grant: Grant,
@@ -588,16 +591,16 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return mapResult(await this.runPipeline({ protocol: 'h1', http: req, grant, signal }, hooks, maxRedirects), requireExchangeResult)
   }
 
-  /** {@link tryExecutePreparedHttp} for the public methods, and for a host read whose every failure means the same. */
-  protected async executePreparedHttp(
-    ...args: Parameters<RequestBroker['tryExecutePreparedHttp']>
+  /** {@link executePreparedHttp} for the public methods, and for a host read whose every failure means the same. */
+  protected async executePreparedHttpOrThrow(
+    ...args: Parameters<RequestBroker['executePreparedHttp']>
   ): Promise<BrokerExchangeResult> {
-    return unwrapOrThrow(await this.tryExecutePreparedHttp(...args), heldBackError)
+    return unwrapOrThrow(await this.executePreparedHttp(...args), heldBackError)
   }
 
   async executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult> {
     if (req.hostMadeUpTwinOf === undefined)
-      return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency: false })
+      return this.executePreparedHttpOrThrow(null, req, grant, signal, { bypassConcurrency: false })
     const { persona: _persona, personaHandle: _handle, ...anonymous } = req
     const twin = madeUpTwinExchangeOf(req, grant, {
       placeAt: (real, url) => this.credentialPlaceAt(real, req.method, url),
@@ -605,7 +608,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         jarCookieHeaderOf(this.sessionJars.get(resolveJarKey({ ...anonymous, session }, grant).jarKey)?.cookies.values(), url),
     })
     const options = { bypassConcurrency: false, reauthAttempted: true, madeUpTwin: true }
-    return this.executePreparedHttp(null, twin.req, twin.grant, signal, options)
+    return this.executePreparedHttpOrThrow(null, twin.req, twin.grant, signal, options)
   }
 
   /** Persona, grant, and request secrets for one exchange (`collectSecrets`, kept here with its clone-baseline entry). */
@@ -718,7 +721,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       ...{ personaHandle, persona: grant.personas?.get(personaHandle), request: req, callerSignal, now: () => this.now() },
       send: async (probe, headers) => {
         const ask = rides === 'own_session' ? probeOnOwnSession(probe, req) : probe
-        const res = await this.executePreparedHttp(null, ask, grant, callerSignal ?? fallbackSignal, {
+        const res = await this.executePreparedHttpOrThrow(null, ask, grant, callerSignal ?? fallbackSignal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(headers ? { refreshedPersonaHeaders: headers } : {}),
         })

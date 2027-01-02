@@ -502,7 +502,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     const read = async (as: CredentialAnswer['sent']) => {
       const send = async (probe: BrokerHttpRequest) => {
         const asked = { ...probe, ...own, ...(as === 'nothing' ? {} : held) }
-        const res = await this.executePreparedHttp(null, asked, grant, signal, {
+        const res = await this.executePreparedHttpOrThrow(null, asked, grant, signal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(as === 'nothing'
             ? {}
@@ -796,7 +796,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
-          const sent = await this.tryExecutePreparedHttp(
+          const sent = await this.executePreparedHttp(
             ...([again, req, grant, boundSignal(ctx), options] as const),
           )
           if (isErr(sent)) return sent.error.refusal
@@ -824,7 +824,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
               ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
               : {}),
           }
-          const sent = await this.tryExecutePreparedHttp(
+          const sent = await this.executePreparedHttp(
             refreshedPrepared,
             req,
             grant,

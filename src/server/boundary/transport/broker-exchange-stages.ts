@@ -258,7 +258,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     options: Omit<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>,
   ): Promise<Result<HostAnswer, HeldBack>> {
     const got: { body: CapturedResponseBody | null } = { body: null }
-    const asked = await this.tryExecutePreparedHttp(
+    const asked = await this.executePreparedHttp(
       null,
       { ...read, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
       grant,
@@ -792,9 +792,15 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             probe.onRawResponse?.(raw)
           },
         }
-        const res = await this.executePreparedHttp(null, asked, grant, s.signal ?? s.deadline, {
-          ...{ bypassConcurrency: true, reauthAttempted: true },
-        })
+        const res = await this.executePreparedHttpOrThrow(
+          null,
+          asked,
+          grant,
+          s.signal ?? s.deadline,
+          {
+            ...{ bypassConcurrency: true, reauthAttempted: true },
+          },
+        )
         // Another hop signed this fork in meanwhile: that answer says nothing of the clone's own copy.
         if (as === 'persona' && res.forkSession?.kind === 'fork_local_login')
           throw new Error('the read rode a login of the fork')

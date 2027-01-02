@@ -221,12 +221,12 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   protected abstract setOutboundHeader(
     ...args: Parameters<RequestBroker['setOutboundHeader']>
   ): ReturnType<RequestBroker['setOutboundHeader']>
+  protected abstract executePreparedHttpOrThrow(
+    ...args: Parameters<RequestBroker['executePreparedHttpOrThrow']>
+  ): ReturnType<RequestBroker['executePreparedHttpOrThrow']>
   protected abstract executePreparedHttp(
     ...args: Parameters<RequestBroker['executePreparedHttp']>
   ): ReturnType<RequestBroker['executePreparedHttp']>
-  protected abstract tryExecutePreparedHttp(
-    ...args: Parameters<RequestBroker['tryExecutePreparedHttp']>
-  ): ReturnType<RequestBroker['tryExecutePreparedHttp']>
   protected abstract observeEphemeralResponseTokens(
     ...args: Parameters<RequestBroker['observeEphemeralResponseTokens']>
   ): ReturnType<RequestBroker['observeEphemeralResponseTokens']>
@@ -482,7 +482,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     }
     try {
       const options = { bypassConcurrency: true }
-      const read = await this.tryExecutePreparedHttp(null, readBack, grant, signal, options)
+      const read = await this.executePreparedHttp(null, readBack, grant, signal, options)
       if (isErr(read)) this.authCustody.selfPrincipals.readBackHeld(runKey, handle, pathAndQuery)
     } catch (err) {
       this.brokerCustodyHost(req, grant, handle, signal, signal).event(
