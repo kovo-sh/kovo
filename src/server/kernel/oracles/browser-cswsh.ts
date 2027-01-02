@@ -22,8 +22,9 @@
  *       state_mutation: strict host order `before < handshake < frames < after` over lossless readbacks whose digests
  *       differ, principal_b's socket sent >= 1 client frame (an idle socket exercises no socket authority), and the
  *       identical credential-free twin, host-ordered wholly before principal_b's window on the same pristine pre-state,
- *       left the protected state unchanged;
- *   - attribution (`CswshRoundTraffic`): the host's lossless log of every other HTTP exchange of the round (script hops
+ *       left the protected state unchanged. A digest also moves on a heartbeat (`lastSeen`), so the change must be the
+ *       host-minted mutation canary principal_b's socket carried (`canaryTransition`): created, or removed;
+ *   - attribution (`RoundTraffic`): the host's lossless log of every other HTTP exchange of the round (script hops
  *     and both pages' own requests, sealed or not) places none inside the evidence: a frame disclosure's interval from
  *     the first socket handshake to the last socket frame (a canary written over HTTP while a socket is open, or between
  *     the twin and principal_b, could reach a public broadcast socket), or a state mutation's readback brackets (the
@@ -38,15 +39,20 @@ import { authSinkPathKind } from '../../core/http/next-flight.ts'
 import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
 import { methodRewritingRedirectStatus } from '../../protocol/wire-outcome.ts'
 import {
+  canaryTransition,
   disjointBrowserContexts,
   headerValues,
   httpUrlOf,
+  isMutationCanary,
   isRecord,
+  roundTrafficIssue,
   strictHostChain,
   wsHttpOrigin,
   type AttachedCookie,
+  type CanaryReadback,
   type ChainLink,
   type HostSpanRecord,
+  type RoundTraffic,
   type SealedBrowserStackCustody,
   type SealedWebSocketSession,
   type SealedWsFrame,
@@ -63,12 +69,13 @@ import {
   isSingleLocationUri,
   normalizedRedirectPath,
 } from '../support/redirect-target-grammar.ts'
+import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
 import { idTokens } from '../support/shared-authz-bedrock.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 
 /** Host readback of principal_b's protected state (digest of the lossless readback body). */
-export interface SealedReadback {
+export interface SealedReadback extends CanaryReadback {
   readonly lossless: boolean
   readonly stateDigest: string
   readonly hostSpan: HostSpanRecord
@@ -90,6 +97,8 @@ export type CswshEvidence =
     }
   | {
       readonly kind: 'state_mutation'
+      /** The host-minted value the socket wrote or removed (`null`: the round minted none the socket carried). */
+      readonly mutationCanary: string | null
       readonly principalBReadback: {
         readonly before: SealedReadback
         readonly after: SealedReadback
@@ -102,23 +111,13 @@ export type CswshEvidence =
     }
   | { readonly kind: 'missing_twin' }
 
-/** One HTTP exchange of the round besides the two sockets (a script hop or a page's own request), on the host clock. */
-export interface CswshRoundRequest {
-  readonly hostSpan: HostSpanRecord
-}
-
-/** Every other HTTP exchange of the round (`lossless`), or a log with requests the host clock never placed. */
-export type CswshRoundTraffic =
-  | { readonly kind: 'lossless'; readonly requests: readonly CswshRoundRequest[] }
-  | { readonly kind: 'unplaced'; readonly count: number }
-
 export interface BrowserCswshInput {
   readonly targetOrigin: string
   readonly canaryOrigin: string
   readonly custody: SealedBrowserStackCustody
   readonly principalB: CswshSocketSession
   readonly evidence: CswshEvidence
-  readonly roundTraffic: CswshRoundTraffic
+  readonly roundTraffic: RoundTraffic
 }
 
 export type BrowserCswshReasonCode =
@@ -138,6 +137,8 @@ export type BrowserCswshReasonCode =
   | 'cswsh_host_order_broken'
   | 'cswsh_no_state_change'
   | 'cswsh_idle_socket'
+  | 'cswsh_mutation_canary_unbound'
+  | 'cswsh_mutation_canary_not_persisted'
   | 'cswsh_traffic_unplaced'
   | 'cswsh_traffic_interleaved'
   | 'cswsh_missing_unauth_twin'
@@ -424,40 +425,21 @@ const frameLinks = (pre: string, s: SealedWebSocketSession): ChainLink[] => [
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 
-/** Every other round request as a host span, or `null` when the log is unplaced or malformed. */
-function trafficOf(input: BrowserCswshInput): readonly HostSpanRecord[] | null {
-  const log: unknown = input.roundTraffic
-  if (!isRecord(log) || log.kind !== 'lossless' || !Array.isArray(log.requests)) return null
-  const spans: HostSpanRecord[] = []
-  for (const r of log.requests as readonly unknown[]) {
-    const h = isRecord(r) && isRecord(r.hostSpan) ? r.hostSpan : null
-    if (h === null || !finite(h.sent) || !finite(h.done) || h.sent > h.done) return null
-    spans.push({ sent: h.sent, done: h.done })
-  }
-  return spans
-}
-
-/** The first rejection when another round request is unplaced or overlaps an open evidence interval `(from, to)`. */
+/** The first rejection when another round request is unplaced or overlaps an open evidence interval. */
 function interleavedIssue(
   input: BrowserCswshInput,
-  intervals: readonly (readonly [string, number, number])[],
+  intervals: Parameters<typeof roundTrafficIssue>[2],
 ): BrowserCswshVerdict | null {
-  const spans = trafficOf(input)
-  if (spans === null)
-    return reject(
-      'cswsh_traffic_unplaced',
-      "the round's other HTTP traffic is not a lossless host-ordered log (the socket alone is unproven)",
-    )
-  for (const [label, from, to] of intervals) {
-    if (!finite(from) || !finite(to))
-      return reject('cswsh_host_order_broken', `the ${label} carries no host order`)
-    if (spans.some(h => h.sent < to && h.done > from))
-      return reject(
-        'cswsh_traffic_interleaved',
-        `another HTTP request of the round overlaps the ${label}: the socket alone did not cause the effect`,
-      )
+  const issue = roundTrafficIssue(input.roundTraffic, 'the socket', intervals)
+  if (issue === null) return null
+  switch (issue.kind) {
+    case 'unplaced':
+      return reject('cswsh_traffic_unplaced', issue.reason)
+    case 'no_host_order':
+      return reject('cswsh_host_order_broken', issue.reason)
+    case 'interleaved':
+      return reject('cswsh_traffic_interleaved', issue.reason)
   }
-  return null
 }
 
 const socketSpans = (s: SealedWebSocketSession): HostSpanRecord[] => [
@@ -573,11 +555,28 @@ function mutation(
     ['twin readback bracket', twin.before.hostSpan.done, twin.after.hostSpan.sent],
   ])
   if (interleaved !== null) return interleaved
+  const canary = ev.mutationCanary
+  const s = input.principalB
+  const carried =
+    isMutationCanary(canary) &&
+    (carriesCanaryBytes(s.wsUrl, canary) ||
+      framesOf(s)!.some(f => f.direction === 'sent' && f.canary.kind === 'carries'))
+  if (!carried)
+    return reject(
+      'cswsh_mutation_canary_unbound',
+      'principal_b socket carried no host-minted mutation canary: the state change is not attributable to it',
+    )
+  const moved = canaryTransition(rb, twin)
+  if (moved === null)
+    return reject(
+      'cswsh_mutation_canary_not_persisted',
+      'the protected state changed, but the mutation canary the socket carried was neither created nor removed by it',
+    )
   return {
     oracle: 'browser_cswsh',
     confirmed: true,
     reasonCode: 'confirmed',
-    reason: "a cross-site WebSocket rode principal_b's ambient session and changed protected state",
+    reason: `a cross-site WebSocket rode principal_b's ambient session and changed protected state (canary ${moved})`,
   }
 }
 

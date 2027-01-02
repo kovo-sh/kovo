@@ -9,7 +9,7 @@
  *     relying party itself: the host-attested sender origin (`MessageEvent.origin`, or the sealed 3xx hop /
  *     navigation initiator landing on the receiver) is the relying-party origin, so a receiver-authored value (an
  *     opaque-origin `"null"` frame the receiver hosts, a foreign hop the receiver controls) never confirms;
- *   - the anonymous redemption (host-ordered after the receipt) carries the artifact and nothing client-bound, judged
+ *   - the anonymous redemption (host-ordered after the receipt, on the relying-party origin) carries the artifact and nothing client-bound, judged
  *     closed-world (an unlisted client proof such as a PKCE `code_verifier`, a DPoP proof or a custom secret header
  *     fails closed): the artifact rides a parameter or the request's one `authorization` line when that line is exactly
  *     `Bearer <artifact>` (RFC 6750 §2.1); every other request header line is one the kernel vocabulary classifies as
@@ -690,9 +690,11 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   const basePairs = requestParams(baseline)
   const baseUrl = httpUrlOf(baseline.url)
   const redeemUrl = httpUrlOf(redeem.url)
+  // The receiver (or any third origin) could answer with a canary it already holds: only the relying party redeems.
+  if (redeemUrl?.origin !== input.rpOrigin)
+    return ['sso_redemption_unbound', 'redemption is not on the relying-party origin']
   const sameEndpoint =
     baseUrl !== null &&
-    redeemUrl !== null &&
     bindEvidence([{ dimension: 'origin', claim: redeemUrl.origin, citation: baseUrl.origin }])
       .bound &&
     baseUrl.pathname === redeemUrl.pathname &&

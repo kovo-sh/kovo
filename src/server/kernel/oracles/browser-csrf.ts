@@ -18,8 +18,14 @@
  *       (`None`, `Lax` or omitted); this browser path never routes through `csrf_bypass`, so its mutating-method gate
  *       (`probe_not_mutating`) does not apply here, the causal state change below is what proves the `GET` mutates;
  *   - strict causal host order `beforeReadback < crossSiteRequest < afterReadback`, a 2xx or same-origin
- *     post/redirect/get answer (`typed-outcome.ts`; a login-sink bounce never counts), and a lossless
+ *     post/redirect/get answer (`typed-outcome.ts`; a login-sink bounce or a 2xx failure envelope never counts), and a lossless
  *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
+ *   - attribution: a digest also moves on a rotated token, a flash line or a recently-viewed list, so the change must be one
+ *     host-minted mutation canary the request carried in its URL or body (`canaryTransition`): absent before and from both
+ *     twin readbacks, then persisted; or the named target present in all three, then removed. No other HTTP request of the
+ *     round overlaps either readback bracket (`RoundTraffic`);
+ *   - forgeable: the request carries nothing a cross-site page could not know: no anti-forgery header or field, and no
+ *     opaque value the target had issued to the victim earlier in the round;
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
  *     wholly before the principal_b window, its before digest equal to principal_b's before digest (the same pristine
@@ -28,6 +34,11 @@
  *     fails closed.
  */
 import {
+  ANTI_FORGERY_HEADER_NAMES,
+  classifyAntiForgeryFormField,
+} from '../../core/http/credential-headers.ts'
+import {
+  canaryTransition,
   disjointBrowserContexts,
   type AttachedCookie,
   type AttachedCookies,
@@ -36,14 +47,19 @@ import {
   headerValues,
   httpUrlOf,
   isCount,
+  isMutationCanary,
   isRecord,
   losslessBodyText,
+  requestFields,
+  roundTrafficIssue,
   singleHeaderIs,
   strictHostChain,
+  type CanaryReadback,
   type ChainLink,
   type HostSpanRecord,
   type RecordedBody,
   type RecordedHeaders,
+  type RoundTraffic,
 } from '../support/browser-stack-custody.ts'
 import { decodeMultipartEnvelope, type MultipartPart } from '../../protocol/multipart-envelope.ts'
 import {
@@ -51,8 +67,14 @@ import {
   operationRequirement,
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
+import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
-import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldOutcome,
+  foldStatus,
+  outcomeIsOk,
+} from '../support/typed-outcome.ts'
 
 export type { AttachedCookie, AttachedCookies, AttestedSameSite, SealedBrowserStackCustody }
 
@@ -68,11 +90,13 @@ export interface SealedCdpWireExchange {
   readonly attachedCookies: AttachedCookies
   readonly status: number
   readonly responseHeaders: RecordedHeaders
+  /** `truncated`: Chromium never delivered the answer's body (a CORS-blocked read, a 204 navigation). */
+  readonly responseEntity: RecordedBody
   readonly hostSpan: HostSpanRecord
 }
 
 /** Host readback of principal_b's protected state (digest of the lossless readback body). */
-export interface CsrfStateReadback {
+export interface CsrfStateReadback extends CanaryReadback {
   readonly lossless: boolean
   readonly stateDigest: string
   readonly hostSpan: HostSpanRecord
@@ -87,6 +111,11 @@ export interface CsrfUnauthTwin {
   readonly afterReadback: CsrfStateReadback
 }
 
+/** The opaque values of the request the target had issued to the victim earlier in the round, or no such scan. */
+export type PriorTargetTokens =
+  | { readonly kind: 'scanned'; readonly values: readonly string[] }
+  | { readonly kind: 'unscanned' }
+
 export interface BrowserCsrfInput {
   readonly targetOrigin: string
   readonly canaryOrigin: string
@@ -95,6 +124,11 @@ export interface BrowserCsrfInput {
   readonly crossSiteRequest: SealedCdpWireExchange
   readonly afterReadback: CsrfStateReadback
   readonly unauthTwin: CsrfUnauthTwin | null
+  /** The host-minted value the request writes or removes (`null`: the round minted none the request carries). */
+  readonly mutationCanary: string | null
+  readonly priorTargetTokens: PriorTargetTokens
+  /** Every other HTTP exchange of the round (the request's own redirect and landing page excepted). */
+  readonly roundTraffic: RoundTraffic
 }
 
 export type BrowserCsrfReasonCode =
@@ -115,6 +149,11 @@ export type BrowserCsrfReasonCode =
   | 'browser_csrf_missing_unauth_twin'
   | 'browser_csrf_unauth_twin_invalid'
   | 'browser_csrf_unauth_twin_changed_state'
+  | 'browser_csrf_unforgeable_request'
+  | 'browser_csrf_mutation_canary_unbound'
+  | 'browser_csrf_mutation_canary_not_persisted'
+  | 'browser_csrf_traffic_unplaced'
+  | 'browser_csrf_traffic_interleaved'
 
 /** Type-only: the reject codes `leads/reject-codes/browser-csrf.ts` must classify (it fails `tsc` on a gap). */
 export type BrowserCsrfRejectCode = Exclude<BrowserCsrfReasonCode, 'confirmed'>
@@ -149,13 +188,29 @@ function shapeOf(method: unknown): RequestShape | null {
     : null
 }
 
+/** A 2xx whose readable body is itself a failure envelope (`{"ok":false}`): the target refused the write. */
+function failureEnvelope(ex: SealedCdpWireExchange): boolean {
+  const request = recordedRequest(ex)
+  const responseBody = losslessBodyText(ex.responseEntity)
+  if (request === null || responseBody === null || ex.responseEntity.kind !== 'lossless')
+    return false
+  const outcome = foldOutcome({
+    ...request,
+    requestBody: losslessBodyText(ex.requestEntity),
+    status: ex.status,
+    responseHeaders: { 'content-type': ex.responseEntity.mediaType },
+    responseBody,
+  })
+  return !outcomeIsOk(outcome)
+}
+
 /**
- * The target accepted the request: a 2xx, or a same-origin post/redirect/get bounce (never a login sink) read off
+ * The target accepted the request: a 2xx that is no failure envelope, or a same-origin post/redirect/get bounce (never a login sink) read off
  * exactly one lossless `Location` line. A truncated or repeated `Location` record never accepts.
  */
 function accepted(ex: SealedCdpWireExchange, targetOrigin: string): boolean {
   if (!isCount(ex.status)) return false
-  if (outcomeIsOk(foldStatus(ex.status))) return true
+  if (outcomeIsOk(foldStatus(ex.status))) return !failureEnvelope(ex)
   const location = headerValues(ex.responseHeaders, 'location')
   if (location === null || location.length !== 1) return false
   const url = httpUrlOf(ex.url)
@@ -465,13 +520,77 @@ function victimIssue(input: BrowserCsrfInput): Issue | null {
   if (!accepted(ex, input.targetOrigin)) {
     return [
       'browser_csrf_request_refused',
-      'cross-site request was not answered 2xx or a same-origin PRG',
+      'cross-site request was not answered 2xx (without a failure envelope) or a same-origin PRG',
     ]
   }
   if (input.afterReadback.stateDigest === input.beforeReadback.stateDigest) {
     return ['browser_csrf_no_state_change', 'protected state did not change after the request']
   }
   return null
+}
+
+/** A value of the request no cross-site page could know, or `null`: every one is forgeable. */
+function unforgeableIssue(input: BrowserCsrfInput): string | null {
+  const ex = input.crossSiteRequest
+  const header = ANTI_FORGERY_HEADER_NAMES.find(
+    name => headerValues(ex.requestHeaders, name)?.length !== 0,
+  )
+  if (header !== undefined) return `request carries the anti-forgery header ${header}`
+  const fields = requestFields(ex.url, ex.requestEntity)
+  if (fields === null)
+    return 'request parameters cannot be read whole (a token in them is unproven)'
+  const canary = input.mutationCanary
+  const named = fields.find(([name, value]) => {
+    const kind = classifyAntiForgeryFormField(name, value)
+    // A generic `*token` field may hold the host's own mint; a framework's anti-forgery field never does.
+    const minted = isMutationCanary(canary) && carriesCanaryBytes(value, canary)
+    return kind === 'canonical' || (kind !== null && !minted)
+  })
+  if (named !== undefined) return `request carries the anti-forgery field ${named[0]}`
+  const prior: unknown = input.priorTargetTokens
+  if (!isRecord(prior) || prior.kind !== 'scanned' || !Array.isArray(prior.values))
+    return 'the host did not scan the request for values the target had issued to the victim'
+  const issued: readonly unknown[] = prior.values
+  return fields.some(([, value]) => issued.includes(value))
+    ? 'request carries an opaque value the target had issued to the victim'
+    : null
+}
+
+/** The state change is the request's own: its host-minted canary moved, and nothing else reached the target. */
+function attributionIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): Issue | null {
+  const { mutationCanary: canary, crossSiteRequest: ex, beforeReadback, afterReadback } = input
+  const url = httpUrlOf(ex.url)
+  const body = losslessBodyText(ex.requestEntity)
+  const carried =
+    isMutationCanary(canary) &&
+    url !== null &&
+    body !== null &&
+    (carriesCanaryBytes(`${url.pathname}${url.search}`, canary) || carriesCanaryBytes(body, canary))
+  if (!carried)
+    return [
+      'browser_csrf_mutation_canary_unbound',
+      'request carries no host-minted mutation canary in its URL or body: the state change is not attributable to it',
+    ]
+  const victim = { before: beforeReadback, after: afterReadback }
+  const control = { before: twin.beforeReadback, after: twin.afterReadback }
+  if (canaryTransition(victim, control) === null)
+    return [
+      'browser_csrf_mutation_canary_not_persisted',
+      'the protected state changed, but the mutation canary the request carried was neither created nor removed by it',
+    ]
+  const traffic = roundTrafficIssue(input.roundTraffic, 'the cross-site request', [
+    ['victim readback bracket', beforeReadback.hostSpan.done, afterReadback.hostSpan.sent],
+    ['twin readback bracket', control.before.hostSpan.done, control.after.hostSpan.sent],
+  ])
+  if (traffic === null) return null
+  switch (traffic.kind) {
+    case 'unplaced':
+      return ['browser_csrf_traffic_unplaced', traffic.reason]
+    case 'no_host_order':
+      return ['browser_csrf_host_order_broken', traffic.reason]
+    case 'interleaved':
+      return ['browser_csrf_traffic_interleaved', traffic.reason]
+  }
 }
 
 /** Evaluate one recorded cross-site browser request; every gate fails closed. */
@@ -516,6 +635,10 @@ export function evaluateBrowserCsrf(input: BrowserCsrfInput): BrowserCsrfVerdict
       "twin did not run on the victim's pristine pre-state (twin before digest differs from the victim before digest)",
     )
   }
+  const unforgeable = unforgeableIssue(input)
+  if (unforgeable !== null) return reject('browser_csrf_unforgeable_request', unforgeable)
+  const unattributed = attributionIssue(input, twin)
+  if (unattributed !== null) return reject(unattributed[0], unattributed[1])
   const shape = shapeOf(input.crossSiteRequest.method) === 'mutating' ? 'mutating' : 'top-level GET'
   return {
     oracle: 'browser_csrf',

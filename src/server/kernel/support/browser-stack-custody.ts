@@ -11,7 +11,17 @@
  *   - Host order: every witness carries its host clock span (`hostSpan`); a chain is ordered only when EVERY link is
  *     a validated span and each link completed strictly before the next was sent (`host-order.ts`). An unstamped,
  *     malformed or overlapping link fails closed (never array or citation order).
+ *   - State change (`canaryTransition`): a digest that differs proves only that something moved (a rotated token, a
+ *     flash line, a heartbeat); the write is attributed by the one host-minted value the cross-site request carried.
  */
+import {
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+} from '../../core/http/decoded-param-plane.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
+import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder, type HostOrderArm } from './host-order.ts'
 
 /** One raw header line as the host recorded it on the wire. */
@@ -231,4 +241,149 @@ export function wsHttpOrigin(wsUrl: unknown): string | null {
   if ((u.protocol !== 'ws:' && u.protocol !== 'wss:') || u.username !== '' || u.password !== '')
     return null
   return new URL(`${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`).origin
+}
+
+/** Floor (chars) of a host-minted mutation canary: a shorter value could occur in a readback by chance. */
+const MIN_MUTATION_CANARY_CHARS = 16
+export const isMutationCanary = (v: unknown): v is string =>
+  typeof v === 'string' && v.trim().length >= MIN_MUTATION_CANARY_CHARS
+
+/** What one readback of the protected state shows of the host-minted mutation canary. */
+export interface CanaryReadback {
+  readonly status: number
+  readonly canary: CanaryHit
+}
+
+/** One arm's readbacks around its cross-site request. */
+export interface CanaryBracket {
+  readonly before: CanaryReadback
+  readonly after: CanaryReadback
+}
+
+/** A served readback that shows the canary. */
+const shows = (r: CanaryReadback): boolean =>
+  isRecord(r.canary) && r.canary.kind === 'carries' && foldStatus(r.status).kind === 'ok'
+
+/** A served readback without the canary. An error or sign-in refusal lacks every value, so it proves no absence. */
+const lacks = (r: CanaryReadback): boolean =>
+  isRecord(r.canary) && r.canary.kind === 'absent' && foldStatus(r.status).kind === 'ok'
+
+/** As {@link lacks}, or the object the canary will name does not exist yet. */
+const lacksYet = (r: CanaryReadback): boolean =>
+  lacks(r) ||
+  (isRecord(r.canary) && r.canary.kind === 'absent' && foldStatus(r.status).kind === 'not_found')
+
+/**
+ * How the protected state moved on the host-minted canary the cross-site request carried: `created` (absent until the
+ * victim's request, then persisted), `removed` (present until the victim's request, then gone), or `null` (neither: the
+ * state moved for another reason). The identical signed-out request must leave the canary as it found it.
+ */
+export function canaryTransition(
+  victim: CanaryBracket,
+  twin: CanaryBracket,
+): 'created' | 'removed' | null {
+  const untouched = [twin.before, twin.after, victim.before]
+  if (untouched.every(lacksYet) && shows(victim.after)) return 'created'
+  return untouched.every(shows) && lacks(victim.after) ? 'removed' : null
+}
+
+/** One HTTP exchange of the round besides the judged cross-site request or sockets, on the host clock. */
+export interface RoundRequest {
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Every other HTTP exchange of the round (`lossless`), or a log with requests the host clock never placed. */
+export type RoundTraffic =
+  | { readonly kind: 'lossless'; readonly requests: readonly RoundRequest[] }
+  | { readonly kind: 'unplaced'; readonly count: number }
+
+export type RoundTrafficIssue = {
+  readonly kind: 'unplaced' | 'no_host_order' | 'interleaved'
+  readonly reason: string
+}
+
+const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
+
+/** Every other round request as a host span, or `null` when the log is unplaced or malformed. */
+function trafficSpans(log: unknown): readonly HostSpanRecord[] | null {
+  if (!isRecord(log) || log.kind !== 'lossless' || !Array.isArray(log.requests)) return null
+  const spans: HostSpanRecord[] = []
+  for (const r of log.requests as readonly unknown[]) {
+    const h = isRecord(r) && isRecord(r.hostSpan) ? r.hostSpan : null
+    if (h === null || !finite(h.sent) || !finite(h.done) || h.sent > h.done) return null
+    spans.push({ sent: h.sent, done: h.done })
+  }
+  return spans
+}
+
+/** The first issue when another round request is unplaced or overlaps an open evidence interval `(from, to)`. */
+export function roundTrafficIssue(
+  traffic: RoundTraffic,
+  judged: string,
+  intervals: readonly (readonly [label: string, from: number, to: number])[],
+): RoundTrafficIssue | null {
+  const spans = trafficSpans(traffic)
+  if (spans === null)
+    return {
+      kind: 'unplaced',
+      reason: `the round's other HTTP traffic is not a lossless host-ordered log (${judged} alone is unproven)`,
+    }
+  for (const [label, from, to] of intervals) {
+    if (!finite(from) || !finite(to))
+      return { kind: 'no_host_order', reason: `the ${label} carries no host order` }
+    if (spans.some(h => h.sent < to && h.done > from))
+      return {
+        kind: 'interleaved',
+        reason: `another HTTP request of the round overlaps the ${label}: ${judged} alone did not cause the effect`,
+      }
+  }
+  return null
+}
+
+/** One named value a request carries (`name`: its parameter, part or JSON member; `''` for a path segment). */
+export type RequestField = readonly [name: string, value: string]
+
+const FORM_URLENCODED = 'application/x-www-form-urlencoded'
+const MULTIPART = 'multipart/form-data'
+
+/** Every `name=value` line of a `text/plain` form body (WHATWG plain-text form encoding). */
+const plainFormFields = (text: string): RequestField[] =>
+  text.split(/\r?\n/).flatMap(line => {
+    const eq = line.indexOf('=')
+    return eq > 0 ? [[line.slice(0, eq), line.slice(eq + 1)] as const] : []
+  })
+
+function bodyFields(mediaType: string, text: string): readonly RequestField[] | null {
+  if (text.length === 0) return []
+  const essence = (mediaType.split(';', 1)[0] ?? '').trim().toLowerCase()
+  if (essence === FORM_URLENCODED) {
+    const plane = parseDecodedFormUrlEncodedPlane(text)
+    return plane.kind === 'malformed_percent_encoding' ? null : plane.entries
+  }
+  if (essence === MULTIPART) {
+    const env = decodeMultipartEnvelope(mediaType, text)
+    return env === null ? null : env.parts.map(p => [p.name ?? '', p.rawBody] as const)
+  }
+  // A form can only post JSON as `text/plain`, so the body is read as JSON whatever its media type says.
+  const wire = parseWireJsonText(text)
+  if (wire.kind !== 'unique') return plainFormFields(text)
+  const leaves = collectJsonLeavesBounded(wire.value)
+  return leaves.kind === 'ok'
+    ? leaves.value.map(({ key, value }) => [key, String(value)] as const)
+    : null
+}
+
+/** Every value a request carries in its path, query and body, or `null` when a plane cannot be read whole. */
+export function requestFields(
+  rawUrl: string,
+  entity: RecordedBody,
+): readonly RequestField[] | null {
+  const url = httpUrlOf(rawUrl)
+  const text = losslessBodyText(entity)
+  if (url === null || text === null || entity.kind !== 'lossless') return null
+  const query = parseDecodedQueryPlane(url.search)
+  const body = bodyFields(entity.mediaType, text)
+  if (query.kind === 'malformed_percent_encoding' || body === null) return null
+  const path = url.pathname.split('/').filter(s => s.length > 0)
+  return [...path.map(s => ['', s] as const), ...query.entries, ...body]
 }

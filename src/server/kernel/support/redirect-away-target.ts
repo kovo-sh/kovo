@@ -4,6 +4,7 @@
  * serve that endpoint; and, on top of it, whether an anonymous control withheld a private canary (`anonymousControlOf`).
  */
 import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
+import { isAuthRedirectTarget } from '../../core/http/next-flight.ts'
 import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../../protocol/wire-outcome.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
@@ -51,11 +52,11 @@ export function redirectHop(answer: RedirectAnswer): RedirectHop | null {
 }
 
 /**
- * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller AWAY (a sign-in page, an identity
- * hand-off): its one `Location` (no `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` whose
- * folded path neither equals the request path nor is a prefixed canonicalization of it (a trailing-slash / case / locale /
- * mount bounce, or a same-path query re-address, re-serves the same endpoint and stays inconclusive). Structural URL
- * algebra only: no list of sign-in paths. A cross-site hop stays inconclusive.
+ * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller to sign in: its one `Location` (no
+ * `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` which the shared auth-redirect codec
+ * (`isAuthRedirectTarget`) reads as an auth page, on another path than the request. Any other hop (a consent page, a locale
+ * or mount bounce, a default or child page) may serve the same public content, so it stays inconclusive, as does a
+ * cross-site hop.
  */
 export function redirectAwayTarget(
   hop: Pick<RedirectHop, 'target'>,
@@ -70,8 +71,11 @@ export function redirectAwayTarget(
   if (site !== 'same-origin' && site !== 'same-site') return false
   const reqPath = normRedirectPath(request.pathname)
   const locPath = normRedirectPath(target.pathname)
+  // The same endpoint again: itself, a prefixed canonicalization of it, or a page below it.
   if (locPath === reqPath) return false
-  return reqPath === '/' || !locPath.endsWith(reqPath)
+  if (reqPath !== '/' && (locPath.endsWith(reqPath) || locPath.startsWith(`${reqPath}/`)))
+    return false
+  return isAuthRedirectTarget(target.href, target.origin)
 }
 
 export const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
@@ -88,8 +92,8 @@ const authoritativeAnonymousControl = (s: unknown): boolean => {
 }
 
 /**
- * Whether the anonymous control `answer` withheld the private canary: its body, `Location` and resolved target never
- * carry it, and the answer is the server's decision (an authoritative status, or a redirect sending the caller away).
+ * Whether the anonymous control `answer` withheld the private canary: its body, every `Location` / `Refresh` line (on any
+ * status) and the resolved target never carry it, and the answer is the server's decision (an authoritative status, or a redirect sending the caller away).
  */
 export function anonymousControlOf(
   answer: RedirectAnswer & { readonly responseEntity: RecordedBody },
@@ -99,10 +103,13 @@ export function anonymousControlOf(
   const text = losslessBodyText(answer.responseEntity)
   if (text === null) return 'unreadable'
   if (carriesCanaryBytes(text, canary)) return 'leaks'
+  const locations = headerValues(answer.responseHeaders, 'location')
+  const refreshes = headerValues(answer.responseHeaders, 'refresh')
+  if (locations === null || refreshes === null) return 'unreadable'
+  if ([...locations, ...refreshes].some(v => carriesCanaryBytes(v, canary))) return 'leaks'
   const hop = redirectHop(answer)
   if (hop === null)
     return authoritativeAnonymousControl(answer.status) ? 'withheld' : 'inconclusive'
-  if (carriesCanaryBytes(hop.raw, canary) || carriesCanaryBytes(hop.target.href, canary))
-    return 'leaks'
+  if (carriesCanaryBytes(hop.target.href, canary)) return 'leaks'
   return redirectAwayTarget(hop, answer, siteOrigin) ? 'withheld' : 'inconclusive'
 }
