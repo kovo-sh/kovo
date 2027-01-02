@@ -270,7 +270,8 @@ describe('blind_exec_sentinel: the closing listing of the host watch', () => {
     })
     const member = { tenant: 't1', role: 'member', headers: { authorization: 'Bearer fixture' } }
     const admin = { tenant: 't1', role: 'admin', headers: { authorization: 'Bearer admin' } }
-    const personas: Record<string, SeamScanPersonaWire> = actor === 'admin' ? { admin, member } : { member }
+    const personas: Record<string, SeamScanPersonaWire> =
+      actor === 'admin' ? { admin, member } : { member }
     const rt = await createSeamScanRuntime({ target, personas })
     disposers.push(() => rt.dispose())
     const out = await rt.kernel.runProofScript({
