@@ -13,7 +13,10 @@
 import { createHash } from 'node:crypto'
 import { declaredParentTenantOf } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
-import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import {
+  authCustodyFactsOfGrant,
+  deriveVaultProberIdentities,
+} from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -100,13 +103,14 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
 }
 
 /**
- * The retest's fresh fact log with the grant's vault custody bound per persona as its prober identity port, exactly as
- * the live run binds it (`live-adapters.ts`): the ONE channel identity consumers (DB ownership resolution, prober
+ * The retest's fresh fact log with the accounts' sign-in facts, and the grant's vault custody bound per persona as its
+ * prober identity port, exactly as the live run binds them (`live-adapters.ts`): the ONE channel identity consumers (DB ownership resolution, prober
  * identity attestation) read, so a retest resolves the same parties the live round did.
  */
 export function retestFactLogOf(grant: Pick<Grant, 'personas'>): HostFactLog {
-  const factLog = createProveHostFactLog()
-  bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
+  const personas = grant.personas ?? new Map()
+  const factLog = createProveHostFactLog({ authCustodyFacts: authCustodyFactsOfGrant(personas) })
+  bindProberIdentityPort(factLog, deriveVaultProberIdentities(personas))
   return factLog
 }
 

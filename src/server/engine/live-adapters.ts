@@ -40,9 +40,8 @@ import {
   seedHostMintLedgerFromGrant,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
-  deriveVaultAuthCustodyFacts,
+  authCustodyFactsOfGrant,
   deriveVaultProberIdentities,
-  mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
 import {
   brokerFailureDetailOf,
@@ -53,7 +52,6 @@ import { sessionScopeKey } from '../core/auth/principal-binding.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
 import { projectLabDataStores, projectLabNotes } from '../boundary/custody/lab-vendor-routes.ts'
-import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
   bindLiveSeamBrowser,
@@ -288,17 +286,11 @@ export function buildV9LiveSeam(
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
   // Browser-login personas add their login-capture custody (traced minters + value-flow sign-in target).
   const grantPersonas = grant.personas ?? new Map()
-  const loginCaptureFacts = [...grantPersonas.values()].map(persona =>
-    deriveObservedAuthCustodyFacts({ manifest: persona.custodyManifest ?? null, exchanges: [] }),
-  )
   const factLog = createHostFactLog({
     // P8B-1: exchanges stamp the ONE host-order clock the lab sensor journal stamps (cross-plane binds).
     orderClock: runHostOrderClock(host.runtime),
     signingKey: session.labSensors.signingKey, // W0-C: the run's fresh 256-bit key signs every exchange
-    authCustodyFacts: mergeAuthCustodyFacts([
-      deriveVaultAuthCustodyFacts(grantPersonas),
-      ...loginCaptureFacts,
-    ]),
+    authCustodyFacts: authCustodyFactsOfGrant(grantPersonas),
   })
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))

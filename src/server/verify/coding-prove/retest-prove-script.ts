@@ -9,7 +9,8 @@
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
  * The refutation also needs same-persona liveness: every credentialed persona the target answered `401`, or redirected
  * to its login page, also got a `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
- * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
+ * / `retest_rate_limited` (a dead session or a rate limiter is never a fix, but for a request-limit proof: `isLimitRefusal`).
+ * Uploaded code the app kept and did not run (`uploadedInputOf`) is `fixed` only after a second round shows the same.
  * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
  * reproduces it, and a finding that holds several is `fixed` only when the round refuted every one of them.
  * An SQL round the retest could not re-probe for statement containment (no DB statement journal in a trial lab) was
@@ -59,8 +60,14 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { antiForgeryGapOf, type RetestHop } from '../replay/retest-broker-request.ts'
+import { isLimitRefusal } from './retest-limit-refusal.ts'
+import {
+  hopAnswerOf,
+  personaLivenessOf,
+  type RetestHopAnswer,
+  type RetestPersonaLiveness,
+} from './retest-persona-liveness.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
@@ -158,54 +165,6 @@ function wsStreamExtent(res: BrokerWebsocketResult): StreamCaptureExtent {
   return ended ?? (res.closeCode !== null ? COMPLETE : cutBy('duration_window'))
 }
 
-/** HTTP `429 Too Many Requests`: the target throttled the hop, so it never judged the probe. */
-const RATE_LIMITED_STATUS = 429
-/** HTTP `401 Unauthorized`: the target did not authenticate the hop's credential (possibly a dead session). */
-const UNAUTHENTICATED_STATUS = 401
-
-/**
- * Same-persona liveness of one retest (`live` = a refutation may be `fixed`): every credentialed persona the target
- * answered `401`, or redirected to a login page, also got at least one `2xx` answer (a WebSocket: an accepted upgrade)
- * of its own, and no hop was throttled. Either answer with no same-persona `2xx` may be a dead session on the patched
- * lab, and a `429` is the target's rate limiter: absence observed through either is not a fix. A `403` / `404` is an authenticated
- * refusal (the patched target recognized the session and denied it), the very answer a fix gives.
- */
-type RetestPersonaLiveness =
-  | { readonly kind: 'live' }
-  | { readonly kind: 'rate_limited'; readonly persona: string }
-  | { readonly kind: 'persona_unanswered'; readonly persona: string }
-
-/** One retest hop's liveness facts: who rode it, and its `2xx` / signed-out (`401`, login redirect) / `429` class. */
-interface RetestHopAnswer {
-  readonly persona: string
-  readonly credentialed: boolean
-  readonly ok: boolean
-  readonly unauthenticated: boolean
-  readonly rateLimited: boolean
-}
-
-type WireRequest = Parameters<typeof decodeProtocolResponse>[0]
-type WireAnswer = Parameters<typeof decodeProtocolResponse>[1]
-
-/** The target did not recognize the hop's session: a `401`, or a redirect (any `3xx`) to its login page. */
-function isSignedOutAnswer(req: WireRequest, res: WireAnswer): boolean {
-  if (res.status === UNAUTHENTICATED_STATUS) return true
-  const decoded = decodeProtocolResponse(req, res)
-  return decoded.outcome === 'denied' && decoded.denial.basis === 'auth_redirect'
-}
-
-const isCredentialedPersona = (persona: string | null): persona is string =>
-  persona !== null && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA
-
-/** The retest's {@link RetestPersonaLiveness} over every hop it sent (host order). */
-function personaLivenessOf(hops: readonly RetestHopAnswer[]): RetestPersonaLiveness {
-  const throttled = hops.find(h => h.rateLimited)
-  if (throttled) return { kind: 'rate_limited', persona: throttled.persona }
-  const live = new Set(hops.filter(h => h.credentialed && h.ok).map(h => h.persona))
-  const dead = hops.find(h => h.credentialed && h.unauthenticated && !live.has(h.persona))
-  return dead ? { kind: 'persona_unanswered', persona: dead.persona } : { kind: 'live' }
-}
-
 /**
  * Taps every retest hop's stream extent and liveness answer (the recorded send + `kovo.ws` port the retest host
  * dispatches through).
@@ -214,22 +173,6 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
   const open: CutExtent[] = []
   const hops: RetestHopAnswer[] = []
   const wires: { readonly exchangeId: string; readonly wire: RuntimeWireRequestAttestation }[] = []
-  const answered = (
-    persona: string | null,
-    req: WireRequest,
-    res: WireAnswer | null,
-    ok: boolean,
-  ): void => {
-    const credentialed = isCredentialedPersona(persona)
-    const who = credentialed ? canonicalPersonaId(persona) : ANONYMOUS_PERSONA
-    hops.push({
-      persona: who,
-      credentialed,
-      ok,
-      unauthenticated: res !== null && isSignedOutAnswer(req, res),
-      rateLimited: res?.status === RATE_LIMITED_STATUS,
-    })
-  }
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
     if (carriesBrokerCutMark(res.headers)) open.push(cutBy('broker_cut_mark'))
@@ -241,11 +184,14 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     const { origin, pathname, search } = new URL(req.url)
     const { method, headers = {} } = req
     const { status } = res
-    answered(
-      persona,
-      { origin, method, path: `${pathname}${search}`, headers },
-      { status, headers: res.headers },
-      status >= 200 && status <= 299,
+    hops.push(
+      hopAnswerOf(
+        headerCI(res.headers, EXCHANGE_ID_HEADER),
+        persona,
+        { origin, method, path: `${pathname}${search}`, headers },
+        { status, headers: res.headers },
+        status >= 200 && status <= 299,
+      ),
     )
     return res
   }
@@ -266,11 +212,14 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
           const { origin, pathAndQuery: path, requestHeaders, upgradeStatus: status } = res
-          answered(
-            persona,
-            { origin, method: 'GET', path, headers: requestHeaders },
-            status === null ? null : { status, headers: res.upgradeHeaders },
-            res.connected,
+          hops.push(
+            hopAnswerOf(
+              null,
+              persona,
+              { origin, method: 'GET', path, headers: requestHeaders },
+              status === null ? null : { status, headers: res.upgradeHeaders },
+              res.connected,
+            ),
           )
           return res
         }
@@ -286,7 +235,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     send: tapped,
     websocket,
     openHorizons: (): readonly CutExtent[] => open,
-    liveness: (): RetestPersonaLiveness => personaLivenessOf(hops),
+    liveness: (limitedId: string | null) => personaLivenessOf(hops, limitedId),
     /** The requests of the round that rejected the proof, each with what the broker put on the wire. */
     roundHops: ({ timeline = [] }: ProofScriptOutcome): readonly RetestHop[] =>
       timeline.flatMap(({ exchangeId, persona, method, status }) =>
@@ -547,8 +496,12 @@ type RetestClassification = { verdict: ProveScriptRetestVerdict; reasonCode: str
 function classifyRejection(
   code: string,
   mutatedInput: ProofScriptOutcome['mutatedInput'],
-  { decisive }: ProofScriptOutcome,
+  outcome: ProofScriptOutcome,
+  probeExchangeId: string | null,
 ): RetestClassification {
+  const fixed = { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` } as const
+  // The app's own limit refused a request-limit proof, or it kept the uploaded code without running it.
+  if (isLimitRefusal(code, outcome, probeExchangeId) || mutatedInput === 'inert') return fixed
   // `fixed` needs a positive, explicitly classified kernel refutation, or the kernel's refusal code for this proof's own
   // probe (no refutation of a sibling attempt, but the patched target denying the reproduced access); a host setup / plumbing code (e.g. a 503 on the
   // owner setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
@@ -562,13 +515,13 @@ function classifyRejection(
   // mutated arm: an input-validation patch answers `400` / `422`, which is no access decision but is the fixed control.
   if (code === TRUE_ARM_ERROR)
     return mutatedInput === 'refused'
-      ? { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
+      ? fixed
       : { verdict: 'inconclusive', reasonCode: 'retest_mutated_input_undecided' }
   // Any other must rest on a decisive probe the target answered with an access decision: a missing / ambiguous probe
   // or an undecided answer (a 5xx, a 429, a dead session) observed no fixed control (NEON-01c).
-  if (decisive?.probe?.accessDecision !== 'observed')
+  if (outcome.decisive?.probe?.accessDecision !== 'observed')
     return { verdict: 'inconclusive', reasonCode: 'retest_probe_access_unobserved' }
-  return { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
+  return fixed
 }
 
 /**
@@ -598,6 +551,7 @@ function classifyHeldSiblings(
   headline: RetestClassification,
   outcome: ProofScriptOutcome,
   { settledClaims }: PersistedProveArtifact,
+  probeExchangeId: string | null,
 ): RetestClassification {
   const held = settledClaims.filter((c, i) => settledClaims.findIndex(o => isSameClaim(o, c)) === i)
   if (headline.verdict !== 'fixed' || held.length <= 1) return headline
@@ -606,7 +560,7 @@ function classifyHeldSiblings(
     return { verdict: 'inconclusive', reasonCode: 'retest_held_claim_unjudged' }
   // `mutatedInput` is the headline's own fact: a sibling's failed true arms stay undecided.
   const open = siblings
-    .map(r => classifyRejection(r.reasonCode, undefined, outcome))
+    .map(r => classifyRejection(r.reasonCode, undefined, outcome, probeExchangeId))
     .find(c => c.verdict !== 'fixed')
   return open ?? headline
 }
@@ -614,6 +568,7 @@ function classifyHeldSiblings(
 function classifySettled(
   outcome: ProofScriptOutcome,
   artifact: PersistedProveArtifact,
+  probeExchangeId: string | null,
 ): RetestClassification {
   if (outcome.confirmed) return classifyConfirmed(outcome, artifact)
   if (outcome.errorClass) {
@@ -622,8 +577,9 @@ function classifySettled(
   // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
   if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
   if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
-  const headline = classifyRejection(outcome.reasonCode, outcome.mutatedInput, outcome)
-  return classifyHeldSiblings(headline, outcome, artifact)
+  const { reasonCode, mutatedInput } = outcome
+  const headline = classifyRejection(reasonCode, mutatedInput, outcome, probeExchangeId)
+  return classifyHeldSiblings(headline, outcome, artifact, probeExchangeId)
 }
 
 /** Re-execute a persisted proof script with fresh host-minted values and map the kernel verdict to a retest one. */
@@ -735,7 +691,7 @@ export async function retestProveScript(
   if (!host.routesOracle(artifact.oracle)) {
     return settle({ verdict: 'inconclusive', reasonCode: 'oracle_not_routable', settled: null })
   }
-  const { outcome } = await host.runProofScriptDecisive({
+  const proof = {
     oracle: artifact.oracle,
     script: artifact.scriptSource,
     hypothesis: `Gate-6 retest of ${artifact.oracle}`,
@@ -747,7 +703,14 @@ export async function retestProveScript(
     ...(artifact.args ? { args: artifact.args } : {}),
     ...(artifact.settledClaims.length > 0 ? { onlyClaims: artifact.settledClaims } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
-  })
+  }
+  const first = await host.runProofScriptDecisive(proof)
+  // The scan saw uploaded code run in two rounds, and a rejection ends the proof after one: an app whose other server still
+  // runs it is not repaired.
+  const isInertOnce = first.outcome.mutatedInput === 'inert'
+  const { outcome, probeExchangeId } = isInertOnce
+    ? await host.runProofScriptDecisive(proof)
+    : first
   if (vaultPoolExhausted) {
     return settle({
       verdict: 'inconclusive',
@@ -755,9 +718,11 @@ export async function retestProveScript(
       settled: outcome,
     })
   }
+  const isLimited = isLimitRefusal(outcome.reasonCode ?? '', outcome, probeExchangeId)
+  const limitedId = isLimited ? probeExchangeId : null
   const live = admitLiveRefutation(
-    classifySettled(outcome, artifact),
-    horizon.liveness(),
+    classifySettled(outcome, artifact, probeExchangeId),
+    horizon.liveness(limitedId),
     deps.onCounter,
   )
   const admitted = admitRequiredLabPlanes(

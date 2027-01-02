@@ -1,0 +1,267 @@
+/**
+ * A scan of a small app that confirms and saves a proof, and "Verify Fix" on it. Real: the run session, its store, the
+ * broker, the proof host, the kernel and the retest of the saved proof. Stand-in: the app, on 127.0.0.1.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import type { TestContext } from 'node:test'
+import { commitPersonaSessionSnapshot } from '../../src/server/boundary/custody/session-snapshot-store.ts'
+import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { createSeamKernelPort } from '../../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import {
+  createSeamSend,
+  resolvePersonas,
+} from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { buildV9LiveSeam } from '../../src/server/engine/live-adapters.ts'
+import { openRunSession } from '../../src/server/orchestration/run-session.ts'
+import { projectReposDir } from '../../src/server/remediation/github-connector.ts'
+import { gate6ProveRetestDeps } from '../../src/server/remediation/patch-workflow-gate6-prove.ts'
+import type { PersistedProveArtifact } from '../../src/server/verify/coding-prove/prove-artifact.ts'
+import { retestReplaySpec } from '../../src/server/verify/replay/replay-verifier.ts'
+import { listenDisposable } from './disposable.ts'
+import { withEnv } from './with-env.ts'
+import { realGrant } from './real-grant.ts'
+import { createTestSeamBridgeState } from './seam-test-factory.ts'
+import { mountSourceRepo, SOURCE_REPO_DIR } from './source-repo.ts'
+
+const MIA = 'tok-mia-5c1e93b07a'
+export const EMAIL = 'member@app-a.example'
+/** Of the guessed account: the scan's own password is another one, and is never saved in a proof. */
+export const PASSWORD = 'correct-horse-battery-7'
+const LIMIT = 2
+const LOCKED_AFTER = 5
+const FORM =
+  '<form method="post" action="/login"><input name="email"><input type="password" name="password"></form>'
+
+interface Hit {
+  readonly line: string
+  readonly cookie: string | undefined
+}
+
+/** What the app answers the `nth` upload (from 1) since the last confirmed proof. */
+type UploadAnswer = (
+  file: string,
+  nth: number,
+) => { readonly status: number; readonly body: string }
+
+/** The open app runs the file it was given. */
+export const runFile: UploadAnswer = file => ({
+  status: 200,
+  body: file.replace(/<\?php echo (\d+)\*(\d+); \?>/g, (_, a: string, b: string) =>
+    String(Number(a) * Number(b)),
+  ),
+})
+/** The repaired one only keeps it. */
+export const keepFile: UploadAnswer = file => ({ status: 200, body: file })
+
+/**
+ * `isRepaired`: no header lifts the request limit any more, and an account is locked after five wrong passwords.
+ * `isSignInLimited`: the sign-in answers 429 after five wrong passwords. `isProfileLimited`: another page answers 429.
+ */
+async function startApp(t: TestContext) {
+  const state = {
+    ...{ isRepaired: false, isSignInLimited: false, isProfileLimited: false },
+    upload: runFile,
+  }
+  let stored = ''
+  const hits: Hit[] = []
+  const reads = new Map<string, number>()
+  const sessions = new Set<string>()
+  let wrong = 0
+  const { origin } = await listenDisposable(t, async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += String(chunk)
+    const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      hits.push({ line: `${req.method} ${req.url} ${status}`, cookie: req.headers.cookie })
+      const isPage = typeof body === 'string'
+      res.writeHead(status, {
+        'content-type': isPage ? 'text/html' : 'application/json',
+        ...headers,
+      })
+      res.end(isPage ? body : JSON.stringify(body))
+    }
+    const isMia = req.headers.authorization === `Bearer ${MIA}`
+    switch (`${req.method} ${req.url}`) {
+      case 'GET /api/me':
+        if (state.isProfileLimited) return reply(429, {}, { 'retry-after': '30' })
+        return reply(isMia ? 200 : 401, { name: 'mia' })
+      case 'GET /api/report': {
+        if (!isMia) return reply(401, {})
+        const hop = req.headers['x-client-hop']
+        const bucket = !state.isRepaired && typeof hop === 'string' ? hop : 'mia'
+        const count = (reads.get(bucket) ?? 0) + 1
+        reads.set(bucket, count)
+        return count > LIMIT
+          ? reply(429, { error: 'too_many_requests' }, { 'retry-after': '30' })
+          : reply(200, { id: 'q3', revenue: 1200 })
+      }
+      case 'POST /upload':
+      case 'POST /note': {
+        const nth = hits.filter(h => h.line.startsWith(`POST ${req.url} `)).length + 1
+        const { status, body } = state.upload(raw, nth)
+        return reply(status, body)
+      }
+      case 'POST /files':
+        stored = raw
+        return reply(201, { id: 1 })
+      case 'GET /files/1': {
+        const { status, body } = state.upload(stored, 1)
+        return reply(status, body)
+      }
+      case 'GET /login':
+        return reply(200, FORM)
+      case 'POST /login': {
+        const form = new URLSearchParams(raw)
+        const isRight = form.get('email') === EMAIL && form.get('password') === PASSWORD
+        if (!isRight) wrong += 1
+        if (state.isSignInLimited && wrong > LOCKED_AFTER)
+          return reply(429, { error: 'too_many_requests' }, { 'retry-after': '30' })
+        if (!isRight || (state.isRepaired && wrong >= LOCKED_AFTER)) return reply(200, FORM)
+        const sid = randomBytes(16).toString('hex')
+        sessions.add(sid)
+        const cookie = `sid=${sid}; Path=/; HttpOnly`
+        return reply(302, '', { location: '/account', 'set-cookie': cookie })
+      }
+      case 'GET /account': {
+        const sid = /sid=([0-9a-f]+)/.exec(req.headers.cookie ?? '')?.[1] ?? ''
+        return sessions.has(sid) ? reply(200, { id: 7 }) : reply(401, {})
+      }
+      default:
+        return reply(404, {})
+    }
+  })
+  const resetGuesses = () => {
+    wrong = 0
+  }
+  return { origin, state, hits, resetGuesses }
+}
+
+export const REQUEST_LIMIT: ProofScriptInput = {
+  ...{ oracle: 'app_stated_limits', hypothesis: 'a header of the client lifts the limit' },
+  script: `
+  const read = headers => kovo.user('mia').fetch('/api/report', { headers })
+  await kovo.user('mia').fetch('/api/me')
+  await read({})
+  await read({})
+  await kovo.control('baseline', () => read({}))
+  await kovo.probe(() => read({ 'x-client-hop': kovo.mint('mutationCanary') }))
+  await kovo.control('recheck', () => read({}))`,
+}
+
+export const UPLOAD: ProofScriptInput = {
+  ...{ oracle: 'compute_expr', mode: 'ssti', hypothesis: 'the app runs an uploaded file' },
+  script: `
+  const m = kovo.mint('mathChallenge', { openDelim: '<?php echo ', closeDelim: '; ?>' })
+  const upload = file => kovo.user('mia').fetch('/upload', {
+    method: 'POST', headers: { 'content-type': 'text/plain' }, bodyBase64: btoa(file) })
+  await kovo.control('benignControl', () => upload(m.benign))
+  await kovo.probe(() => upload(m.expr))`,
+}
+
+export const passwordGuessing = (origin: string): ProofScriptInput => ({
+  ...{ oracle: 'anti_abuse_parity', mode: 'credential_burst', hypothesis: 'guesses without end' },
+  script: `
+  const guest = kovo.user('anonymous')
+  const login = word => guest.fetch('${origin}/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams([['email', '${EMAIL}'], ['password', word]]).toString(),
+  })
+  await guest.fetch('${origin}/login')
+  await kovo.control('invalidGuess', () => login('wrong-template-guess-0'))
+  await kovo.probe(() => login('${PASSWORD}'))`,
+})
+
+/** A scan of the app. Its member account signed in through the app's login, which set the cookie `sid`. */
+export async function scanOf(t: TestContext) {
+  const env = withEnv({
+    KOVO_ALLOW_LOCAL_LAB: '1',
+    DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
+  })
+  const app = await startApp(t)
+  const saved = { ...{ name: 'sid', value: 'saved5c1e93b07a' }, domain: '127.0.0.1', path: '/' }
+  const ends: (() => Promise<unknown>)[] = []
+  const after: TestContext['after'] = fn =>
+    t.after(async context => {
+      for (const end of ends.splice(0)) await end()
+      await fn?.(context, () => {})
+      env[Symbol.dispose]()
+    })
+  const granted = realGrant(
+    { after },
+    {
+      ...{ origins: [app.origin], maxRpsPerOrigin: 200 },
+      personas: [
+        { handle: 'mia', tenantRef: 'org-a', authKind: 'bearer', secret: MIA },
+        {
+          ...{ handle: 'member', tenantRef: 'org-a', authKind: 'login' },
+          ...{ signedIn: { cookies: [saved] }, jsonLogin: { email: EMAIL } },
+        },
+      ],
+    },
+  )
+  const sessionPath = granted.personas.get('member')?.sessionPath
+  assert.ok(sessionPath)
+  commitPersonaSessionSnapshot(sessionPath, {
+    ...{ headerType: 'cookie', value: `sid=${saved.value}`, adapterUsed: 'json' },
+    bundle: { cookies: [saved], headers: {} },
+  })
+  const { store, projectId } = granted.stored
+  mountSourceRepo(store.directory, projectId)
+  const session = openRunSession(granted.graph, store.run(granted.run.id), {
+    ...{ kind: 'null', worker: { title: 'Scan', objective: 'Scan the target' } },
+  })
+  ends.push(() => session.dispose())
+  const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
+  const { v9Transport: transport, swarmRuntime } = seam
+  const factLog = swarmRuntime?.factLog
+  assert.ok(transport && factLog)
+  const bridge = createTestSeamBridgeState(session.run.id, seam)
+  const { prove } = resolvePersonas(seam)
+  const { proveSend } = createSeamSend(bridge, new Set(prove.map(p => p.id)), () => {}, transport)
+  const kernel = createSeamKernelPort(bridge, proveSend, [app.origin], prove)
+
+  /** The scan confirms `proof` and saves it; returns the id of the finding. */
+  const confirm = async (proof: ProofScriptInput) => {
+    const out = await kernel.runProofScript(proof)
+    assert.equal(out.confirmed, true, `the scan confirms the bug: ${out.reasonCode} ${out.hint}`)
+    assert.ok(out.receiptId)
+    app.hits.length = 0
+    app.resetGuesses()
+    return out.receiptId
+  }
+  const { grant, run } = session
+  // As in the product, a retest is a job of its own.
+  const jobOf = (findingId: string): string =>
+    store.makeWorker(run, 'retest', run.candidates[0], 'Verify Fix', 'Verify Fix', {
+      subject: { kind: 'finding', findingId },
+    }).id
+  /** What "Verify Fix" runs for the finding. */
+  const verifyFix = async (findingId: string) => {
+    const { verdict, replay } = await retestReplaySpec({
+      spec: { kind: 'http_chain', origin: app.origin, steps: [] },
+      ...{ broker: granted.broker, grant, signal: AbortSignal.timeout(10_000) },
+      ...{ storage: store, runId: run.id, assignmentId: jobOf(findingId), findingId },
+      reposDir: projectReposDir(store.directory, projectId),
+    })
+    return { verdict, why: `${replay.outcome.reason}; ${app.hits.map(h => h.line).join(', ')}` }
+  }
+  const artifactOf = (findingId: string): PersistedProveArtifact => {
+    const row = store.findingsRepo.proveArtifact(run.id, findingId)
+    assert.ok(row)
+    return JSON.parse(row.artifactJson) as PersistedProveArtifact
+  }
+  /** What the scan, and what a retest of `findingId`, send a request with, and where each records it. */
+  const sendersOf = (findingId: string) => {
+    const retest = gate6ProveRetestDeps({
+      ...{ runId: run.id, assignmentId: jobOf(findingId), sanitizedRepoDir: SOURCE_REPO_DIR },
+      ...{ broker: granted.broker, grant, artifact: artifactOf(findingId) },
+    })
+    assert.ok(retest.evidence.kind === 'recorded')
+    return {
+      scan: { send: proveSend, factLog },
+      retest: { send: retest.send, factLog: retest.evidence.factLog },
+    }
+  }
+  return { app, confirm, verifyFix, sendersOf }
+}
