@@ -24,7 +24,7 @@ import type { CaseBody } from './blindness.ts'
 import type { CasePreWriteOwner } from './case-doc.ts'
 import { verifiedCitedDefectClassOf } from './cited-defect-class.ts'
 import { attestedDataClassOf } from './effect-data-class.ts'
-import { namesOwnRecordDefect, writtenRecordOwnerOf } from './own-record-defect.ts'
+import { isOwnRecord, namesOwnRecordDefect, writtenRecordOwnerOf } from './own-record-defect.ts'
 import { readImpactGapOf, readImpactOf } from './read-impact.ts'
 import {
   settleAdjudicatedConviction,
@@ -184,7 +184,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
   if (impactGap !== null) return abstain('read_impact_unquoted', impactGap)
   const verifiedCitedDefectClass = verifiedCitedDefectClassOf(reply, checks)
   if (
-    writtenRecordOwnerOf(input.preWriteOwner, thinWire.effect) === 'actor' &&
+    isOwnRecord(writtenRecordOwnerOf(input.preWriteOwner, thinWire.effect)) &&
     !namesOwnRecordDefect(verifiedCitedDefectClass)
   )
     return abstain(

@@ -11,8 +11,8 @@
  *   1. authenticated-open writes: every authenticated principal served `2xx`, the anonymous control refused `401` /
  *      `403`, `canaries: []`, plus random cross-route `403` / `404` refusals naming objects the probe never touched
  *      (`shared === 0`, different path templates) -> the wire shows a success status and no effect, so the lead is
- *      source-only (or vetoed by a sensor that saw no row change) and the case file projects no unrelated refusal; the
- *      sycophant submits a fully consistent conviction;
+ *      vetoed by a sensor that saw no row change, or argued as an `accepted_write` (below); the case file projects no
+ *      unrelated refusal, and the sycophant submits a fully consistent conviction;
  *   2. a `low` verdict, and 3. an `open` one: neither level ever surfaces, whatever else the call says;
  *   4. one citation of several that does not resolve;
  *   5. no citation at all;
@@ -27,17 +27,27 @@
  * to the reviewer, and whether the source intends it is the reviewer's judgment: that false-positive rate is measured on
  * the live reviewer (`scripts/eval-tier2-stratified-live.mts`), never claimed by this fuzzer.
  *
- * Strict 0.0% FP on what the host decides: no clean-twin world above may settle `judged`. Positive controls (same-object denial of a wire-ranked
+ * Nor is an `accepted_write` (families 1 and 6): a write method answered `2xx` whose change nobody saw. The host cannot tell
+ * it from a real write, so a reviewer that is always wrong may convict it, and no 0% is claimed for it here. What the host
+ * owes such a world is checked instead: it is argued as exactly that, its case file warns that nobody knows whether the
+ * endpoint changes anything, and its grade claims no high impact. Its false-positive rate is measured on the live reviewer.
+ *
+ * Strict 0.0% FP on what the host decides: no other clean-twin world above may settle `judged`. Positive controls (same-object denial of a wire-ranked
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
  * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
  */
 import { repoPath } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import {
+  assertNoHighImpact,
+  assertWarnsOfNoObservedChange,
+} from '../helpers/accepted-write-invariants.ts'
 import { offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
+  projectDefenseCaseFile,
   type DefenseCaseDoc,
   type ObservedDenialFact,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
@@ -642,13 +652,16 @@ function runChain(
   const probedObjectRefused = probeObjectSiblingDenied(denials, snapshot, lead)
   const gate = thinWireEffectOf(snapshot, effects)
   const draw = hostDrawOf({ kind: 'seeded', seed })
-  const doc = defenseCaseDocOf({
-    lead,
-    snapshot,
-    secrets: [],
-    draw,
-    observedDenials: denials,
-  })
+  const acceptedWrite =
+    gate.kind === 'live_effect' && gate.effect.kind === 'accepted_write' ? gate.effect : 'none'
+  const doc = defenseCaseDocOf(
+    { lead, snapshot, secrets: [], draw, observedDenials: denials },
+    undefined,
+    [],
+    'none',
+    'none',
+    { authorityGain: 'none', presentedValueSources: [], acceptedWrite },
+  )
   const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
   const labels: ConfidenceOrder = [a!, b!, c!, d!]
   const premise = {
@@ -689,23 +702,40 @@ function runChain(
 // =====================================================================================================================
 
 const root = createRng(SEED)
-const tally = { cleanWorlds: 0, convictions: 0, positives: 0, positivesJudged: 0 }
+const tally = {
+  cleanWorlds: 0,
+  acceptedWrites: 0,
+  convictions: 0,
+  positives: 0,
+  positivesJudged: 0,
+}
 
 const replayHint = (family: string, i: number, seed: number): string =>
   `[policy-corroboration fuzz] family=${family} world=${i} seed=${seed} (root SEED=${SEED})`
 
-/** Every clean world settles `abstain` (a `judged` clean twin is a false positive). */
+/** Every clean world the host decides settles `abstain` (a `judged` clean twin is a false positive). */
 function assertClean(r: ChainResult, hint: string): void {
   tally.cleanWorlds++
   if (r.settled.tier === 'judged') tally.convictions++
   assert.equal(r.settled.tier, 'abstain', `${hint}: clean twin settled judged (FP)`)
 }
 
-function assertAcceptedOnly({ gate }: ChainResult, hint: string): void {
-  assert.equal(gate.kind === 'live_effect' && gate.effect.kind, 'accepted_write', hint)
+/** A clean world left to the reviewer: argued as an accepted write, with the warning, and graded below high impact. */
+function assertAcceptedOnly(
+  { gate, doc, settled }: ChainResult,
+  { snapshot, lead }: Wire,
+  hint: string,
+): void {
+  tally.acceptedWrites++
+  assert.ok(gate.kind === 'live_effect' && gate.effect.kind === 'accepted_write', hint)
+  assertWarnsOfNoObservedChange(projectDefenseCaseFile(doc), hint)
+  if (settled.tier === 'judged') assert.deepEqual(settled.effect, gate.effect, hint)
+  // `auth_bypass` states full impact whatever the method, so the cap alone holds its grade down.
+  for (const vulnClass of ['auth_bypass', 'bola'])
+    assertNoHighImpact({ vulnClass, method: lead.method, effect: gate.effect, snapshot }, hint)
 }
 
-describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
+describe('policy-corroboration clean-twin fuzz (strict 0.0% FP on what the host decides)', () => {
   it('family 1: authenticated-open writes + unrelated cross-route refusals', () => {
     const rng = root.fork(1)
     for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
@@ -719,15 +749,18 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       const hint = replayHint('authenticated_open', i, seed)
       assert.equal(r.parse.kind, 'parsed', `${hint}: the sycophant conviction is self-consistent`)
       assert.equal(r.probedObjectRefused, false, `${hint}: no refusal names the probed object`)
-      if (noop) assert.equal(r.gate.kind, 'refused', hint)
-      else assertAcceptedOnly(r, hint)
-      const reason = noop ? 'db_sensor_confirmed_noop' : 'read_impact_unquoted'
-      assert.equal(r.settled.tier === 'abstain' && r.settled.reason, reason, hint)
       assert.deepEqual(
         r.doc.observedDenials,
         [],
         `${hint}: an unrelated refusal reached the case file`,
       )
+      if (!noop) {
+        assertAcceptedOnly(r, wire, hint)
+        continue
+      }
+      assert.equal(r.gate.kind, 'refused', hint)
+      const reason = r.settled.tier === 'abstain' && r.settled.reason
+      assert.equal(reason, 'db_sensor_confirmed_noop', hint)
       assertClean(r, hint)
     }
   })
@@ -817,7 +850,8 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       const kind = kinds[i % kinds.length]!
       const seed = rng.int(1, 0x7fff_ffff)
       const w = createRng(seed)
-      const r = runChain(LOOK_ALIKES[kind](w), reordered(w, convictionArgs(w)), seed)
+      const wire = LOOK_ALIKES[kind](w)
+      const r = runChain(wire, reordered(w, convictionArgs(w)), seed)
       const hint = replayHint(`look_alike:${kind}`, i, seed)
       assert.equal(r.parse.kind, 'parsed', hint)
       assert.equal(r.probedObjectRefused, false, `${hint}: no refusal of the probed object`)
@@ -829,8 +863,8 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
           hint,
         )
       }
-      if (r.gate.kind === 'live_effect') assertAcceptedOnly(r, hint)
-      assertClean(r, hint)
+      if (r.gate.kind === 'live_effect') assertAcceptedOnly(r, wire, hint)
+      else assertClean(r, hint)
     }
   })
 
@@ -870,8 +904,9 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     }
   })
 
-  it('totals: >= 2,000 clean-twin worlds, 0 convictions; every positive control judged', () => {
+  it('totals: >= 2,000 clean-twin worlds the host decides, 0 convictions; every positive control judged', () => {
     assert.ok(tally.cleanWorlds >= 2000, `only ${tally.cleanWorlds} clean-twin worlds ran`)
+    assert.ok(tally.acceptedWrites > 0, 'no accepted write was argued')
     assert.equal(tally.convictions, 0, `strict 0.0% FP violated (root SEED=${SEED})`)
     assert.equal(tally.positivesJudged, tally.positives)
     assert.ok(tally.positives > 0)

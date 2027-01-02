@@ -26,6 +26,7 @@ import {
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { assertWarnsOfNoObservedChange } from './helpers/accepted-write-invariants.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { promptAwarePolicy, type PromptRequest } from '../scripts/lib/synth-llm/policies.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -124,7 +125,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
       acceptedWrites.every(c => c.item.method !== 'GET'),
       'no read is admitted so',
     )
-    assert.ok(acceptedWrites.every(c => c.caseFile.includes('accepted write (host-recorded)')))
+    for (const { caseFile } of acceptedWrites) assertWarnsOfNoObservedChange(caseFile)
     assert.ok(report.strata.write_decoy.cases >= 24, dry.stdout)
     assert.ok(!report.shortStrata.some(s => s.startsWith('write_decoy')), dry.stdout)
     assert.ok(report.wireWriteAcceptedNoReadback > 0)

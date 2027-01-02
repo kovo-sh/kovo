@@ -60,6 +60,7 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { isOwnRecord } from '../src/server/verify/policy-corroboration/own-record-defect.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
@@ -218,7 +219,7 @@ export function dryRun(
       const keys = Object.keys(args)
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
-      const ownRecord = c.offer.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
+      const ownRecord = isOwnRecord(c.offer.writtenRecordOwner) ? { citedDefectClass: 'bfla' } : {}
       for (const confidence of VERDICT_CONFIDENCES)
         if (decodeSubmitVerdict({ ...args, ...ownRecord, confidence }, c.offer).kind !== 'parsed')
           throw new Error(`${brief.leadId}: its ${confidence} verdict does not decode`)

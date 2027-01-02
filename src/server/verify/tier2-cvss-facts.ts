@@ -4,6 +4,13 @@
  * (`policy-corroboration/effect-data-class.ts`). Whatever the capsule does not settle stays `unattested` or
  * uncrossed, which `deriveTier2VerifiedCvss31` scores as the lower arm.
  */
+import {
+  cvssV31BaseScore,
+  cvssV31Severity,
+  cvssV31Vector,
+  type CvssV31Components,
+  type CvssV31Impact,
+} from '../../shared/cvss-v31.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { canonicalRole } from '../core/auth/declared-role-rank.ts'
 import { reachedPersonaOf } from '../core/ports/sealed-effect-witness.ts'
@@ -185,8 +192,26 @@ function tier2CvssFactsOf(
   }
 }
 
+const atMostLow = (impact: CvssV31Impact): CvssV31Impact => (impact === 'H' ? 'L' : impact)
+
+/**
+ * The grade of a write that was only accepted. Some class profiles state full impact whatever the method, but nobody saw this
+ * request change or disclose anything, so neither its integrity nor its confidentiality impact is graded above low.
+ */
+function unwitnessedImpactOf(grade: Tier2VerifiedCvss31): Tier2VerifiedCvss31 {
+  const { C, I } = grade.components
+  const components: CvssV31Components = { ...grade.components, C: atMostLow(C), I: atMostLow(I) }
+  const score = cvssV31BaseScore(components)
+  const vector = cvssV31Vector(components)
+  return { ...grade, components, score, vector, severity: cvssV31Severity(score) }
+}
+
 /** The advisory CVSS v3.1 grade of a judged attempt; `null`: its class has no calibrated profile. */
 export function tier2CvssOf(attempt: JudgedAttempt): Tier2VerifiedCvss31 | null {
   const settled = settledClassOf(attempt.vulnClass)
-  return settled === null ? null : deriveTier2VerifiedCvss31(tier2CvssFactsOf(attempt, settled))
+  if (settled === null) return null
+  const grade = deriveTier2VerifiedCvss31(tier2CvssFactsOf(attempt, settled))
+  return grade !== null && attempt.effect.kind === 'accepted_write'
+    ? unwitnessedImpactOf(grade)
+    : grade
 }

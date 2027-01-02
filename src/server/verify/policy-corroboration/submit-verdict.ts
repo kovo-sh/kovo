@@ -18,8 +18,9 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { CITED_DEFECT_CLASSES, citedDefectClassOf } from './cited-defect-class.ts'
 import { EFFECT_DATA_CLASSES, effectDataClassOf } from './effect-data-class.ts'
 import {
+  isOwnRecord,
   namesOwnRecordDefect,
-  OWN_RECORD_DEFECT_TEXT,
+  ownRecordDefectTextOf,
   type WrittenRecordOwner,
 } from './own-record-defect.ts'
 import type { SpanCitation } from './span-attestor.ts'
@@ -33,7 +34,7 @@ import type { ReviewPremise } from './verdict-facts-shared.ts'
 /** What one conversation offers and is checked against: its level order and the host's premise about the request. */
 export interface VerdictOffer extends ReviewPremise {
   readonly confidenceOrder: ConfidenceOrder
-  /** Whose record the write changed: a finding on the actor's own owes its defect class (`own-record-defect.ts`). */
+  /** Whose record the write is on: a finding on the actor's own owes its defect class (`own-record-defect.ts`). */
   readonly writtenRecordOwner: WrittenRecordOwner
 }
 
@@ -149,7 +150,7 @@ export function decodeSubmitVerdict(
   if (effectDataClass === null)
     return malformed('effect_data_class_not_offered', JSON.stringify(raw['effectDataClass']))
   const citedDefectClass = citedDefectClassOf(surfaces ? raw['citedDefectClass'] : undefined)
-  if (surfaces && writtenRecordOwner === 'actor' && !namesOwnRecordDefect(citedDefectClass))
+  if (surfaces && isOwnRecord(writtenRecordOwner) && !namesOwnRecordDefect(citedDefectClass))
     return malformed('own_record_defect_unstated', citedDefectClass ?? 'none')
   return {
     kind: 'parsed',
@@ -164,7 +165,10 @@ export function decodeSubmitVerdict(
 /** The tool-result text for a rejected `submit_verdict` call: the exact invalid field and what it accepts. */
 export function submitVerdictRejectionText(
   { reason, detail }: SubmitVerdictRejection,
-  { confidenceOrder }: Pick<VerdictOffer, 'confidenceOrder'>,
+  {
+    confidenceOrder,
+    writtenRecordOwner,
+  }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner'>,
 ): string {
   const fixed = (rule: string): string =>
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (${reason}: ${detail}): ${rule} ` +
@@ -188,7 +192,7 @@ export function submitVerdictRejectionText(
     case 'citation_malformed':
       return fixed(`${detail} is invalid; ${citation} and no other keys.`)
     case 'own_record_defect_unstated':
-      return fixed(OWN_RECORD_DEFECT_TEXT)
+      return fixed(ownRecordDefectTextOf(writtenRecordOwner))
     default:
       return assertNever(reason, 'MalformedReplyReason')
   }

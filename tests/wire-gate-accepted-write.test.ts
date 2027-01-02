@@ -25,7 +25,11 @@ import {
   claimsOfLeads,
 } from '../src/server/verify/policy-corroboration/sealed-effect-claims.ts'
 import type { SpanVerification } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { writtenRecordOwnerOf } from '../src/server/verify/policy-corroboration/own-record-defect.ts'
+import {
+  decodeSubmitVerdict,
+  submitVerdictRejectionText,
+} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   settleTier2Assessment,
   type Tier2Assessment,
@@ -45,6 +49,13 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { seriousnessOf } from '../src/server/orchestration/judging-money.ts'
+import { cvssV31BaseScore, cvssV31Severity, cvssV31Vector } from '../src/shared/cvss-v31.ts'
+import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
+import {
+  assertNoHighImpact,
+  assertWarnsOfNoObservedChange,
+  NO_OBSERVED_CHANGE,
+} from './helpers/accepted-write-invariants.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
@@ -227,19 +238,27 @@ describe('what the lead and the reviewer are told', () => {
 
   test('the case file says no change was observed, and only on such a write', () => {
     const text = projectDefenseCaseFile(reviewOf(capsuleOf([write()])).doc)
+    assertWarnsOfNoObservedChange(text)
+    assert.match(text, /: x1 \(probe\) was answered 200;/)
     assert.match(
       text,
-      /^accepted write \(host-recorded\): x1 \(probe\), sent with a write method, was answered 200;/m,
-    )
-    assert.match(text, /no recorded exchange shows that server state changed\./)
-    assert.match(
-      text,
-      /For high, verify in the handler it called, and cite, the executable code that changes that state/,
+      /For high, verify in the handler it called, and cite, the executable code that changes server state/,
     )
     assert.match(text, /a guarded sibling handler shows nothing about this one/)
     const { effect, doc } = reviewOf(WITNESSED)
     assert.equal(effect.kind, 'state_delta')
-    assert.ok(!projectDefenseCaseFile(doc).includes('accepted write (host-recorded)'))
+    assert.doesNotMatch(projectDefenseCaseFile(doc), NO_OBSERVED_CHANGE)
+  })
+
+  test('a search sent like a write is never called one: the host says that it does not know', () => {
+    for (const probe of [
+      write({ method: 'POST', requestBody: '{"q":"plan"}', ...answering({ results: [] }) }),
+      write({ method: 'DELETE', requestBody: undefined, status: 204 }),
+    ]) {
+      const { doc, effect } = reviewOf(capsuleOf([probe]))
+      assert.equal(effect.kind, 'accepted_write')
+      assertWarnsOfNoObservedChange(projectDefenseCaseFile(doc), probe.method)
+    }
   })
 
   test('a witness that shows the change is argued before one that was only accepted', () => {
@@ -411,6 +430,62 @@ describe('what an accepted write may convict on', () => {
     }
   })
 
+  test('no class grades it at high impact, and the score, vector and severity are those of the capped metrics', () => {
+    const { snapshot, effect } = reviewed(write())
+    const shown = { kind: 'state_delta', probeExchangeId: 'p', plane: 'http_readback' } as const
+    const graded = (vulnClass: string, over: Parameters<typeof tier2CvssOf>[0]['effect']) =>
+      tier2CvssOf({
+        ...{ vulnClass, method: 'PATCH', effect: over, snapshot },
+        effectDataClass: 'sensitive',
+      })
+    const classes = VULN_TAXONOMY.map(({ id }) => id).filter(id => graded(id, effect) !== null)
+    for (const id of [
+      ...['bola', 'bfla', 'dual_tenant_abac', 'cross_tenant_data_access', 'mass_assignment'],
+      ...['missing_authentication', 'auth_bypass', 'temporal_revocation', 'jwt_forgery'],
+      ...['cryptographic_scope_replay', 'cross_surface_pivot', 'password_recovery'],
+    ])
+      assert.ok(classes.includes(id), `${id} is graded`)
+    // The names a sealed round stores its lead under, beside the registered classes they settle as.
+    const sealed = ['tenancy_canary', 'self_role_grant', 'exported_artifact_read', 'protocol_state']
+    for (const vulnClass of [...classes, ...sealed]) {
+      assertNoHighImpact({ vulnClass, method: 'PATCH', effect, snapshot })
+      const grade = graded(vulnClass, effect)!
+      assert.equal(grade.score, cvssV31BaseScore(grade.components), vulnClass)
+      assert.equal(grade.vector, cvssV31Vector(grade.components), vulnClass)
+      assert.equal(grade.severity, cvssV31Severity(grade.score), vulnClass)
+    }
+    // TP twin: the same write, shown to have landed, keeps its class's full impact.
+    for (const vulnClass of ['auth_bypass', 'jwt_forgery', 'cryptographic_scope_replay']) {
+      const landed = graded(vulnClass, { ...shown, changed: ['title'] })!
+      assert.match(landed.vector, /\/C:H\/I:H/, vulnClass)
+      assert.ok(landed.score > graded(vulnClass, effect)!.score, vulnClass)
+    }
+  })
+
+  test("a retry on the actor's own record claims no change, and owes its defect class all the same", () => {
+    const OWNED = { actor: 'is_owner', references: [{ name: 'user', value: 'u-1' }] } as const
+    const { effect } = reviewed(write())
+    const shown = { kind: 'state_delta', probeExchangeId: 'p', plane: 'http_readback' } as const
+    const rejectionOn = (on: Parameters<typeof writtenRecordOwnerOf>[1]): string => {
+      const offer = {
+        ...offerOf(['high', 'medium', 'low', 'open']),
+        writtenRecordOwner: writtenRecordOwnerOf(OWNED, on),
+      }
+      const citations = [{ path: 'src/items.js', startLine: 1, endLine: 1 }]
+      const parse = decodeSubmitVerdict(
+        { reasoning: 'The handler checks no owner.', confidence: 'high', citations },
+        offer,
+      )
+      assert.ok(parse.kind === 'malformed' && parse.reason === 'own_record_defect_unstated')
+      return submitVerdictRejectionText(parse, offer)
+    }
+    const accepted = rejectionOn(effect)
+    assert.match(accepted, /this write was addressed to the actor's own record/)
+    assert.doesNotMatch(accepted, /host recorded|changed/)
+    const landed = rejectionOn({ ...shown, changed: ['title'] })
+    assert.match(landed, /the host recorded that this write changed the actor's own record/)
+  })
+
   test('the claims a review carries name classes alone, never a change', () => {
     const claim = { vulnClass: 'bola', oracle: 'tenancy_canary' }
     const other = { vulnClass: 'bola', oracle: 'field_scope_rls' }
@@ -420,7 +495,7 @@ describe('what an accepted write may convict on', () => {
   })
 })
 
-describe('an answer given before the change was shown', () => {
+describe('an answer given on another effect than the final facts show', () => {
   const ACCEPTED_THEN = { kind: 'accepted_write', probeExchangeId: 'p', status: 200 } as const
   const SHOWN_NOW = {
     ...({ kind: 'state_delta', probeExchangeId: 'p', plane: 'http_readback' } as const),
@@ -437,11 +512,33 @@ describe('an answer given before the change was shown', () => {
       ...{ reply: null, retrievedExchangeIds: null, inspected: [] },
     },
   } as unknown as AnsweredFirstReview
-  const resumed = (now: BriefedCase['effect'], then: BriefedCase['effect']): string => {
-    // An acquittal is settled without the pass and its tally.
+  const CONVICTED = {
+    review: {
+      ...{ kind: 'assessed', verdict: { tier: 'judged' } },
+      ...{ reply: null, retrievedExchangeIds: null, inspected: [] },
+    },
+  } as unknown as AnsweredFirstReview
+  const GAINED = {
+    ...{ kind: 'authority_gain', probeExchangeId: 'p', change: 'read_opened' },
+  } as unknown as BriefedCase['effect']
+  const resumed = (
+    now: BriefedCase['effect'],
+    then: BriefedCase['effect'],
+    answer = ACQUITTED,
+  ): string => {
+    // An acquittal, and an answer argued again, are settled without the pass and its tally.
     const unused = undefined as never
-    return resumeFirstReview(unused, caseOn(now), caseOn(then), ACQUITTED, unused).kind
+    return resumeFirstReview(unused, caseOn(now), caseOn(then), answer, unused).kind
   }
+
+  test('a conviction on an authority gain is argued again once only an accepted write is left of it', () => {
+    for (const answer of [CONVICTED, ACQUITTED]) {
+      assert.equal(resumed(ACCEPTED_THEN, GAINED, answer), 'argue_again')
+      assert.equal(resumed(ACCEPTED_THEN, SHOWN_NOW, answer), 'argue_again')
+      assert.equal(resumed(GAINED, ACCEPTED_THEN, answer), 'argue_again')
+    }
+    assert.equal(resumed(GAINED, GAINED), 'stands')
+  })
 
   test('an acquittal of an accepted write is argued again once the wire shows its effect', () => {
     assert.equal(resumed(SHOWN_NOW, ACCEPTED_THEN), 'argue_again')
