@@ -49,6 +49,7 @@ import {
   privateModelProfiles,
   saveModelProfile,
 } from '../../src/server/runtime/llm/model-settings.ts'
+import type { ProviderAccountId } from '../../src/server/core/ids/provider-account-id.ts'
 import { saveModelProvider } from '../../src/server/runtime/llm/model-providers.ts'
 import type { Store } from '../../src/server/store.ts'
 import {
@@ -559,7 +560,7 @@ export async function ensureCliRuntimeModelProfiles(
     return { kind: 'unresolved', reason: 'the operator store has no usable model profile' }
   // Keys belong to providers: mirror each operator provider once (its key), then attach its models to it, so two
   // operator accounts on the same endpoint stay two providers with their own keys.
-  const mirroredProviders = new Map<string, string>()
+  const mirroredProviders = new Map<ProviderAccountId, string>()
   for (const p of profiles) {
     const operatorProfile = operator.modelProfileRows.find(p.id)
     const operatorProvider =

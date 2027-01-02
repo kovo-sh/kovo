@@ -4,6 +4,7 @@
  * through this repository. Endpoint, protocol and API key live on the referenced provider (`repos/model-providers.ts`).
  */
 import { and, desc, eq } from 'drizzle-orm'
+import type { ProviderAccountId } from '../../core/ids/provider-account-id.ts'
 import { modelProfiles } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
 import { WriteInvalidatedRows, type RowsSource } from './write-invalidated-rows.ts'
@@ -55,14 +56,14 @@ export class ModelProfilesRepository {
   }
 
   /** `(id, name)` of the workspace profiles that use the provider. */
-  listByProvider(providerId: string): Array<{ id: string; name: string }> {
+  listByProvider(accountId: ProviderAccountId): Array<{ id: string; name: string }> {
     return this.db
       .select({ id: modelProfiles.id, name: modelProfiles.name })
       .from(modelProfiles)
       .where(
         and(
           eq(modelProfiles.workspaceId, this.workspaceId),
-          eq(modelProfiles.providerId, providerId),
+          eq(modelProfiles.providerId, accountId),
         ),
       )
       .orderBy(desc(modelProfiles.priority), desc(modelProfiles.updatedAt))
@@ -70,14 +71,14 @@ export class ModelProfilesRepository {
   }
 
   /** Close the circuit of every model on a provider (its key was just replaced, so old key failures no longer apply). */
-  resetHealthForProvider(providerId: string): void {
+  resetHealthForProvider(accountId: ProviderAccountId): void {
     this.db
       .update(modelProfiles)
       .set({ healthState: 'closed', cooldownUntil: null, lastError: null })
       .where(
         and(
           eq(modelProfiles.workspaceId, this.workspaceId),
-          eq(modelProfiles.providerId, providerId),
+          eq(modelProfiles.providerId, accountId),
         ),
       )
       .run()

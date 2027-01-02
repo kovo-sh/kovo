@@ -5,6 +5,10 @@
  */
 import { and, asc, eq } from 'drizzle-orm'
 import type { ProviderProtocol } from '../../../domain.ts'
+import {
+  providerAccountIdText,
+  type ProviderAccountId,
+} from '../../core/ids/provider-account-id.ts'
 import { modelProviders } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
 import { WriteInvalidatedRows, type RowsSource } from './write-invalidated-rows.ts'
@@ -47,8 +51,8 @@ export class ModelProvidersRepository {
       .all()
   }
 
-  find(providerId: string): ModelProviderRow | undefined {
-    return this.db.select().from(modelProviders).where(this.inWorkspace(providerId)).get()
+  find(accountId: ProviderAccountId): ModelProviderRow | undefined {
+    return this.db.select().from(modelProviders).where(this.inWorkspace(accountId)).get()
   }
 
   /** Workspace providers on exactly this `(endpoint, protocol)`, most recently updated first. */
@@ -64,11 +68,15 @@ export class ModelProvidersRepository {
         ),
       )
       .all()
-      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+      .sort(
+        (a, b) =>
+          b.updatedAt - a.updatedAt ||
+          providerAccountIdText(a.id).localeCompare(providerAccountIdText(b.id)),
+      )
   }
 
   /** `(id, name)` for every workspace provider. */
-  listNames(): Array<{ id: string; name: string }> {
+  listNames(): Array<{ id: ProviderAccountId; name: string }> {
     return this.db
       .select({ id: modelProviders.id, name: modelProviders.name })
       .from(modelProviders)
@@ -91,28 +99,28 @@ export class ModelProvidersRepository {
     )
   }
 
-  insert(providerId: string, values: ModelProviderValues): void {
+  insert(accountId: ProviderAccountId, values: ModelProviderValues): void {
     this.db
       .insert(modelProviders)
-      .values({ ...values, id: providerId, workspaceId: this.workspaceId })
+      .values({ ...values, id: accountId, workspaceId: this.workspaceId })
       .run()
   }
 
   /** Workspace-scoped update (a foreign workspace's row is never touched). */
-  update(providerId: string, values: Partial<ModelProviderValues>): void {
-    this.db.update(modelProviders).set(values).where(this.inWorkspace(providerId)).run()
+  update(accountId: ProviderAccountId, values: Partial<ModelProviderValues>): void {
+    this.db.update(modelProviders).set(values).where(this.inWorkspace(accountId)).run()
   }
 
-  setKeyHealth(providerId: string, health: ModelProviderKeyHealth): void {
-    this.db.update(modelProviders).set(health).where(this.inWorkspace(providerId)).run()
+  setKeyHealth(accountId: ProviderAccountId, health: ModelProviderKeyHealth): void {
+    this.db.update(modelProviders).set(health).where(this.inWorkspace(accountId)).run()
   }
 
   /** Workspace-scoped delete; the `model_profiles.provider_id` foreign key refuses a provider still in use. */
-  delete(providerId: string): void {
-    this.db.delete(modelProviders).where(this.inWorkspace(providerId)).run()
+  delete(accountId: ProviderAccountId): void {
+    this.db.delete(modelProviders).where(this.inWorkspace(accountId)).run()
   }
 
-  private inWorkspace(providerId: string) {
-    return and(eq(modelProviders.id, providerId), eq(modelProviders.workspaceId, this.workspaceId))
+  private inWorkspace(accountId: ProviderAccountId) {
+    return and(eq(modelProviders.id, accountId), eq(modelProviders.workspaceId, this.workspaceId))
   }
 }
