@@ -14,7 +14,8 @@ const REFUSED = '.I' + 'd'
 
 export const invariant: RepoInvariant = {
   id: 'engine-template-id',
-  description: 'engine --format templates name an id .ID, the one spelling Docker and Podman accept',
+  description:
+    'engine --format templates name an id .ID, the one spelling Docker and Podman accept',
   check(ctx) {
     const out: string[] = []
     for (const file of ROOTS.flatMap(root => ctx.files(root))) {
