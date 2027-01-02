@@ -30,9 +30,11 @@
  * (`wire_unauthenticated_only`): one transient `401` proves nothing once that session is served again. `c60-09eca32ad1`:
  * `forced_session_invalidation` credits principal_b's ended session through the same entry.
  */
+import { foldTranscriptEntryOutcome } from '../../protocol/wire-outcome.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
+import { bindEvidence } from './evidence-binding.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { credentialHeaderEntries } from './request-credentials.ts'
 import {
@@ -56,17 +58,38 @@ type SealedArm = Pick<CustodyArm, 'ref'>
 /** Response headers whose unobserved or repeated reading leaves the read unreadable. */
 const READ_HEADERS = ['content-type', 'location'] as const
 
+/** An arm beside the request record the caller sealed it from, when its projection keeps one. */
+type RequestLine = Readonly<{ origin?: string | null; method: string; pathAndQuery: string }>
+type RecordedArm = SealedArm & { readonly fact?: RequestLine; readonly exchange?: RequestLine }
+
+/** Both arms sent the same request line and body to one origin: one target, even when its query has no single reading. */
+function sameRequestText(p: SealedWindow, a: RecordedArm, b: RecordedArm): boolean {
+  const [x, y] = [a.fact ?? a.exchange, b.fact ?? b.exchange]
+  if (x === undefined || y === undefined) return false
+  const body = ({ ref }: SealedArm): string | null => {
+    const text = p.view.rawBodyText(ref, 'request')
+    return 'kind' in text ? null : p.view.read(text)
+  }
+  const origin = { claim: x.origin ?? null, citation: y.origin ?? null }
+  return (
+    bindEvidence([{ dimension: 'origin', ...origin }]).bound &&
+    x.method === y.method &&
+    x.pathAndQuery === y.pathAndQuery &&
+    body(a) === body(b)
+  )
+}
+
 /**
  * Whether `later` may relate to `anchor` over `axis` (veto polarity). `bind()` reports its first unobserved axis ahead
  * of any contradiction, so each axis is read alone: a contradicted one rules `later` out, as does an unbound `object`
  * on a decided origin and operation (another exact target; a path may alias, so only alias-aware vetoes read other
- * routes). Everything else (bound, or undecidable) may relate.
+ * routes), unless both sent the same request text. Everything else (bound, or undecidable) may relate.
  */
 export function mayRelate(
   p: SealedWindow,
   axis: readonly Axis[],
-  anchor: SealedArm,
-  later: SealedArm,
+  anchor: RecordedArm,
+  later: RecordedArm,
 ): boolean {
   const on = (d: Axis) => p.view.bind(anchor.ref, later.ref, [d], { baseline: null })
   const contradicts = (d: Axis): boolean => {
@@ -77,7 +100,7 @@ export function mayRelate(
   const decided = (d: Axis): boolean => !('kind' in on(d)) || contradicts(d)
   const otherTarget =
     axis.includes('object') && 'kind' in on('object') && decided('origin') && decided('operation')
-  return !otherTarget
+  return !otherTarget || sameRequestText(p, anchor, later)
 }
 
 /** Whether `arm`'s request carried a principal credential: a credential header or any broker custody atom. */
@@ -166,11 +189,36 @@ function wholeOnWire(p: SealedWindow, arm: SealedArm, kind: WireGoneKind): boole
   return (envelope === 'complete' || envelope === 'absent') && readHeadersOnce(p, arm)
 }
 
+/**
+ * A request whose only undecided part is its query (a repeated key, a second `?`) was still answered once: the response is
+ * a whole `ok` on its own status, media type and body, and the body repeats no JSON key.
+ */
+function answeredOkDespiteQuery({ view }: SealedWindow, { ref }: SealedArm): boolean {
+  const operation = view.decodedOperation(ref)
+  if (operation.ok) return false
+  const isQueryUndecided =
+    operation.reason === 'query_duplicate_key' || operation.reason === 'query_second_question_mark'
+  const walked = view.walkPayload(ref, 'response', '')
+  const hasTwoReadings = walked.kind === 'unwalked' && walked.fact.kind === 'contradicted'
+  const [body, type] = [
+    view.rawBodyText(ref, 'response'),
+    view.wireHeaders(ref, 'response', 'content-type'),
+  ]
+  if (!isQueryUndecided || hasTwoReadings || 'kind' in body || 'kind' in type) return false
+  const responseHeaders = Object.fromEntries(type.map(v => ['content-type', view.read(v)]))
+  const step = { status: view.read(view.status(ref)), method: 'GET', responseHeaders }
+  return outcomeIsWholeOk(foldTranscriptEntryOutcome({ step: { ...step, body: view.read(body) } }))
+}
+
 /** A whole, readable sealed `2xx` `ok` (never a `207` / `208` or a partial envelope; a complete body; each read header
  * observed once). */
 export function wholeOkRead(p: SealedWindow, arm: SealedArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind !== 'ok' || o.payload === 'partial' || !outcomeIsWholeOk(o.outcome)) return false
+  const isWholeOk =
+    o.kind === 'ok'
+      ? o.payload !== 'partial' && outcomeIsWholeOk(o.outcome)
+      : o.kind === 'unsealed' && answeredOkDespiteQuery(p, arm)
+  if (!isWholeOk) return false
   if (p.view.envelope(arm.ref).kind !== 'complete') return false
   return readHeadersOnce(p, arm)
 }
