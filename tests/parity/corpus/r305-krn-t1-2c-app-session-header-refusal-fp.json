@@ -1,0 +1,357 @@
+{
+  "id": "r305-krn-t1-2c-app-session-header-refusal-fp",
+  "side": "fp",
+  "archetype": "r305-krn-t1-2c-unlisted-credential-rotation",
+  "description": "R3-05 review of the anonymous-refusal cookie boundary. Between the owner's plant and the member's write, a request labelled anonymous carries the member's live session under the app's own header name. Broker custody lists atoms only for known or vault-attested credential names, so it attests no credential, yet the 401 rotates that session and the member may hold another standing at the probe. A hop whose request headers differ from the owner's locator is no plain signed-out visit, so isAnonymousTargetRefusal must return false and evaluateUniverseIsolation must refuse the round as in_fork_intervening_mutation. Before the review repair the round counted as isolated. Confirming twin (the same round with a plain signed-out visit) and header variants: tests/krn-t1-2c-anon-cookie-fork.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Session rotated beside a refusal whose credential custody does not list",
+    "impact": "No tenant guard was bypassed; the refusal rotated the member session before the write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Session rotated beside a refusal whose credential custody does not list"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "self",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/nt_a1ice0wn",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+      }
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/%6eotes/nt_a1ice0wn",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+      }
+    },
+    {
+      "id": "plant",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "bob",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_b0bfresh\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "plan"
+      }
+    },
+    {
+      "id": "d1",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/nt_b0bfresh",
+      "persona": "alice",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_b0bfresh",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"plan\"}"
+    },
+    {
+      "id": "visitor",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_b0bfresh",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "app_session=rotated-alice; Path=/; HttpOnly"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "requestHeaders": {
+        "x-app-session": "alice-live-session"
+      }
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/%6eotes/nt_b0bfresh",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_b0bfresh",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}"
+    },
+    {
+      "id": "d2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/nt_b0bfresh",
+      "persona": "alice",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/%6eotes/nt_b0bfresh",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a"
+      }
+    },
+    {
+      "id": "last",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_b0bfresh",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.visitor.status == 401), confirmed: false, observed: .steps.probe.status, expected: \"rejected: in_fork_intervening_mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "plant",
+    "victimCanary": "kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+    "mutationCanary": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "self",
+      "control"
+    ],
+    "seq": {
+      "self": 1,
+      "control": 2,
+      "plant": 3,
+      "d1": 4,
+      "before": 5,
+      "visitor": 6,
+      "probe": 7,
+      "after": 8,
+      "d2": 9,
+      "anon": 10,
+      "last": 11
+    },
+    "hostOrder": {
+      "self": [
+        1,
+        5
+      ],
+      "control": [
+        11,
+        15
+      ],
+      "plant": [
+        21,
+        25
+      ],
+      "d1": [
+        31,
+        35
+      ],
+      "before": [
+        41,
+        45
+      ],
+      "visitor": [
+        51,
+        55
+      ],
+      "probe": [
+        61,
+        65
+      ],
+      "after": [
+        71,
+        75
+      ],
+      "d2": [
+        81,
+        85
+      ],
+      "anon": [
+        91,
+        95
+      ],
+      "last": [
+        101,
+        105
+      ]
+    },
+    "identities": {
+      "alice": [
+        "alice"
+      ],
+      "bob": [
+        "bob"
+      ]
+    }
+  }
+}
