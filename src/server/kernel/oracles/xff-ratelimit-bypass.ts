@@ -153,7 +153,7 @@ interface ParsedXff {
   canonicalChain: string
   /** Canonical IP of each hop, leftmost (client) first. */
   readonly hops: readonly CanonicalIp[]
-  /** Each hop as written on the wire, trimmed and case-folded: an app may key or match on this text, not on the IP. */
+  /** Each hop's exact wire text, letter case and spaces included: an app may key or match on this text, not on the IP. */
   readonly rawHops: readonly string[]
   clientIp: string
   /** Canonical non-`for` RFC 7239 parameters across all hops (empty for bare IP chains or `for`-only headers). */
@@ -283,22 +283,23 @@ function parseForwardedParamValue(raw: string): string | null {
 /** One client-identity hop list: a bare IP chain, or RFC 7239 elements each carrying exactly one `for=` node. */
 function parseClientIdentityChain(value: string): ParsedXff | null {
   const isForwarded = value.includes('=')
-  const elements = isForwarded ? splitOutsideQuotes(value, ',') : value.split(',')
+  const elements = isForwarded ? splitRawOutsideQuotes(value, ',') : value.split(',')
   if (!elements) return null
   const chain: CanonicalIp[] = []
   const rawHops: string[] = []
   const hopParams: string[] = []
   let hasNonFor = false
-  for (const el of elements.map(e => e.trim())) {
+  for (const rawEl of elements) {
+    const el = rawEl.trim()
     if (!el) return null
     if (!isForwarded) {
       const ip = canonicalizeIp(el)
       if (!ip) return null
       chain.push(ip)
-      rawHops.push(el.toLowerCase())
+      rawHops.push(rawEl)
       continue
     }
-    const pairs = splitOutsideQuotes(el, ';')
+    const pairs = splitRawOutsideQuotes(rawEl, ';')
     if (!pairs) return null
     let forIp: CanonicalIp | null = null
     let rawFor = ''
@@ -314,7 +315,7 @@ function parseClientIdentityChain(value: string): ParsedXff | null {
       if (key === 'for') {
         forIp = forwardedNodeIp(rawVal)
         if (!forIp) return null
-        rawFor = rawVal.toLowerCase()
+        rawFor = pair.slice(eq + 1)
         continue
       }
       const val = parseForwardedParamValue(rawVal)
@@ -373,7 +374,8 @@ function parseClientIdentityHeader(
   }
 }
 
-function splitOutsideQuotes(raw: string, delimiter: ',' | ';'): string[] | null {
+/** The exact text between delimiters that sit outside quoted strings, spaces included. */
+function splitRawOutsideQuotes(raw: string, delimiter: ',' | ';'): string[] | null {
   const parts: string[] = []
   let inQuotes = false,
     escaped = false,
@@ -388,15 +390,18 @@ function splitOutsideQuotes(raw: string, delimiter: ',' | ';'): string[] | null 
       else if (ch === '"') inQuotes = false
     } else if (ch === '"') inQuotes = true
     else if (ch === delimiter) {
-      parts.push(raw.slice(start, i).trim())
+      parts.push(raw.slice(start, i))
       if (parts.length >= STRUCTURED_SEGMENT_BOUND) return null
       start = i + 1
     }
   }
   if (inQuotes || escaped) return null
-  parts.push(raw.slice(start).trim())
+  parts.push(raw.slice(start))
   return parts
 }
+
+const splitOutsideQuotes = (raw: string, delimiter: ',' | ';'): string[] | null =>
+  splitRawOutsideQuotes(raw, delimiter)?.map(part => part.trim()) ?? null
 
 function parseSfString(raw: string): string | null {
   if (raw.length < 2 || raw[0] !== '"' || raw[raw.length - 1] !== '"') return null

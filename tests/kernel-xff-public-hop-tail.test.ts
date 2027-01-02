@@ -65,17 +65,13 @@ describe('xff_ratelimit_bypass fixed trailing hops', () => {
       }
   })
 
-  it('confirms on three ordinary public hops, whatever the IP version or hex case', () => {
+  it('confirms on three ordinary public hops, whatever the IP version', () => {
     assert.equal(verdict('8.8.8.3, 8.8.8.2, 8.8.8.1').confirmed, true)
     assert.equal(
       verdict('for=8.8.8.3, for=8.8.8.2, for="8.8.8.1:443"', {}, 'forwarded').confirmed,
       true,
     )
-    const upper = '8.8.8.3, 8.8.8.2, 2606:4700::ABCD'
-    assert.equal(
-      verdict('8.8.8.3, 8.8.8.2, 2606:4700::abcd', { s1: upper, s2: upper }).confirmed,
-      true,
-    )
+    assert.equal(verdict('8.8.8.3, 8.8.8.2, 2606:4700::abcd').confirmed, true)
   })
 
   it('rejects a tail that holds a hop a standard library calls private', () => {
@@ -94,10 +90,27 @@ describe('xff_ratelimit_bypass fixed trailing hops', () => {
     for (const [header, base, other] of [
       ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 8.8.8.1', '8.8.8.3, 8.8.8.2, ::ffff:8.8.8.1'],
       ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 2606:4700::1', '8.8.8.3, 8.8.8.2, 2606:4700:0:0::1'],
+      ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 2606:4700::abcd', '8.8.8.3, 8.8.8.2, 2606:4700::ABCD'],
+      [
+        'x-forwarded-for',
+        '8.8.8.3, 8.8.8.2, 2606:4700::abcd',
+        '8.8.8.3, 8.8.8.2,  2606:4700::abcd',
+      ],
+      ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 8.8.8.1', '8.8.8.3, 8.8.8.2 , 8.8.8.1'],
       [
         'forwarded',
         'for=8.8.8.3, for=8.8.8.2, for=8.8.8.1',
         'for=8.8.8.3, for=8.8.8.2, for="8.8.8.1:80"',
+      ],
+      [
+        'forwarded',
+        'for=8.8.8.3, for=8.8.8.2, for="[2606:4700::abcd]"',
+        'for=8.8.8.3, for=8.8.8.2, for="[2606:4700::ABCD]"',
+      ],
+      [
+        'forwarded',
+        'for=8.8.8.3, for=8.8.8.2, for=8.8.8.1',
+        'for=8.8.8.3, for=8.8.8.2 , for=8.8.8.1',
       ],
     ] as const) {
       for (const arms of [['s1', 's2'], ['b2', 'b3'], ['s2'], ['c1']] as const) {

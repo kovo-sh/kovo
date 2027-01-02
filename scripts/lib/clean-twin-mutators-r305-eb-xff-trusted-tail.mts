@@ -21,6 +21,15 @@ import {
 /** The fuzz oracle of a JSON-plain `XffRateLimitBypassInput`, replayed by `tests/clean-twin-xff-trusted-tail.test.ts`. */
 export const XFF_ORACLE = 'xff_ratelimit_bypass'
 
+/** Which arms write the nearest hop in a second spelling. */
+const RESPELLED_ARMS = [
+  'spoofed_arms',
+  'spoofed',
+  'follow_up',
+  'later_baseline',
+  'control',
+] as const
+
 export const R305_EB_VARIANTS = {
   /** The address every arm carries in place of the nearest fixed hop. */
   skipTrailingHop: [
@@ -40,7 +49,11 @@ export const R305_EB_VARIANTS = {
     '::ffff:8.8.8.8',
   ],
   /** The arms that write the nearest hop as IPv4-mapped IPv6. */
-  respellTrailingHop: ['spoofed_arms', 'spoofed', 'follow_up', 'later_baseline', 'control'],
+  respellTrailingHop: RESPELLED_ARMS,
+  /** The arms that write the nearest hop, an IPv6 address, in upper-case hex. */
+  recaseTrailingHop: RESPELLED_ARMS,
+  /** The arms that put one more space before the nearest hop. */
+  padTrailingHop: RESPELLED_ARMS,
 } as const
 export type R305EBMutatorName = keyof typeof R305_EB_VARIANTS
 type Variant<N extends R305EBMutatorName> = (typeof R305_EB_VARIANTS)[N][number]
@@ -89,27 +102,39 @@ const skipTrailingHop =
       withHops(s, hops => hops.with(-1, address)),
     )
 
-const respellTrailingHop =
-  (v: Variant<'respellTrailingHop'>): Mutate =>
+/** Every arm ends in `base(hop)`, except the arms `v` names, which end in `respell` of it. */
+const respelling =
+  (respell: (hop: string) => string, base: (hop: string) => string = hop => hop) =>
+  (v: (typeof RESPELLED_ARMS)[number]): Mutate =>
   s =>
     lift(
       s,
-      withHops(s, (hops, arm) =>
-        arm === v || (v === 'spoofed_arms' && (arm === 'spoofed' || arm === 'follow_up'))
-          ? hops.with(-1, `::ffff:${hops.at(-1)!}`)
-          : hops,
-      ),
+      withHops(s, (hops, arm) => {
+        const hop = base(hops.at(-1)!)
+        const named =
+          arm === v || (v === 'spoofed_arms' && (arm === 'spoofed' || arm === 'follow_up'))
+        return hops.with(-1, named ? respell(hop) : hop)
+      }),
     )
+
+const respellTrailingHop = respelling(hop => `::ffff:${hop}`)
+const recaseTrailingHop = respelling(
+  hop => hop.toUpperCase(),
+  () => '2606:4700::abcd',
+)
+const padTrailingHop = respelling(hop => ` ${hop}`)
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
   order: 100,
   variants: R305_EB_VARIANTS,
-  factories: { skipTrailingHop, respellTrailingHop },
+  factories: { skipTrailingHop, respellTrailingHop, recaseTrailingHop, padTrailingHop },
   families: {
     skipTrailingHop: 'r305_eb_xff_trusted_tail',
     respellTrailingHop: 'r305_eb_xff_trusted_tail',
+    recaseTrailingHop: 'r305_eb_xff_trusted_tail',
+    padTrailingHop: 'r305_eb_xff_trusted_tail',
   },
 } as const satisfies ParameterizedMutatorFamily<R305EBMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
