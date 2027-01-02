@@ -22,7 +22,7 @@
     "src/server/kernel/receipts/proof-receipt-7.ts": 2,
     "src/server/kernel/support/econ-binding.ts": 1,
     "src/server/kernel/support/hydrate-3.ts": 1,
-    "src/server/kernel/support/hydrate-5.ts": 1,
+    "src/server/kernel/support/hydrate-5.ts": 2,
     "src/server/kernel/support/hydrate-6.ts": 3,
     "src/server/kernel/support/hydrate-7.ts": 2,
     "src/server/proof-kernel/control-extra-key-custody.ts": 1,

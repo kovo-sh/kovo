@@ -3,7 +3,6 @@ import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-js
 import { ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
-import { recordPrecedes } from '../oracles/family-1.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
@@ -268,19 +267,19 @@ function hydrateEconomic(h: HCtx): void {
       ? (out.actions as unknown[]).filter((a): a is HRec => isRecObj(a) && isPosTs(a.timestampMs))
       : []
     const actIds = new Set(acts.map(a => a.id)),
-      maxTs = acts.length > 0 ? Math.max(...acts.map(a => a.timestampMs)) : null
+      minTs = acts.length > 0 ? Math.min(...acts.map(a => a.timestampMs)) : null
+    const maxTs = acts.length > 0 ? Math.max(...acts.map(a => a.timestampMs)) : null
     const readOk = (e: HEntry): boolean =>
       !actIds.has(e.exchangeId) &&
       is2xx(e.step.status) &&
       isPosTs(e.timestampMs) &&
       stepReadsState(e.step)
     if (!h.explicit.has('baselineReadback')) {
-      const reads = mapIds(
+      const base = mapIds(
         [...econCtx.preChainControlExchangeIds, ...(econCtx.citedExchangeIds ?? [])],
         idx.entriesById,
-      ).flatMap(e => (readOk(e) ? [toOracleRecord(e, fallbackSig)] : []))
-      const base = reads.find(r => acts.every(a => recordPrecedes(r, a)))
-      if (base) out.baselineReadback = base
+      ).find(e => readOk(e) && (minTs === null || e.timestampMs! <= minTs))
+      if (base) out.baselineReadback = toOracleRecord(base, fallbackSig)
     }
     if (!h.explicit.has('finalReadback')) {
       const baseId = recOf(h, 'baselineReadback')?.id

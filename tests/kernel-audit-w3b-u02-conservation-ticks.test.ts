@@ -91,7 +91,7 @@ async function shop(
 /** The verdict as `settleTerminalOracle` asks for it: bound reads, and the round's writes named by no one. */
 function verdict(
   factLog: HostFactLog,
-  ids: { base: string; fin: string; writes: readonly string[] },
+  ids: { base?: string; fin: string; writes: readonly string[] },
 ) {
   const { base, fin, writes } = ids
   const cited = factLog.orderedExchanges().map(f => f.exchangeId)
@@ -100,7 +100,10 @@ function verdict(
     {
       kind: 'v8_family',
       family: 'economic_conservation',
-      rawInput: { equation: 'underpaid_fulfillment', baselineReadback: base, finalReadback: fin },
+      rawInput: {
+        ...{ equation: 'underpaid_fulfillment', finalReadback: fin },
+        ...(base === undefined ? {} : { baselineReadback: base }),
+      },
       econCtx: {
         preChainControlExchangeIds: [],
         termHopExchangeIds: writes,
@@ -156,6 +159,15 @@ describe('real egress: hops that share one millisecond', () => {
     assert.equal(v.confirmed, true, v.reason)
     const unstamped = verdict(withoutRunOrder(factLog), { base, fin, writes })
     assert.equal(unstamped.confirmed, false, 'one shared millisecond alone orders nothing')
+  })
+
+  test('TP twin: a baseline the host picks itself confirms in one shared millisecond', async t => {
+    const { factLog, send, checkout } = await shop(t)
+    await send('GET')
+    const writes = [await checkout()]
+    const fin = await send('GET')
+    const v = verdict(factLog, { fin, writes })
+    assert.equal(v.confirmed, true, v.reason)
   })
 
   test('clean twin: an app that charges the whole total is not confirmed', async t => {
@@ -298,22 +310,55 @@ describe('the baseline read the host picks itself', () => {
     }
   }
 
-  test('strictly before the first action, never in its millisecond', () => {
-    const read = (ms: number) => entry('base', 'GET', ms, null)
-    const rest = [entry('w1', 'POST', 5, null), entry('fin', 'GET', 9, null)]
-    assert.equal(picked([read(4), ...rest]).base, 'base')
-    assert.equal(picked([read(5), ...rest]).base, undefined)
+  const windowErr = (entries: readonly HydratableEntry[]) => {
+    const [b, a, f] = ['base', 'w1', 'fin'].map(id =>
+      toOracleRecord(
+        entries.find(e => e.exchangeId === id)!,
+        '',
+      ),
+    )
+    return checkConservationWindow({
+      verifySignature: () => true,
+      baselineReadback: b!,
+      actions: [a!],
+      finalReadback: f!,
+    })
+  }
+
+  test('a read of the millisecond of the action is a baseline only under the run-wide order', () => {
+    const entries = (base: Order, act: Order, fin: Order) => [
+      entry('base', 'GET', 5, base),
+      entry('w1', 'POST', 5, act),
+      entry('fin', 'GET', 9, fin),
+    ]
+    const ordered = entries([1, 2], [3, 4], [5, 6])
+    assert.equal(picked(ordered).base, 'base')
+    assert.equal(windowErr(ordered), null)
+    for (const unordered of [entries(null, null, null), entries([1, 3], [2, 4], [5, 6])]) {
+      assert.equal(picked(unordered).base, 'base')
+      assert.equal(windowErr(unordered), PRECEDES)
+    }
   })
 
-  test('never after a setup write, also one that landed first', () => {
+  test('FP pin: a straddling read is refused by the window, never swapped for an older one', () => {
+    const entries = [
+      entry('base', 'GET', 5, [5, 7]),
+      entry('older', 'GET', 0, [1, 2]),
+      entry('w1', 'POST', 5, [6, 8]),
+      entry('fin', 'GET', 9, [9, 10]),
+    ]
+    assert.equal(picked(entries).base, 'base')
+    assert.equal(windowErr(entries), PRECEDES)
+  })
+
+  test('a setup write stays an action, also one that landed first', () => {
     const entries = (setup: Order, base: Order) => [
       entry('w0', 'POST', 0, setup),
       entry('base', 'GET', 0, base),
       entry('w1', 'POST', 0, [5, 6]),
       entry('fin', 'GET', 0, [7, 8]),
     ]
-    const refused = { base: undefined, actions: ['w0', 'w1'] }
-    assert.deepEqual(picked(entries([1, 2], [3, 4])), refused)
-    assert.deepEqual(picked(entries([1, 3], [2, 4])), refused)
+    assert.deepEqual(picked(entries([1, 2], [3, 4])).actions, ['w0', 'w1'])
+    assert.deepEqual(picked(entries([1, 3], [2, 4])).actions, ['w0', 'w1'])
   })
 })
