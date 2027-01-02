@@ -27,7 +27,7 @@
  * trigger to the `low` / `principal_b` persona the host sends it as.
  *
  * Planning is pure. `armStoredSink` runs each step on an isolated sub-round (`withHostSendScope`) and seals it; the
- * `browser_exec` builder adopts one only on a kernel confirmation (`auto-armer/families/stored-sink.ts`). Telemetry and
+ * `browser_exec` builder adopts one only on a kernel confirmation (`projector/stored-sink-adopt.ts`). Telemetry and
  * notes never carry nonce or marker plaintext.
  */
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
@@ -63,7 +63,7 @@ import {
   STORED_SINK_COUNTER,
   type StoredSinkAdoption,
   type StoredSinkAttempt,
-} from '../auto-armer/families/stored-sink.ts'
+} from '../projector/stored-sink-adopt.ts'
 
 export type StoredSinkStep =
   | { readonly kind: 'render_as'; readonly persona: string }

@@ -11,6 +11,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
 import {
   isOobLabel,
   labelToOracle,
@@ -402,6 +403,15 @@ export function resolveKernelVulnClass(
   if ((listed || settlesOnWebhookRule(oracle)) && kernelResolves(oracle)) return oracle
   const fallback = resolveOracleRoute(oracle)?.kernelVulnClass
   return fallback !== undefined && settles(fallback) ? fallback : null
+}
+
+/** {@link resolveKernelVulnClass} over the specs `core`'s own kernel resolves. */
+export function kernelVulnClassOf(
+  core: { readonly kernel: Pick<BoundKernel, 'terminalOracles'> },
+  oracle: string,
+): string | null {
+  const specs = core.kernel.terminalOracles
+  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
 }
 
 /**

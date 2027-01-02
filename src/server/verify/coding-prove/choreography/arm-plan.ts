@@ -2,8 +2,8 @@
  * A declared proof call's resolved plan (`layer: verify`, pure; host steering only, never a verdict input): the
  * settlement arm its DECLARED oracle + mode dispatch to (the resolved canonical route's settlement kind, never a raw
  * name) and whether that kernel consumes a host anonymous control at all (the registry `+anon` mode contract). A leaf
- * over the oracle routing table: `spine.ts` dispatches the plan, and an offline reader (the Proof-GT replay's arm
- * audit) resolves one without loading the choreography runtime.
+ * over the oracle routing table: `prove-host-settlement.ts` dispatches the plan, and an offline reader (the Proof-GT
+ * replay's arm audit) resolves one without loading the choreography runtime.
  */
 import type { ProveSettlementKind } from '../oracle-spec-registry.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -72,7 +72,6 @@ export type AutoArmerPlan =
     }
 
 export type ResolvedAutoArmerPlan = Extract<AutoArmerPlan, { readonly kind: 'resolved' }>
-export type UnroutedAutoArmerPlan = Extract<AutoArmerPlan, { readonly kind: 'unrouted' }>
 
 /** The dispatch key of a plan: its arm, or `unrouted`. */
 export type ArmerDispatchKey = SettlementArm | 'unrouted'
