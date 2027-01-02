@@ -26,7 +26,8 @@
  *     only on their own forks and only when both setups re-prove it (`support/twin-state-binding.ts`);
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
- *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
+ *     `k < min` is a lost update (unless the replies name only `k` commits, `support/separate-commits.ts`),
+ *     `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
  *     Over-admission reads `serialSuccesses` as the state limit, so no serial write may be refused before an
  *     identical settled write, and one refusal must be no `429` (a rate limiter need not send `Retry-After`).
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
@@ -54,6 +55,7 @@ import {
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { rpcReadTransport } from '../support/protocol-state-arms-view.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { provesSeparateCommits, type ConservedLeaf } from '../support/separate-commits.ts'
 import {
   foldOutcome,
   foldStatus,
@@ -442,6 +444,14 @@ function committedAmount(m: WitnessedWireExchange, path: string): number | null 
   return set.truncated ? null : wireLeafNumberAt(set.leaves, path)
 }
 
+/** FP-36: one commit answered several burst requests (a coalesced duplicate), so no update is shown lost. */
+const sharedCommitReject = (evidence: Record<string, unknown>): EconomicConservationVerdict =>
+  reject(
+    'burst_insufficient_successes',
+    'the burst replies name no more separate commits than the leaf moved (one coalesced write)',
+    evidence,
+  )
+
 /**
  * Exact per-commit reconciliation of a workload with an attested committed-amount path. Returns `null` only for
  * byte-identical requests whose accepted operations all committed the SAME amount, with an exactly reconciling serial
@@ -449,6 +459,7 @@ function committedAmount(m: WitnessedWireExchange, path: string): number | null 
  */
 function reconcileCommitted(
   c: ConservationCustody,
+  leaf: ConservedLeaf,
   path: string,
   s: ConservationTwin,
   b: ConservationTwin,
@@ -516,6 +527,12 @@ function reconcileCommitted(
       full,
     )
   }
+  const signed = (xs: readonly (number | null)[]) => xs.map(x => sign * (x as number))
+  const [serial, burst] = [
+    { writes: okS, requests: okS.map(c.identity), moved: signed(amtS) },
+    { writes: okB, requests: okB.map(c.identity), moved: signed(amtB) },
+  ]
+  if (!provesSeparateCommits({ leaf, serial, burst, effect: dB })) return sharedCommitReject(full)
   return verdict(
     true,
     'lost_update',
@@ -730,13 +747,14 @@ export function evaluateEconomicConservation(
   if (bOk < 2)
     return reject('burst_insufficient_successes', 'the burst needs >= 2 successful mutations')
   // Equal success counts never imply equal committed value: only a strictly homogeneous workload may use the unit delta.
+  const leaf = { path: input.leafPath, start: sb }
   const amountPath = input.committedAmountLeafPath,
     base = { leafPath: input.leafPath, serialSuccesses: sOk, burstSuccesses: bOk }
   if (amountPath !== undefined) {
     if (typeof amountPath !== 'string' || !LEAF_PATH_RE.test(amountPath)) {
       return reject('invalid_leaf_path', 'invalid committed-amount leaf path')
     }
-    const settledVerdict = reconcileCommitted(c, amountPath, s, b, sa - sb, ba - bb, base)
+    const settledVerdict = reconcileCommitted(c, leaf, amountPath, s, b, sa - sb, ba - bb, base)
     if (settledVerdict) return settledVerdict
   } else if (new Set(s.mutations.map(m => c.identity(m))).size !== 1) {
     return reject(
@@ -787,6 +805,13 @@ export function evaluateEconomicConservation(
       'every serial refusal was a throttle, or one passed before an identical write settled: no state limit is proven',
       evidence,
     )
+  const writesOf = (t: ConservationTwin) => {
+    const writes = t.mutations.filter(c.settled)
+    return { writes, requests: writes.map(c.identity), moved: writes.map(() => unit) }
+  }
+  const replies = { leaf, serial: writesOf(s), burst: writesOf(b), effect: ba - bb }
+  if (subRule === 'lost_update' && !provesSeparateCommits(replies))
+    return sharedCommitReject(evidence)
   return verdict(
     true,
     subRule,

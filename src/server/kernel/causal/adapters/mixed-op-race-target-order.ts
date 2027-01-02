@@ -28,6 +28,7 @@ import {
   strictlyBeforeByHostOrder,
   type HostOrderArm,
 } from '../../support/host-order.ts'
+import { senderIdentity } from '../../support/sender-credentials.ts'
 import { isSessionCaptureHeader } from '../../../core/http/credential-headers.ts'
 import { isVolatileTransportHeader } from '../../../core/http/header-read.ts'
 import type { MixedOpRaceEffectInput, RaceReadback } from '../effects/event-plane-race-effect.ts'
@@ -89,7 +90,8 @@ interface RaceOperation {
   readonly origin: string
   readonly key: string
   readonly atoms: readonly SlotAtom[]
-  readonly actor: string | null
+  /** The attested actor and its non-cookie credentials ({@link senderIdentity}). */
+  readonly sender: string
   /** Its cookies in name order, each with where its value comes from ({@link CookieLedger}). */
   readonly cookies: readonly SentCookie[]
   /** The header plane ({@link shapingHeaders}); `null`: unread, so it equals no other request's. */
@@ -100,7 +102,7 @@ interface RaceOperation {
   readonly keyed: KeyedRequest
   /** The request names several list elements, or no plane grammar reads it: it may tell objects apart by position. */
   readonly listed: boolean
-  /** The operation on its exact target (`operationKey` folds id segments and reads no query, body or header value). */
+  /** The operation on its exact target by its sender (`operationKey` folds ids and reads no query, body or header). */
   readonly exact: string
   readonly sent: number
 }
@@ -192,12 +194,13 @@ function raceOperation(
     )
   const sentHeaders = [...(headers ?? [])].sort(([a], [b]) => (a < b ? -1 : 1))
   const cookies = cookiesOf(arm, jar)
+  const sender = senderIdentity(fact)
   const beside = [...sentHeaders.map(([, v]) => v), ...cookies.map(c => c.value)]
   return {
     origin: fact.origin,
     key: fact.operationKey,
     atoms,
-    actor: fact.canonicalActor,
+    sender,
     cookies,
     headers,
     stated: [...atoms, ...beside.map(v => ({ value: statedValue(v) }))],
@@ -208,6 +211,7 @@ function raceOperation(
       fact.operationKey,
       atoms.map(a => [a.at, a.value]),
       sentHeaders,
+      sender,
     ]),
     sent: stampsOf(arm)?.sent ?? Infinity,
   }
@@ -260,12 +264,12 @@ const cookiesOf = (arm: CustodyArm, { issued, kept }: CookieLedger): readonly Se
   })
 
 /**
- * The same actor with the same cookies. A cookie value may differ only as an opaque one the app rotated itself (a rolling
- * session): a readable one it set (`seats=2`, `mode=waitlist`) is state, whoever issued it. So is one that two runs kept
+ * The same actor with the same credentials and cookies. A cookie value may differ only as an opaque one the app rotated
+ * itself (a rolling session): a readable one it set (`seats=2`, `mode=waitlist`) is state, whoever issued it. So is one that two runs kept
  * and a third did not: length alone never tells a session from a long or encoded mode (`mode=overbooking-allowed`).
  */
 const sameSender = (b: RaceOperation, t: RaceOperation): boolean =>
-  b.actor === t.actor &&
+  b.sender === t.sender &&
   b.cookies.length === t.cookies.length &&
   b.cookies.every((x, i) => {
     const y = t.cookies[i]!
@@ -342,19 +346,24 @@ function relateOperation(
   return { to, from, at, ops }
 }
 
-/** `twin` is `burst` with its objects renamed one to one: slots that share an object in one run share it in the other. */
+/**
+ * `twin` is `burst` slot for slot, its objects renamed one to one: slots that share an object in one run share it in the
+ * other.
+ */
 function sameObjectRelation(
   burst: readonly RaceOperation[],
   twin: readonly RaceOperation[],
 ): Renaming | null {
   // One key may be sent by several actors (two members redeem one code), so a slot's twin has its sender too.
   const pairs = (x: RaceOperation, y: RaceOperation) => x.key === y.key && sameSender(x, y)
-  if (!twin.every(t => burst.some(b => pairs(b, t)))) return null
+  if (twin.length !== burst.length) return null
+  const matched = new Set<number>()
   let known: Renaming | null = NO_RENAMING
   for (const b of burst) {
-    const t = twin.find(o => pairs(b, o))
-    if (t === undefined) return null
-    known = relateOperation(b, t, known, (x, y) => x.names || x.value === y.value)
+    const at = twin.findIndex((o, i) => !matched.has(i) && pairs(b, o))
+    if (at < 0) return null
+    matched.add(at)
+    known = relateOperation(b, twin[at]!, known, (x, y) => x.names || x.value === y.value)
     if (known === null) return null
   }
   return known
