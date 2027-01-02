@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
   type SeedSynthesizeInput,
@@ -141,7 +142,7 @@ async function synthesize(t: TestContext, turns: SeedSynthToolCall[][]) {
     cleanRoom: {
       bootFresh: async () => {
         boots += 1
-        return {
+        return ok({
           applyInput: {
             applyKey: randomBytes(16).toString('hex'),
             observedPin: PIN,
@@ -152,7 +153,7 @@ async function synthesize(t: TestContext, turns: SeedSynthToolCall[][]) {
             browser: { kind: 'unavailable', reason: 'no browser hook in this test' },
           },
           dispose: async () => {},
-        }
+        })
       },
     },
     dossier: { pin: PIN, originNames: [], brief: 'settle finalize' },

@@ -144,7 +144,12 @@ export class RunRoundLedger {
       if (rejected !== null) receiptCapsules.recordReject(rejected)
     })
     // The round's hops were sighted off the wire by the hop tap.
-    projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
+    projections.run('route_ledger', undefined, () => {
+      routeLedger.settleProve(disposition)
+      // Every further confirmed claim settles the operation its own receipt attests, under its own oracle.
+      for (const c of outcome.additionalConfirmations ?? [])
+        routeLedger.settleProve(proveDispositionOf({ oracle: c.oracle || input.oracle }, c))
+    })
     projections.run('refused_writes', undefined, () => refusedWrites.settleProveHops(hops))
     projections.run('reject_tally', undefined, () => this.rejects.settle(input, outcome))
     this.introspect(projections)

@@ -263,10 +263,15 @@ test('the viewer loads a long chat in one read, folded, and gives each text whol
     const id = parseSessionId(run.file)!
     const at = (branchTurn: number) => ({ branchId: 'root', branchTurn })
     const refs = [at(9), at(7), at(999), at(9)]
-    const together = query.turns(id, refs)
+    const turnsOf = (some: typeof refs) => {
+      const read = query.turns(id, some)
+      assert.ok(read.ok)
+      return read.value
+    }
+    const together = turnsOf(refs)
     assert.deepEqual(
       together,
-      refs.map(ref => query.turns(id, [ref])[0]),
+      refs.map(ref => turnsOf([ref])[0]),
     )
     const outputs = together.map(read => {
       assert.ok(read.kind === 'read')

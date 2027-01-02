@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { sqliteCheckOf } from '../src/server/runtime/lab-copy-gate/databases.ts'
+import { sqliteCheckCommand, sqliteCheckIn } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -311,16 +311,9 @@ describe('a container whose node is Bun (`-e` drops every argument after `--`)',
 
   it("the copy gate's check of a file gets its path by --env", async () => {
     const { file } = connOf('bun-check.sqlite')
-    const bun = {
-      async exec(
-        container: string,
-        { cmd, env = [] }: { readonly cmd: readonly string[]; readonly env?: readonly string[] },
-      ) {
-        const argv = ['exec', ...env.flatMap(kv => ['--env', kv]), container, ...cmd]
-        return { exitCode: 0, stdout: ran(argv), stderr: '' }
-      },
-    }
-    assert.equal(await sqliteCheckOf(bun, 'reader', file, signal), 'whole')
+    const { cmd, env } = sqliteCheckCommand(file)
+    const argv = ['exec', ...env.flatMap(kv => ['--env', kv]), 'reader', ...cmd]
+    assert.equal(sqliteCheckIn({ exitCode: 0, stdout: ran(argv) }), 'whole')
   })
 
   for (const fault of ['drops_env', 'no_sqlite_module'] as const)

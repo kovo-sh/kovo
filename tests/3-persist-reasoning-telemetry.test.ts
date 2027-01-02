@@ -229,7 +229,9 @@ describe('reasoning tokens per turn', () => {
       writer.recordTurn({ ...row, text: res.text, usage })
     }
     await writer.close()
-    const read = readSessionDb(s.dir, sessionId)
+    const session = readSessionDb(s.dir, sessionId)
+    assert.ok(session.ok)
+    const read = session.value
     assert.ok(read.kind === 'read')
     assert.deepEqual(
       read.turns.map(turn => turn.usage?.reasoningTokens),

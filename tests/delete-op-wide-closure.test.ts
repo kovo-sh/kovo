@@ -97,7 +97,7 @@ const policyOpen = (attestedOwners: readonly string[]): ProofScriptOutcome => ({
 })
 
 describe('an effect_policy_open settlement', () => {
-  const input = { oracle: RBAC, opId: OP }
+  const input = { oracle: RBAC }
 
   it('is scoped to its actor, the attested owner and its own oracle', () => {
     const outcome = policyOpen(['cy'])
@@ -162,7 +162,7 @@ describe('an effect_policy_open settlement', () => {
       ...{ confirmed: true, receiptId: 'rc', oracle: 'browser_exec', round: 2 },
       ...{ probeMethod: 'PUT', pathTemplate: '/notes/:id', probeDispatch: '', probeOrigin: A },
     }
-    const d = proveDispositionOf({ oracle: 'browser_exec', opId: OP }, confirmed)
+    const d = proveDispositionOf({ oracle: 'browser_exec' }, confirmed)
     assert.equal(settlesOperation(d), true)
     assert.equal(d.origin, canonicalA)
     record(confirmed)

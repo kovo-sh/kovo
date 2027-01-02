@@ -3,6 +3,7 @@
  * proof-round or direct-send hop already saw is one lead and one fact of the next round there, each once. The hops alone
  * post nothing (a proof's own controls are no new work). Hermetic, `$0`, < 5s.
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -136,8 +137,8 @@ describe('an enforcing split a non-explore hop saw first', () => {
     const { adapter, posted, hop, explore } = harness(t)
     adapter.settleProve(
       proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: OP },
-        { confirmed: true, receiptId: 'rc-1', probeOrigin: TARGET },
+        { oracle: 'cross_tenant_read' },
+        { ...confirmedOn(OP), probeOrigin: TARGET },
       ),
     )
     hop(['admin', 200], PROOF)

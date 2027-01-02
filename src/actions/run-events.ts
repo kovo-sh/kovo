@@ -7,6 +7,7 @@
 import { id } from '../domain.ts'
 import { getAppRuntime, store } from '../server/app-runtime.ts'
 import { serializeRunEventFrame } from '../shared/run-events.ts'
+import { assertNever } from '../shared/run-status.ts'
 
 /** Events read from the store per bounded batch; `desiredSize` is re-checked before each one. */
 const SSE_EVENT_BATCH_SIZE = 1000
@@ -39,16 +40,17 @@ export function eventsResponse(request: Request, runId: string) {
   const db = store()
   if (!db.findRun(runId).ok) return new Response('Run not found.', { status: 404 })
   const runtime = getAppRuntime({ dataDir: db.directory })
-  // Fail closed: once `db.findRun` found it, a throw here is a tenant-isolation refusal. Opening the
-  // stream with a null tenant would scope the kill switch to the global switch only, so answer 404
-  // (no cross-tenant existence oracle) and never build the stream.
-  let resolvedTenant: string
-  try {
-    resolvedTenant = db.getRunTenant(runId)
-  } catch {
-    return new Response('Run not found.', { status: 404 })
-  }
-  const runTenantId = resolvedTenant && resolvedTenant !== 'default' ? resolvedTenant : null
+  // Fail closed: a stream with a null tenant would heed the global kill switch only, so none is built without the tenant.
+  const tenant = db.findRunTenant(runId)
+  if (!tenant.ok)
+    switch (tenant.error.kind) {
+      case 'run_not_found':
+      case 'run_of_other_tenant': // the same answer, so nobody learns that another tenant has this run
+        return new Response('Run not found.', { status: 404 })
+      default:
+        return assertNever(tenant.error)
+    }
+  const runTenantId = tenant.value !== 'default' ? tenant.value : null
   if (runtime.killSwitch.isActive(runTenantId)) {
     return new Response(
       JSON.stringify({ error: 'Kill switch active.', code: 'KILL_SWITCH_TRIPPED' }),

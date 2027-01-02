@@ -63,7 +63,7 @@ export function briefItem(item: BacklogItem): BacklogItem {
 
 /**
  * Lint `item`'s brief exactly as the dispatcher will (Claude-only rules for remote Opus jobs). An unreadable brief is
- * not skipped here: `checkWave` reports it loudly before any claim.
+ * not skipped here: `checkWave` refuses it before any claim.
  */
 export function briefLintSkip(item: BacklogItem, claudeJob: boolean): BriefLintSkip | null {
   const source = briefSource(briefItem(item))
@@ -101,8 +101,8 @@ export function summarizeRepeatPatchSkips(items: RepeatPatchSkip[]): RepeatPatch
 export const formatRepeatPatchSkipped = (s: RepeatPatchSkipped): string =>
   `${s.count} skipped, p0=${s.p0Count}${s.p0Count ? ` (${s.p0Ids.join(', ')})` : ''}`
 
-/** The brief the dispatcher will classify; null when unreadable (`checkWave` reports that loudly). */
-function dispatchedBrief(item: BacklogItem): string | null {
+/** The brief the dispatcher will classify; null when unreadable (`checkWave` refuses that). */
+export function dispatchedBrief(item: BacklogItem): string | null {
   const source = briefSource(briefItem(item))
   if (source.kind === 'generated') return source.text
   try {
@@ -129,6 +129,10 @@ export function repeatPatchSkipOf(repoDir: string): (item: BacklogItem) => Repea
     return { id, priority, file, reason: `repeat_patch: ${formatRepeatPatchHits(hits)}` }
   }
 }
+
+/** `id (file: reason); …` */
+export const formatSkips = (skips: readonly BriefLintSkip[]): string =>
+  skips.map(s => `${s.id} (${s.file}: ${s.reason})`).join('; ')
 
 type PlanSkips =
   | { readonly status: 'blocked'; readonly repeatPatchSkipped?: RepeatPatchSkipped }
@@ -162,7 +166,7 @@ export function planSkipReporter(
     const { skippedBriefLint } = plan.wave
     emit(
       { status: 'skipped-brief-lint', skippedBriefLint },
-      `skipped-brief-lint ${skippedBriefLint.map(s => `${s.id} (${s.file}: ${s.reason})`).join('; ')}`,
+      `skipped-brief-lint ${formatSkips(skippedBriefLint)}`,
     )
   }
 }

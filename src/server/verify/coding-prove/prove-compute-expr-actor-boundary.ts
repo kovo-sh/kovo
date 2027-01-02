@@ -23,7 +23,7 @@ import {
 import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
-import { sendReplay, settledReplayRead, type HandleSwap } from './prove-control-replay.ts'
+import { sendReplay, type HandleSwap } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -36,6 +36,11 @@ import type { NoAnswer } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
+import {
+  replayStoredRender,
+  type RecordedStoredStep,
+  type ReplayPatience,
+} from './prove-stored-render-replay.ts'
 
 /** The challenge delivery the lower tier replays; a stored one swaps in a fresh challenge. */
 type LowerReplaySource =
@@ -44,8 +49,9 @@ type LowerReplaySource =
       readonly kind: 'stored'
       readonly store: RecordedProveExchange
       readonly render: RecordedProveExchange
-      /** Reads of the recorded render series. */
-      readonly renderReads: number
+      /** The recorded step the lower tier's render is paced by, and the settlement's wait beyond it. */
+      readonly step: RecordedStoredStep
+      readonly patience: ReplayPatience
       /** The challenge handle `store` carries, and the mint of the fresh one the lower tier stores in its place. */
       readonly exprHandle: string
       readonly mintFresh: () => MathMintRecord
@@ -179,11 +185,11 @@ async function lowerDeliveryOf(
           ...src.render,
           rawRequestUrl: remapCreatedIdUrl(src.render.rawRequestUrl, swaps),
         }
-        const lower = await settledReplayRead(state, src.renderReads, () => resend(at))
+        const lower = await replayStoredRender(state, src.step, src.patience, () => resend(at))
         if (isErr(lower)) return lower
         const privileged = await sendReplay(core, state, at, [])
         if (isErr(privileged)) return privileged
-        renders.push(lower.value, privileged.value)
+        renders.push(lower.value.render, privileged.value)
       }
       return ok({
         kind: 'stored',

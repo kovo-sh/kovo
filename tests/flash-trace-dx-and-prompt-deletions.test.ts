@@ -45,6 +45,7 @@ import {
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { decisiveOn } from './helpers/attested-operation.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 import { promptRuntime } from './helpers/real-never-casts.ts'
 
@@ -207,6 +208,7 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
       oracle: 'bola',
       round: 1,
       reasonCode: 'probe_not_2xx',
+      ...decisiveOn('GET /api/orders/:id', 'bob'),
       timeline: [
         {
           exchangeId: 'ex-1',
@@ -224,7 +226,6 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
       script: 'x',
       output: 'text' as const,
       savedSeq: 1,
-      op: 'GET /api/orders/:id',
     }
     const text = renderProveRun(req, outcome, new KovoRunRecipeCards()).text
     const [header, why] = text.split('\n')

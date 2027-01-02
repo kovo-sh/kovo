@@ -15,6 +15,7 @@ import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { GATE_LABEL, Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { done } from './helpers/lab-copy-ends.ts'
 
 const { LAB_COPY_LABEL, removeCopyPieces } = await import(
   '../packages/cli/src/lab-copy-leftovers.mjs' as string
@@ -78,12 +79,12 @@ test('every kind of piece the gate makes is found by its lab and removed, withou
   const makeAll = async (lab: string, id: string): Promise<void> => {
     assert.ok(isLabName(lab) && isCopyId(id))
     const owner = { lab, id }
-    const volume = await shop.volume(owner, 'data0')
-    await shop.closedNetwork(owner)
-    await shop.imageOf(owner, 'app', 'original')
-    await shop.keeper(owner, [volume])
+    const volumes = done(await shop.volumes(owner, 1))
+    done(await shop.closedNetwork(owner))
+    done(await shop.imageOf(owner, 'app', 'original'))
+    done(await shop.keeper(owner, volumes))
     // The labels of the original come emptied, and one of the lab's own must not hide whose the copy is.
-    await shop.container(owner, 'app', { Labels: { own: '', [LAB_COPY_LABEL]: '' } })
+    done(await shop.container(owner, 'app', { Labels: { own: '', [LAB_COPY_LABEL]: '' } }))
   }
   const [ours, theirs] = ['kovo-lab-app-a', 'kovo-lab-app-b']
   await makeAll(ours, 'a'.repeat(32))

@@ -3,6 +3,7 @@
  * closes or retires the other. The same template, and a request's path no more literal route claims, still match.
  * Drives the real board, lead reader, surface ledger and prove disposition.
  */
+import { decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { SurfaceDiscoverySource } from '../src/server/core/coverage/surface-ledger-types.ts'
@@ -157,8 +158,9 @@ describe('the board', () => {
 describe('an enforced control needs a refusal on its own route', () => {
   const denied = (opId: string, wireRoute: string) =>
     proveDispositionOf(
-      { oracle: 'cross_tenant_write', opId },
+      { oracle: 'cross_tenant_write' },
       {
+        ...decisiveOn(opId, 'ben'),
         confirmed: false,
         reasonCode: 'probe_not_2xx',
         timeline: [

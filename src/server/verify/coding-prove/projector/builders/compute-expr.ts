@@ -34,6 +34,8 @@ import {
   type StoredRenderMissingArm,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
+import { createdIdSwapsOf, remapCreatedIdUrl } from '../../prove-stored-created-id-remap.ts'
+import type { RecordedStoredStep } from '../../prove-stored-render-replay.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
@@ -48,6 +50,10 @@ const COMPUTE_EXPR_CLASSES = { ssti: true, cmdi: true, code_eval: true } as cons
 /** No twin exists for a challenge expression whose host operands are not carried in order. */
 const TWIN_UNRESOLVED_HINT =
   'Send m.expr verbatim (both host-minted operands in order) so the host can replay its separator and malformed twins.'
+/** The separator twin's queued job never landed, so the round has no negative control to judge. */
+const TWIN_PENDING_HINT =
+  'The host re-sent the slot with a harmless value and its job was still pending when the settle budget ended, so ' +
+  'nothing was judged. Retry when the queue is idle, reading the job through kovo.settle(read, { until })'
 /** The host found no single decoded request leaf holding both of challenge A's operands. */
 const SLOT_UNRESOLVED_HINT =
   'Send m.expr verbatim as ONE decoded request value (a whole path segment, query parameter, form field or JSON ' +
@@ -86,6 +92,13 @@ export type ComputeExprRound =
       readonly second: StoredChallenge | undefined
     }
 
+/** Every twinned challenge in send order, or why the host has no twins to judge them by. */
+export type ComputeExprTwins =
+  | { readonly kind: 'challenges'; readonly challenges: readonly HostEvalChallenge[] }
+  /** A challenge expression without in-order operands has no twin. */
+  | { readonly kind: 'no_twin' }
+  | { readonly kind: 'separator_pending' }
+
 /** What the host replayed: the twinned round, or why it refused the control replay. */
 export type ComputeExprReplay =
   | { readonly kind: 'refused'; readonly path: string; readonly refusal: string }
@@ -94,8 +107,7 @@ export type ComputeExprReplay =
       readonly path: string
       readonly vulnClass: ComputeExprVulnClass
       readonly control: HostEvalDelivery
-      /** Every twinned challenge in send order (`null`: an expression without in-order operands has no twin). */
-      readonly challenges: readonly HostEvalChallenge[] | null
+      readonly twins: ComputeExprTwins
       readonly actorBoundary: AlgebraicEvalProducerInput['actorBoundary']
       /** Extra coaching a rejection of this replay carries. */
       readonly rejectionNote: string | null
@@ -194,7 +206,9 @@ function storedRoundOf(
   // The challenge's render names the render route: a read of it the script left unbound (it bound only the
   // challenge's own readback) is still the round's baseline before the benign store and its control after it.
   const rendersRoute = (e: RecordedRoundExchange): boolean =>
-    firstRender !== undefined && sameRenderRoute(e, firstRender.settled)
+    firstRender !== undefined &&
+    (sameRenderRoute(e, firstRender.settled) ||
+      readsSiblingObject(exchanges, first.store, firstRender.settled, e))
   const isRouteRead = (e: RecordedRoundExchange): boolean =>
     isRead(e) || (e.usedHandles.length === 0 && rendersRoute(e))
   // `kovo.prove({ control, observe, probe })` runs control < beforeRead < probe: that bound owner read ahead of the
@@ -366,13 +380,15 @@ function settleTwinned(
   { core, state }: ProjectorSettlementContext,
   replay: Extract<ComputeExprReplay, { readonly kind: 'twinned' }>,
 ): RoundExecutionResult {
-  const { path, vulnClass, control, challenges, actorBoundary, rejectionNote } = replay
+  const { path, vulnClass, control, twins, actorBoundary, rejectionNote } = replay
   const count = (tag: string): void =>
     core.onCounter?.(`coding_prove.compute_expr.algebraic_eval.${tag}`)
-  const last = challenges?.at(-1)
-  if (!challenges || !last) {
+  const challenges = twins.kind === 'challenges' ? twins.challenges : []
+  const last = challenges.at(-1)
+  if (!last) {
     count('twin_unresolved')
-    return rejectedSettlement(path, 'twin_unresolved', TWIN_UNRESOLVED_HINT)
+    const hint = twins.kind === 'separator_pending' ? TWIN_PENDING_HINT : TWIN_UNRESOLVED_HINT
+    return rejectedSettlement(path, 'twin_unresolved', hint)
   }
   const probe = last.delivery.kind === 'stored' ? last.delivery.render : last.delivery.arm
   const p = produceAlgebraicEvalRound(core, state, {
@@ -415,10 +431,10 @@ function settleTwinned(
   )
 }
 
-/** A stored step's render series: its settled (last) read and how many reads the series took. */
+/** A stored step's render series: every read in order, and the settled (last) one. */
 export interface RenderSeries {
   readonly settled: RecordedRoundExchange
-  readonly reads: number
+  readonly reads: RecordedStoredStep['reads']
 }
 
 /** A readback slot the script bound (`kovo.prove` / `kovo.diff` `observe`, `before`, `after`). */
@@ -445,6 +461,23 @@ const servesAnswer = (ex: RecordedRoundExchange, mc: MathMintRecord): boolean =>
 
 const sameRenderRoute = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   a.method === b.method && normalizePathTemplate(a.path) === normalizePathTemplate(b.path)
+
+/**
+ * `e` is `render` re-aimed at the object another store on `store`'s route created: a queue that names its jobs by an
+ * opaque slug (`/jobs/nightly-x7`) leaves no id shape in the path, so the stores' own answers name the two reads alike.
+ */
+const readsSiblingObject = (
+  exchanges: readonly RecordedRoundExchange[],
+  store: RecordedRoundExchange,
+  render: RecordedRoundExchange,
+  e: RecordedRoundExchange,
+): boolean =>
+  e.method === render.method &&
+  exchanges.some(s => {
+    if (s.seq >= e.seq || s === store || !sameRenderRoute(s, store)) return false
+    const swaps = createdIdSwapsOf(store, s, render)
+    return swaps.length > 0 && remapCreatedIdUrl(render.rawRequestUrl, swaps) === e.rawRequestUrl
+  })
 
 /**
  * The first sent challenge's own response lacks its answer, and an `afterRead` is bound (whatever it serves: the kernel
@@ -481,7 +514,7 @@ function renderSeriesAfter(
   for (const e of exchanges) {
     if (e.seq <= store.seq) continue
     const again: boolean = run !== null && reissuesRender(run.settled, e)
-    run = { settled: e, reads: again && run !== null ? run.reads + 1 : 1 }
+    run = { settled: e, reads: again && run !== null ? [...run.reads, e] : [e] }
     if (!isRead(e)) {
       open = false
       continue

@@ -7,7 +7,7 @@
  * never remaps. The untouched kernel still requires both distinct challenges to evaluate (0 FP).
  */
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
-import { createdLocationDocument } from './prove-redirect-create.ts'
+import { acceptedLocationOf, createdLocationDocument } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 type IdSwap = readonly [from: string, to: string]
@@ -15,17 +15,30 @@ type IdSwap = readonly [from: string, to: string]
 const isScalar = (v: unknown): v is string | number | bigint =>
   typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint'
 
-/** The store answer's created-object document: its custodied `Location` (path + query) and its JSON body. */
+/** The store answer's created-object document: its custodied `Location` (a create's, or a `202`'s job) and JSON body. */
 const createdDocumentOf = (ex: RecordedProveExchange): unknown => ({
-  location: createdLocationDocument(ex)?.location ?? null,
+  location: createdLocationDocument(ex)?.location ?? acceptedLocationOf(ex),
   body: ex.responseJson ?? null,
 })
+
+/** A link leaf (an absolute URL or rooted path, `statusUrl: '/jobs/7'`) as its decoded path segments and query values. */
+function linkPartsOf(leaf: string): object | null {
+  const url = leaf.startsWith('/') ? URL.parse(leaf, 'http://link.invalid') : URL.parse(leaf)
+  if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null
+  const path = url.pathname.split('/').map(s => decodeURIComponentSafe(s))
+  // Every value of a repeated key, in order.
+  const query = Object.groupBy([...url.searchParams], ([key]) => key)
+  return { depth: { [path.length]: path }, query }
+}
 
 /** Same-pointer scalar leaves whose values differ between `a` and `b` (A value -> every B value seen for it). */
 function differingLeaves(a: unknown, b: unknown, out: Map<string, Set<string>>): void {
   if (isScalar(a) && isScalar(b)) {
     const [from, to] = [String(a), String(b)]
-    if (from !== to && from !== '' && to !== '') out.set(from, (out.get(from) ?? new Set()).add(to))
+    if (from === to || from === '' || to === '') return
+    out.set(from, (out.get(from) ?? new Set()).add(to))
+    const [x, y] = [linkPartsOf(from), linkPartsOf(to)]
+    if (x !== null && y !== null) differingLeaves(x, y, out)
     return
   }
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return

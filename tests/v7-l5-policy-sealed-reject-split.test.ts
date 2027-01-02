@@ -2,6 +2,7 @@
  * The Root footer's `reject_split(...)` counts live effects the host sealed for the policy review (`policy_sealed`) apart
  * from rejections the kernel judged and left open (`kernel_open`). The code `effect_policy_open` alone attests no seal.
  */
+import { decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -24,7 +25,7 @@ import {
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 
-const op = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
+const op = { oracle: 'intra_tenant_rbac' }
 
 const rejected = (reasonCode: string, fact: object | null): ProofScriptOutcome =>
   ({
@@ -32,6 +33,7 @@ const rejected = (reasonCode: string, fact: object | null): ProofScriptOutcome =
     oracle: op.oracle,
     round: 1,
     reasonCode,
+    ...decisiveOn('PATCH /api/items/7'),
     ...(fact === null
       ? {}
       : { rejectionFacts: { witness: { kind: 'typed_fact', fact }, contractGaps: [] } }),

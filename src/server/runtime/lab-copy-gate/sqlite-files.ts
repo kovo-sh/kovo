@@ -7,10 +7,13 @@ import { posix } from 'node:path'
 import { isSearched, mountHolding, sqliteFilesNamedIn } from '../lab/lab-sqlite-places.ts'
 import type { ContainerPlaces } from '../lab/lab-sqlite-places.ts'
 import { SQLITE_SIDE_FILES } from './databases.ts'
-import type { Engine } from './engine.ts'
-import { isMissing } from './engine.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import { ifThere } from './engine.ts'
+import type { Engine, EngineFault } from './engine.ts'
 import type { Original } from './original.ts'
 import { asList, asText } from './refusal.ts'
+import type { Undone } from './refusal.ts'
 import { belowTop, sqliteFilesIn } from './tar-files.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
@@ -100,9 +103,10 @@ export async function ownSqliteFiles(
   engine: Engine,
   container: string,
   signal: AbortSignal,
-): Promise<string[]> {
-  const found = await sqliteFilesIn(await engine.rootfs(container, signal))
-  return found.map(path => posix.join('/', path))
+): Promise<Result<string[], EngineFault>> {
+  const tar = await engine.rootfs(container, signal)
+  if (isErr(tar)) return tar
+  return ok((await sqliteFilesIn(tar.value)).map(path => posix.join('/', path)))
 }
 
 /** Every database the app of `container` has in files now. */
@@ -111,15 +115,18 @@ export async function sqliteFilesNow(
   container: string,
   { original, mounts }: { readonly original: Original; readonly mounts: readonly AppMount[] },
   signal: AbortSignal,
-): Promise<SqliteFile[]> {
+): Promise<Result<SqliteFile[], EngineFault>> {
   const own = await ownSqliteFiles(engine, container, signal)
+  if (isErr(own)) return own
   const mounted = new Map<number, readonly string[]>()
-  for (const { tree, target } of mounts)
-    if (!mounted.has(tree))
-      mounted.set(tree, await sqliteFilesIn(await engine.archive(container, target, signal)))
-  return databasesOf(original, mounts, own, mounted).databases.map(({ name }) => ({
-    ...{ name, at: { container, path: name } },
-  }))
+  for (const { tree, target } of mounts) {
+    if (mounted.has(tree)) continue
+    const tar = await engine.archive(container, target, signal)
+    if (isErr(tar)) return tar
+    mounted.set(tree, await sqliteFilesIn(tar.value))
+  }
+  const { databases } = databasesOf(original, mounts, own.value, mounted)
+  return ok(databases.map(({ name }) => ({ name, at: { container, path: name } })))
 }
 
 /**
@@ -155,36 +162,50 @@ export async function inReader<T>(
   shop: Workshop,
   owner: Owner,
   signal: AbortSignal,
-  load: (take: (files: readonly SqliteFile[]) => Promise<void>) => Promise<unknown>,
-  ask: (reader: string, file: string, name: string) => Promise<T>,
-): Promise<T[]> {
+  load: (
+    take: (files: readonly SqliteFile[]) => Promise<Result<void, EngineFault>>,
+  ) => Promise<Result<unknown, Undone>>,
+  ask: (reader: string, file: string, name: string) => Promise<Result<T, Undone>>,
+): Promise<Result<T[], Undone>> {
   const { engine } = shop
   const readers: string[] = []
   const held: { readonly reader: string; readonly file: string; readonly name: string }[] = []
-  const take = async (files: readonly SqliteFile[]): Promise<void> => {
-    if (files.length === 0) return
-    const reader = await shop.idleHelper(owner, 'reader', {})
+  const take = async (files: readonly SqliteFile[]): Promise<Result<void, EngineFault>> => {
+    if (files.length === 0) return ok(undefined)
+    const started = await shop.idleHelper(owner, 'reader', {})
+    if (isErr(started)) return started
+    const reader = started.value
     readers.push(reader)
     const folders = files.map((_, at) => `${READER_HOME}/${at}`)
     const made = await engine.exec(reader, { cmd: ['mkdir', ...folders], env: [] }, signal)
-    if (made.exitCode !== 0) throw new Error(`a reader made no folders (${made.exitCode})`)
+    if (isErr(made)) return made
+    const { exitCode } = made.value
+    if (exitCode !== 0) throw new Error(`a reader made no folders (${exitCode})`)
     for (const [at, { name, at: from }] of files.entries()) {
       const folder = folders[at] ?? READER_HOME
-      for (const side of ['', ...SQLITE_SIDE_FILES])
-        try {
-          const tar = await engine.archive(from.container, `${from.path}${side}`, signal)
-          await engine.unpack(reader, folder, tar, 'container_user', signal)
-        } catch (err) {
-          if (!isMissing(err) || side === '') throw err
-        }
+      for (const side of ['', ...SQLITE_SIDE_FILES]) {
+        const packed = await engine.archive(from.container, `${from.path}${side}`, signal)
+        // SQLite keeps a file beside a database only while it needs one.
+        const tar = side === '' ? packed : ifThere(packed)
+        if (isErr(tar)) return tar
+        if (tar.value === null) continue
+        const put = await engine.unpack(reader, folder, tar.value, 'container_user', signal)
+        if (isErr(put)) return put
+      }
       held.push({ reader, file: posix.join(folder, posix.basename(from.path)), name })
     }
+    return ok(undefined)
   }
   try {
-    await load(take)
+    const loaded = await load(take)
+    if (isErr(loaded)) return loaded
     const out: T[] = []
-    for (const { reader, file, name } of held) out.push(await ask(reader, file, name))
-    return out
+    for (const { reader, file, name } of held) {
+      const said = await ask(reader, file, name)
+      if (isErr(said)) return said
+      out.push(said.value)
+    }
+    return ok(out)
   } finally {
     await shop.remove(made => readers.includes(made.name))
   }
