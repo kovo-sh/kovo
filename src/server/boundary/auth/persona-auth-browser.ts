@@ -43,7 +43,7 @@ import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-servic
 import { waitsForNews } from '../egress/lab-firestore-service.ts'
 import { answerLabVendorHop } from '../egress/lab-vendor-hop.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
-import { isErr, ok } from '../../core/fx/result.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import {
   asRawCallerHeaders,
   singleHeaderValue,
@@ -53,7 +53,8 @@ import type { LabVendorSession, VendorSecret } from '../egress/lab-vendor-route.
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { httpsAskedOfLab, metaTagHttpsRule } from './sign-in-lab-reachability.ts'
-import { SessionLivenessError } from './session-liveness.ts'
+import type { FailedSessionRefresh } from './session-liveness-refusal.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
 import { attachSignInCdpGate } from './sign-in-cdp-gate.ts'
@@ -453,6 +454,20 @@ export async function installFormLoginRouteGuard(
   }
 }
 
+/** Whether `failure` proves the session over; a check that could not tell, or that nobody answered, does not. */
+function provesEnd(failure: FailedSessionRefresh): boolean {
+  switch (failure.kind) {
+    case 'session_ended':
+      return true
+    case 'session_undecided':
+    case 'session_unchecked':
+    case 'origin_refused':
+      return false
+    default:
+      return assertNever(failure)
+  }
+}
+
 /**
  * Universal, IdP-agnostic browser session authentication & auto-refresh.
  * Loads the persona's persisted Playwright `storageState` bundle into a headless Chromium
@@ -471,7 +486,7 @@ export async function browserSessionLoginStrategy(
   tenantId?: string | null,
   runId?: string,
   persist = true,
-): Promise<AuthenticateResult> {
+): Promise<Result<AuthenticateResult, FailedSessionRefresh>> {
   const project = storage.project(projectId)
   const effectiveTenantId = tenantId !== undefined ? tenantId : (project.tenantId ?? null)
   const allowLocalLab = isLabProject(project)
@@ -547,15 +562,13 @@ export async function browserSessionLoginStrategy(
             ...(deps.launchBrowserSession ? { launchBrowser: deps.launchBrowserSession } : {}),
             resolveHost: deps.resolveHost,
           })
+          // Proven-dead session: bump the vault epoch so concurrent holders fail closed.
+          if (isErr(refreshed) && provesEnd(refreshed.error))
+            revokePersona(revocationRunKey, persona.id)
           return refreshed
         } catch (err) {
           if (err instanceof KillSwitchTrippedError) throw err
           if (err instanceof BrowserSessionRefreshBlockedError) throw err
-          // Proven-dead session: bump the vault epoch so concurrent holders fail closed; typed verdict is never relabelled.
-          if (err instanceof SessionLivenessError) {
-            if (err.verdict.status === 'dead') revokePersona(revocationRunKey, persona.id)
-            throw err
-          }
           if (deps.killSwitch.isActive(effectiveTenantId))
             deps.killSwitch.assertAllowed(effectiveTenantId)
           if (isBrowserRefreshAbortedError(err) || err instanceof PersonaAuthError) throw err // never re-labelled AUTH_FAILED
@@ -571,7 +584,9 @@ export async function browserSessionLoginStrategy(
     )
   }
 
-  const initial = await runRefreshOnce(signal)
+  const first = await runRefreshOnce(signal)
+  if (isErr(first)) return first
+  const initial = first.value
 
   // Refresh cadence: explicit config, else the refreshed JWT credential's own `iat`/`exp` refresh point (over the same
   // wire headers + jar cookies the refresh read), clamped into the browser band.
@@ -587,7 +602,7 @@ export async function browserSessionLoginStrategy(
     }),
   )
 
-  return {
+  return ok({
     personaId: persona.id,
     handle: persona.handle,
     adapterUsed: 'browser_session',
@@ -596,13 +611,11 @@ export async function browserSessionLoginStrategy(
     refreshIntervalSec,
     // The refresh IS this strategy's login (same stored storageState re-mint): no distinct re-login to fall back to.
     refresh: Object.assign(
-      async (refreshSignal?: AbortSignal) => {
-        await runRefreshOnce(refreshSignal)
-        return ok('renewed' as const)
-      },
+      async (refreshSignal?: AbortSignal) =>
+        mapResult(await runRefreshOnce(refreshSignal), () => 'renewed' as const),
       { recovery: 'none' as const },
     ),
     ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session: initial.session,
-  }
+  })
 }

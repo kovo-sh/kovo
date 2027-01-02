@@ -7,8 +7,9 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
-import { SessionLivenessError } from '../src/server/boundary/auth/session-liveness.ts'
+import { checkBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
+import type { UnprovenSession } from '../src/server/boundary/auth/session-liveness-refusal.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const APP = 'https://app.example.test'
 const AUTHED_BODY = '<html><body><main>Signed-in workspace</main></body></html>'
@@ -21,28 +22,23 @@ interface ProbeCase {
   loginUrl?: string
 }
 
-async function probe(input: ProbeCase): Promise<SessionLivenessError | null> {
-  try {
-    await assertBrowserSessionLive({
-      page: { url: () => input.pageUrl },
-      navResponse: {
-        url: () => input.responseUrl,
-        status: () => input.status ?? 200,
-        headers: () => ({ 'content-type': 'text/html' }),
-        text: async () => AUTHED_BODY,
-        request: () => ({ method: () => 'GET' }),
-      },
-      verifyPath: '/',
-      // A history update moved the main frame after `goto`: the exact-URL navigation is no longer current.
-      isNavigationCurrent: () => false,
-      ...(input.isSameDocument ? { isSameDocument: input.isSameDocument } : {}),
-      signature: { requestOrigin: APP, ...(input.loginUrl ? { loginUrl: input.loginUrl } : {}) },
-    })
-    return null
-  } catch (err) {
-    assert.ok(err instanceof SessionLivenessError, String(err))
-    return err
-  }
+async function probe(input: ProbeCase): Promise<UnprovenSession | null> {
+  const checked = await checkBrowserSessionLive({
+    page: { url: () => input.pageUrl },
+    navResponse: {
+      url: () => input.responseUrl,
+      status: () => input.status ?? 200,
+      headers: () => ({ 'content-type': 'text/html' }),
+      text: async () => AUTHED_BODY,
+      request: () => ({ method: () => 'GET' }),
+    },
+    verifyPath: '/',
+    // A history update moved the main frame after `goto`: the exact-URL navigation is no longer current.
+    isNavigationCurrent: () => false,
+    ...(input.isSameDocument ? { isSameDocument: input.isSameDocument } : {}),
+    signature: { requestOrigin: APP, ...(input.loginUrl ? { loginUrl: input.loginUrl } : {}) },
+  })
+  return isErr(checked) ? checked.error : null
 }
 
 test('attested same document with only its query stripped keeps the landing 200', async () => {
@@ -59,8 +55,8 @@ test('query-stripped page without same-document attestation stays unbound', asyn
       responseUrl: `${APP}/?handshake=abc`,
       ...(isSameDocument ? { isSameDocument } : {}),
     })
-    assert.equal(err?.code, 'SESSION_INCONCLUSIVE')
-    assert.equal(err?.evidence?.httpStatus, null)
+    assert.equal(err?.kind, 'session_undecided')
+    assert.equal(err?.evidence.httpStatus, null)
   }
 })
 
@@ -71,15 +67,15 @@ test('history update to another pathname or origin never inherits the landing st
     isSameDocument: () => true,
     loginUrl: `${APP}/sign-in`,
   })
-  assert.equal(toSignIn?.code, 'SESSION_DEAD')
-  assert.equal(toSignIn?.evidence?.httpStatus, null)
+  assert.equal(toSignIn?.kind, 'session_ended')
+  assert.equal(toSignIn?.evidence.httpStatus, null)
   const offOrigin = await probe({
     pageUrl: 'https://accounts.example.test/',
     responseUrl: `${APP}/?handshake=abc`,
     isSameDocument: () => true,
   })
-  assert.equal(offOrigin?.code, 'SESSION_INCONCLUSIVE')
-  assert.equal(offOrigin?.evidence?.httpStatus, null)
+  assert.equal(offOrigin?.kind, 'session_undecided')
+  assert.equal(offOrigin?.evidence.httpStatus, null)
 })
 
 test('a 401 or 403 landing keeps its exact status across the query strip and fails closed', async () => {
@@ -91,7 +87,6 @@ test('a 401 or 403 landing keeps its exact status across the query strip and fai
       isSameDocument: () => true,
     })
     assert.ok(err, String(status))
-    assert.notEqual(err.verdict.status, 'alive')
-    assert.equal(err.evidence?.httpStatus, status)
+    assert.equal(err.evidence.httpStatus, status)
   }
 })

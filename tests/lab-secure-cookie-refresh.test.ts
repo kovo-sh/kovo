@@ -19,7 +19,6 @@ import { startInteractiveLoginCapture } from '../src/server/boundary/auth/browse
 import type { PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { describeSessionLivenessRefusal } from '../src/server/boundary/auth/session-liveness-refusal.ts'
-import { SessionLivenessError } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -31,6 +30,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { FORM } from './helpers/form-login-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const LAB_HOST = 'shop-0123abcd-web'
 /** A dotted public name: never lab-shaped, so outside the plaintext lab grant even when allowlisted. */
@@ -169,10 +169,10 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     if (missing !== null) return t.skip(missing)
     const lab = await app(t, rotates('__Host-sid'))
     await assert.rejects(refresh(lab.at(LAB_HOST), null), (err: unknown) => {
-      assert.ok(err instanceof SessionLivenessError, String(err))
-      assert.equal(err.verdict.status, 'dead')
+      assert.ok(err instanceof SignInFailed, String(err))
+      assert.ok(err.failure.kind === 'session_ended', err.failure.kind)
       assert.match(
-        describeSessionLivenessRefusal(err),
+        describeSessionLivenessRefusal(err.failure),
         /__Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/,
       )
       assert.match(

@@ -22,8 +22,6 @@ import type { DecodedRequest, DecodedResponse, ProtocolResponseInput } from '../
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { immediateRefreshTargetOf } from '../../core/http/html-refresh.ts'
-import type { SessionLivenessEvidence } from './session-liveness-refusal.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 /** Response evidence from the same protected route before expiry and without a session. */
 interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
@@ -48,7 +46,7 @@ export type SessionLivenessState =
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
     }
   | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' | 'privilege_drift' }
-type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
+export type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
 
 export interface LivenessProbeResult {
   /** Final HTTP status (`undefined` when the transport exposed none). */
@@ -446,28 +444,6 @@ export async function verifySessionLiveness(
   const probe = await probeFn(signature.verifyMethod, signature.verifyPath)
   if (isRevoked?.()) return { status: 'dead', reason: 'revoked' }
   return classifyLivenessProbe(probe, signature)
-}
-
-export type SessionLivenessFailureCode = 'SESSION_DEAD' | 'SESSION_INCONCLUSIVE'
-
-/** Typed refusal: a refresh whose liveness probe was not `alive` never reports `refreshed`. */
-export class SessionLivenessError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'SessionLivenessError')
-  }
-
-  readonly verdict: FailedLiveness
-  readonly code: SessionLivenessFailureCode
-  /** Secret-free settle evidence (status + landing origin/path); `null` when the refusal had no bound probe. */
-  readonly evidence: SessionLivenessEvidence | null
-  constructor(verdict: FailedLiveness, evidence: SessionLivenessEvidence | null = null) {
-    const dropped = evidence?.droppedSecureCookie ? ` ${evidence.droppedSecureCookie}` : ''
-    super(`Browser session refresh refused: liveness probe ${verdict.status} (${verdict.reason}).${dropped}`)
-    this.name = 'SessionLivenessError'
-    this.verdict = verdict
-    this.evidence = evidence
-    this.code = verdict.status === 'dead' ? 'SESSION_DEAD' : 'SESSION_INCONCLUSIVE'
-  }
 }
 
 /** Validate a refresh verify path (relative, `/`-rooted) and bound its length. */
