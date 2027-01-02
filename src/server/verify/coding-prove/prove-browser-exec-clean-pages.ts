@@ -9,18 +9,21 @@
  *     template at full parity (`storedTwinParityDrift`), never of pages the run merely loaded (`standInsOf`).
  *   - Another route: only when neither tier holds a page at parity, so that the kernel names the route difference.
  *
- * A page vetoes when it called the binding, never settled, or overlapped another nonce's call. A call the binding accepted
- * counts wherever the page was; the others count only on the probe's own fingerprint. Every other page is judged by the
- * kernel, and the first confirming pair stands. {@link rejectRank} words a rejection and never decides one.
+ * A page vetoes when it called the binding, never settled, overlapped another nonce's call, or never had the binding
+ * installed. A call the binding accepted counts wherever the page was; the others count only on the probe's own page
+ * (`atParity`). Every other page is judged by the kernel, and the first confirming pair stands. {@link rejectRank} picks
+ * which rejection drives the round's follow-ups, never a confirmation.
  */
 import {
   CLEAN_TWIN_TAG,
   onlyRouteDrifts,
   prewriteTwinOfControl,
+  samePage,
   settledSilent,
   silentUnsettled,
   storedTwinParityDrift,
   sweptRecordOf,
+  wirePageOf,
   type SettlementPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
 import { sameWireDocument } from './prove-browser-wire-document.ts'
@@ -56,7 +59,19 @@ const silentErrorPage = (page: BrowserAttestationRecord): boolean =>
   !isHttp2xx(page.documentLoad.status)
 
 const servedSilence = (page: BrowserAttestationRecord): boolean =>
-  settledSilent(page) && !silentErrorPage(page)
+  settledSilent(page) && !silentErrorPage(page) && page.binding.kind === 'attached'
+
+/**
+ * `atParity` of a reflected / DOM `probe`: the same viewer on the same wire-rendered page. Its payload rides in the URL, so
+ * the query keys of a plain control may differ, unlike a stored round's (`storedTwinParityDrift`).
+ */
+export function onProbePage(probe: BrowserAttestationRecord): CleanPages['atParity'] {
+  const shown = wirePageOf(probe)
+  return page => {
+    const own = wirePageOf(page)
+    return page.persona === probe.persona && shown !== null && own !== null && samePage(shown, own)
+  }
+}
 
 /** The host's renders of `probe`'s viewer from before its planting write: of its own document, and of its template. */
 function prewritePagesOf(
@@ -135,6 +150,7 @@ export function cleanPagesOf(
     recorded: recorded === null ? [] : [recorded],
     controlPages: armed,
     otherRoute: [...rendered.otherRoute, ...settledControls],
+    // Stored parity: the settlement puts `onProbePage` here for a reflected / DOM probe.
     atParity: page => storedTwinParityDrift(probe, page, nonce) === null,
   }
 }
@@ -150,7 +166,12 @@ function vetoIn(
     tier.find(fired) ??
     near.find(calledBinding) ??
     // Never `silenceUnobserved`: a live page that closed silent proves nothing either way, and vetoes nothing.
-    near.find(page => silentUnsettled(page) || quiesceBreached({ ...page, attestation: page }))
+    near.find(
+      page =>
+        silentUnsettled(page) ||
+        quiesceBreached({ ...page, attestation: page }) ||
+        page.binding.kind === 'failed',
+    )
   )
 }
 
@@ -170,7 +191,10 @@ export interface CleanPageOutcome<T> {
   readonly vetoedByCall: boolean
 }
 
-/** Which rejected pair speaks for the viewer, lowest first. Wording only: none of these pairs confirmed. */
+/**
+ * Which rejected pair speaks for the viewer, lowest first. Its reject drives the follow-ups (`planStoredSinkArm`,
+ * `visitorViewOf`) but never confirms: a later confirmation passes its own kernel check.
+ */
 function rejectRank(
   probe: BrowserAttestationRecord,
   page: BrowserAttestationRecord,
@@ -217,10 +241,9 @@ export function judgeCleanPages<T>(
   // A clean render of the probe's own document answers for it whatever its siblings did. Without one, the silence of a
   // recorded control says nothing of a sibling that executed before the write.
   const ownIsClean = own.some(servedSilence)
-  // A live control that called the binding speaks first. A recorded one whose binding never installed heard nothing.
+  // A live control that called the binding speaks first.
   const exactVeto =
     vetoIn([...controlPages, ...recorded, ...own], atParity) ??
-    recorded.find(page => atParity(page) && page.binding.kind === 'failed') ??
     (ownIsClean ? undefined : siblings.find(fired))
   if (exactVeto !== undefined) return vetoedBy(exactVeto)
   const byExact = confirmedOn(exact)

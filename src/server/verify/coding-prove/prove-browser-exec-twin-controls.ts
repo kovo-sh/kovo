@@ -70,7 +70,9 @@ export const samePage = (a: Page, b: Page): boolean =>
  * `budget_exhausted`; `unreadable`): its silence proves nothing. A `null` / absent outcome is a record no isolated visit
  * produced (every armed visit carries one).
  */
-export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
+export function silentUnsettled(
+  rec: Pick<BrowserAttestationRecord, 'hydration' | 'callbackCount'>,
+): boolean {
   const hydration = rec.hydration
   if (hydration === undefined || hydration === null) return false
   switch (hydration.kind) {
@@ -510,7 +512,10 @@ export type InertControlBrowser =
     }
   | { readonly kind: 'unavailable' }
 
-/** A host visit whose binding was observed: a verified callback, or silence on a page seen settled with it attached. */
+/**
+ * A host visit whose binding was observed: a call it accepted or refused, or silence on a page seen settled with it
+ * attached. A page that made only refused calls may not have settled (`silentUnsettled`).
+ */
 type ObservedVisit =
   | { readonly kind: 'observed'; readonly render: SweptRender; readonly callbackCount: number }
   | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
@@ -553,11 +558,13 @@ export async function observedVisitOf(
     case 'aborted':
       return { kind: 'unrun', reason: 'visit_aborted' }
     case 'loaded': {
-      const { documentLoad, startedAtMs, endedAtMs, attestation, hydration, subresources } = visit
+      const { documentLoad, startedAtMs, endedAtMs, hydration, subresources } = visit
+      // The render says how the visit itself settled: `silentUnsettled` reads it there.
+      const attestation = { ...visit.attestation, hydration }
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
       if (!isHttp2xx(documentLoad.status) || !onPage(documentLoad.finalUrl))
         return { kind: 'unrun', reason: 'document_off_page' }
-      // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
+      // A call, accepted or refused, is a fact whatever the settlement; silence is evidence only on a settled page.
       const at = { persona, url, documentLoad, startedAtMs, endedAtMs, priorExchangeCount }
       const facts = { ...at, attestation, subresources, attestationNonce: nonce }
       const render = { ...facts, finalPageUrl: visit.finalUrl }
@@ -571,8 +578,8 @@ export async function observedVisitOf(
         case 'dom_idle_network_unobserved':
         case 'budget_exhausted':
         case 'unreadable': {
-          const { callbackCount } = attestation
-          return callbackCount > 0
+          const { callbackCount, rejectedAttempts } = attestation
+          return callbackCount > 0 || rejectedAttempts > 0
             ? { kind: 'observed', render, callbackCount }
             : { kind: 'unrun', reason: 'hydration_unsettled' }
         }
@@ -598,6 +605,8 @@ async function runInertControl(
   const visit = await observedVisitOf(probe, url, nonce, onPage, probe.priorExchangeCount, browser)
   if (visit.kind === 'unrun') return visit
   const { callbackCount, render } = visit
+  // Only refused calls so far, on a page that never settled: an accepted one could still have followed.
+  if (silentUnsettled(render.attestation)) return { kind: 'unrun', reason: 'hydration_unsettled' }
   return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent', render }
 }
 

@@ -46,7 +46,12 @@ import {
 import { recordNonceRelease, type NonceRecipient } from './prove-handle-subst.ts'
 import { noncePlantingHopsOf } from './prove-chain-browser-pivot.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
-import { carriesNonceOf, judgedVulnClassOf } from './prove-browser-exec-judged-class.ts'
+import {
+  carriesNonceOf,
+  judgedVulnClassOf,
+  plantingWriteOf,
+  XSS_STORED,
+} from './prove-browser-exec-judged-class.ts'
 import {
   demandSiblingReplay,
   harmlessText,
@@ -90,16 +95,15 @@ import {
   calledBinding,
   cleanPagesOf,
   judgeCleanPages,
+  onProbePage,
   type CleanPages,
 } from './prove-browser-exec-clean-pages.ts'
 import {
   CLEAN_TWIN_TAG,
   observedLiveRecordOf,
   prewriteTwinOfControl,
-  samePage,
   silenceUnobserved,
   sweptRecordOf,
-  wirePageOf,
   type InertControlReject,
 } from './prove-browser-exec-twin-controls.ts'
 import { unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
@@ -491,8 +495,18 @@ export async function sealBrowserExecRoundWithRenderSweep(
   }
   const prewrite = prewriteTwinsOf(state)
   let controlPages: readonly BrowserAttestationRecord[] = []
-  const pagesOf = (judged: BrowserAttestationRecord): CleanPages =>
-    cleanPagesOf(state, judged, { recorded: twinSlot, controlPages, prewrite })
+  /** The host judges `judged` reflected / DOM: no write planted its nonce, and its own navigation carried it. */
+  const isUnplanted = (judged: BrowserAttestationRecord): boolean => {
+    const mint = state.browserExecNonces.find(m => m.nonce === judged.attestationNonce)
+    if (mint === undefined) return false
+    const planting = plantingWriteOf(state, judged, mint)
+    if (planting.kind === 'ambiguous' || planting.write !== undefined) return false
+    return judgedVulnClassOf(state, input, judged, mint, undefined) !== XSS_STORED
+  }
+  const pagesOf = (judged: BrowserAttestationRecord): CleanPages => {
+    const pages = cleanPagesOf(state, judged, { recorded: twinSlot, controlPages, prewrite })
+    return isUnplanted(judged) ? { ...pages, atParity: onProbePage(judged) } : pages
+  }
   const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const rejectedGate = ({ code, hint }: InertControlReject) =>
     settledAs(settledReject(inferPathTemplate(input, state), code, hint))
@@ -536,16 +550,9 @@ export async function sealBrowserExecRoundWithRenderSweep(
         opened.add(url)
         controls.push(await observedLiveRecordOf(state, control, CLEAN_TWIN_TAG, controlBrowser))
       }
-      const shown = wirePageOf(judged)
-      const onProbePage = (page: BrowserAttestationRecord): boolean => {
-        const own = wirePageOf(page)
-        return (
-          page.persona === judged.persona && shown !== null && own !== null && samePage(shown, own)
-        )
-      }
       const recorded = twinSlot === null ? [] : [twinSlot]
       const none = { own: [], siblings: [], otherRoute: [] }
-      const pages = { ...none, recorded, controlPages: controls, atParity: onProbePage }
+      const pages = { ...none, recorded, controlPages: controls, atParity: onProbePage(judged) }
       const hostTwin = gate?.hostTwin
       return standOn('script_page', [await judgeViewer(judged, pages, { hostTwin })])
     }

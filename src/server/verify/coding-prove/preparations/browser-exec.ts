@@ -50,6 +50,7 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const view = storedSinkViewOf(round)
+  // A rejected round's reason (the pair `rejectRank` picked) only plans the re-arm; it never confirms.
   const plan = planStoredSinkArm({
     rejectCode: judged.confirmed ? null : judged.reasonCode,
     write,

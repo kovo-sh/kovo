@@ -2,8 +2,8 @@
  * Which pages may say "clean" in a stored `browser_exec` round, and which reject it (`prove-browser-exec-clean-pages.ts`):
  * every source of a clean page crossed with every state it can be in, settled by the real selection, the real judge buffer
  * and the untouched kernel.
- *   - any page of the probe's own tier that called the binding, never settled or overlapped another nonce rejects, whatever
- *     a silent page beside it shows;
+ *   - any page of the probe's own tier that called the binding, never settled, overlapped another nonce or never had the
+ *     binding installed rejects, whatever a silent page beside it shows;
  *   - a clean render of the probe's own document is never vetoed by its siblings; without one, they decide;
  *   - each distinct viewer that executed is judged on its own pages, and the round keeps one evaluation alone.
  * Only the Chromium page is a double (the external browser process edge).
@@ -31,6 +31,7 @@ import {
   browserExecTestHost,
   sealedLoad,
   sealedProveRun,
+  settleBrowserExecRoundWithRenderSweep,
 } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import {
@@ -47,7 +48,8 @@ import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 const PROBE = '/items/9'
 const fpOf = (persona: string) => `fp-${persona}`
 
-type PageState = 'silent' | 'fired' | 'refused' | 'unsettled' | 'breached' | 'error_page'
+/** `deaf`: the host binding never installed, so the page could not have reported a call. */
+type PageState = 'silent' | 'fired' | 'refused' | 'unsettled' | 'breached' | 'error_page' | 'deaf'
 
 /** One clean-page candidate: who saw it, where, and how its page behaved. */
 interface Seen {
@@ -77,7 +79,10 @@ function factsOf({ path, state = 'silent' }: Seen, atMs: number): ArmedVisitFact
     documentLoad: sealedLoad(frameUrl, `doc-${++loads}`, status),
     rejectedAttempts: state === 'refused' ? 1 : 0,
     shortAlias: { status: 'unattached' },
-    binding: { kind: 'attached' },
+    binding:
+      state === 'deaf'
+        ? { kind: 'failed', reason: 'install_rejected', detail: 'test' }
+        : { kind: 'attached' },
     priorNonceCalls: {
       ...{ settled: 0, unsettled: state === 'breached' ? 1 : 0 },
       latestSettledAtMs: null,
@@ -242,6 +247,7 @@ const CLEAN_SIBLING: Seen = { path: SIBLING }
 const UNSETTLED = 'browser_exec_twin_hydration_unsettled'
 const BREACH = 'browser_exec_twin_quiesce_breach'
 const FIRED = 'clean_twin_fired'
+const DEAF = 'clean_twin_binding_absent'
 
 describe('one clean page, every source and state', () => {
   const expected: readonly (readonly [PageState, Verdict])[] = [
@@ -251,6 +257,7 @@ describe('one clean page, every source and state', () => {
     ['unsettled', UNSETTLED],
     ['breached', BREACH],
     ['error_page', 'clean_twin_unserved'],
+    ['deaf', DEAF],
   ]
   const sources: readonly (readonly [string, (state: PageState) => Round])[] = [
     [
@@ -278,12 +285,15 @@ describe('one clean page, every source and state', () => {
   })
 })
 
+const NOISY_STATES = ['fired', 'refused', 'unsettled', 'breached', 'deaf'] as const
+
 describe('a page that is not clean is never masked by a silent one', () => {
   const noisy: readonly (readonly [PageState, Verdict])[] = [
     ['fired', FIRED],
     ['refused', FIRED],
     ['unsettled', UNSETTLED],
     ['breached', BREACH],
+    ['deaf', DEAF],
   ]
 
   it('own document and recorded control, either way round, manual, live and swept', async () => {
@@ -325,6 +335,15 @@ describe('a page that is not clean is never masked by a silent one', () => {
     assert.equal((await settle({ prewrite, recordedControl: CLEAN_SIBLING })).verdict, FIRED)
   })
 
+  it("a dead render of the probe's own document is no clean page: its siblings cannot confirm over it", async () => {
+    const own = { path: PROBE, state: 'deaf' } as const
+    const beside = await settle({ prewrite: [own, CLEAN_SIBLING] })
+    assert.equal(beside.verdict, DEAF)
+    const prewrite = [own, { path: SIBLING, state: 'fired' } as const]
+    const masked = await settle({ prewrite, recordedControl: CLEAN_SIBLING })
+    assert.equal(masked.verdict, DEAF)
+  })
+
   it('a control that fired on another route rejects too; a refused call there does not', async () => {
     const on = (state: PageState) =>
       settle({ prewrite: [CLEAN_OWN], recordedControl: { path: '/feed', state } })
@@ -336,7 +355,7 @@ describe('a page that is not clean is never masked by a silent one', () => {
 
 describe('TP twins: noise that says nothing of the probe', () => {
   it("no sibling vetoes a clean render of the probe's own document", async () => {
-    for (const state of ['fired', 'refused', 'unsettled', 'breached', 'error_page'] as const) {
+    for (const state of [...NOISY_STATES, 'error_page'] as const) {
       const round = await settle({ prewrite: [{ path: SIBLING, state }, CLEAN_OWN] })
       assert.equal(round.verdict, 'confirmed', `${state}: ${round.out.hint}`)
     }
@@ -426,5 +445,88 @@ describe('what settling a round asks for', () => {
       [{ path: PROBE, state: 'fired' } as const],
     ])
       assert.deepEqual((await settle({ prewrite })).settlementVisits, [])
+  })
+})
+
+type ArmedVisitOver = Partial<Pick<ArmedVisitFacts, 'hydration' | 'rejectedAttempts'>>
+
+/** A reflected round on `/search`: bob's controls open `?q=plain`, and the probe carries the nonce in its own URL. */
+async function settleReflected(o: {
+  readonly probe: 'manual' | 'live'
+  readonly recordedControl?: PageState
+  readonly liveControl?: Pick<LivePage, 'calls' | 'rejected'>
+  /** What the host's own visit of the control URL, and of the probe's inert copy, then shows. */
+  readonly revisit?: ArmedVisitOver
+  readonly inert?: ArmedVisitOver
+}) {
+  const state = newState()
+  const { nonce } = mintBrowserExecNonce(state, 'run-one-collector', Date.now())
+  const plain = '/search?q=plain'
+  const probePath = `/search?q=${nonce}`
+  recorded(state, 'bob', 'GET', '/', 200)
+  if (o.recordedControl)
+    recordVisit(state, 'control', nonce, { path: plain, state: o.recordedControl })
+  if (o.liveControl) await openLive(state, nonce, 'control', { path: plain, ...o.liveControl })
+  if (o.probe === 'manual') recordVisit(state, 'probe', nonce, { path: probePath, state: 'fired' })
+  else await openLive(state, nonce, 'probe', { path: probePath, calls: 1 })
+  const sweep: BrowserExecRenderSweep = {
+    ...{ kind: 'bound', log: undefined, personas: ['bob'], credentialOf: fpOf },
+    ...{ declaredPrivilegeOf: () => 'low', budget: { remainingMs: () => 30_000 } },
+    ...{ openWriteSeal: openTestWriteSeal, emitCounter: () => undefined },
+    port: {
+      visit: async ({ url }) => {
+        const startedAtMs = Date.now()
+        const path = url.slice(ORIGIN.length)
+        const over = (path === plain ? o.revisit : o.inert) ?? {}
+        const attestation = { ...factsOf({ path }, startedAtMs), ...over }
+        return {
+          ...{ kind: 'loaded', attestation, startedAtMs, endedAtMs: startedAtMs, wire: [] },
+          ...{ documentLoad: { finalUrl: url, status: 200 }, finalUrl: url, subresources: null },
+          hydration: attestation.hydration ?? QUIESCED_HYDRATION,
+        }
+      },
+    },
+  }
+  const out = await settleBrowserExecRoundWithRenderSweep(
+    state,
+    { oracle: 'xss_reflected', script: '' },
+    browserExecTestHost(fpOf),
+    sweep,
+    () => 'low',
+  )
+  return { out, verdict: out.confirmed ? 'confirmed' : String(out.reasonCode) }
+}
+
+describe('a refused call on a reflected control page is never dropped', () => {
+  const hydration = { kind: 'unreadable', reason: 'test', elapsedMs: 1 } as const
+  const refusedUnsettled = { hydration, rejectedAttempts: 1 }
+
+  it('an unsettled host revisit that refused a call rejects beside a silent recorded control', async () => {
+    const on = (revisit: ArmedVisitOver) =>
+      settleReflected({
+        ...{ probe: 'live', recordedControl: 'silent', liveControl: { calls: 0 }, revisit },
+      })
+    assert.equal((await on(refusedUnsettled)).verdict, UNSETTLED)
+    const quiet = await on({ hydration })
+    assert.equal(quiet.verdict, 'confirmed', `no call, no veto: ${quiet.out.hint}`)
+  })
+
+  it('an inert control that only refused calls and never settled stays unrun', async () => {
+    for (const probe of ['manual', 'live'] as const) {
+      const on = (inert: ArmedVisitOver) =>
+        settleReflected({ probe, recordedControl: 'silent', inert })
+      const unsettled = await on(refusedUnsettled)
+      assert.equal(unsettled.verdict, 'browser_exec_inert_control_unrun')
+      const settled = await on({ rejectedAttempts: 1 })
+      assert.equal(settled.verdict, 'confirmed', settled.out.hint ?? '')
+    }
+  })
+
+  it("a manual probe's plain control page is at parity whatever its query keys", async () => {
+    const on = (liveControl: Pick<LivePage, 'calls' | 'rejected'>) =>
+      settleReflected({ probe: 'manual', recordedControl: 'silent', liveControl })
+    assert.equal((await on({ calls: 0, rejected: 1 })).verdict, UNSETTLED)
+    const silent = await on({ calls: 0 })
+    assert.equal(silent.verdict, 'confirmed', silent.out.hint ?? '')
   })
 })
