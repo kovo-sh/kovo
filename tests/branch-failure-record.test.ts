@@ -550,8 +550,11 @@ test('upgrade: the re-check of such a queued repair, whose containers gave way, 
   assert.equal(await x.ridesWithOthers(), false)
 })
 
-for (const result of [null, LEFT])
-  test(`upgrade: a gate failure on a dropped ticket keeps the repair alone (${result?.reason ?? 'unchecked'})`, async t => {
+for (const [what, result] of [
+  ['unchecked', null],
+  ['containers left', LEFT],
+] as const)
+  test(`upgrade: a gate failure on a dropped ticket keeps the repair alone (${what})`, async t => {
     const x = train(t)
     await x.checked(1, PASS)
     await x.gate('GATE_FAILED')
@@ -562,15 +565,17 @@ for (const result of [null, LEFT])
     assert.deepEqual(await x.batchWith(2), OTHERS)
   })
 
-test('upgrade: an empty or torn container record is brought in once, and a later whole pass answers it', async t => {
+test('upgrade: an empty or torn container record is brought in once, and whole passes answer it', async t => {
   for (const text of ['', '{"at":']) {
     const x = train(t)
     writeOldRecord(x, text)
     await x.checked(1, PASS)
     assert.ok(readBranchFailures(x.dir, X).unknownFailedMs > 0, 'control: it counts')
     await x.gate('MERGED')
-    await x.record(2, PASS)
-    assert.deepEqual((await x.batchWith(2)).sort(), [...OTHERS, X])
+    await x.checked(2, PASS) // the next line dates the torn one, at the latest
+    await x.gate('MERGED')
+    await x.record(3, PASS)
+    assert.deepEqual((await x.batchWith(3)).sort(), [...OTHERS, X])
   }
 })
 
