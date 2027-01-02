@@ -308,7 +308,7 @@ describe('loopback 127.0.0.1 CORS witness through JSON-login custody (real Chrom
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
     assert.deepEqual(counters, [
-      'coding_prove.cors_browser_witness.cors_browser_runtime_unavailable',
+      'coding_prove.cors_browser_witness.cors_browser_account_has_no_cookie',
     ])
     assert.match(witnessGap, /cross_site_no_seedable_cookies: sid\(samesite_none_without_secure\)/)
   })

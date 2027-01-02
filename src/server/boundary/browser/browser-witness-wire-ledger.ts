@@ -75,12 +75,39 @@ export interface CdpWitnessSession {
   on(event: string, listener: (params: unknown) => void): void
 }
 
+/**
+ * Why Chromium gave a page no whole load, in its own words (`Network.loadingFailed`): it refused the page by CORS, blocked
+ * the load by another rule of its own, or names a load error, which alone does not say whether the target answered.
+ */
+export type CdpLoadFailure =
+  | { readonly kind: 'cors_refused'; readonly corsError: string }
+  | { readonly kind: 'browser_blocked'; readonly blockedReason: string }
+  | { readonly kind: 'load_error'; readonly errorText: string }
+
+/** How the load of a whole redirect chain ended, as far as Chromium reported it. */
+type CdpChainEnd =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'finished' }
+  | { readonly kind: 'failed'; readonly failure: CdpLoadFailure }
+
+/** How one hop's load ended: as its chain's, or with the redirect that led to the next hop. */
+export type CdpLoadEnd = CdpChainEnd | { readonly kind: 'redirected' }
+
+function loadFailureOf(p: CdpJson): CdpLoadFailure {
+  const corsError = cdpStr(cdpObj(p.corsErrorStatus).corsError)
+  if (corsError !== null) return { kind: 'cors_refused', corsError }
+  const blockedReason = cdpStr(p.blockedReason)
+  if (blockedReason !== null) return { kind: 'browser_blocked', blockedReason }
+  return { kind: 'load_error', errorText: cdpStr(p.errorText) ?? '' }
+}
+
 /** One hop as witnessed: its sealed exchange plus the cookie decisions Chromium reported for it. */
 export interface CdpWitnessedHop {
   readonly requestId: string
   readonly target: CdpWitnessTarget
   readonly exchange: CrossSiteWireExchange
   readonly redirectFollowUp: boolean
+  readonly load: CdpLoadEnd
   readonly blockedCookies: readonly { readonly name: string; readonly reasons: readonly string[] }[]
 }
 
@@ -198,7 +225,7 @@ interface Chain {
   readonly hops: Hop[]
   readonly requestInfos: RequestInfo[]
   readonly responseInfos: ResponseInfo[]
-  end: 'open' | 'finished' | 'failed'
+  end: CdpChainEnd
   /** The id was issued twice without a redirect: which ExtraInfo belongs to which request is unknowable. */
   reissued: boolean
   /** The frame or session that issued it is gone: nothing more is waited for (late events still apply). */
@@ -227,7 +254,7 @@ function pairInfos<T>(
   const unproven = (reason: 'pending' | 'count_mismatch' | 'status_mismatch') =>
     hops.map(() => ({ kind: 'unproven' as const, reason }))
   if (chain.reissued) return unproven('count_mismatch')
-  const closed = chain.end !== 'open' || (hops.at(-1)?.answer ?? null) !== null
+  const closed = chain.end.kind !== 'open' || (hops.at(-1)?.answer ?? null) !== null
   if (!closed || infos.length < expected) return unproven('pending')
   const carriers =
     infos.length === hops.length ? hops : hops.filter(h => h.answer?.announced === true)
@@ -249,7 +276,7 @@ function pairChain(chain: Chain): {
   const announced = chain.hops.filter(h => h.answer?.announced === true).length
   const requests = pairInfos(chain, chain.requestInfos, announced, () => true)
   const answered = (hop: Hop) =>
-    hop.answer !== null || (chain.end === 'finished' && hop === chain.hops.at(-1))
+    hop.answer !== null || (chain.end.kind === 'finished' && hop === chain.hops.at(-1))
   const expected = chain.hops.filter(
     (hop, i) => hop.answer?.announced === true || (requests[i]?.kind === 'raw' && answered(hop)),
   ).length
@@ -267,7 +294,7 @@ function pairChain(chain: Chain): {
  */
 function openEnded(chain: Chain): boolean {
   const last = chain.hops.at(-1)
-  if (chain.end !== 'open' || last === undefined || last.answer === null) return false
+  if (chain.end.kind !== 'open' || last === undefined || last.answer === null) return false
   const type = last.resourceType
   return type === 'fetch' || type === 'eventsource' || type === 'media'
 }
@@ -284,8 +311,8 @@ function chainPending(chain: Chain): WirePending | null {
   if (chain.released || chain.hops.length === 0) return null
   const last = chain.hops.at(-1)
   const streaming =
-    chain.end === 'open' && last?.resourceType === 'xhr' && (last.answer ?? null) !== null
-  if (chain.end === 'open' && !streaming && !openEnded(chain)) return 'wire'
+    chain.end.kind === 'open' && last?.resourceType === 'xhr' && (last.answer ?? null) !== null
+  if (chain.end.kind === 'open' && !streaming && !openEnded(chain)) return 'wire'
   const { requests, responses } = pairChain(chain)
   if ([...requests, ...responses].some(p => p.kind === 'unproven' && p.reason === 'pending'))
     return 'wire'
@@ -370,7 +397,9 @@ export class CdpWireLedger {
     if (this.overflowedAt !== null) return false
     return [...this.chains.values()].some(chain => {
       const last = chain.hops.at(-1)
-      return !chain.released && chain.end === 'open' && last !== undefined && !binaryAsset(last)
+      return (
+        !chain.released && chain.end.kind === 'open' && last !== undefined && !binaryAsset(last)
+      )
     })
   }
 
@@ -408,8 +437,8 @@ export class CdpWireLedger {
     } else if (method === 'Network.loadingFinished' && id !== null) this.finish(session, id)
     else if (method === 'Network.loadingFailed' && id !== null) {
       const chain = this.chains.get(id)
-      if (chain === undefined || chain.end !== 'open') return
-      chain.end = 'failed'
+      if (chain === undefined || chain.end.kind !== 'open') return
+      chain.end = { kind: 'failed', failure: loadFailureOf(p) }
       const hop = chain.hops.at(-1)
       if (hop !== undefined) hop.done = crossSiteHostNow()
     } else if (method === 'Page.frameStartedLoading' && frameId !== null) this.loading.add(frameId)
@@ -497,7 +526,7 @@ export class CdpWireLedger {
       hops: [],
       requestInfos: [],
       responseInfos: [],
-      end: 'open',
+      end: { kind: 'open' },
       reissued: false,
       released: false,
     }
@@ -554,8 +583,8 @@ export class CdpWireLedger {
   private finish(session: CdpWitnessSession, id: string): void {
     const chain = this.chains.get(id)
     // A failed navigation's error page reports its own `loadingFinished` under the same id.
-    if (chain === undefined || chain.end !== 'open') return
-    chain.end = 'finished'
+    if (chain === undefined || chain.end.kind !== 'open') return
+    chain.end = { kind: 'finished' }
     const hop = chain.hops.at(-1)
     if (hop === undefined) return
     hop.done = crossSiteHostNow()
@@ -605,6 +634,8 @@ export class CdpWireLedger {
       gotInfo !== null &&
       gotInfo.status !== null &&
       doneAt !== null
+    const load: CdpLoadEnd =
+      hop === null || hop === chain.hops.at(-1) ? chain.end : { kind: 'redirected' }
     const text = hop?.text ?? null
     const requestHeaders: CrossSiteRecordedHeaders = sentInfo?.headers ?? { kind: 'truncated' }
     const responseHeaders: CrossSiteRecordedHeaders = gotInfo?.headers ?? { kind: 'truncated' }
@@ -617,10 +648,11 @@ export class CdpWireLedger {
       requestId: chain.requestId,
       target: chain.target,
       redirectFollowUp: hop?.redirectFollowUp ?? false,
+      load,
       blockedCookies: sentInfo?.blocked ?? [],
       exchange: {
         sealed: complete,
-        loadFailed: chain.end === 'failed' && hop !== null && hop === chain.hops.at(-1),
+        loadFailed: hop !== null && load.kind === 'failed',
         browserContextId: this.browserContextId,
         frameId: hop?.frameId ?? null,
         initiatorOrigin: hop?.initiatorOrigin ?? '',

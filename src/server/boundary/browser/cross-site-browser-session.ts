@@ -69,6 +69,7 @@ export {
 export {
   runCrossSiteRead,
   type CorsCrossOriginReadOutcome,
+  type CorsReadUnansweredCause,
   type CrossOriginReadRequest,
   type PersonaCorsReadTarget,
 } from './cross-site-origin-read.ts'

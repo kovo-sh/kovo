@@ -11,7 +11,9 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { assertNever } from '../../run-status.ts'
 import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import type { Grant } from '../transport/broker.ts'
-import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import type { OwnAnswerReason } from '../egress/gateway-headers.ts'
+import type { CdpLoadEnd, CdpLoadFailure } from './browser-witness-wire-ledger.ts'
+import type { CdpResponder, CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import {
   openCrossSiteBrowserSession,
   openCrossSiteChannel,
@@ -48,6 +50,25 @@ export interface CrossOriginReadRequest {
 /** The read request minus the persona (the persona-scoped port supplies it). */
 export type PersonaCorsReadTarget = Omit<CrossOriginReadRequest, 'persona'>
 
+/**
+ * Why a read got no whole answer of the target: the host's own proxy answered in its place, the body broke off after the
+ * page had the headers, or nothing of the target came (with what Chromium said of the load).
+ */
+export type CorsReadUnansweredCause =
+  | { readonly kind: 'own_proxy'; readonly why: OwnAnswerReason }
+  | { readonly kind: 'body_cut'; readonly status: number }
+  | {
+      readonly kind: 'no_answer'
+      readonly chromium:
+        | Extract<CdpLoadFailure, { kind: 'load_error' }>
+        | Exclude<CdpLoadEnd, { kind: 'failed' }>
+    }
+
+/**
+ * `read`: the cross-site page script read the body. `blocked`: Chromium refused the page the target's answer.
+ * `unanswered`: no whole answer came, which says nothing about the target's policy. `no_cookie`: the persona holds no
+ * cookie a browser would send. `unavailable`: no browser, an invalid or out-of-grant request, or an unattested page.
+ */
 export type CorsCrossOriginReadOutcome =
   | {
       readonly kind: 'read'
@@ -67,7 +88,19 @@ export type CorsCrossOriginReadOutcome =
       readonly seededCookies: number
       readonly attachedCookies: number | null
     }
+  | {
+      readonly kind: 'unanswered'
+      readonly cause: CorsReadUnansweredCause
+      readonly seededCookies: number
+      readonly attachedCookies: number | null
+    }
+  | { readonly kind: 'no_cookie'; readonly reason: string }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** What failed in the page: the `fetch` itself, or only the body read after it had the headers. */
+type PageReadFailure =
+  | { readonly at: 'fetch'; readonly detail: string }
+  | { readonly at: 'body'; readonly status: number }
 
 type PageReadResult =
   | {
@@ -78,27 +111,31 @@ type PageReadResult =
       readonly contentType: string
       readonly body: string
     }
-  | { readonly ok: false; readonly origin: string; readonly detail: string }
+  | { readonly ok: false; readonly origin: string; readonly failure: PageReadFailure }
 
 /** Runs inside Chromium on the cross-site page: a real credentialed CORS read (never follows a redirect). */
 async function pageCrossOriginRead(arg: { url: string; method: string }): Promise<PageReadResult> {
   const origin = self.origin
+  let r: Response
   try {
-    const r = await fetch(arg.url, {
+    r = await fetch(arg.url, {
       method: arg.method,
       credentials: 'include',
       mode: 'cors',
       redirect: 'error',
       cache: 'no-store',
     })
-    if (r.type === 'opaque' || r.type === 'opaqueredirect')
-      return { ok: false, origin, detail: `opaque_${r.type}` }
-    const body = await r.text()
-    const contentType = r.headers.get('content-type') ?? ''
-    return { ok: true, origin, status: r.status, contentType, body }
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-    return { ok: false, origin, detail }
+    return { ok: false, origin, failure: { at: 'fetch', detail } }
+  }
+  if (r.type === 'opaque' || r.type === 'opaqueredirect')
+    return { ok: false, origin, failure: { at: 'fetch', detail: `opaque_${r.type}` } }
+  const contentType = r.headers.get('content-type') ?? ''
+  try {
+    return { ok: true, origin, status: r.status, contentType, body: await r.text() }
+  } catch {
+    return { ok: false, origin, failure: { at: 'body', status: r.status } }
   }
 }
 
@@ -234,6 +271,36 @@ function attachedCookiesFor(witness: CrossSiteCdpWitness, url: string): number |
   return seen.length === 0 ? null : new Set(seen.flatMap(r => r.attachedCookieNames)).size
 }
 
+/** Whether Chromium refused the page the target's answer, or no whole answer of the target came. */
+export function failedReadOf(
+  page: PageReadFailure,
+  responder: CdpResponder,
+):
+  | { readonly kind: 'blocked'; readonly detail: string }
+  | { readonly kind: 'unanswered'; readonly cause: CorsReadUnansweredCause } {
+  // The proxy's own answer allows no origin, so Chromium refuses it too: that refusal is not about the target.
+  if (responder.kind === 'own_proxy')
+    return { kind: 'unanswered', cause: { kind: 'own_proxy', why: responder.why } }
+  if (page.at === 'body')
+    return { kind: 'unanswered', cause: { kind: 'body_cut', status: page.status } }
+  const blocked = { kind: 'blocked', detail: page.detail } as const
+  if (responder.kind === 'target') return blocked
+  const { chromium } = responder
+  if (chromium.kind !== 'failed')
+    return { kind: 'unanswered', cause: { kind: 'no_answer', chromium } }
+  const { failure } = chromium
+  switch (failure.kind) {
+    // Named by Chromium: the record of the answer it refused may still be on its way.
+    case 'cors_refused':
+    case 'browser_blocked':
+      return blocked
+    case 'load_error':
+      return { kind: 'unanswered', cause: { kind: 'no_answer', chromium: failure } }
+    default:
+      return assertNever(failure, 'CdpLoadFailure')
+  }
+}
+
 function readOrigins(req: CrossOriginReadRequest): { target: URL; canary: URL } | string {
   if (!URL.canParse(req.targetUrl) || !URL.canParse(req.canaryOrigin))
     return 'cors_probe_url_invalid'
@@ -251,8 +318,7 @@ function readOrigins(req: CrossOriginReadRequest): { target: URL; canary: URL } 
 
 /**
  * One real Chromium credentialed cross-origin read of `targetUrl` from the cross-site page, seeded with ONLY `persona`'s
- * own cookies, as its session jar left them. `unavailable` = no browser runtime, an invalid / out-of-grant request, or nothing seedable; `blocked` =
- * Chromium refused the read; `read` = the cross-site page script read the body.
+ * own cookies, as its session jar left them.
  */
 export async function runCrossSiteRead(
   req: CrossOriginReadRequest,
@@ -274,11 +340,11 @@ export async function runCrossSiteRead(
     grant,
   )
   if (cookies.length === 0)
-    return { kind: 'unavailable', reason: 'cors_probe_persona_no_browser_cookies' }
+    return { kind: 'no_cookie', reason: 'cors_probe_persona_no_browser_cookies' }
   const { seeds, dropped } = crossSiteSeedCookies(cookies, target)
   if (seeds.length === 0)
     return {
-      kind: 'unavailable',
+      kind: 'no_cookie',
       reason: nothingSeedable('cross_site_no_seedable_cookies', dropped),
     }
   const session = await openCrossSiteBrowserSession(
@@ -318,8 +384,15 @@ export async function runCrossSiteRead(
     const gap = await witnessGapOf(session, req.signal)
     if (gap !== null) return { kind: 'unavailable', reason: gap }
     const attachedCookies = attachedCookiesFor(session.witness, target.href)
-    if (!r.ok)
-      return { kind: 'blocked', detail: r.detail, seededCookies: seeds.length, attachedCookies }
+    if (!r.ok) {
+      // The page sends other requests too: only this read's own says who answered it.
+      const sent = session.witness
+        .requests()
+        .findLast(q => q.url === target.href && q.method === req.method)
+      if (sent === undefined) return { kind: 'unavailable', reason: 'cors_probe_read_unwitnessed' }
+      const failed = failedReadOf(r.failure, sent.responder)
+      return { ...failed, seededCookies: seeds.length, attachedCookies }
+    }
     return {
       kind: 'read',
       status: r.status,
