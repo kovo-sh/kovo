@@ -1332,7 +1332,8 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # A pre-queue check gives way to a landing for the whole check: while a landing's suite runs or waits on the pool
 # (lib/docker-landing-stand.mts) it starts none and stops those that run, and is no verdict (75), since the landing check
 # of its own branch runs them all. A suite that failed before that keeps its failure. Landing suites never stop each other.
-# DOCKER_GAVE_WAY is 1 when that is the only reason for the 75: no suite failed, and none ended without a verdict of its own.
+# DOCKER_GAVE_WAY is 1 when that is the only reason for the 75: no suite failed, none ended without a verdict of its own, and
+# none was stopped after a first run that was no pass (its runner says so, lib/merge-docker-suite.mts `--second-run`).
 # A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
@@ -1442,6 +1443,7 @@ run_docker_fidelity() {
       (( kvm == 0 )) || need+=(--require-kvm)
       (( podman == 0 )) || need+=(--require-podman)
       (( kvm + podman > 0 )) || need+=(${mac_args[@]+"${mac_args[@]}"})
+      [[ -z "$second_dir" ]] || need+=(--second-run "${second_dir}/$1")
       KOVO_DOCKER_LANE_JOB_ID="$lane_job" node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
         ${need[@]+"${need[@]}"} --test "$1" >&2 ||
         suite_rc=$?
@@ -1518,7 +1520,7 @@ run_docker_fidelity() {
   # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
   run_docker_suites() {
-    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=()
+    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=() second_dir=""
     local -A running=()
     shift
     ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
@@ -1528,6 +1530,8 @@ run_docker_fidelity() {
       mac_group=$!
       mac_args=(--mac-answers "$mac_dir" --mac-group "$mac_group")
     fi
+    # Only a pre-queue check gives way. Without the directory nobody can tell a second run, so no suite only gave way.
+    [[ "$lane" != pre-queue ]] || second_dir="$(mktemp -d)" || second_dir=""
     for suite in "$@"; do
       run_docker_suite "$suite" "${suite_images[$suite]}" &
       running["$!"]="$suite"
@@ -1549,7 +1553,8 @@ run_docker_fidelity() {
         for i in "${!running[@]}"; do
           suite_rc=0
           wait "$i" || suite_rc=$?
-          [[ " 0 143 137 " == *" ${suite_rc} "* ]] || DOCKER_GAVE_WAY=0
+          (( suite_rc != 0 )) || continue
+          [[ " 143 137 " == *" ${suite_rc} "* && -n "$second_dir" && ! -e "${second_dir}/${running[$i]}" ]] || DOCKER_GAVE_WAY=0
         done
         break
       fi
@@ -1573,6 +1578,7 @@ run_docker_fidelity() {
     done
     [[ -z "$mac_group" ]] || wait "$mac_group" || true
     [[ -z "$mac_dir" ]] || rm -rf "$mac_dir"
+    [[ -z "$second_dir" ]] || rm -rf "$second_dir"
     return "$rc"
   }
   # A diff to a tagged suite runs it as well, whatever else it touches.

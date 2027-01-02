@@ -140,7 +140,7 @@ function runDocker(root: string, run: DockerRun, placement: HealPlacement): Ran 
   const at = (checkout: string, commit: string | null) =>
     runDockerSuite({
       ...{ lane: 'pre-queue', root: checkout, commit, suite, images },
-      ...{ needsKvm: false, needsPodman: false, macRun: () => null },
+      ...{ needsKvm: false, needsPodman: false, macRun: () => null, onSecondRun: () => {} },
       log: line => void process.stderr.write(`${redact(line)}\n`),
     })
   const got =

@@ -32,7 +32,8 @@
  * want of a node (`checkNeverRan`): ONE such ticket may share a batch, as a rider that leaves first if the gate is red
  * (15 of 16 landed without a gate failure while a full pool made each gate alone, 2026-12-29). A `containers_left` ticket
  * (every part of its check passed but the container suites, which gave way to a landing's) is not `unverified`: any number
- * of them group like `verified` ones, since the landing check runs the group's container suites. An unverified one never holds the train: while it gates,
+ * of them group like `verified` ones, since the landing check runs the group's container suites. With a failure on the
+ * branch's record it is admitted as `unverified` instead. An unverified one never holds the train: while it gates,
  * a speculative batch or a critical ticket stacks on its candidate like on any head (merge-train-speculative.mts),
  * discarded if it fails. A ticket whose
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
@@ -148,6 +149,24 @@ export function earlierGateFailure(
   if (!cur || cur.state === 'landed') return null
   const g = gateFailure(cur.failure)
   return g && g.sha !== sha ? cur.failure : null
+}
+
+/**
+ * Did a gate fail an EARLIER head than `sha` of this unlanded ticket? Its `failure` holds the latest rejecting verdict only,
+ * so a later conflict hides a gate failure there; the `requeues` rows keep every one until the branch lands.
+ */
+export function earlierHeadFailedGate(
+  cur:
+    | { readonly state: unknown; readonly failure?: unknown; readonly requeues?: unknown }
+    | undefined,
+  sha: string,
+): boolean {
+  if (!cur || cur.state === 'landed') return false
+  if (earlierGateFailure({ state: cur.state, failure: cur.failure }, sha) !== null) return true
+  const rows = Array.isArray(cur.requeues) ? (cur.requeues as readonly Partial<RequeueRow>[]) : []
+  return rows.some(
+    r => r.prevState === 'failed' && FAIL.includes(String(r.prevStatus)) && r.prevSha !== sha,
+  )
 }
 
 /** `lane`'s first-try pass rate over tickets settled in (nowMs - windowMs, nowMs]. */

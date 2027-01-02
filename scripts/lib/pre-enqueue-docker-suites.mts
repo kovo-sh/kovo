@@ -9,6 +9,7 @@
  * A landing whose own suites run or wait goes first, even when the job is `critical`: that landing holds the merge lock
  * this branch needs next. The check then starts no suite and stops those it runs, on their nodes too. When that is all that
  * is missing (`gave_way`), the ticket says so (`containers_left`) and may share a group: every other part of it passed.
+ * A suite stopped after a first run that was no pass did not only give way.
  *
  * All that a lane without a pass printed is kept as the landing check keeps it (`keepLaneLog`), and the result names it.
  */

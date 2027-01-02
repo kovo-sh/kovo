@@ -225,6 +225,7 @@ export function macRig(
 echo $$ >'${own}/shell'
 ms='${join(ROOT, 'scripts/merge-stream.sh')}'; SCRIPT_DIR='${join(ROOT, 'scripts')}'
 eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
+trap 'echo "gave_way=\${DOCKER_GAVE_WAY:-}"' EXIT
 run_docker_fidelity '${local}' '${main}' '${tip}' ${who}`
     const end = spawnAsync(t, 'bash', ['-c', script], {
       cwd: dir,
@@ -232,6 +233,8 @@ run_docker_fidelity '${local}' '${main}' '${tip}' ${who}`
       signal: t.signal,
     }).then(r => ({
       ...{ status: r.status, stderr: r.stderr },
+      /** The lane's DOCKER_GAVE_WAY. */
+      gaveWay: /^gave_way=(.*)$/m.exec(r.stdout)?.[1],
       /** The one line about the group. */
       group: r.stderr.split('\n').filter(l => l.startsWith('[docker-suite] MAC_DOCKER_GROUP')),
       /** How many suites ran on a Linux worker, and which. */
