@@ -40,7 +40,7 @@ import {
   outcomeExchangeOf,
   responseLeavesOf,
   servingOf,
-  isBinaryDataFreeRefusal,
+  statesDataFreeRefusal,
   isDataFreeRefusal,
   leafCarries,
 } from './wire-answer.ts'
@@ -48,14 +48,14 @@ import {
 /**
  * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
  * the protocol envelope refused it. A non-empty binary body is data, though no codec reads it, unless
- * it still reads as a data-free refusal (`isBinaryDataFreeRefusal`). Any other read must have served data: never a `204`,
+ * it still reads as a data-free refusal (`statesDataFreeRefusal`). Any other read must have served data: never a `204`,
  * a data-free protocol refusal, nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all,
  * a broker-cut, truncated or oversized (`unread`) body, or any projected leaf does (fail closed toward the veto).
  */
 export function servesAnonymously(f: KisFact): boolean {
   if (!outcomeIsOk(foldStatus(f.status))) return false
   if (f.responseBinary !== undefined && f.responseBinary.bodyBase64 !== '')
-    return !isBinaryDataFreeRefusal(f)
+    return !statesDataFreeRefusal(f)
   if (!decodedRequestOf(f).isReadOperation) return !isDataFreeRefusal(f)
   if (statusFramesNoContent(f.status)) return false
   if (

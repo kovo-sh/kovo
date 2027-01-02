@@ -30,6 +30,7 @@ import {
   ownDataHandlesOf,
   publicServeRefutes,
   responseLeavesOf,
+  statesDataFreeRefusal,
 } from './wire-facts.ts'
 
 export type DisclosureWitness = Extract<SealedEffectWitness, { kind: 'disclosure' }>
@@ -84,6 +85,23 @@ function disclosedMintOf(
     ([v, c]) => c === 'own' && leafCarries(leaves, v),
   )
   return isOwn ? 'own' : 'none'
+}
+
+/**
+ * The leaves of `read` are the words of a refusal (GraphQL `200` + `errors[]`, a typed `FORBIDDEN` envelope): no data was
+ * served. One that names another principal's host mint still discloses it; a bearing of `none` may not have asked.
+ */
+export function disclosesRefusalAlone(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  { carrier }: Pick<DisclosureWitness, 'carrier'>,
+): boolean {
+  if (carrier.kind !== 'decoded_leaves' || !statesDataFreeRefusal(probe)) return false
+  const shown = responseLeavesOf(probe)
+  return (
+    (shown.kind === 'json' || shown.kind === 'markup') &&
+    !carriesCounterpartyMint(snapshot, probe, shown.leaves)
+  )
 }
 
 /** Whether the owner's anchor write settles that the object was addressed to the prober; a serial match is the reviewer's. */
