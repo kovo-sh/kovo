@@ -1,13 +1,12 @@
 /**
  * Host-isolation M1 roster consumers: `kovo.personas` (`sandboxPersonaViews`) renders the ONE shared
- * `rosterPersonasOf` membership in configured order and never lists a round's vault pool user, and the recon lane (`exploreReconPersonasOf`
- * over `resolvePersonas` summaries) keeps `prove_lane` / `round_disposable_pool` accounts out once a
- * `recon_only` lane exists, while never dropping below the two-account differential floor.
+ * `rosterPersonasOf` membership in configured order, and the recon lane (`exploreReconPersonasOf` over
+ * `resolvePersonas` summaries) keeps `prove_lane` / `round_disposable_pool` accounts out once a `recon_only` lane exists, while never dropping below the two-account differential floor.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type { PersonaCustodyPolicy, PersonaLifecycle } from '../src/domain/persona.ts'
+import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { SwarmFloorPersona } from '../src/server/engine/coding-swarm/swarm-floor.ts'
@@ -27,17 +26,13 @@ const info = (id: string, extra: Partial<CodingProvePersonaInfo> = {}): CodingPr
   ...extra,
 })
 
-const grantPersona = (
-  id: string,
-  custody: PersonaCustodyPolicy,
-  lifecycle: PersonaLifecycle = 'shared',
-): ResolvedPersona => ({
+const grantPersona = (id: string, custody: PersonaCustodyPolicy): ResolvedPersona => ({
   id,
   handle: id,
   roleLabel: 'member',
   tenantRef: `tenant-${id}`,
   custody,
-  lifecycle,
+  lifecycle: 'shared',
   originAllowlist: ['http://127.0.0.1:1'],
   authKind: 'header',
   headerName: 'x-api-key',
@@ -55,15 +50,16 @@ function reconIdsOf(grant: readonly ResolvedPersona[]): string[] {
 }
 
 describe('kovo.personas roster view', () => {
-  it('hides the round disposableUser and keeps configured order, anonymous last', () => {
+  it('keeps configured order, anonymous last', () => {
     const views = sandboxPersonaViews(
-      [info('zed'), info('pool-1', { lifecycle: 'round_owned_disposable' }), info('alice')],
+      [info('zed'), info('pool-1', { custody: 'round_disposable_pool' }), info('alice')],
       'shared_recon_readonly',
     )
     assert.deepEqual(
       views.map(v => [v.id, v.authenticated]),
       [
         ['zed', true],
+        ['pool-1', true],
         ['alice', true],
         ['anonymous', false],
       ],
@@ -89,10 +85,7 @@ describe('recon lane custody', () => {
       ['anonymous', 'a', 'b'],
     )
     assert.deepEqual(
-      reconIdsOf([
-        grantPersona('p', 'prove_lane'),
-        grantPersona('q', 'round_disposable_pool', 'round_owned_disposable'),
-      ]),
+      reconIdsOf([grantPersona('p', 'prove_lane'), grantPersona('q', 'round_disposable_pool')]),
       ['anonymous', 'p', 'q'],
     )
   })
@@ -103,7 +96,7 @@ describe('recon lane custody', () => {
         grantPersona('a', 'shared_any'),
         grantPersona('b', 'shared_any'),
         grantPersona('p', 'prove_lane'),
-        grantPersona('q', 'round_disposable_pool', 'round_owned_disposable'),
+        grantPersona('q', 'round_disposable_pool'),
       ]),
       ['anonymous', 'a', 'b'],
     )
@@ -111,7 +104,7 @@ describe('recon lane custody', () => {
       reconIdsOf([
         grantPersona('a', 'shared_any'),
         grantPersona('p', 'prove_lane'),
-        grantPersona('q', 'round_disposable_pool', 'round_owned_disposable'),
+        grantPersona('q', 'round_disposable_pool'),
       ]),
       ['anonymous', 'a', 'p'],
     )
@@ -123,7 +116,7 @@ describe('recon lane custody', () => {
         grantPersona('r1', 'recon_only'),
         grantPersona('r2', 'recon_only'),
         grantPersona('p1', 'prove_lane'),
-        grantPersona('q1', 'round_disposable_pool', 'round_owned_disposable'),
+        grantPersona('q1', 'round_disposable_pool'),
       ]),
       ['anonymous', 'r1', 'r2'],
     )
@@ -135,18 +128,15 @@ describe('recon lane custody', () => {
         grantPersona('r1', 'recon_only'),
         grantPersona('p1', 'prove_lane'),
         grantPersona('p2', 'prove_lane'),
-        grantPersona('q1', 'round_disposable_pool', 'round_owned_disposable'),
+        grantPersona('q1', 'round_disposable_pool'),
       ]),
       ['anonymous', 'p1', 'r1'],
     )
-    // No prove lane at all: the pool tops the floor up (an implied-pool lifecycle without a declared policy too).
-    const pool: ResolvedPersona = { ...grantPersona('q1', 'shared_any', 'round_owned_disposable') }
-    delete (pool as { custody?: PersonaCustodyPolicy }).custody
-    assert.deepEqual(reconIdsOf([grantPersona('r1', 'recon_only'), pool]), [
-      'anonymous',
-      'q1',
-      'r1',
-    ])
+    // No prove lane at all: the pool tops the floor up.
+    assert.deepEqual(
+      reconIdsOf([grantPersona('r1', 'recon_only'), grantPersona('q1', 'round_disposable_pool')]),
+      ['anonymous', 'q1', 'r1'],
+    )
   })
 
   it('a summary without declared custody is shared_any and always boots', () => {

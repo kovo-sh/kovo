@@ -216,7 +216,6 @@ describe('runDiffArms: AsyncLocalStorage arms, slot attribution, setup result an
       loginAs: async () => assert.fail('unused'),
       freshSession: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
-      disposableUser: () => undefined,
     })
     const outside = await users.owner!.newPage()
     const seenAtProbe: string[] = []
@@ -278,7 +277,6 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
       loginAs: async () => assert.fail('unused'),
       freshSession: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
-      disposableUser: () => undefined,
     })
     assert.throws(
       () => users.owner!.fetch('/x', { method: 'POST', role: 'probe' }),
