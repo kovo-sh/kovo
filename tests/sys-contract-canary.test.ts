@@ -392,6 +392,8 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
     isBlindExecHandle: () => false,
+    readsFsSentinel: () => false,
+    onStagedSentinelRead: () => {},
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -2377,6 +2379,7 @@ test('Check 36b: the one-sided cross-site refusal shows a script kovo.d.ts accep
     {
       run: async () => ran,
       attribute: () => exchange,
+      isStagedProbe: () => false,
       misuse: problem => new Error(problem),
       ledger: newRoundPhaseLedger(),
     },
