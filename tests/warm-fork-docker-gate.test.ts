@@ -105,6 +105,8 @@ function put(path: string, text: string, mode = 0o644): void {
 }
 
 const GIT_ID = ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false']
+/** One date for all: the same change is the same commit in every case. */
+const GIT_ENV = { ...process.env, GIT_AUTHOR_DATE: '@0 +0000', GIT_COMMITTER_DATE: '@0 +0000' }
 /** The base commit every case starts from: copied per case, never changed after the setup below. */
 const baseRepo = join(tmp, 'base-repo')
 function baseGit(...args: string[]): string {
@@ -147,6 +149,7 @@ const workerHash = baseGit('rev-parse', 'HEAD:worker')
 // The PATH holds only the shims and the tools the function needs, so a host docker is never found.
 const tools = join(tmp, 'tools')
 mkdirSync(tools)
+mkdirSync(join(tmp, 'picked'))
 const onPath = (tool: string): string => {
   const found = (process.env.PATH ?? '')
     .split(delimiter)
@@ -156,7 +159,7 @@ const onPath = (tool: string): string => {
   return found
 }
 const TOOLS = ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir', 'ps', 'sort']
-for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'tail', 'timeout'])
+for (const tool of [...TOOLS, 'mktemp', 'mv', 'rm', 'sleep', 'setsid', 'tail', 'timeout'])
   symlinkSync(onPath(tool), join(tools, tool))
 put(
   join(tools, 'node'),
@@ -169,8 +172,16 @@ if [[ "$1" == */docker-owner-sweep.mts ]]; then
 fi
 # No landing stands, and it says no more: it is no suite.
 [[ "$1" != */docker-landing-stand.mts ]] || exit 0
-# The real answer to which suites run: it starts none.
-[[ "$1" != */docker-suite-pick.mts ]] || exec '${process.execPath}' '${PICKER}' "\${@:2}"
+# The real answer to which suites run: it starts none. Asked once per pair of commits.
+if [[ "$1" == */docker-suite-pick.mts ]]; then
+  said='${join(tmp, 'picked')}'/"$9-\${11}"
+  if [[ ! -f "$said" ]]; then
+    NODE_COMPILE_CACHE='${process.env.NODE_COMPILE_CACHE ?? join(tmp, 'compiled')}' '${process.execPath}' '${PICKER}' "\${@:2}" >"$said.$$" || exit
+    mv "$said.$$" "$said"
+  fi
+  printf '%s' "$(<"$said")"
+  exit
+fi
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
 if [[ -n "\${HANG:-}" ]]; then
   [[ -z "\${IGNORES_TERM:-}" ]] || trap '' TERM
@@ -275,7 +286,7 @@ function newCase(t: TestContext) {
 
   async function git(...args: string[]): Promise<string> {
     prepared = undefined
-    const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], process.env)
+    const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], GIT_ENV)
     assert.equal(r.status, 0, r.stderr)
     return r.stdout.trim()
   }
@@ -355,25 +366,24 @@ echo "whole=$DOCKER_LANE_WHOLE"
 }
 
 describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
-  for (const file of WARM_FILES) {
-    test(`${file} runs both isolation suites, and their exit codes are the verdict`, async t => {
-      const { gate } = newCase(t)
-      const pass = await gate([file])
-      assert.equal(pass.rc, 0, pass.err)
-      assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
-      for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
-        const fail = await gate([file], failing)
-        assert.equal(fail.rc, 1, fail.err)
-        // The other suite may be stopped before it starts.
-        const own = failing.warmRc ? WARM_RUN : MYSQL_RUN
-        assert.ok(fail.suites.includes(own), fail.err)
-        assert.ok(
-          fail.suites.every(run => WARM_RUNS.includes(run)),
-          fail.err,
-        )
-      }
-    })
-  }
+  // Every file that starts them is asked for at once below, each by its name: one is enough for the exit codes.
+  test('a lab fork file runs both isolation suites, and their exit codes are the verdict', async t => {
+    const { gate } = newCase(t)
+    const pass = await gate([WARM_FILES[0]!])
+    assert.equal(pass.rc, 0, pass.err)
+    assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
+    for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
+      const fail = await gate([WARM_FILES[0]!], failing)
+      assert.equal(fail.rc, 1, fail.err)
+      // The other suite may be stopped before it starts.
+      const own = failing.warmRc ? WARM_RUN : MYSQL_RUN
+      assert.ok(fail.suites.includes(own), fail.err)
+      assert.ok(
+        fail.suites.every(run => WARM_RUNS.includes(run)),
+        fail.err,
+      )
+    }
+  })
 
   test('a landing that moves a file away runs the suite that needs its old name', async t => {
     const { repo, git, gate } = newCase(t)
