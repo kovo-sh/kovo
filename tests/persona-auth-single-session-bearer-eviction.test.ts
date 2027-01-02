@@ -238,7 +238,7 @@ test('a later sibling mint of a classified single-session persona escrows again 
   custody.disposeRun(RUN)
 })
 
-test('no sibling escrow (isolated re-login path): the eviction is classified and the death never quarantines', async t => {
+test('a sibling login that yields no credential to escrow: the eviction is classified and the death never quarantines', async t => {
   const app = await rotatingBearerApp(t, 'single')
   const p = loginBearerPersona(await app.login())
   const custody = new PersonaAuthCustody()
@@ -246,12 +246,10 @@ test('no sibling escrow (isolated re-login path): the eviction is classified and
   await warmShared(app, custody, p, w)
   w.set(16_000)
   await app.login()
-  await custody.probeSessionConcurrency(
-    { runKey: RUN, handle: 'm', persona: p },
-    16_000,
-    w.host,
-    null,
-  )
+  await custody.probeSessionConcurrency({ runKey: RUN, handle: 'm', persona: p }, 16_000, w.host, {
+    mintedHeaders: null,
+    sharedHeaders: currentHeaders(p),
+  })
   assert.equal(w.detail('broker.persona_session_concurrency_classified')?.mode, 'single_session')
   w.set(16_300)
   const dead = exchange(p, app.origin, { template: '/api/me', status: 401, startedAt: 16_250 })

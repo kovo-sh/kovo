@@ -106,7 +106,7 @@ function exitCodeForReportable(
 ): 0 | 1 | 2 {
   const threshold = SEVERITY_ORDER[failOn] ?? SEVERITY_ORDER.high
   if (severities.some(sev => (SEVERITY_ORDER[sev] ?? 0) >= threshold)) return 2
-  // Per SPEC-v3 §4.7A: exit 0 ONLY on complete runs; incomplete/stopped/paused/budget_paused/failed runs exit 1.
+  // Exit 0 ONLY on complete runs; incomplete/stopped/paused/budget_paused/failed runs exit 1.
   if (runStatus && runStatus !== 'complete') {
     return 1
   }

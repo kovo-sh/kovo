@@ -20,7 +20,7 @@ import {
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { requireOwnAddresses } from '../src/server/orchestration/run-own-addresses.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
+import { err, ok as answered } from '../src/server/core/fx/result.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -188,10 +188,13 @@ async function computer(t) {
 
   /** The same Docker as the server sees it through its proxy. */
   const serverDocker = async args => {
-    if (args[0] === 'ps') return listed(c => `${c.id} ${c.project}`)
+    if (args[0] === 'ps') return answered(listed(c => `${c.id} ${c.project}`))
     assert.deepEqual(args.slice(0, 2), ['container', 'inspect'])
     const gone = goneOf(args.slice(4))
-    if (gone !== '') throw new EngineArgvExitError(`Docker command failed: ${gone}`, 1, gone.trim())
+    if (gone !== '') {
+      const message = `Docker command failed: ${gone}`
+      return err({ kind: 'exited', code: 1, stderr: gone.trim(), message })
+    }
     const describe = id => {
       if (id === KOVO)
         return {
@@ -207,10 +210,8 @@ async function computer(t) {
       }
       return { hostname: id, labels, networks: { [network]: { Aliases: names } } }
     }
-    return args
-      .slice(4)
-      .map(id => `${JSON.stringify(describe(id))}\n`)
-      .join('')
+    const rows = args.slice(4).map(id => `${JSON.stringify(describe(id))}\n`)
+    return answered(rows.join(''))
   }
 
   // The Kovo server.

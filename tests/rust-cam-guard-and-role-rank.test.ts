@@ -104,6 +104,7 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
   })
   const rank = (witnesses: ReturnType<typeof w>[]) =>
     createPersonaRankPort({
+      vetoWitnesses: [],
       roleOf: p => ROLES[p] ?? null,
       rawRoleOf: () => null,
       witnesses,
@@ -132,6 +133,7 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
 
   it('a reverse witness of unknown status stays a hard veto', () => {
     const port = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => ROLES[p] ?? null,
       witnesses: [

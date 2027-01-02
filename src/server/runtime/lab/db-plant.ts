@@ -69,7 +69,7 @@ import {
 import { readCatalogState } from './db-catalog-state-read.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
-import type { SqliteFileQuery } from './lab-sqlite-archive.ts'
+import type { SqliteFileQuery, SqliteListing } from './lab-sqlite-archive.ts'
 
 export type DbEngine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
 
@@ -105,7 +105,7 @@ export interface DbPlantExecutor {
   /** What the command printed, whatever the command is. */
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
   /** The SQLite files that `query` shows, read as its output streams (live: `listSqliteFiles` of the engine runner). */
-  listSqliteFiles(query: SqliteFileQuery, signal: AbortSignal): Promise<readonly string[]>
+  listSqliteFiles(query: SqliteFileQuery, signal: AbortSignal): Promise<SqliteListing>
   /** How its reads travel (`db-plant-read-session.ts`): every executor says so, none falls back in silence. */
   readonly readSession: DbReadSessionSpawner
 }

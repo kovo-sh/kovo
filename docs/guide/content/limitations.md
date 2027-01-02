@@ -46,7 +46,7 @@ Offline test labs isolate your app from real external APIs using built-in local 
 Workers can search any text repository with ripgrep (`rg`), so every language can be scanned. Structured call-graph navigation (`kovo-graph`) currently supports **{{LANG_COUNT}} languages** (auto-extracted from source): {{LANG_LIST}}.
 
 - **Languages using text search only:** Kotlin, Swift, Elixir, Scala, Dart, Clojure, Haskell, Lua, Perl, Groovy, Zig, and Solidity fall back to plain text search, which can reduce route discovery on large codebases.
-- **No source access (black-box scans):** Scanning a running app without mounting its repository still runs Tier 1 runtime proofs, but skips source-assisted discovery and all Tier 2 policy reviews.
+- **Source code is required:** Every scan reads your app's source code. Kovo does not scan an app from its address alone.
 - **External policy systems:** Tier 2 verifies executable code inside the mounted repository—authorization rules enforced solely in an external API gateway, WAF, or separate infrastructure repo cannot be verified.
 
 ## 4. Private Copies {#runtimes}
@@ -103,7 +103,7 @@ Some tests stay on the running app even where Kovo can make copies, and then nee
 
 - **Flat tenant model:** Test accounts currently model one tenant level and compare roles within a single tenant. Nested multi-agency hierarchies (such as Agency A staff accessing Agency B's client organizations) are on the roadmap.
 - **Interactive login & anti-bot walls:** Passkeys (WebAuthn), hardware MFA without a seeded test secret, and CAPTCHAs/Turnstile block automated sign-in. Kovo never bypasses anti-bot gates.
-- **Production live scans:** Live production scans stay strictly read-only, refuse state-changing tests, cap request rates at 10 requests per second, and use no database reads, private copies or mocks by design.
+- **Local apps only:** Kovo tests a private copy of your app, or an app that already runs on your computer. It refuses staging and production addresses, so a bug that exists only in your live setup, such as a wrong setting at your host, is not found.
 - **Non-HTTP binary protocols:** gRPC/Protobuf, Thrift, Cap'n Proto, raw TCP/UDP daemons, MQTT/AMQP, obfuscated client-side WASM request signing, WebGL/Canvas UIs, and native desktop/mobile IPC are not supported yet.
 
 ## 6. Guardrails {#ceilings}
@@ -134,14 +134,14 @@ Some tests stay on the running app even where Kovo can make copies, and then nee
         <tr><td><span class="tag-mono">SaaS</span></td><td>Unmocked vendors (WorkOS, Auth0, Firebase, Plaid, Shopify, Twilio, AI, hardcoded URLs)</td><td><span class="tag-mono err">High</span> — vendor-gated routes skipped offline</td></tr>
         <tr><td><span class="tag-mono">SaaS</span></td><td>TLS / auth support on local fake SMTP and HTTPS on local fake OIDC</td><td><span class="tag-mono warn">Med</span> — strict TLS/HTTPS client SDKs fail locally</td></tr>
         <tr><td><span class="tag-mono">Language</span></td><td>Call-graph indexing for Kotlin, Swift, Elixir, Scala, Dart, Clojure, Haskell, Lua, Perl, Groovy, Zig, Solidity</td><td><span class="tag-mono warn">Med</span> — falls back to plain text search</td></tr>
-        <tr><td><span class="tag-mono">Visibility</span></td><td>Black-box scans without mounted source code</td><td><span class="tag-mono err">High</span> — no Tier 2 policy review and weaker discovery</td></tr>
+        <tr><td><span class="tag-mono">Source</span></td><td>Apps whose source code you do not have</td><td><span class="tag-mono warn">Intentional</span> — every scan needs the source</td></tr>
         <tr><td><span class="tag-mono">Database</span></td><td>Row diffs in an install with <code>kovo setup</code></td><td><span class="tag-mono err">High</span> — a change is proved only when the app shows it</td></tr>
         <tr><td><span class="tag-mono">Runtime</span></td><td>Private copies in an install with <code>kovo setup</code></td><td><span class="tag-mono err">High</span> — tests share one running lab and need two rounds</td></tr>
         <tr><td><span class="tag-mono">Runtime</span></td><td>VM snapshots without a prepared Linux machine with KVM</td><td><span class="tag-mono warn">Med</span> — from the repository, slower copies in fresh Docker containers</td></tr>
         <tr><td><span class="tag-mono">Runtime</span></td><td>{{UNFORKABLE_COUNT}} setups that get no private copy (such as hardcoded DB URLs and shared folders)</td><td><span class="tag-mono err">High</span> — tests share one app, wait for each other and are dropped more often</td></tr>
         <tr><td><span class="tag-mono">Auth</span></td><td>Nested multi-agency tenant hierarchies (B2B2B)</td><td><span class="tag-mono warn">Med</span> — cross-agency boundaries untested</td></tr>
         <tr><td><span class="tag-mono">Auth</span></td><td>Passkeys (WebAuthn), hardware MFA, and anti-bot CAPTCHAs</td><td><span class="tag-mono err">High</span> — automated test sign-in blocked</td></tr>
-        <tr><td><span class="tag-mono">Live App</span></td><td>Production live scans (read-only guardrail, 10 RPS cap, no private copies)</td><td><span class="tag-mono err">High</span> — state-changing tests blocked by design</td></tr>
+        <tr><td><span class="tag-mono">Target</span></td><td>Staging and production addresses, and bugs that exist only in the live setup</td><td><span class="tag-mono warn">Intentional</span> — Kovo tests a private local copy</td></tr>
         <tr><td><span class="tag-mono">Protocol</span></td><td>gRPC/Protobuf, Thrift, TCP/UDP, MQTT/AMQP, obfuscated WASM signing, native IPC</td><td><span class="tag-mono err">High</span> — non-HTTP wire protocols unsupported</td></tr>
         <tr><td><span class="tag-mono">Guardrail</span></td><td>Static code-only guesses and delayed nightly/batch jobs</td><td><span class="tag-mono warn">Intentional</span> — live runtime proof required</td></tr>
         <tr><td><span class="tag-mono">Model</span></td><td>Deep 5+ step business logic or custom crypto chains</td><td><span class="tag-mono warn">Med</span> — bounded by single-model reasoning depth</td></tr>

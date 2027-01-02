@@ -64,6 +64,22 @@ const READY = [
 ]
 const names = (xs: readonly { branch: string }[]) => xs.map(e => e.branch)
 
+test('a low ticket lands after every other one, however long it waited', () => {
+  const low = { branch: 'agents/low', sha: sha(6), priority: 'low', enqueuedAt: at(120) }
+  const normal = { branch: 'agents/normal', sha: sha(7), priority: 'normal', enqueuedAt: at(5) }
+  for (const lastLane of [null, 'critical', 'high', 'normal', 'low'] as const) {
+    const pick = (max: number) => selectPriorityBatch([low, normal], lastLane, max, AGING, null)
+    assert.deepEqual(names(pick(1).picked), ['agents/normal'], `one slot after ${lastLane}`)
+    assert.deepEqual(names(pick(2).picked), ['agents/normal', 'agents/low'], 'takes a spare slot')
+    // A high ticket leads, and the one spare slot goes to the normal one.
+    const high = { branch: 'agents/high', sha: sha(8), priority: 'high', enqueuedAt: at(1) }
+    const two = selectPriorityBatch([low, normal, high], lastLane, 2, AGING, null).picked
+    assert.ok(!names(two).includes('agents/low'), `two slots after ${lastLane}`)
+  }
+  const alone = selectPriorityBatch([low], 'normal', 2, AGING, null)
+  assert.deepEqual(names(alone.picked), ['agents/low'], 'leads when nothing else waits')
+})
+
 test('an age-boosted ticket alone in its lane leads a full batch; the oldest normals piggyback', () => {
   const sel = selectPriorityBatch(READY, null, 3, AGING, null)
   assert.equal(sel.lane, 'high')
@@ -132,7 +148,7 @@ test('the rotation turn never passes a ticket that waited longer and ranks highe
   assert.deepEqual(names(rotated.picked), ['agents/norm'])
 })
 
-test('a low burst never takes the rotation turn from a higher lane; it rides, leads alone or age-boosts', () => {
+test('a low burst never takes the rotation turn from a higher lane; it rides or leads alone, however old it is', () => {
   const low = (n: string, minAgo: number) => ({
     branch: `agents/${n}`,
     priority: 'low',
@@ -148,10 +164,9 @@ test('a low burst never takes the rotation turn from a higher lane; it rides, le
   const alone = selectPriorityBatch([low('l1', 9), low('l2', 8)], 'high', 2, AGING, null)
   assert.equal(alone.lane, 'low')
   assert.deepEqual(names(alone.picked), ['agents/l1', 'agents/l2'])
-  // Past the age boost it ranks `normal` and takes the rotation turn, so low never starves.
-  const aged = selectPriorityBatch([low('l1', 25), high], 'high', 1, AGING, null)
-  assert.equal(aged.lane, 'normal')
-  assert.deepEqual(names(aged.picked), ['agents/l1'])
+  const aged = selectPriorityBatch([low('l1', 120), high], 'high', 1, AGING, null)
+  assert.equal(aged.lane, 'high')
+  assert.deepEqual(names(aged.picked), ['agents/high'])
 })
 
 test('a drum batch fills its spare slots down to low instead of leaving a low burst waiting', () => {
@@ -442,11 +457,10 @@ for (const [waiter, flood] of [
   test(`a ticket that ${waiter.needsDocker ? 'needs' : 'needs no'} Docker never starves behind a flood of the other side`, t => {
     // Two flood tickets arrive every 5 minutes, one claim of two each time: the flood alone fills every batch.
     // The rotation gives a lower lane its turn; at the latest three age boosts (60 minutes, 12 claims) lift it to the top.
+    // Only a `low` ticket waits on purpose until the flood ends.
     for (const [lane, floodLane] of [
       ['high', 'high'],
       ['normal', 'high'],
-      ['low', 'high'],
-      ['low', 'normal'],
     ] as const) {
       const f = ageQueue(t, 20 * 60)
       let i = 1
@@ -467,5 +481,19 @@ for (const [waiter, flood] of [
         assert.ok(!got.includes(X) || got.length === 1, 'it never shares the batch')
         arrive(claims * 5)
       }
+    }
+    for (const floodLane of ['high', 'normal'] as const) {
+      const f = ageQueue(t, 20 * 60)
+      f.enqueue(X, 1, 0, { ...waiter, priority: 'low' })
+      for (let claims = 0; claims < 30; claims++) {
+        for (const n of [0, 1])
+          f.enqueue(`agents/f${claims}-${n}`, 2 * claims + n + 2, claims * 5, {
+            ...flood,
+            priority: floodLane,
+          })
+        const got = names(f.claim(2))
+        assert.ok(!got.includes(X) && got.length === 2, `behind ${floodLane}, claim ${claims}`)
+      }
+      assert.deepEqual(names(f.claim(2)), [X], `it lands as soon as no ${floodLane} ticket waits`)
     }
   })

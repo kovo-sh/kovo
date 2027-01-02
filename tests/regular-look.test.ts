@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -178,6 +180,51 @@ describe('regular-look', { concurrency: true }, () => {
       assert.equal(h.rows().length, filed + 1, 'the new streak has its own item')
     })
 
+  test('a source that is never read gets its item while a finding of another one stays known', async t => {
+    // The real pin check: Neon names a newer version every week, npm's list of notices is a 404.
+    const server = http.createServer((req, res) => {
+      const neon = req.url?.endsWith('/CHANGELOG.md') === true
+      res.writeHead(neon ? 200 : 404)
+      res.end(neon ? '## 1.0.0\n\n- Raise Better Auth to 999.0.0.\n' : '')
+    })
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const mirror = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const pinCheck = JSON.stringify(join(REPO, 'scripts/lab-neon-pin-drift.mts'))
+    const script = `process.argv.push('--mirror', '${mirror}')\nawait import(${pinCheck})\n`
+
+    const h = host(t)
+    const first = await h.look(MON_1, script)
+    assert.equal(first.status, 0, first.stderr)
+    const second = await h.look(MON_2, script)
+    assert.equal(second.status, 0, second.stderr)
+    const [finding, unread, ...others] = h.rows()
+    assert.match(finding!.summary, /newer_at_neon/)
+    assert.ok(unread, `no item says that npm is never read: ${second.stdout}`)
+    assert.deepEqual(others, [])
+    assert.match(first.stdout, /filed \S+ for room-a; first week not checked/)
+    assert.match(unread.summary, /could not be checked in full.*registry\.npmjs\.org.*HTTP 404/)
+    assert.match(
+      second.stdout,
+      new RegExp(`known already \\(${finding!.id}\\); filed ${unread.id} for room-a`),
+    )
+
+    assert.match((await h.look(MON_3, script)).stdout, new RegExp(`known already \\(${unread.id}`))
+    assert.equal(h.rows().length, 2)
+  })
+
+  test('exit 0 with a source that was not read does not end the streak', async t => {
+    const h = host(t)
+    await h.look(MON_1, UNREADABLE)
+    const partly = answers(0, JSON.stringify({ findings: [], notChecked: [{ source: 'x' }] }))
+    const run = await h.look(MON_2, partly)
+    assert.match(run.stdout, /nothing to report; filed/, run.stderr)
+    assert.equal(h.rows().length, 1)
+  })
+
   test('a crash, a signal and an answer nobody can read are "not checked"', async t => {
     const cases: [string, string, RegExp][] = [
       ['another exit', answers(3, JSON.stringify({ findings: [A] })), /exit 3/],
@@ -185,6 +232,7 @@ describe('regular-look', { concurrency: true }, () => {
       ['a crash', "throw new Error('boom')\n", /JSON cannot be read[\s\S]*boom/],
       ['exit 0 without JSON', answers(0, 'fine'), /JSON cannot be read/],
       ['no list', answers(1, '{"ok":false}'), /no list of findings/],
+      ['notChecked is no list', answers(0, '{"findings":[],"notChecked":1}'), /is no list/],
       ['an empty list', answers(1, '{"findings":[]}'), /empty list/],
     ]
     await Promise.all(

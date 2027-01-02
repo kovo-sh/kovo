@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { addAbortListener } from 'node:events'
 import { TARGET_LOG_READ_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { err, isErr, mapResult, ok, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import { spawnDisposable, type DisposableChild } from '../disposable-handles.ts'
 import {
@@ -17,9 +19,13 @@ import {
   workerEngineCli,
   type EngineCli,
 } from '../sandbox/worker-backend-portability.ts'
-import { sqliteFilesShownBy, type SqliteFileQuery } from './lab-sqlite-archive.ts'
+import {
+  sqliteFilesShownBy,
+  type SqliteFileQuery,
+  type SqliteListing,
+} from './lab-sqlite-archive.ts'
 import { assertSandboxRuleArgv, type SandboxRuleRole } from './sandbox-rule.ts'
-import { EngineArgvExitError } from './engine-argv-exit-error.ts'
+import { engineArgvError, type EngineArgvFailure } from './engine-argv-exit-error.ts'
 
 const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
 
@@ -109,20 +115,26 @@ class TailBytes {
  * unbounded container stream, so it is kept to `TARGET_LOG_READ_MAX_BYTES` and fails closed past it (whole text or
  * nothing: a cut tail is `runEngineArgvTail`'s typed `truncated`, never a silently clipped string).
  */
-export async function runEngineArgv(
+export async function askEngineArgv(
   argv: readonly string[],
   signal: AbortSignal | undefined,
   role: SandboxRuleRole,
   env: NodeJS.ProcessEnv,
-): Promise<string> {
+): Promise<Result<string, EngineArgvFailure>> {
   const logs = assertSandboxRuleArgv(argv, role) === 'logs'
   const maxBytes = logs ? TARGET_LOG_READ_MAX_BYTES : Number.POSITIVE_INFINITY
-  const out = await runEngineArgvTail(argv, signal, role, env, maxBytes)
-  if (out.truncated)
-    throw new Error(
-      `Docker command failed (logs): output past ${maxBytes} bytes (${out.totalBytes} bytes)`,
-    )
-  return out.bytes.toString('utf8')
+  return mapResult(await tailOf(argv, signal, role, env, maxBytes), out => {
+    if (out.truncated)
+      throw new Error(
+        `Docker command failed (logs): output past ${maxBytes} bytes (${out.totalBytes} bytes)`,
+      )
+    return out.bytes.toString('utf8')
+  })
+}
+
+/** {@link askEngineArgv} for a caller that only passes a failure on. */
+export async function runEngineArgv(...command: Parameters<typeof askEngineArgv>): Promise<string> {
+  return unwrapOrThrow(await askEngineArgv(...command), engineArgvError)
 }
 
 /** How an engine command ended, once its output was read. */
@@ -166,17 +178,18 @@ async function runToItsEnd(
   })
 }
 
-/** The error of a command that failed; `why` stands in for a stderr that says nothing. */
+/** How a command that did not exit 0 failed; `why` stands in for a stderr that says nothing. */
 function engineArgvFailure(
   { verb, code, exitSignal, stderr }: EngineArgvEnd,
   why: string | null,
-): EngineArgvExitError {
+): EngineArgvFailure {
   const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
   // A failed `logs` stderr is the container's own output (secrets, PII): withheld, never an error message.
   const isPayload = verb === 'logs'
   const detail = isPayload ? `${status} (container output withheld)` : stderr || why || status
   const message = `Docker command failed (${verb}): ${detail}`
-  return new EngineArgvExitError(message, code, isPayload ? '' : stderr)
+  if (code === null) return { kind: 'killed', message }
+  return { kind: 'exited', code, stderr: isPayload ? '' : stderr, message }
 }
 
 /**
@@ -184,12 +197,18 @@ function engineArgvFailure(
  * a bounded tail-keep ring instead of buffering whole, and the cut is reported (`truncated`), never silent.
  */
 export async function runEngineArgvTail(
+  ...command: Parameters<typeof tailOf>
+): Promise<EngineArgvTail> {
+  return unwrapOrThrow(await tailOf(...command), engineArgvError)
+}
+
+async function tailOf(
   argv: readonly string[],
   signal: AbortSignal | undefined,
   role: SandboxRuleRole,
   env: NodeJS.ProcessEnv,
   maxBytes: number,
-): Promise<EngineArgvTail> {
+): Promise<Result<EngineArgvTail, EngineArgvFailure>> {
   const stdout = new TailBytes(maxBytes)
   const keep = (chunk: Buffer): void => stdout.push(chunk)
   const end = await runToItsEnd(argv, signal, role, env, maxBytes, (child, verb) => {
@@ -197,9 +216,9 @@ export async function runEngineArgvTail(
     // `logs` replays the container's stderr on the CLI's stderr: it is body output, merged in arrival order (`2>&1`).
     if (verb === 'logs') child.stderr?.on('data', keep)
   })
-  if (end.code !== 0) throw engineArgvFailure(end, null)
+  if (end.code !== 0) return err(engineArgvFailure(end, null))
   const bytes = stdout.bytes()
-  return { bytes, truncated: bytes.length < stdout.total, totalBytes: stdout.total }
+  return ok({ bytes, truncated: bytes.length < stdout.total, totalBytes: stdout.total })
 }
 
 /**
@@ -210,17 +229,21 @@ export async function listSqliteFiles(
   query: SqliteFileQuery,
   signal: AbortSignal,
   env: NodeJS.ProcessEnv,
-): Promise<readonly string[]> {
-  let listing: Promise<readonly string[] | Error> = Promise.resolve([])
+): Promise<SqliteListing> {
+  let listing: Promise<Result<readonly string[], string>> = Promise.resolve(ok([]))
   const end = await runToItsEnd(query.argv, signal, 'lab', env, Number.POSITIVE_INFINITY, child => {
-    listing = sqliteFilesShownBy(query, child.stdout!).catch((err: unknown) =>
-      err instanceof Error ? err : new Error(String(err)),
+    listing = sqliteFilesShownBy(query, child.stdout!).then(ok, (why: unknown) =>
+      err(why instanceof Error ? why.message : String(why)),
     )
   })
   const files = await listing
-  if (files instanceof Error) throw engineArgvFailure(end, files.message)
+  if (isErr(files)) {
+    if (end.code !== 0) return err(engineArgvFailure(end, files.error))
+    const message = `Docker command failed (${end.verb}): ${end.stderr || files.error}`
+    return err({ kind: 'cut_output', message })
+  }
   // An archive tells itself that it is whole.
-  if (end.code !== 0 && query.shows === 'heads') throw engineArgvFailure(end, null)
+  if (end.code !== 0 && query.shows === 'heads') return err(engineArgvFailure(end, null))
   return files
 }
 
