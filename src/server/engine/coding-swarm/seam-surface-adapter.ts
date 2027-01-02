@@ -53,7 +53,12 @@ import {
   type GraphqlIntrospectionProbe,
   type IntrospectionAnswer,
 } from './graphql-introspection-probe.ts'
-import { MethodSiblingFrontier, unsentOperationsOf, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
+import {
+  MethodSiblingFrontier,
+  unsentOperationsOf,
+  wasSent,
+  type SiblingPersona,
+} from './method-sibling-frontier.ts'
 import { openWorkRowsOf } from './open-work-rows.ts'
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
@@ -524,7 +529,13 @@ export class RunSurfaceAdapter {
     const unsent = unsentOperationsOf(operations, mounts)
     const getOnlyPaths = getOnlyWorkOf(siblings.getOnlyPaths, open, operations)
     return frontierItemsOf({
-      ...{ ...siblings, unsent, open, getOnlyPaths, wireAnomalies: this.settlement.openOn(operations) },
+      ...{
+        ...siblings,
+        unsent,
+        open,
+        getOnlyPaths,
+        wireAnomalies: this.settlement.openOn(operations),
+      },
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       tracedSinks: this.tracedSinks(),

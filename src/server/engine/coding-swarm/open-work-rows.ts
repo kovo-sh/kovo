@@ -115,7 +115,9 @@ export function probedUnservedRowsOf(
   const reachOf = operationReachOf(mounts)
   // A proof round may witness an effect no answer shows.
   const actedKeys = new Set(
-    operations.filter(o => reachOf(o) === 'acted').map(o => placeOf(o.identity.origin, o.identity.operation.key)),
+    operations
+      .filter(o => reachOf(o) === 'acted')
+      .map(o => placeOf(o.identity.origin, o.identity.operation.key)),
   )
   const acted = new Set(openActedOf(open))
   return open.filter(row => {

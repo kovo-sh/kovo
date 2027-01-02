@@ -148,8 +148,7 @@ export function operationReachOf(
     const isActed =
       o.answers.some(a => isOwnFact(a) && hasActed(a, operation, mountsOn(origin))) ||
       o.proofs.some(
-        p =>
-          isOwnFact(p) && (p.verdict.kind === 'confirmed' || p.verdict.kind === 'policy_sealed'),
+        p => isOwnFact(p) && (p.verdict.kind === 'confirmed' || p.verdict.kind === 'policy_sealed'),
       )
     return isActed ? 'acted' : 'probed_unserved'
   }
@@ -193,9 +192,7 @@ export function pathSiblingsOf(
   const mountsOn = signInMountsOf(mounts)
   const acted = operations.flatMap(({ identity, answers }) => {
     const onOrigin = mountsOn(identity.origin)
-    const live = answers.filter(
-      a => isOwnFact(a) && hasActed(a, identity.operation, onOrigin),
-    )
+    const live = answers.filter(a => isOwnFact(a) && hasActed(a, identity.operation, onOrigin))
     return live.length === 0 ? [] : [{ identity, live }]
   })
   const actedAt = Map.groupBy(acted, ({ identity }) => pathOf(identity))
