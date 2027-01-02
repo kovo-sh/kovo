@@ -21,11 +21,13 @@ import {
   runDiffArms,
   NO_BROWSER_RECEIPT,
   type DiffArmCallbacks,
-  type DiffCallRecord,
   type KovoDiffDeps,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
-import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import {
+  differentialOf,
+  newRoundPhaseLedger,
+} from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -46,7 +48,7 @@ interface DiffScript {
 function diffRound() {
   const hops: string[] = []
   const bound: ProveSlotMap[] = []
-  const records: DiffCallRecord[] = []
+  const ledger = newRoundPhaseLedger()
   let seq = 0
   const send = async (
     persona: string,
@@ -87,18 +89,17 @@ function diffRound() {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: call => void records.push(call),
     crossSite: { kind: 'none' },
   }
   const diff = (arms: DiffScript) =>
-    runDiffArms(deps, newRoundPhaseLedger(), {
+    runDiffArms(deps, ledger, {
       setup: arms.setup ?? null,
       control: arms.control ?? null,
       readbacks: arms.observe ? { kind: 'observe', observe: arms.observe } : NO_READBACKS,
       probe: arms.probe,
       browserReceipt: () => NO_BROWSER_RECEIPT,
     })
-  return { diff, send, hops, bound, records }
+  return { diff, send, hops, bound, recorded: () => differentialOf(ledger.records) }
 }
 
 describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
@@ -126,9 +127,13 @@ describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
       { single: { afterRead: 'ex5' }, controls: [] },
     ])
     assert.deepEqual(out, { setup: 'n1', control: { view: 'ex2' }, probe: { view: 'ex4' } })
-    assert.deepEqual(r.records, [
-      { victimSetup: 'ex1', control: 'ex2', beforeRead: 'ex3', probe: 'ex4', afterRead: 'ex5' },
-    ])
+    assert.deepEqual(r.recorded(), {
+      victimSetup: 'ex1',
+      control: 'ex2',
+      beforeRead: 'ex3',
+      probe: 'ex4',
+      afterRead: 'ex5',
+    })
   })
 
   it('without a control: the planting persona anchors victimSetup before the probe; control is null', async () => {
@@ -147,9 +152,13 @@ describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
       { single: { probe: 'ex2' }, controls: [] },
     ])
     assert.deepEqual(out, { setup: 'n1', control: null, probe: { view: 'ex2' } })
-    assert.deepEqual(r.records, [
-      { victimSetup: 'ex1', control: null, beforeRead: null, probe: 'ex2', afterRead: null },
-    ])
+    assert.deepEqual(r.recorded(), {
+      victimSetup: 'ex1',
+      control: null,
+      beforeRead: null,
+      probe: 'ex2',
+      afterRead: null,
+    })
   })
 
   it("another persona's planting stays unbound when the control names the owner", async () => {
@@ -163,7 +172,7 @@ describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
       { single: {}, controls: ['ex2'] },
       { single: { probe: 'ex3' }, controls: [] },
     ])
-    assert.equal(r.records[0]?.victimSetup, null)
+    assert.equal(r.recorded()?.victimSetup, null)
   })
 
   it('a GET whose token the write sends may lead: the host arms the write too, and probe binds the write', async () => {
@@ -207,7 +216,7 @@ describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
     // The claimed hop was the preparation read, never the write the probe is attributed to.
     assert.ok(r.hops.includes('ex2 bob GET /form [probe hop]'), r.hops.join('\n'))
     assert.deepEqual(r.bound, [{ single: {}, controls: ['ex1'] }])
-    assert.deepEqual(r.records, [])
+    assert.equal(r.recorded(), null)
   })
 })
 

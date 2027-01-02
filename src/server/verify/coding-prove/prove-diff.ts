@@ -73,8 +73,8 @@
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle
  * (`kovo.mint('victimCanary')`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
  * that exchange is bound as `victimSetup` (the owner's planting write a tenancy settlement anchors on); any other
- * setup stays unbound preparation. Every completed differential is recorded (`DiffCallRecord`) for the host's post-round
- * auto-settlement reading (`prove-auto-settle.ts`).
+ * setup stays unbound preparation. Each attributed phase is recorded in the round's
+ * `RoundPhaseLedger`.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -125,8 +125,6 @@ import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
-
-export type { DiffCallRecord }
 
 const PHASE_USAGE =
   'const s = await kovo.setup(() => owner.fetch(url, init)); await kovo.control(() => owner.fetch(url, init)); ' +
@@ -317,8 +315,6 @@ export interface KovoDiffDeps
   readonly isSinkHandle: (handle: string) => boolean
   /** True iff `handle` is a `blindExecChallenge` mint: the only one whose inert literal a control also plants. */
   readonly isBlindExecHandle: (handle: string) => boolean
-  /** Receives every completed call (after its slots are bound). */
-  readonly record: (call: DiffCallRecord) => void
   /**
    * Hook 1, awaited once the `control` phase resolved its attributed exchange and before the call's first `observe`:
    * the round's host legs that must precede `beforeRead` (`protocolStateDiffAfterControl`; a no-op elsewhere).
@@ -788,7 +784,6 @@ export function runDiffArms(
     if (call === null) throw misuse('probe settled no attributed exchange')
     if (call.afterRead !== null) stage({ afterRead: call.afterRead })
     bindStaged()
-    deps.record(call)
     return Object.freeze({
       setup: setupValue,
       control: controlled.kind === 'exchange' ? deps.view(controlled.exchange) : null,

@@ -631,7 +631,6 @@ export function openRoundSandbox(
     onStagedSentinelRead: () => {
       state.usedStagedSentinelRead = true
     },
-    record: () => {}, // settlement reads the phase ledger (`state.phases`), never this per-call tap
     afterControl: (control, slot) =>
       protocolStateDiffAfterControl(sendCore, state, input, control, slot),
     observesBeforeProbe: () => observesBeforeProbe(state),

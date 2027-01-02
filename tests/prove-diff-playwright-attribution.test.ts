@@ -28,7 +28,6 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
 import {
   bindDiffPageResponse,
-  type DiffCallRecord,
   type KovoDiffDeps,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
@@ -41,6 +40,10 @@ import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surf
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-round-exchange-ledger.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
+import {
+  differentialOf,
+  newRoundPhaseLedger,
+} from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -155,7 +158,7 @@ function openLease(tap: LiveRoundTap, persona: string) {
 
 function diffOf(state: RoundState) {
   const bound: ProveSlotMap[] = []
-  const calls: DiffCallRecord[] = []
+  const ledger = newRoundPhaseLedger()
   const byId = (id: string) => state.exchanges.find(e => e.exchangeId === id)!
   const deps: KovoDiffDeps = {
     gate: op => op(),
@@ -171,11 +174,10 @@ function diffOf(state: RoundState) {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: c => void calls.push(c),
     crossSite: { kind: 'none' },
   }
-  const diff = (arms: TestArms) => runTestArms(deps, arms)
-  return { diff, bound, calls, byId }
+  const diff = (arms: TestArms) => runTestArms(deps, arms, ledger)
+  return { diff, bound, recorded: () => differentialOf(ledger.records), byId }
 }
 
 /** A script-facing page response registered for Tier-1 attribution (as `responseOf` registers it). */
@@ -473,7 +475,7 @@ describe('FP clean twin: a page outside the diff never stands in for the probe',
   test('an outer page write during the probe phase is not attributed; the probe keeps its own denial', async () => {
     const { state, tap } = roundOf()
     const outer = openLease(tap, 'owner')
-    const { diff, calls, byId } = diffOf(state)
+    const { diff, recorded, byId } = diffOf(state)
     const out = await diff({
       control: control2(tap),
       probe: async () => {
@@ -484,7 +486,7 @@ describe('FP clean twin: a page outside the diff never stands in for the probe',
       },
     })
     assert.equal(out.probe, 'GET /notes/9 404')
-    const probe = byId(calls[0]!.probe)
+    const probe = byId(recorded()!.probe)
     assert.equal(probe.actorPersona, 'outsider')
     assert.equal(probe.status, 404, 'the denied probe is never swapped for the owner 2xx write')
   })
@@ -616,10 +618,10 @@ describe('a differential: Tier-1 explicit user.fetch response return', () => {
       diffOf(state).diff({ control, probe: () => mixed(false) }),
       isMisuse(/probe sent 4 requests \(0 state-changing\).*user\.fetch/),
     )
-    const { diff, calls, byId } = diffOf(state)
+    const { diff, recorded, byId } = diffOf(state)
     const out = await diff({ control, probe: () => mixed(true) })
     assert.equal(out.probe, 'GET /api/notes/9 200')
-    const probe = byId(calls[0]!.probe)
+    const probe = byId(recorded()!.probe)
     assert.equal(probe.actorPersona, 'outsider')
     assert.equal(probe.method, 'GET')
     assert.equal(probe.path, '/api/notes/9')
