@@ -54,6 +54,7 @@ async function prove(t: TestContext, { extra, fault, timeoutMs }: App) {
     if (url.searchParams.get('token') !== HANDLE) return json(403, { error: 'forbidden' })(res)
     const named = url.pathname.split('/')[3]!
     const isCaller = req.headers.authorization === headers.Authorization
+    if (!isCaller) return json(401, { error: 'sign in' })(res)
     const isRead = named === 'org-a' || (isCaller && reads === 2)
     const failed = isRead ? fault(++reads) : null
     if (failed) return failed(res)

@@ -28,6 +28,7 @@ async function prove(
   send = `fetch('/api/tenants/org-b/invoices?token=' + token)`,
 ) {
   const opened: string[] = []
+  const headers = { Authorization: 'Bearer tok-ann-5e1d7a3b' }
   const srv = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const answer = (status: number, body: unknown): void => {
@@ -36,6 +37,8 @@ async function prove(
     }
     if (url.pathname === '/api/start') return answer(200, { cursor: HANDLE })
     if (url.searchParams.get('token') !== HANDLE) return answer(403, { error: 'forbidden' })
+    if (req.headers.authorization !== headers.Authorization)
+      return answer(401, { error: 'sign in' })
     const named = url.pathname.split('/')[3]!
     opened.push(named)
     const body = page(named, opened.length)
@@ -43,7 +46,6 @@ async function prove(
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
-  const headers = { Authorization: 'Bearer tok-ann-5e1d7a3b' }
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
     personas: { ann: { headers, tenant: 'org-a', role: 'member' } },
