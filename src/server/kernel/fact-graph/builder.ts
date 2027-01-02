@@ -422,7 +422,7 @@ const isRecordSource = (ex: FactExchange, roots: readonly unknown[], oversizedJs
   mediaTypeOf(ex).includes('json') ||
   mediaTypeOf(ex) === 'text/event-stream' // C91 SG-6: SSE `data:` lines are records
 const mediaTypeOf = (ex: FactExchange): string =>
-  (ex.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
+  (ex.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.toLowerCase()
 const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
 // C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isRecordSource` response bodies, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut event stream hid a link source, so it counts as linked. A cut JSON capture links what it shows: an unrelated document cut short names no object.
