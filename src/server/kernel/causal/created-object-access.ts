@@ -14,8 +14,9 @@ import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { operationOf } from '../support/missing-authentication-anon-carriers.ts'
+import { containsToken, operationOf } from '../support/missing-authentication-anon-carriers.ts'
 import {
+  decodedPlaneSpellings,
   isSafeRead,
   roundOrder,
   showsName,
@@ -84,6 +85,51 @@ export interface VisitorAccessMiss {
   readonly reason: string
 }
 
+/** The signed-in reads that showed the object. */
+function memberReadsOf<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  control: E,
+  object: CreatedObject,
+  ports: CreatedObjectPorts<E>,
+): readonly E[] {
+  const precedes = roundOrder(entries)
+  // A short id (`7`) shown before the create is another object's; an issued one names this object whenever it was shown.
+  const isIssued = isValidBaselineObjectId(object.name)
+  return entries.filter(
+    e =>
+      isSafeRead(e.step) &&
+      ports.sameOrigin(e, control) &&
+      ports.memberServed(e) &&
+      (isIssued || !precedes(e, control)) &&
+      showsName(e.step, object.name),
+  )
+}
+
+/**
+ * The reads off the create's own path whose answer can show the object by its name: not before the create, each target the app
+ * names for it and each that showed a member the object. Anywhere else only an issued name is the object's (`42` is also a
+ * news item, a counter or a clock), and not when the query sent it (a sign-in page repeats its own `next`).
+ */
+export function readsThatMayShow<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  control: E,
+  object: CreatedObject,
+  ports: CreatedObjectPorts<E>,
+): readonly E[] {
+  const precedes = roundOrder(entries)
+  const isIssued = isValidBaselineObjectId(object.name)
+  const named = new Set([
+    ...object.targets,
+    ...memberReadsOf(entries, control, object, ports).map(e => e.step.pathAndQuery ?? ''),
+  ])
+  return entries.filter(e => {
+    const target = e.step.pathAndQuery ?? ''
+    if (named.has(target) && !precedes(e, control)) return true
+    const query = target.split('?').slice(1).join('?')
+    return isIssued && !containsToken(decodedPlaneSpellings(query, ''), object.name.toLowerCase())
+  })
+}
+
 /** Rules 1 and 2. A create that was no mint but read back by a member (`isMinted` false) owes only the members' reads. */
 export function visitorAccessMiss<E extends AnonReadbackEntry>(
   entries: readonly E[],
@@ -94,14 +140,7 @@ export function visitorAccessMiss<E extends AnonReadbackEntry>(
 ): VisitorAccessMiss | null {
   const precedes = roundOrder(entries)
   const reads = entries.filter(e => isSafeRead(e.step) && ports.sameOrigin(e, control))
-  // A short id (`7`) shown before the create is another object's; an issued one names this object whenever it was shown.
-  const isIssued = isValidBaselineObjectId(object.name)
-  const member = reads.filter(
-    e =>
-      ports.memberServed(e) &&
-      (isIssued || !precedes(e, control)) &&
-      showsName(e.step, object.name),
-  )
+  const member = memberReadsOf(entries, control, object, ports)
   const answers = reads.filter(
     e => ports.credentialFree(e) && precedes(control, e) && isWholeAnswer(e.step),
   )

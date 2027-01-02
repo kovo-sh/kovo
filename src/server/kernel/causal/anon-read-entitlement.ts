@@ -55,7 +55,7 @@
  * CL-16k: a per-object pair (`302 /items/42` beside `302 /items/43`) keeps every condition on another page: rule 3's
  * baseline is the shared collection page, and the canary must show on that page or on the probe's own new object
  * ({@link prgObjectPersistenceWitness}). It also loses the credit when an anonymous caller is served any of its pages
- * ({@link prgPublicPage}).
+ * ({@link prgPublicRead}).
  */
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -315,14 +315,16 @@ function servesFormFor<E extends AnonReadEntry>(
 }
 
 /**
- * CL-16k publicness veto: the first credential-free served page of a per-object pair, whatever it shows. It reads
+ * CL-16k publicness veto: the first credential-free served read that shows a per-object pair is open intake. It reads
  * the probe's own path (the form), the collection page or either object's page, or any page below one of them
- * (`/items/new` beside `POST /items`); or it is any page that serves a form posting to the probe's route.
+ * (`/items/new` beside `POST /items`), whatever that page shows; or it is any page, on any recorded origin, that serves
+ * a form posting to the probe's route, links either object or shows the probe's persisted canary.
  */
-export function prgPublicPage<E extends AnonReadEntry>(
+export function prgPublicRead<E extends AnonReadEntry>(
   entries: readonly E[],
   probe: E,
   pair: PrgObjectPair,
+  canary: string,
   ports: AnonReadPorts<E>,
 ): E | undefined {
   const pages = [pair.collection, pair.control.target, pair.probe.target].map(t => ({
@@ -337,7 +339,9 @@ export function prgPublicPage<E extends AnonReadEntry>(
       if (!routeOf(e.step).startsWith(`${at}/`)) return ports.sameTarget(e, page)
       return ports.sameTarget({ ...e, step: { ...e.step, pathAndQuery: at } }, page)
     }
-    return [probe, ...pages].some(isAtOrBelow) || servesFormFor(e, probe, ports.sameTarget)
+    if ([probe, ...pages].some(isAtOrBelow) || servesFormFor(e, probe, ports.sameTarget))
+      return true
+    return [canary, pair.control.address, pair.probe.address].some(v => showsName(e.step, v))
   })
 }
 

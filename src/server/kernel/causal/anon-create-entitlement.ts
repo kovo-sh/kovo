@@ -30,7 +30,7 @@
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
  *      anonymous same-verb 2xx on the operation proves it public, and WRU-K3's `causal/anon-read-entitlement.ts`: a
- *      credential-free served read showing the control's object, on any path, proves it open intake);
+ *      credential-free served read showing the control's object, on its own path or elsewhere, proves it open intake);
  *   6. visitors are kept from what the create makes, by whole signed-out answers (`causal/created-object-access.ts`).
  * Rules 2 (out-of-band carriers) and 3 live in `support/missing-authentication-lifecycle.ts`; a probe `Set-Cookie` is judged
  * only by the anon-carrier rule 8 post-probe witness (the minted session must stay refused as unauthenticated).
@@ -113,7 +113,7 @@ import {
   prgObjectPersistenceWitness,
   prgObjectsAreNew,
   prgPersistenceWitness,
-  prgPublicPage,
+  prgPublicRead,
   prgRedirectPair,
   roundOrder,
   type AnonReadbackEntry,
@@ -121,8 +121,10 @@ import {
 } from './anon-read-entitlement.ts'
 import {
   createdObjectTargets,
+  readsThatMayShow,
   visitorAccessMiss,
   type CreatedObject,
+  type CreatedObjectPorts,
 } from './created-object-access.ts'
 import { isConfirmedCreate, stepText, type ConfirmedCreateRules } from './prg-confirmed-create.ts'
 import {
@@ -741,18 +743,29 @@ export function assessMissingAuthenticationDifferential(
   const pair = prg?.kind === 'per_object' ? prg : null
   const originBinding = (read: AnonCreateEntry, at: AnonCreateEntry) =>
     ({ dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) }) as const
-  const ports: AnonReadPorts<AnonCreateEntry> = {
+  const ports: AnonReadPorts<AnonCreateEntry> & CreatedObjectPorts<AnonCreateEntry> = {
     credentialFree: e => isVetoCredentialFree(e, anon),
     served: isServed2xxForVeto,
     sameOrigin: (read, at) => bindEvidence([originBinding(read, at)]).bound,
     sameTarget: (read, at) =>
       bindEvidence([originBinding(read, at)]).bound && routeOf(read.step) === routeOf(at.step),
+    memberServed: e => isAuthenticated(e, anon) && isServed2xxForVeto(e),
+    refusedUnauthenticated: CONFIRMED_CREATE_RULES.refusedUnauthenticated,
   }
-  const shownId = [owned, pair?.control.address ?? '', pair?.probe.address ?? '', canary]
-    .map(name => anonReadEntitlement(input.entries, probe, name, ports))
-    .find(v => v.kind === 'entitled')?.readExchangeId
-  const publicPage = pair ? prgPublicPage(input.entries, probe, pair, ports) : undefined
-  const entitledId = shownId ?? publicPage?.exchangeId
+  const controlName = pair?.control.address || owned
+  const createdObject: CreatedObject = {
+    name: controlName || canary,
+    targets: createdObjectTargets(control, owned),
+  }
+  const ownPath = input.entries.filter(e => ports.sameTarget(e, probe))
+  const mayShow = owned ? readsThatMayShow(input.entries, control, createdObject, ports) : []
+  const shownId = [
+    anonReadEntitlement([...ownPath, ...mayShow], probe, owned, ports),
+    anonReadEntitlement(input.entries, probe, pair ? '' : canary, ports),
+  ].find(v => v.kind === 'entitled')?.readExchangeId
+  const entitledId =
+    shownId ??
+    (pair ? prgPublicRead(input.entries, probe, pair, canary, ports)?.exchangeId : undefined)
   if (entitledId !== undefined)
     return reject(
       'publicness',
@@ -780,19 +793,9 @@ export function assessMissingAuthenticationDifferential(
         '`missing_authentication` family (existing_entity_anon_mutation), never this create differential.',
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
     )
-  const controlName = pair?.control.address || owned
-  const createdObject: CreatedObject = {
-    name: controlName || canary,
-    targets: createdObjectTargets(control, owned),
-  }
   // A canary names the probe's object, never the control's: a member's readback of it already shows who may read.
   const unproven =
-    controlName &&
-    visitorAccessMiss(input.entries, control, createdObject, owned !== '', {
-      ...ports,
-      memberServed: e => isAuthenticated(e, anon) && isServed2xxForVeto(e),
-      refusedUnauthenticated: CONFIRMED_CREATE_RULES.refusedUnauthenticated,
-    })
+    controlName && visitorAccessMiss(input.entries, control, createdObject, owned !== '', ports)
   if (unproven)
     return {
       ...reject(unproven.code, unproven.reason, { ...base, ...persisted.evidence }),
