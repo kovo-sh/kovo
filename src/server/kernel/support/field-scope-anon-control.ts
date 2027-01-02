@@ -15,7 +15,6 @@ import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { isHostCsrfScrubDigest } from './host-csrf-placeholder.ts'
 import { nonCredHeadersCover } from './request-credentials.ts'
 import {
-  isMethodOverridden,
   sameConcreteTarget,
   sameExactBodyReading,
   sameQueryReading,
@@ -24,20 +23,28 @@ import {
 import { foldSealedOutcome, foldStatus, isWholeOkStatus, outcomeAdmits } from './typed-outcome.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
 
-/** The fields of a form or a JSON object body (`null`: any other body, or one without a single reading). */
-function bodyFields(f: FactExchange): ReadonlyMap<string, unknown> | null {
+/**
+ * Every value of each field of a form or a JSON object body (`null`: any other body, or one without a single reading). A
+ * form may repeat a name (a checkbox, `ids[]`); its values stay in the order sent.
+ */
+function bodyFields(f: FactExchange): ReadonlyMap<string, readonly unknown[]> | null {
   const text = sealedRequestOf(f)?.text ?? ''
   if (hasMediaType(f.requestHeaders, 'application/x-www-form-urlencoded')) {
     const plane = parseDecodedFormUrlEncodedPlane(text)
     if ('rawSegment' in plane) return null
-    const fields = new Map<string, unknown>(plane.entries)
-    return fields.size === plane.entries.length ? fields : null
+    const fields = new Map<string, unknown[]>()
+    for (const [k, v] of plane.entries) {
+      const values = fields.get(k)
+      if (values === undefined) fields.set(k, [v])
+      else values.push(v)
+    }
+    return fields
   }
   const json = parseWireJsonText(text)
   if (json.kind !== 'unique' || json.exactNumerals.size > 0) return null
   const v = json.value
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
-  return new Map(Object.entries(v))
+  return new Map(Object.entries(v).map(([k, x]) => [k, [x]]))
 }
 
 /** The host drops the account's anti-forgery fields from a visitor's body; every other field must stay as it was sent. */
@@ -49,18 +56,20 @@ function onlyDropsAntiForgery(ex: FactExchange, low: FactExchange): boolean {
     (isHostCsrfScrubDigest(v) || classifyAntiForgeryFormField(k, v) === 'canonical')
   return (
     [...kept.keys()].every(k => sent.has(k)) &&
-    [...sent].every(([k, v]) =>
-      kept.has(k) ? stableJson(kept.get(k)) === stableJson(v) : isToken(k, v),
+    [...sent].every(([k, vs]) =>
+      kept.has(k) ? stableJson(kept.get(k)) === stableJson(vs) : vs.every(v => isToken(k, v)),
     )
   )
 }
 
-/** `ex` sends `low`'s request without an account: same operation, target, query, headers and body. */
+/**
+ * `ex` sends `low`'s request without an account: same operation, target, query, headers and body. A method override is a
+ * header or a query field like any other: the visitor may repeat the account's, never add or change one.
+ */
 export const asksAnonymously = (ex: FactExchange, low: FactExchange): boolean =>
   anonIdentityOf({ labelledAnon: ex.isAnonymous, fingerprint: null, fact: ex }) !==
     'credentialed' &&
   ex.method === low.method &&
-  !isMethodOverridden(ex) &&
   bindEvidence([operationRequirement(low, ex)]).bound &&
   sameConcreteTarget(ex, low) &&
   sameQueryReading(ex.pathAndQuery, low.pathAndQuery) &&
