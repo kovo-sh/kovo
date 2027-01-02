@@ -330,13 +330,15 @@ describe('P8B-1 urlencoded deliveries keep exact field names and values', () => 
 describe('P8B-1 JSON deliveries keep 64-bit numeric ids exact', () => {
   const numericToken = '1234567890123456789'
 
-  it('webhook: the raw numeral binds digit for digit and confirms; the clean twin never does (0 FP)', async () => {
+  it('TP twin: a raw webhook numeral binds digit for digit and the chain confirms', async () => {
     const h = harness({ act: 'denied', numericToken })
     const { token } = await runPlaneChain(h, 'webhook')
     assert.equal(h.state.mints.get(token)?.plaintext, numericToken)
     const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
+  })
 
+  it('clean twin: a raw webhook numeral whose consumer serves any token never confirms (0 FP)', async () => {
     const twin = harness({ act: 'served', numericToken })
     await runPlaneChain(twin, 'webhook')
     assert.equal(settleChainReceipt(twin.core, twin.state, REJECTED, 'bfla').confirmed, false)
