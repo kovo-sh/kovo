@@ -83,7 +83,6 @@ const UNREAD_LIVE_PARTS: readonly string[] = [
 const UNFILLED_LIVE_PARTS: readonly string[] = [
   'AgentTurnJob.onUsage',
   'AgentTurnJob.record',
-  'AgentTurnJob.secrets',
   'AppRuntimeOptions.canaryBroker',
   'AppRuntimeOptions.killSwitchOptions',
   'AppRuntimeOptions.oobRelay',
