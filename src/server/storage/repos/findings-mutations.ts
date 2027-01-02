@@ -15,6 +15,7 @@ import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { type FindingProvenance } from '../../../report-summary.ts'
 import { FindingCodec, type TriagedFinding } from '../../core/dedup/finding-codec.ts'
 import { replaySpecOobSubscriptionIds } from '../../core/ports/store-primitives.ts'
+import { clipHidden, hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redactJsonValue, redactProofReceiptDisplayText } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import {
@@ -397,12 +398,15 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
           verificationTier: null,
         })
         FindingCodec.updateRow(this.session.client, runId, findingId, encoded)
+        // kovo-cap: render:event-message title preview
+        const title = clipHidden(hideSecrets(row.finding.title, []), 160) // hidden when the finding was stored
+        const id = hideSecrets(row.id, [])
+        const why = hideSecrets(cause, []) // which check demoted it, in the words of its caller
+        const verdict = hideSecrets(evidence.verdict ?? 'no verdict', [])
         this.session.event(
           runId,
           'finding.confirmation_conflict',
-          // kovo-cap: render:event-message title preview
-          `Demoted confirmed finding "${row.finding.title.slice(0, 160)}" (${row.id}): ${cause}; ` +
-            `persisted evidence is ${evidence.kind} (${evidence.verdict ?? 'no verdict'}).`,
+          hiddenText`Demoted confirmed finding "${title}" (${id}): ${why}; persisted evidence is ${evidence.kind} (${verdict}).`,
           {
             findingId: row.id,
             previousStatus: 'confirmed',

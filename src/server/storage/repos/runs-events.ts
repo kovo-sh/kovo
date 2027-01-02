@@ -16,6 +16,7 @@ import {
   type SpecialistProfile,
 } from '../../../domain.ts'
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
@@ -154,7 +155,7 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
               this.session.event(
                 runId,
                 'lifecycle.transition_warning',
-                `Illegal boardMember transition ${w.from} -> ${w.to}.`,
+                hiddenText`Illegal boardMember transition ${hideSecrets(w.from, [])} -> ${hideSecrets(w.to, [])}.`,
                 { entity: w.entity, from: w.from, to: w.to, entityId: existing.id },
               ),
           })
@@ -187,12 +188,17 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
   retireBoardMember(run: Run | string, handle: string, reason: string): BoardMemberRow {
     const resolved = typeof run === 'string' ? this.run(run) : run
     const member = this.updateBoardMemberState(resolved.id, handle, { state: 'retired' })
-    this.session.event(resolved.id, 'board.member.retired', `@${member.handle} retired.`, {
-      handle: member.handle,
-      reason,
-      assignmentId: member.activeAssignmentId,
-      scopeRevision: resolved.scopeRevision,
-    })
+    this.session.event(
+      resolved.id,
+      'board.member.retired',
+      hiddenText`@${hideSecrets(member.handle, [])} retired.`,
+      {
+        handle: member.handle,
+        reason,
+        assignmentId: member.activeAssignmentId,
+        scopeRevision: resolved.scopeRevision,
+      },
+    )
     return member
   }
 

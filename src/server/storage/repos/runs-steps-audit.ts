@@ -8,6 +8,7 @@ import type { OwaspCategory } from '../../../domain.ts'
 import { isOpenStep } from '../../../step-status.ts'
 import { type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { applyRunStatusCoTransitions } from './lifecycle-persistence.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact, redactZdrJsonValue } from '../../redact.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
 import * as tables from '../schema.ts'
@@ -175,7 +176,7 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         this.session.event(
           currentRun.id,
           'chain_step.created',
-          `Follow-up #${created.seq}: ${created.title}`,
+          hiddenText`Follow-up #${created.seq}: ${hideSecrets(created.title, [])}`, // hidden when it was stored
           {
             stepId: created.id,
             seq: created.seq,
@@ -256,7 +257,7 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         {
           client: this.session.client,
           sendWorkers: (runId, event, outcome) => this.sendWorkers(runId, event, outcome),
-          event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
+          event: (...args) => this.session.event(...args),
           endSteps: runId => this.sendOpenSteps(runId, OnStep.RunEnded()),
         },
         { id, status: statusOf(from) },

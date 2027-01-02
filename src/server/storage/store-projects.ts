@@ -11,6 +11,7 @@ import { and, eq } from 'drizzle-orm'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
 import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
 import type { FileToRemove } from '../core/ports/files-to-remove.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import * as tables from './schema.ts'
 import {
   TenantIsolationError,
@@ -250,7 +251,7 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
         }
         this.session.client.prepare(`DELETE FROM projects WHERE id = ? AND workspace_id = ?`).run(projectId, this.session.workspace.id)
       }
-      this.session.event(null, 'project.deleted', `Deleted project ${existing.name}.`, {
+      this.session.event(null, 'project.deleted', hiddenText`Deleted project ${hideSecrets(existing.name, [])}.`, {
         projectId,
         projectName: existing.name,
         deletedRuns: runRows.length,

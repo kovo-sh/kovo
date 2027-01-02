@@ -26,6 +26,7 @@ import {
   extractCoverageEvidenceMetadata, mergeRouteCoverageStatuses, normalizeOriginForCoverage,
   normalizeRouteForCoverage, validateRecordCoverageContractInput,
 } from '../../coverage-category.ts'
+import { hiddenText } from '../../core/redact/hidden-text.ts'
 import { redact, redactHeaders, type NamedSecret, type SecretMatch } from '../../redact.ts'
 import * as tables from '../schema.ts'
 /** Structural twin of the broker's `BrokerRequestBodyProjection` (storage never imports the boundary layer). */
@@ -223,9 +224,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
       })
     }
     if (result.exchanges > 0) {
+      const kept = hiddenText`(retention ${retentionDays}d, keepLatest ${keepLatest})`
       this.session.event(options.runId ?? null, 'retention.pruned',
-        `Pruned ${result.exchanges} exchange row(s) across ${result.runs} run(s) `
-        + `(retention ${retentionDays}d, keepLatest ${keepLatest}).`, {
+        hiddenText`Pruned ${result.exchanges} exchange row(s) across ${result.runs} run(s) ${kept}.`, {
           scope: options.runId ? 'run' : 'workspace',
           retentionDays,
           keepLatest,

@@ -4,6 +4,7 @@
  */
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ApprovalDecidedBy, ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
+import { clipHidden, hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { events } from '../schema.ts'
 import type { Assignment, DbSession, Run } from '../store-session.ts'
@@ -33,12 +34,15 @@ export function recordAutoApprovalAudit(
 ): void {
   const approved = input.decision === 'approved'
   const method = input.method.toUpperCase()
-  const pathAndQuery = redact(input.pathAndQuery, input.secrets)
+  const pathAndQuery = hideSecrets(input.pathAndQuery, input.secrets)
+  const how = approved ? 'auto-approved' : 'auto-denied'
+  const verb = hideSecrets(method, input.secrets)
+  const at = hideSecrets(input.origin, [])
   session.event(
     run.id,
     approved ? APPROVED : DENIED,
     // kovo-cap: render:event-message path preview (the whole path is in the event detail)
-    `Tier 3 probe ${approved ? 'auto-approved' : 'auto-denied'} (${input.decidedBy}) for ${method} ${input.origin}${pathAndQuery.slice(0, 80)}.`,
+    hiddenText`Tier 3 probe ${how} (${input.decidedBy}) for ${verb} ${at}${clipHidden(pathAndQuery, 80)}.`,
     {
       assignmentId: assignment.id,
       scopeRevision: run.scopeRevision,
