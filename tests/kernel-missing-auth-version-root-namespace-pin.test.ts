@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
-import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
-import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
+import { assessMissingAuthenticationDifferential } from '../src/server/kernel/index.ts'
+import type { ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { RoleName } from '../src/server/oracle-invariants.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
@@ -47,10 +47,9 @@ interface PinCase {
   readonly personas: readonly PinPersona[]
   readonly exchanges: readonly PinExchange[]
   readonly proofReceipt: {
-    readonly vulnClass: Parameters<typeof buildProofReceipt>[0]['vulnClass']
+    readonly vulnClass: string
     readonly targetMethod: string
     readonly targetPathAndQuery: string
-    readonly claimedDelta: string
   }
 }
 
@@ -102,19 +101,14 @@ function verify(c: PinCase) {
     return ex.requestJson === undefined ? entry : withHostCarrier(entry)
   })
   const pr = c.proofReceipt
-  const receipt = buildProofReceipt({
-    vulnClass: pr.vulnClass,
-    target: { origin: TARGET, method: pr.targetMethod, pathAndQuery: pr.targetPathAndQuery },
-    exchangeIds: entries.map(e => e.exchangeId),
-    oobEventIds: [],
-    browserTraceIds: [],
-    claimedDelta: pr.claimedDelta,
-  })
-  return verifyReceipt(receipt, {
-    runId: 'c101-w0-version-root',
+  assert.equal(pr.vulnClass, 'missing_authentication')
+  const armId = (arm: PinExchange['arm']) => c.exchanges.find(ex => ex.arm === arm)?.id ?? ''
+  return assessMissingAuthenticationDifferential({
     entries,
-    oobEvents: [],
-    browserTraces: [],
+    controlId: armId('control'),
+    probeId: armId('probe'),
+    target: { method: pr.targetMethod, pathAndQuery: pr.targetPathAndQuery },
+    hostMints: [],
   })
 }
 

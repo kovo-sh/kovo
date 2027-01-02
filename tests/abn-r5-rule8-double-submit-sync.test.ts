@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 
 type Ex = ScriptProofExchange
 type Wire = NonNullable<Ex['wireCredentialProvenance']>
@@ -125,23 +125,7 @@ function verdictWith(form: Ex, prb: Ex, w: Ex, a: Ex) {
     read('ex-after', `<ul><li>Grace owner-note</li><li>Ada ${CANARY}</li></ul>`),
     w,
   ].map((x, i) => ({ ...x, seq: i + 1 }))
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated note create (CWE-306)',
-    exchanges,
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(exchanges)
 }
 const confirmed = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
 const rejected = (v: ReturnType<typeof verdict>, by = 'probe_not_anonymous'): void => {

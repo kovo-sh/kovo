@@ -9,8 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -78,23 +78,7 @@ const read = (id: string, body: string, extra: Partial<Ex> = {}): Ex =>
   owner(id, 200, body, { method: 'GET', ...extra })
 
 function verdict(exchanges: Ex[]) {
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated note create (CWE-306)',
-    exchanges: withRefusedVisitorReads(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(withRefusedVisitorReads(exchanges))
 }
 const rejected = (v: ReturnType<typeof verdict>, code: string): void => {
   assert.equal(v.confirmed, false, v.reason)

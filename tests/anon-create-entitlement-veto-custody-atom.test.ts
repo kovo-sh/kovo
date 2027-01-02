@@ -15,8 +15,8 @@ import type {
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -124,24 +124,7 @@ function verdict(read: Ex | null) {
     ex({ exchangeId: 'ex-prb', status: 201, body: '{"id":"cm_c02e44","text":"nice post"}' }),
     ...(read ? [read] : []),
   ])
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Anonymous comment create (CWE-306)',
-    exchanges,
-    factLog: factLogOf(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'the missing_authentication claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(exchanges, { factLog: factLogOf(exchanges) })
 }
 const anonRead = (extra: Partial<Ex> = {}): Ex =>
   ex({
