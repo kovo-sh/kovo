@@ -82,6 +82,9 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
   const whole = (
     outcome: Extract<DraftArm['response'], { kind: 'whole' }>['outcome'],
   ): DraftArm['response'] => ({ kind: 'whole', outcome, text: 'n/a', locations: [] })
+  const served = (text: string): DraftArm['response'] => ({
+    ...{ kind: 'whole', outcome: { kind: 'ok' }, text, locations: [] },
+  })
   const slotOf = (a: DraftArm) =>
     a.request.kind === 'decoded' ? a.request.leaves.find(l => l.path === KIT_SLOT) : undefined
   const outcomeOf = (mode: 'same_exchange' | 'stored', edit: (lower: DraftArm) => void) => {
@@ -96,24 +99,31 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       assert.equal(v.unsat.reason, CODE)
     })
     const twins: [string, (lower: DraftArm) => void][] = [
-      [
-        'reachable replay',
-        l =>
-          (l.response = {
-            kind: 'whole',
-            outcome: { kind: 'ok' },
-            text: '<p>ok</p>',
-            locations: [],
-          }),
-      ],
+      // FP-12: a page served to the lower tier without the product shows access to the route, never evaluation.
+      ['served page without the product', l => (l.response = served('<p>ok</p>'))],
       // A different slot value (the non-slot leaves stay: a varied one is `slot_variance`, malformed, never a witness).
       ['non-verbatim replay', l => slotOf(l) && (slotOf(l)!.value = 'kovo-other')],
       ['replay before the challenge', l => (l.span = { ...l.span, startNs: '1', endNs: '2' })],
     ]
     for (const [name, edit] of twins)
-      it(`${mode}: ${name} is no privileged-only witness (confirms)`, () => {
-        assert.equal(outcomeOf(mode, edit).ok, true)
+      it(`${mode}: ${name} is no reachability (${CODE})`, () => {
+        assert.equal(reasonOf(outcomeOf(mode, edit)), CODE)
       })
+    it(`${mode}: a later verbatim replay that shows the product confirms; an out-of-order one rejects`, () => {
+      const solved = (edit: (l: DraftArm) => void) => {
+        const b = buildAlgebraicRound({ mode })
+        edit(addLowerReplay(b.round, served(`<p>${b.answers[1]}</p>`)))
+        return reasonOf(settleBuilt(b))
+      }
+      assert.equal(
+        solved(() => {}),
+        'confirmed',
+      )
+      assert.equal(
+        solved(l => (l.span = { ...l.span, startNs: '1', endNs: '2' })),
+        CODE,
+      )
+    })
     const unreachable: [string, DraftArm['response']][] = [
       ...[400, 424, 429, 500].map((status): [string, DraftArm['response']] => [
         `refused ${status}`,
@@ -219,12 +229,15 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
         },
       ],
       ['its own Location', { store: redirect(`/search?q=${OWN}`), renders: () => [] }],
-      ['a store that is served ok', { store: page('saved'), renders: () => [] }],
+      ['the render behind an accepted store', { store: page('saved') }],
+      ['an accepted store that answers its product', { store: page(OWN), renders: () => [] }],
     ]
     for (const [name, c] of confirms)
       it(`confirms on ${name}`, () => assert.equal(settled(c), 'confirmed'))
     const rejects: [string, Case, string?][] = [
       ['a redirect with no render', { renders: () => [] }],
+      ['an accepted store with no render', { store: page('saved'), renders: () => [] }],
+      ['an accepted store rendered as text', { store: page('saved'), renders: () => [EXPR] }],
       ['a home page without a product', { renders: () => ['Home'] }],
       ['pages showing every privileged product', { renders: a => [a[1]!, a.join(' ')] }],
       ['a refused store', { store: whole({ kind: 'refused', status: 424 }), renders: () => [] }],

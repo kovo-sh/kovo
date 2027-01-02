@@ -72,7 +72,10 @@ function exclusiveWindowOf(
     : null
 }
 
-/** `O_0`: refused to the prober before the owner's plant, and served to the owner between that plant and the probe. */
+/**
+ * `O_0`: refused to the prober before the owner's plant, in the probe's own method (a refused `GET` says nothing about a
+ * write), and served to the owner between that plant and the probe.
+ */
 function siblingControlOf(
   hops: readonly SealedSighting[],
   probe: SealedSighting,
@@ -88,6 +91,7 @@ function siblingControlOf(
       .filter(
         h =>
           sameActor(h, probe) &&
+          h.ex.method === probe.ex.method &&
           !served(h) &&
           sameAddress({ ...h.ex, method: reads.ex.method }, reads.ex),
       )
