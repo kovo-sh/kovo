@@ -30,13 +30,15 @@ import { circuitOutcomeOfFact, type BrokerCircuitOutcome } from './broker-circui
 import type { NonceReflection } from './nonce-reflection.ts'
 import type { ProofSettlementState, SealedClaims } from './surface-ledger-types.ts'
 
-/** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
+/** Structural subset of `ProofScriptOutcome` the classifier reads. */
 export interface ProveOutcomeEvidence {
   readonly confirmed: boolean
   readonly receiptId?: string | undefined
   readonly reasonCode?: string | undefined
   readonly failedStage?: string | undefined
   readonly errorClass?: ProofScriptErrorClass | undefined
+  /** The transport's own code of a failed host settlement send, whose `reasonCode` names only the settlement stage. */
+  readonly sendCode?: string | undefined
   /** The prove host's preflight refusal: no round ran and zero requests were sent. */
   readonly preflightRefused?: true | undefined
   /**
@@ -124,12 +126,13 @@ export function socketLossOf(err: unknown): SocketLossPhase | null {
  * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an open circuit, a socket loss (a
  * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) or a host store fault on
  * a brokered send (host-indeterminate) — is never an
- * attempt: recording one would count a round the kernel never ran on the operation.
+ * attempt: recording one would count a round the kernel never ran on the operation. A send the host's settlement made
+ * names its failure in `sendCode`; one the script made, in `reasonCode`.
  */
 export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
   if (evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE)
     return true
-  const code = evidence.reasonCode
+  const code = evidence.sendCode ?? evidence.reasonCode
   return (
     evidence.errorClass === 'http_error' &&
     typeof code === 'string' &&
