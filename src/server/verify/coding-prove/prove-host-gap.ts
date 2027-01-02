@@ -19,8 +19,6 @@ import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lea
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { assertNever } from '../../run-status.ts'
-import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
-import { unadjudicated } from './prove-round-probe.ts'
 import { captureHostGapSnapshot, type RejectedRoundGap } from '../replay/kis-host-gap-capsule.ts'
 import { MISSING_AUTHENTICATION_PIVOT_CODE } from '../leads/reject-codes/missing-authentication.ts'
 import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
@@ -155,36 +153,6 @@ function recordedWireOf(
     hops: exchanges.map(e => ({ ...e, anonymous: e.actorPersona === 'anonymous' })),
     facts: [...exchanges.map(roundKernelView(core.evidence, state, () => {})), ...priorRunGrants],
     priorRunGrants: priorRunGrants.map(e => e.exchangeId),
-  }
-}
-
-/**
- * A round that only drove the browser: each navigation's WireTap-sealed document load, read off the run fact log. `null`
- * when the probe navigation (the round's own probe rule) sealed no load there: a page-reported URL never stands in.
- */
-function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | null {
-  const navigations = state.browserAttestations.map(rec => ({
-    exchangeId: rec.navigationId,
-    load: sealedDocumentLoadOf(rec),
-    ...(rec.roleTag === null ? {} : { roleTag: rec.roleTag }),
-  }))
-  const probe = roundProbeOf(unadjudicated(navigations))?.load
-  if (probe == null) return null
-  const facts = priorRunGrantsOf(core, []).priorRunGrants
-  const sealed = new Map(facts.map(f => [f.exchangeId, f]))
-  if (!sealed.has(probe)) return null
-  const hops = navigations.flatMap(({ load, roleTag }): GapHop[] => {
-    const fact = load === null ? undefined : sealed.get(load)
-    if (fact === undefined) return []
-    const anonymous = isUnauthenticatedPersonaId(fact.actorPersona)
-    return [{ exchangeId: fact.exchangeId, anonymous, ...(roleTag ? { roleTag } : {}) }]
-  })
-  const own = new Set(hops.map(h => h.exchangeId))
-  return {
-    probe,
-    hops,
-    facts,
-    priorRunGrants: facts.flatMap(f => (own.has(f.exchangeId) ? [] : [f.exchangeId])),
   }
 }
 
@@ -325,10 +293,7 @@ function hostGapOf(
 ): Omit<RejectedRoundGap, 'deliveries' | 'rejection'> | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
-  const wire =
-    round.exchanges.length > 0
-      ? recordedWireOf(core, state, round)
-      : documentLoadWireOf(core, state)
+  const wire = recordedWireOf(core, state, round)
   if (wire === null) return null
   const { hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
