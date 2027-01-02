@@ -296,7 +296,7 @@ describe('the custody of a live page socket frame', () => {
     return {
       nonce,
       send: (body: LiveExposedSocketFrame['body'], at: URL | null = socketUrl) =>
-        tap.onExposedSocketFrame({ nonces: [nonce], url: at, body }),
+        tap.onExposedSocketFrame({ nonces: [nonce], inPieces: [], url: at, body }),
       custody: () =>
         counters.flatMap(c => c.split('coding_prove.live_round.page_ws_frame.')[1] ?? []),
       breaches: () => state.nonceEgress.breaches.map(b => b.reason),

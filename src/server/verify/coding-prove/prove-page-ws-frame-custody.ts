@@ -7,8 +7,8 @@
  *   exchange is committed unsettled: it owns no canary and no verdict cites it. A nonce a recorded frame carried is a second
  *   way it reached the app, which leaves the cited write unproven (`recorded_frame_carried_nonce`).
  * - **A nonce in pieces.** An editor may send what was typed a few characters at a time, so no single frame shows it. The
- *   page's recorded frames are read as one text: once they spell a nonce in order, with anything in between, they count as
- *   carrying it ({@link SpelledNonces}).
+ *   lease's socket tap reads the page's client frames as one text, those sent before the nonce was whole included: a frame
+ *   after which they spell one counts as carrying it (`LiveExposedSocketFrame.inPieces`).
  */
 import { isErr } from '../../core/fx/result.ts'
 import { REQUEST_BODY_MAX_BYTES } from '../../core/budgets/request-body-budget.ts'
@@ -50,19 +50,6 @@ export type PageWsFrameCustody =
 
 /** Counter prefix: one exposed page frame by its custody (`.recorded_exchange`, `.unrecorded_breach.<reason>`). */
 const PAGE_WS_FRAME = 'coding_prove.live_round.page_ws_frame'
-
-/** How far the page's recorded frames, read in order as one text, spell each nonce. */
-class SpelledNonces {
-  readonly #reached = new Map<string, number>()
-
-  /** Read `text` after every frame before it: whether they now spell `nonce`, other characters in between allowed. */
-  spells(nonce: string, text: string): boolean {
-    let at = this.#reached.get(nonce) ?? 0
-    for (let i = 0; i < text.length && at < nonce.length; i += 1) if (text[i] === nonce[at]) at += 1
-    this.#reached.set(nonce, at)
-    return at === nonce.length
-  }
-}
 
 /** Commit one text frame of `persona`'s page as the round exchange it is. */
 function commitPageFrame(
@@ -140,7 +127,6 @@ export function pageWsFrameRecorder(
   page: HopDial,
   note: (handles: readonly string[], breach: Omit<NonceBreach, 'handle'>) => void,
 ): (frame: LiveExposedSocketFrame, sender: NonceBreachSender) => void {
-  const spelled = new SpelledNonces()
   return (frame, sender) => {
     const sentAtMs = Date.now()
     const exposed = state.browserExecNonces.filter(m => frame.nonces.includes(m.nonce))
@@ -161,10 +147,9 @@ export function pageWsFrameRecorder(
       case 'recorded_exchange': {
         core.onCounter?.(`${PAGE_WS_FRAME}.recorded_exchange`)
         const text = frame.body.kind === 'text' ? frame.body.wireText : ''
-        const carried = exposed.filter(({ nonce }) => {
-          const inPieces = spelled.spells(nonce, text)
-          return inPieces || sinkNoncePlaneMayCarry(text, nonce)
-        })
+        const carried = exposed.filter(
+          ({ nonce }) => frame.inPieces.includes(nonce) || sinkNoncePlaneMayCarry(text, nonce),
+        )
         note(
           carried.map(m => m.handle),
           { sender, sentAtMs, reason: 'recorded_frame_carried_nonce' },

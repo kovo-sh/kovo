@@ -299,6 +299,7 @@ export async function openIsolatedLivePage(
   const pageSocketTap = liveRoundSocketTap({
     ...{ round, ledger: wsTap, inOpener },
     exposedNonces: () => witness.exposedNonces(),
+    handedLengths: () => witness.handedLengths(),
     secrets: () => secrets,
   })
   const withheld = new WithheldPageRequests()

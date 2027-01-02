@@ -160,6 +160,13 @@ function typedTextOf(value: string, what: string): string {
   return value.length > 1 && open !== -1 && open >= value.length - 2 ? value.slice(0, open) : value
 }
 
+/** How many leading characters of `nonce`, up to `limit`, `text` spells in order after the first `from` of them. */
+export function spelledLength(nonce: string, text: string, from: number, limit: number): number {
+  let at = from
+  for (let i = 0; i < text.length && at < limit; i += 1) if (text[i] === nonce[at]) at += 1
+  return at
+}
+
 /**
  * The script-surface taint ledger + C-8 attestor of one live lease. Built before the root page exists; `attach` arms
  * the root page as its first `goto` starts, `witness` is what the lease's custody hands the verify layer.
@@ -379,6 +386,16 @@ export class LiveExecAttestation {
   /** The nonces the script handed this lease so far, by URL or by value. */
   exposedNonces(): readonly string[] {
     return [...this.#exposed]
+  }
+
+  /** Every minted nonce with how many of its first characters the script may have handed this lease so far. */
+  handedLengths(): ReadonlyMap<string, number> {
+    return new Map(
+      this.#nonces().map(n => [
+        n,
+        this.#exposed.has(n) ? n.length : spelledLength(n, this.#typed, 0, n.length),
+      ]),
+    )
   }
 
   /** In-memory files the script set on an input (their raw content as given). */

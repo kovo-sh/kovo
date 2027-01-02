@@ -353,6 +353,8 @@ export interface LiveUnsentHop extends LiveRoundPendingHop {
 export interface LiveExposedSocketFrame {
   /** The sink nonces the script had handed the lease by then: the frame may carry any of them. */
   readonly nonces: readonly string[]
+  /** Those of them the page's client frames, this one included, spell when read in order as one text. */
+  readonly inPieces: readonly string[]
   /** The socket's `http(s):` origin and path, its query left out (`null`: the host never saw it open). */
   readonly url: URL | null
   /**
