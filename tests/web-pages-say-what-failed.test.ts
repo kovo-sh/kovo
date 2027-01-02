@@ -25,6 +25,7 @@ import { mountSourceRepo } from './helpers/source-repo.ts'
 const actions = await import('../src/actions.ts')
 const { getWorkspaceAccessAction } = await import('../src/actions-pro.ts')
 const { getTelemetryStateAction } = await import('../src/actions-telemetry.ts')
+const { MAX_CLIENT_RUN_EVENTS } = await import('../src/components/run/data.tsx')
 const { Route: runRoute } = await import('../src/routes/runs.$runId.tsx')
 const { Route: settingsRoute } = await import('../src/routes/settings.tsx')
 
@@ -75,10 +76,6 @@ async function scanned(t: TestContext) {
   answer(actions.readRunEventsPage, data => runProjectionRpc.readRunEventsPage(ctx, data))
   answer(actions.readExchange, data => runsRpc.readExchange(ctx, data))
   answer(actions.findingReproductionsAction, () => [])
-  // The event stream holds only the newest event, so older ones are left to load.
-  const newest = storage.eventsAfter(runId, 0).at(-1)!
-  const frame = `id: ${newest.id}\ndata: ${JSON.stringify(newest)}\n\n`
-  t.mock.method(globalThis, 'fetch', async () => new Response(frame))
   const open = (query: string, state?: object) =>
     openPage(t, runRoute, '/runs/$runId', `/runs/${runId}?${query}`, state)
   return { storage, ctx, runId, assignmentId, exchangeId, findingId, open }
@@ -102,7 +99,11 @@ test('a run list that cannot be loaded is said, until it loads', async t => {
 })
 
 test('"Load older" that fails is said, and the next try clears it', async t => {
-  const { open } = await scanned(t)
+  const { storage, runId, open } = await scanned(t)
+  // The page opens with the newest events only, so the ones before these are left to load.
+  storage.client.exec('BEGIN')
+  for (let n = 1; n <= MAX_CLIENT_RUN_EVENTS; n += 1) storage.event(runId, 'broker.allowed', `Allowed ${n}`, {})
+  storage.client.exec('COMMIT')
   const page = await open('view=activity')
   await settle(600)
   const load = answer(actions.readRunEventsPage, fail)
