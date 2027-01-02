@@ -24,12 +24,14 @@ import {
   stageModel,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
+import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import {
   harness,
   parkedWindows,
   serverHasKeyOf,
+  sessionToken,
   waitingSignIn,
 } from './helpers/cli-setup-harness.ts'
 
@@ -352,6 +354,73 @@ test('a key of an earlier install, which only the server can tell, is not asked 
   assert.equal(out.envelope.status, 'ok', out.stdout)
   assert.equal(kind(out), 'earlier_install')
   assert.equal(user.links(), 0)
+})
+
+/** An update starts Kovo again, whose server has had a key since before setup, here one of `endpoint`. */
+function updating(t, endpoint = 'https://openrouter.ai/api/v1') {
+  const h = watched(t, harness(t))
+  const user = realSignIn(h)
+  h.setup.listSavedModels = async () => [
+    { id: 'old', name: 'Old', model: 'm', endpoint, enabled: true },
+  ]
+  writeSession(h.home, { url: h.localUrl, origin: h.localUrl, token: sessionToken })
+  return { h, user, job: hold(h, 'start') }
+}
+/** Kovo runs, and setup asks for a key with the one link the user has. */
+function assertAsks(out, user) {
+  assert.equal(out.data.next.step, 'model_key', out.stdout)
+  assert.equal(out.data.signInUrl, link(1), out.stdout)
+  assert.equal(user.links(), 1)
+}
+
+test('while an update starts Kovo again, no answer asks for a key, and then the one of its server is used', async t => {
+  const { h, user, job } = updating(t)
+  for (let n = 0; n < 2; n++) {
+    const out = await h.agent()
+    assert.equal(out.envelope.status, 'ok', out.stdout)
+    assert.equal(kind(out), 'earlier_install')
+  }
+  await job.finish()
+  const out = await h.agent()
+  assert.equal(out.data.next.step, 'app', out.stdout)
+  assert.match(out.data.message, /^Kovo uses the OpenRouter key of the AI model "Old"/)
+  assert.equal(user.links(), 0)
+})
+
+test('the key of the server that is refused while an update starts Kovo again is not taken for a good one', async t => {
+  const { h, user, job } = updating(t)
+  await h.agent()
+  await job.finish()
+  h.setup.listSavedKeys = async () => {
+    throw new CliError('Busy.')
+  }
+  assertAsks(await h.agent(), user)
+})
+
+test('a link that the user has, and a no while Kovo starts, count more than the key of the server', async t => {
+  const noSession = updating(t)
+  rmSync(join(noSession.h.home, 'session.json'))
+  const saidNo = updating(t)
+  const asked = updating(t)
+  assertAskedMeanwhile(await noSession.h.agent(), 'start')
+  assertAskedMeanwhile(await saidNo.h.agent('--found-key', 'no'), 'start')
+  assertAskedMeanwhile(await asked.h.agent('--model-key'), 'start')
+  for (const { h, user, job } of [noSession, saidNo, asked]) {
+    await job.finish()
+    assertAsks(await h.agent(), user)
+  }
+})
+
+test('a key piped while an update starts Kovo again is checked with the provider the user means, not with that of the server', async t => {
+  const { h } = updating(t, 'https://api.fireworks.ai/inference/v1')
+  await h.agent()
+  const places = []
+  const prepareOpenRouter = async (_ctx, { place }) => {
+    places.push(place.provider)
+    return REFUSED
+  }
+  await h.cli(['setup', '--json', '--key-stdin'], { setup: { prepareOpenRouter } })
+  assert.deepEqual(places, ['openrouter'])
 })
 
 test('"later" while the images load ends the link, and no answer asks again', async t => {

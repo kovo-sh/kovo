@@ -5,11 +5,12 @@ import { redactText } from './fix-prompt.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
 import { keptData } from './kept-data.mjs'
 import { forgetLabFolders } from './lab-folders.mjs'
+import { noteKeyWord } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
-import { resetKeepingAnswers } from './setup-state.mjs'
+import { loadSetupState, resetKeepingAnswers } from './setup-state.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { cliRemoved, uninstallLocal } from './uninstall.mjs'
 import { steadyProgress } from './uninstall-progress.mjs'
@@ -179,7 +180,11 @@ export async function cmdUninstall(host, flags, overrides = {}) {
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       // Only Linux has two sandboxes to choose from.
-      if (!purge) resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
+      if (!purge) {
+        // Its state file can go, and a later setup still must not take just any key of the server for its own.
+        if (!loadSetupState(home, ctx.now()).isFirst) noteKeyWord(home)
+        resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
+      }
       return emit('ok', `Kovo was uninstalled.${keptSandboxNote(preserveRuntime, keptSandboxes)}${note}`, data)
     }
     if (result.kind === 'needs_root') {
