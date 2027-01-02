@@ -89,7 +89,11 @@ test(
       return `${process.pid}\n`
     }
     const sensorJournal = testRunSensorJournal(undefined, daemon.socketPath)
-    await all.bind(RUN, { ...binding, sensorJournal }, { ...targets, containers: ['app-a'], docker })
+    await all.bind(
+      RUN,
+      { ...binding, sensorJournal },
+      { ...targets, containers: ['app-a'], docker },
+    )
     asked.clear()
     const appId = 'a'.repeat(64)
     const copyOf = async (runId: string) => {

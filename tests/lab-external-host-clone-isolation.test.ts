@@ -92,9 +92,7 @@ async function open(t: TestContext) {
   const clone = (forkId: string) => {
     const at = (service: string): string => join(dir, `${forkId}-${service}.sock`)
     const sockets = { oidc: at('oidc'), smtp: at('smtp'), http: at('http') }
-    return host
-      .openCloneScope(listenerOf(forkId), sockets)
-      .then(scope => ({ scope, sockets }))
+    return host.openCloneScope(listenerOf(forkId), sockets).then(scope => ({ scope, sockets }))
   }
   return { host, hosts, dir, statePath, endpoints, clone }
 }

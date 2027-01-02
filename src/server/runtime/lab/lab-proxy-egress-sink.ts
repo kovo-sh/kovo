@@ -173,8 +173,7 @@ const guestVmIdOf = (vm: LabGuestVm): string => {
   }
 }
 
-export const vmForkContainerId = (vm: LabGuestVm): VmForkContainerId =>
-  `vm-fork:${guestVmIdOf(vm)}`
+export const vmForkContainerId = (vm: LabGuestVm): VmForkContainerId => `vm-fork:${guestVmIdOf(vm)}`
 
 /** A listener only one clone's relay reaches: whoever connects is that clone. */
 export interface VmCloneListener {

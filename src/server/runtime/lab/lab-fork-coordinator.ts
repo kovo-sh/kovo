@@ -254,7 +254,10 @@ export interface LabForkCoordinatorDeps extends ForkIo {
   /** How a freeze reads the processes of the live containers it pauses. */
   readonly containerHost: ContainerHost
   /** Join a fork's app container and its siblings' to the run's eBPF sensor watch (`lab-runner-sensors.ts`). */
-  readonly watchForkSensors: (copy: LaunchedCopy, signal: AbortSignal) => Promise<LabForkSensorWatch>
+  readonly watchForkSensors: (
+    copy: LaunchedCopy,
+    signal: AbortSignal,
+  ) => Promise<LabForkSensorWatch>
 }
 
 /** One part of a run's `S_0` on the engine. */

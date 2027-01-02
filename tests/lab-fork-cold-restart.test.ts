@@ -129,7 +129,10 @@ async function fixture(
     return { kind: 'gone', faults: [] }
   })
   t.after(() => lifetime.close())
-  const pod = { endpoint: { kind: 'host' } as const, docker: async () => JSON.stringify([APP_ID, BEFORE]) }
+  const pod = {
+    endpoint: { kind: 'host' } as const,
+    docker: async () => JSON.stringify([APP_ID, BEFORE]),
+  }
   const launched = { runId: 'run-a', forkId: labForkIds.of(FORK), containerName: 'app' }
   const { copy } = await LaunchedCopy.read(pod, { ...launched, siblings: [] }, SIGNAL)
   let process = 'old'
