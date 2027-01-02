@@ -22,6 +22,7 @@ import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapte
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -96,7 +97,7 @@ test('a complete 5,120-octet non-UTF-8 download records exactly its declared oct
     { reports },
   )
   const log = egress.factLog
-  const res = await createV9BrokerTransport(egress)({
+  const res = await answering(createV9BrokerTransport(egress))({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,

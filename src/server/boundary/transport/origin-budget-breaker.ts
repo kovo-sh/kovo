@@ -7,7 +7,7 @@
  *     per-origin token bucket (`wireBurstRequests` capacity, `wireRefillRps` refill; 0 = fixed budget) and a run-wide
  *     ceiling, which fail closed pre-dial (`OriginBudgetDenialReason`); with neither, dials are not capped.
  *   - Engine/orchestration send seam: `sendThroughHostBreaker` bounds each live probe with `requestTimeoutMs`, fails
- *     fast (zero network, `HostQuarantinedError`) on a quarantined origin, and keeps per-origin coverage stats.
+ *     fast (zero network, a {@link HostNotAsked}) on a quarantined origin, and keeps per-origin coverage stats.
  *
  * Tarpit: `k` consecutive timeouts quarantine THAT origin for a bounded cooldown that doubles per re-trip (15 min cap).
  * After it ONE half-open probe is admitted and owns a probe token: a completion closes the quarantine, the owner's
@@ -25,13 +25,13 @@
 import { createHash } from 'node:crypto'
 import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { err as failed, ok, type Result } from '../../core/fx/result.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { wireFailureOf, type WireFailureKind } from '../egress/wire-stream.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { ForkAdmissionLanes, forkLaneDetail, type LoadSource } from './broker-fork-admission.ts'
 import { type OriginBudgetDenialReason, wireBurstCapacity } from './origin-wire-budget.ts'
 
@@ -94,8 +94,16 @@ export interface OriginBudgetSnapshot {
 
 /** Pure admission lookup result (`halfOpenProbe`: the cooldown expired and the next caller may probe). */
 export interface HostCheckResult { readonly quarantined: boolean; readonly reason?: string; readonly halfOpenProbe?: boolean }
+/** Why Kovo did not ask an address. The request was refused here, so nothing of it was ever sent. */
+export type HostNotAsked =
+  /** It stopped answering. `hasAnswered`: it did answer earlier in this run (it may be restarting), or never (a dead host). */
+  | { readonly kind: 'quarantined'; readonly origin: string; readonly reason: string; readonly hasAnswered: boolean }
+  /** The run tracks as many addresses as it can, and this is a new one. */
+  | { readonly kind: 'untracked'; readonly origin: string; readonly reason: string }
+  /** It is no http(s) / ws(s) address. */
+  | { readonly kind: 'unreadable'; readonly origin: string; readonly reason: string }
 /** Admission with explicit half-open probe ownership: `probeToken` is non-null ONLY for the caller that claimed the slot. */
-export interface HostAdmission extends HostCheckResult { readonly probeToken: number | null }
+export type HostAdmission = Result<{ readonly probeToken: number | null }, HostNotAsked>
 /**
  * Probe ownership passed to verdict methods: the admission's token (`null` = this request owns no probe). Omitted only by
  * trusted direct callers (wire seam, quarantine inheritance, single-threaded tests), which act on the current probe.
@@ -132,7 +140,10 @@ const TARPIT_COOLDOWN_MAX_MS = 15 * 60_000
 // kovo-cap: physical:ORIGIN_BUDGET_OOM_GUARD — distinct origins tracked per run (beyond it, new origins fail closed).
 const ORIGIN_STATES_PER_RUN = 4_096
 const UNTRACKED_ORIGIN_REASON = 'per-run origin tracking ceiling reached'
-export const UNPARSABLE_ORIGIN_REASON = 'origin is not a canonical http(s)/ws(s) origin'
+const UNPARSABLE_ORIGIN_REASON = 'origin is not a canonical http(s)/ws(s) origin'
+
+/** An address that has no canonical origin. */
+const unreadableAddress = (origin: string): HostNotAsked => ({ kind: 'unreadable', origin, reason: UNPARSABLE_ORIGIN_REASON })
 
 interface OriginState {
   readonly origin: CanonicalOrigin
@@ -186,29 +197,6 @@ export function resolveHostTimeoutConfig(opts: HostTimeoutOptions = {}, env: Con
   }
 }
 
-/** Structured fail-fast error for a quarantined origin (named like the broker's circuit error for engine mapping). */
-export class HostQuarantinedError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'HostQuarantinedError')
-  }
-
-  readonly code = 'HOST_QUARANTINED'
-  readonly origin: string
-  readonly reason: string
-  /**
-   * The origin answered >= 1 HTTP response this run before it went quiet (a live target that may be restarting).
-   * `false`: it never answered (a dead host / tarpit, e.g. an inherited Phase-0 dead-host verdict), never a restart.
-   */
-  readonly provenLive: boolean
-  constructor(origin: string, reason: string, provenLive: boolean) {
-    super(`Host quarantined after consecutive timeouts: ${origin}`)
-    this.name = 'BrokerCircuitOpen'
-    this.origin = origin
-    this.reason = reason
-    this.provenLive = provenLive
-  }
-}
-
 export class OriginBudgetBreaker {
   /** Per-request deadline engine/orchestration sends pass to the broker. */
   readonly requestTimeoutMs: number
@@ -249,11 +237,11 @@ export class OriginBudgetBreaker {
   }
 
   /** The scope of one send: its fork's own lane when it dials one, else the live origin (`rawOrigin` as the hop spells it). */
-  dialScope(rawOrigin: string, forkDial: RuntimeForkDial | null): BreakerScope | null {
+  dialScope(rawOrigin: string, forkDial: RuntimeForkDial | null): Result<BreakerScope, HostNotAsked> {
     const origin = toCanonicalOrigin(rawOrigin)
-    if (origin === null) return null
+    if (origin === null) return failed(unreadableAddress(rawOrigin))
     const lane = this.lanes.laneOf('', { origin: rawOrigin, forkDial })
-    return breakerScopeOf(origin, lane)
+    return ok(breakerScopeOf(origin, lane))
   }
 
   /** Drop a fork lane's state: its forwarder port now serves another fork. */
@@ -367,18 +355,20 @@ export class OriginBudgetBreaker {
 
   /** Admission: like `check`, but an expired cooldown claims the single half-open probe slot (concurrent callers fail fast). */
   admit(origin: string | ForkBreakerScope): HostCheckResult {
-    const { probeToken: _probeToken, ...res } = this.admitOwned(origin)
-    return res
+    const res = this.admitOwned(origin)
+    if (!res.ok) return { quarantined: true, reason: res.error.reason }
+    return res.value.probeToken === null ? { quarantined: false } : { quarantined: false, halfOpenProbe: true }
   }
 
   /** `admit` + the half-open probe token: only that token may later release the slot or escalate the cooldown. */
-  admitOwned(origin: string | ForkBreakerScope): HostAdmission {
-    if (toCanonicalOrigin(scopeOriginOf(origin)) === null) return { quarantined: true, reason: UNPARSABLE_ORIGIN_REASON, probeToken: null }
-    const res = this.check(origin)
-    if (res.quarantined) return { ...res, probeToken: null }
-    const s = this.state(origin)
-    if (!s) return { quarantined: true, reason: UNTRACKED_ORIGIN_REASON, probeToken: null }
-    return res.halfOpenProbe ? { ...res, probeToken: this.claimProbe(s) } : { ...res, probeToken: null }
+  admitOwned(scope: string | ForkBreakerScope): HostAdmission {
+    const origin = scopeOriginOf(scope)
+    if (toCanonicalOrigin(origin) === null) return failed(unreadableAddress(origin))
+    const s = this.state(scope)
+    if (!s) return failed({ kind: 'untracked', origin, reason: UNTRACKED_ORIGIN_REASON })
+    if (s.quarantineReason === null) return ok({ probeToken: null })
+    if (this.clock() >= s.quarantinedUntil) return ok({ probeToken: this.claimProbe(s) })
+    return failed({ kind: 'quarantined', origin, reason: s.quarantineReason, hasAnswered: this.hasAnswered(scope) })
   }
 
   private cooldownMs(trips: number): number {
@@ -661,7 +651,7 @@ export function recordOriginWireFailure(
 
 /** Policy/budget errors are never transport hangs, even when their message mentions a timeout. */
 const NON_TRANSPORT_ERROR_NAMES: Readonly<Record<string, true>> = {
-  BrokerDenied: true, BrokerCircuitOpen: true, BrokerThrottled: true, BudgetExceededError: true, HostQuarantinedError: true,
+  BrokerDenied: true, BrokerCircuitOpen: true, BrokerThrottled: true, BudgetExceededError: true,
 }
 
 /**
@@ -703,15 +693,15 @@ export interface HostBreakerHooks {
 }
 
 /**
- * Breaker-guarded send: fail fast (zero network) on a quarantined origin, count any response as success (feeding its
- * latency, so a slow completion is tarpit-exempt proof of life), count throttles as deferrals, and count only transport
- * hangs (never run-level aborts) as timeouts; `emitQuarantined` fires ONCE per closed->open trip (`host.quarantined`).
+ * Breaker-guarded send: fail fast (zero network, {@link HostNotAsked}) on a quarantined origin, count any response as
+ * success (feeding its latency, so a slow completion is tarpit-exempt proof of life), count throttles as deferrals, and
+ * count only transport hangs (never run-level aborts) as timeouts; `emitQuarantined` fires ONCE per closed->open trip.
  */
 export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, scope: BreakerScope, hooks: HostBreakerHooks,
-  send: () => Promise<T>): Promise<T> {
-  const origin = scopeOriginOf(scope), q = breaker.admitOwned(scope)
-  if (q.quarantined) throw new HostQuarantinedError(origin, q.reason ?? 'consecutive request timeouts', breaker.hasAnswered(scope))
-  const owner = q.probeToken, startedAt = breaker.now()
+  send: () => Promise<T>): Promise<Result<T, HostNotAsked>> {
+  const origin = scopeOriginOf(scope), admission = breaker.admitOwned(scope)
+  if (!admission.ok) return admission
+  const owner = admission.value.probeToken, startedAt = breaker.now()
   let out: T
   try { out = await send() } catch (err) {
     const throttled = isThrottleError(err)
@@ -730,7 +720,7 @@ export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, sc
     throw err
   }
   breaker.recordSuccess(scope, Math.max(0, breaker.now() - startedAt))
-  return out
+  return ok(out)
 }
 
 /** Honest report outcome for one probed/quarantined origin. */

@@ -16,6 +16,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { isWireTypedEnvelopeDenial } from '../src/server/verify/inline/live-wire-typed-denial.ts'
 import { watchedRun } from './helpers/watched-run.ts'
 import { isWireAuthzDenial } from '../src/server/verify/inline/role-denial-witness.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -37,7 +38,7 @@ describe('live egress fact-log host clock stamp', () => {
   test('every recorded exchange carries a positive, monotonic timestampMs equal to its hop start', async t => {
     const { egress } = watchedRun(t, { origins: [origin] })
     const { factLog } = egress
-    const transport = createV9BrokerTransport(egress)
+    const transport = answering(createV9BrokerTransport(egress))
     const ids: string[] = []
     for (let i = 0; i < 3; i += 1) {
       const { exchangeId } = await transport({

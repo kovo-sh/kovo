@@ -6,7 +6,7 @@
  *
  *   - transient: an ORIGIN-scoped `BrokerCircuitOpen` the broker raised with `wire: 'unsent'` (admission refused the
  *     exchange before its first dispatch; half-open after its exponential cooldown) or a timeout quarantine
- *     (`HostQuarantinedError`, refused before `send`) of an origin that answered earlier in the run (`provenLive`). A
+ *     (`HostNotAsked`, refused before the send) of an origin that answered earlier in the run (`hasAnswered`). A
  *     quarantined origin that never answered (a dead host / tarpit, e.g. an inherited Phase-0 dead-host verdict) is no
  *     restart: it fails fast with zero network, never re-dialled after its cooldown. An open tripped by this
  *     exchange's own response / wire error, or raised on a later redirect / re-auth hop, is `wire: 'sent'`: the
@@ -34,13 +34,18 @@
  */
 import { quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
-import { HostQuarantinedError } from './origin-budget-breaker.ts'
+import type { HostNotAsked } from './origin-budget-breaker.ts'
 import { originRecoveryGates, type OriginRecoveryPhase } from './run-keyed-feed.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
-import type { BrokerCircuitOutcome } from '../../core/coverage/broker-circuit-outcome.ts'
+import { isErr, tryResultAsync } from '../../core/fx/result.ts'
+import {
+  type BrokerCircuitOutcome,
+  readCircuitOutcome,
+} from '../../core/coverage/broker-circuit-outcome.ts'
 import { errorCodeOf, socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { resolveOriginRestartGraceMs } from '../../run-safety-budgets.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 
@@ -123,33 +128,58 @@ export function resendingExploreReset<T>(
 }
 
 /**
- * The typed outcome of an open circuit (`null`: `err` is none). A quarantine is refused before `send`, so it is always
- * `unsent`; a circuit stays `in_flight_or_sent` once any hop of its exchange was dispatched.
+ * The typed outcome of the broker's open circuit (`null`: `err` is none). It stays `in_flight_or_sent` once any hop of its
+ * exchange was dispatched.
  */
 function circuitOutcomeOf(err: unknown): BrokerCircuitOutcome | null {
-  if (err instanceof HostQuarantinedError) return { scope: 'origin', sentState: 'unsent' }
   if (!(err instanceof BrokerCircuitOpen)) return null
   return { scope: err.scope, sentState: err.wire === 'unsent' ? 'unsent' : 'in_flight_or_sent' }
 }
 
-/** {@link circuitOutcomeOf} of `err` or the first open circuit on its `cause` chain (a seam refusal wraps it). */
+/** The open circuit an address Kovo did not ask stands for; `null`: there is none, the address cannot be read. */
+export function circuitOfNotAsked(why: HostNotAsked): BrokerCircuitOutcome | null {
+  switch (why.kind) {
+    case 'quarantined':
+    case 'untracked':
+      return { scope: 'origin', sentState: 'unsent' }
+    case 'unreadable':
+      return null
+    default:
+      return assertNever(why, 'HostNotAsked')
+  }
+}
+
+/** The first open circuit on `err` or its `cause` chain: the broker's own, or the `circuit` a seam refusal names. */
 export function brokerCircuitOutcomeIn(err: unknown): BrokerCircuitOutcome | null {
   const seen = new Set<unknown>()
   for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
-    const outcome = circuitOutcomeOf(cur)
+    const { circuit, cause } = cur as { circuit?: unknown; cause?: unknown }
+    const outcome = circuitOutcomeOf(cur) ?? readCircuitOutcome(circuit)
     if (outcome !== null) return outcome
     seen.add(cur)
-    cur = (cur as { cause?: unknown }).cause
+    cur = cause
   }
   return null
 }
 
 /** A pre-wire origin outage the breaker half-opens on its own: worth waiting out. */
 export function isTransientOriginOpen(err: unknown): boolean {
-  if (err instanceof HostQuarantinedError && !err.provenLive) return false
   if (err instanceof BrokerCircuitOpen && err.recovery === 'terminal') return false
   const outcome = circuitOutcomeOf(err)
   return outcome?.scope === 'origin' && outcome.sentState === 'unsent'
+}
+
+/** Whether an address Kovo did not ask may answer soon: it did earlier in this run. One that never did is a dead host. */
+function mayAnswerAgain(why: HostNotAsked): boolean {
+  switch (why.kind) {
+    case 'quarantined':
+      return why.hasAnswered
+    case 'untracked':
+    case 'unreadable':
+      return false
+    default:
+      return assertNever(why, 'HostNotAsked')
+  }
 }
 
 /**
@@ -166,7 +196,7 @@ function isTransientOriginOutage(err: unknown, scope: ResendScope): boolean {
 /**
  * `send()`, re-admitted while it fails on a transient origin outage (within `scope`), until it answers, fails
  * otherwise, the shared recovery window lapses, or `signal` aborts (the last failure then propagates). `onWait` fires
- * once per wait with the failure it waits out.
+ * once per wait with the failure it waits out. `notAskedOf` names the address a settled send did not ask (`null`: it did).
  */
 export async function sendThroughOriginRecovery<T>(
   send: () => Promise<T>,
@@ -174,32 +204,46 @@ export async function sendThroughOriginRecovery<T>(
   signal: AbortSignal,
   policy: OriginRecoveryPolicy,
   onWait: (err: unknown) => void,
+  notAskedOf: (sent: T) => HostNotAsked | null,
 ): Promise<T> {
   const sleep = policy.sleep ?? liveHostRuntime.sleep
   let deadline: number | null = null
   for (;;) {
+    let outage: unknown
+    let giveUp: () => T
     try {
-      return await send()
+      const sent = await send()
+      const notAsked = notAskedOf(sent)
+      if (notAsked === null || !mayAnswerAgain(notAsked) || signal.aborted) return sent
+      outage = notAsked
+      giveUp = () => sent
     } catch (err) {
       if (!isTransientOriginOutage(err, scope) || signal.aborted) throw err
-      const phase = policy.phase?.() ?? LIVE
-      if (phase.kind === 'lost') throw err
-      if (phase.kind === 'suspect') {
-        // The run's ONE recovery window decides: re-send once it recovered (a fresh window), else fail closed.
-        onWait(err)
-        if ((await awaitSettled(phase.settled, signal)) !== 'recovered') throw err
-        deadline = null
-        continue
-      }
-      const now = policy.now()
-      deadline ??= now + policy.graceMs
-      const left = deadline - now
-      if (left <= 0) throw err
-      onWait(err)
-      await sleep(Math.min(policy.pollMs, left), signal).catch(() => {
+      outage = err
+      giveUp = () => {
         throw err
-      })
+      }
     }
+    const phase = policy.phase?.() ?? LIVE
+    if (phase.kind === 'lost') return giveUp()
+    if (phase.kind === 'suspect') {
+      // The run's ONE recovery window decides: re-send once it recovered (a fresh window), else fail closed.
+      onWait(outage)
+      if ((await awaitSettled(phase.settled, signal)) !== 'recovered') return giveUp()
+      deadline = null
+      continue
+    }
+    const now = policy.now()
+    deadline ??= now + policy.graceMs
+    const left = deadline - now
+    if (left <= 0) return giveUp()
+    onWait(outage)
+    const pause = Math.min(policy.pollMs, left)
+    const waited = await tryResultAsync(
+      () => sleep(pause, signal),
+      () => 'wait_ended' as const,
+    )
+    if (isErr(waited)) return giveUp()
   }
 }
 

@@ -8,6 +8,7 @@ import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -21,7 +22,7 @@ async function runOfOneAccount(t: TestContext) {
     origins: [origin],
     personas: [{ handle: 'member', authKind: 'bearer', secret: 'memberToken0815' }],
   })
-  const transport = createV9BrokerTransport(realEgressContext(run))
+  const transport = answering(createV9BrokerTransport(realEgressContext(run)))
   const send = (method: string, path: string) =>
     transport({
       ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },

@@ -686,7 +686,7 @@ function startBreakerRequest(w: BreakerWorld, fate: BreakerRequest['fate']): Bre
     req.waitingSinceWire = req.wire.length
     bump(w.coverage, 'gate_wait')
   }
-  sendThroughOriginRecovery(send, 'unconnected', signal, policy, onWait).then(
+  sendThroughOriginRecovery(send, 'unconnected', signal, policy, onWait, () => null).then(
     () => settleBreakerRequest(w, req, null),
     (err: unknown) => settleBreakerRequest(w, req, err),
   )

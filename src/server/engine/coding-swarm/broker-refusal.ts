@@ -15,7 +15,12 @@ export const SEAM_BROKER_REFUSAL_CODES = [
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
 import type { BrokerCircuitOutcome } from '../../core/coverage/broker-circuit-outcome.ts'
-import { brokerCircuitOutcomeIn } from '../../boundary/transport/origin-outage-recovery.ts'
+import {
+  brokerCircuitOutcomeIn,
+  circuitOfNotAsked,
+} from '../../boundary/transport/origin-outage-recovery.ts'
+import type { HostNotAsked } from '../../boundary/transport/origin-budget-breaker.ts'
+import { assertNever } from '../../run-status.ts'
 import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import type { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { isCustodyDenialCode } from '../../boundary/transport/persona-principal-vetoes.ts'
@@ -75,6 +80,7 @@ export class SeamBrokerRefusal extends Error {
     reasonCode: string | null,
     cause?: unknown,
     detail?: string,
+    circuit: BrokerCircuitOutcome | null = brokerCircuitOutcomeIn(cause),
   ) {
     const note = refusalDetailOf(cause, detail)
     super(
@@ -85,7 +91,23 @@ export class SeamBrokerRefusal extends Error {
     this.error = error
     this.reasonCode = reasonCode
     this.origin = origin
-    this.circuit = brokerCircuitOutcomeIn(cause)
+    this.circuit = circuit
+  }
+}
+
+/** A request whose address Kovo did not ask, as `broker.send` refuses it. */
+export function notAskedRefusal(why: HostNotAsked, origin: string): SeamBrokerRefusal {
+  const { kind, reason } = why
+  const refusal = (code: SeamBrokerRefusalCode, reasonCode: string, detail: string) =>
+    new SeamBrokerRefusal(code, origin, reasonCode, undefined, detail, circuitOfNotAsked(why))
+  switch (kind) {
+    case 'quarantined':
+    case 'untracked':
+      return refusal('BROKER_CIRCUIT_OPEN', reason, 'scope=origin')
+    case 'unreadable':
+      return refusal('BROKER_DENIED', 'malformed_origin', reason)
+    default:
+      return assertNever(kind, 'HostNotAsked')
   }
 }
 

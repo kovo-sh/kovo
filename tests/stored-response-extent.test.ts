@@ -28,6 +28,7 @@ import { workbookOf } from './fixtures/c111-open-by-design/timestamped-export-tw
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { answering } from './helpers/result-arms.ts'
 
 const LAST_ID = 'the-last-record'
 /** A list whose last record lies past everything the broker can keep. */
@@ -67,7 +68,7 @@ async function recordedRun(t: TestContext) {
   }
   /** Captured traffic: the run's live egress. */
   const viaLiveEgress = async (path: string): Promise<string> => {
-    const res = await createV9BrokerTransport(realEgressContext(real))({
+    const res = await answering(createV9BrokerTransport(realEgressContext(real)))({
       round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       ...{ origin, method: 'GET', path, headers: {} },
