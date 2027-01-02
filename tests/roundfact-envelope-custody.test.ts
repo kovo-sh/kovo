@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
+import type { HostPersonaSlot } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleRefusedThenDone } from '../src/server/verify/coding-prove/prove-rbac-refused-then-done.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -19,6 +20,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { selfGrantLineageOf } from '../src/server/verify/coding-prove/prove-self-grant-session-bridge.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { bearerArmIdentityStamp, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
@@ -30,9 +32,15 @@ const JSON_TYPE = { 'content-type': 'application/json' }
 
 /**
  * mia's canary write refused twice, then read back by `reader`, whose hop rode `readerVault`'s vault credential. Each hop
- * is recorded in the run fact log with its real broker custody; the round keeps the script's own headers.
+ * is recorded in the run fact log with its real broker custody; the round keeps the script's own headers. `readCustody`:
+ * `unbound` is a readback whose credential the broker could no longer tie to the vault (a rotated cookie). A reader label
+ * other than its vault's is registered as a host login of that vault persona.
  */
-function refusedThenDoneRound(reader: string, readerVault: string) {
+function refusedThenDoneRound(
+  reader: string,
+  readerVault: string,
+  readCustody: 'persona' | 'unbound' = 'persona',
+) {
   const log = new HostFactLog()
   const custodyOf = brokerWireCustody('roundfact-custody')
   const identityOf = bearerArmIdentityStamp()
@@ -49,7 +57,7 @@ function refusedThenDoneRound(reader: string, readerVault: string) {
       ...{ requestHeaders, rawRequestBody: read ? null : write },
       ...{ responseHeaders: JSON_TYPE, rawResponseBody: responseBody, actor: vault },
       wireAuthCustody: custodyOf({
-        ...{ persona: vault, url, setCookie: [] },
+        ...{ persona: read && readCustody === 'unbound' ? null : vault, url, setCookie: [] },
         headers: { ...requestHeaders, authorization },
       }),
       armIdentity: identityOf({ persona: { id: vault, tenant: 'org-a' }, authorization }),
@@ -77,11 +85,16 @@ function refusedThenDoneRound(reader: string, readerVault: string) {
   const core = testProveHostCore({
     evidence: { kind: 'recorded', factLog: log, recordedIds: new Set(['d', 'r', 'rb']) },
   })
+  if (reader !== readerVault)
+    core.hostPersonaSessions.set(reader, {
+      ...{ kind: 'registered', rides: { kind: 'vault_persona', persona: readerVault } },
+      owner: state,
+    } as unknown as HostPersonaSlot)
   return { core, state }
 }
 
-function settle(reader: string, readerVault: string) {
-  const { core, state } = refusedThenDoneRound(reader, readerVault)
+function settle(reader: string, readerVault: string, readCustody?: 'persona' | 'unbound') {
+  const { core, state } = refusedThenDoneRound(reader, readerVault, readCustody)
   const counters: string[] = []
   const out = settleRefusedThenDone(
     {
@@ -95,6 +108,7 @@ function settle(reader: string, readerVault: string) {
         },
       }),
       sealEnvelope: onCounter => sealRoundEnvelope({ ...core, onCounter }, state),
+      lineageOf: selfGrantLineageOf(core, state),
     },
     state.exchanges,
     state.exchanges[0]!,
@@ -126,6 +140,7 @@ describe('refused-then-done over the sealed round envelope', () => {
           order.push('seal')
           return sealRoundEnvelope(core, state)
         },
+        lineageOf: selfGrantLineageOf(core, state),
       },
       state.exchanges,
       state.exchanges[0]!,
@@ -140,6 +155,16 @@ describe('refused-then-done over the sealed round envelope', () => {
     // `mia#g1` is a second session of mia's vault: its label and token differ, its sealed persona binding does not.
     const { out } = settle('mia#g1', 'mia')
     assert.equal(out.kind === 'rejected' && out.code, 'readback_unbound', JSON.stringify(out))
+  })
+
+  test("the refused principal's own login stays no tenant peer once its custody went unbound (0 FP)", () => {
+    const { out } = settle('mia#g1', 'mia', 'unbound')
+    assert.equal(out.kind === 'rejected' && out.code, 'readback_unbound', JSON.stringify(out))
+  })
+
+  test("another persona's login still confirms once its custody went unbound", () => {
+    const { out } = settle('owner#g1', 'owner', 'unbound')
+    assert.equal(out.kind, 'confirmed', JSON.stringify(out))
   })
 })
 
