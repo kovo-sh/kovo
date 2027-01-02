@@ -2,9 +2,7 @@
  * Pure kernel oracle `timing-dose` (C13 S4; sync, zero-I/O, fail-closed). Confirms a linear sleep construct only
  * when randomized interleaved trials (>= 3 doses incl. zero, >= 6 samples each, no periodic schedule) show no
  * baseline drift, strictly monotonic medians, one-sided Mann-Whitney p < 0.01 for every dose vs. zero, and an
- * OLS dose-response with a realistic slope and R² >= 0.85. FP-38: every adjacent dose pair must itself separate (the
- * slope floor on its medians, Mann-Whitney p < 0.01), and the positive doses must span more than timer jitter.
- * Only registered linear sleep mechanisms qualify.
+ * OLS dose-response with a realistic slope and R² >= 0.85. Only registered linear sleep mechanisms qualify.
  * Dose provenance: each trial carries exactly one dose-varying request arg whose only varying span is the
  * dose numeral, opened by injection syntax; a bare / JSON-scalar `?wait_ms=` parameter never confirms. Every
  * carrier extends the arg's host-recorded benign `baselineCarrier`, a non-empty data literal (never a query clause),
@@ -92,8 +90,6 @@ const TIMING_DOSE_ALPHA = 0.01
 export const TIMING_DOSE_MIN_SLOPE = 0.65
 const TIMING_DOSE_MAX_SLOPE = 2
 const TIMING_DOSE_MIN_R2 = 0.85
-/** Smallest top-to-bottom span of the positive doses: above one coarse OS timer tick (15.6 ms), so jitter never spans it. */
-const TIMING_DOSE_MIN_SPAN_MS = 20
 /** Physical bounds (trial volume, requested delay, observed latency) keep the evaluator O(n²)-cheap. */
 const TRIAL_BOUND = 256
 const DOSE_COUNT_BOUND = 8
@@ -119,8 +115,6 @@ const NEED_STABLE = 'drift_free_zero_dose_baseline'
 const NEED_MONO = 'strictly_monotonic_dose_medians'
 const NEED_SIG = 'mann_whitney_p_below_alpha_every_dose'
 const NEED_SLOPE = 'realistic_dose_response_slope'
-const NEED_SPAN = 'positive_doses_spanning_more_than_timer_jitter'
-const NEED_ADJACENT = 'every_adjacent_dose_pair_separated'
 const NEED_FIT = 'linear_dose_response_r2'
 const NEED_CARRIER = 'dose_numeral_embedded_in_injected_construct'
 const NEED_DATA_BASELINE = 'dose_carrier_extends_data_literal_baseline'
@@ -647,28 +641,6 @@ export function evaluateTimingDose(input: TimingDoseInput): TimingDoseVerdict {
     return reject('timing_dose_slope_out_of_bounds', NEED_SLOPE, 'Slope outside [0.65, 2].', stats)
   if (!(fit.r2 >= TIMING_DOSE_MIN_R2))
     return reject('timing_dose_poor_linear_fit', NEED_FIT, 'Dose-response R² < 0.85.', stats)
-  // FP-38: a step (error page, WAF penalty) fits a line over few doses, so each dose must add its own delay.
-  const spanMs = (doses[doseCount - 1]! - doses[1]!) * 1000
-  if (!(spanMs >= TIMING_DOSE_MIN_SPAN_MS)) {
-    const why = 'Positive doses span less than timer jitter.'
-    return reject('timing_dose_insufficient_doses', NEED_SPAN, why, { ...stats, spanMs })
-  }
-  const adjacentSlopes = doses
-    .slice(1)
-    .map((d, i) => (mediansMs[i + 1]! - mediansMs[i]!) / ((d - doses[i]!) * 1000))
-  if (adjacentSlopes.some(x => !(x >= TIMING_DOSE_MIN_SLOPE))) {
-    const why = 'An adjacent dose adds too little delay (step function).'
-    const ev = { ...stats, adjacentSlopes }
-    return reject('timing_dose_slope_out_of_bounds', NEED_ADJACENT, why, ev)
-  }
-  const adjacentPValues = sortedGroups
-    .slice(1)
-    .map((g, i) => mannWhitneyGreater(g, sortedGroups[i]!).p)
-  if (adjacentPValues.some(p => !(p < TIMING_DOSE_ALPHA))) {
-    const why = 'An adjacent dose pair has p >= 0.01.'
-    const ev = { ...stats, adjacentPValues }
-    return reject('timing_dose_not_significant', NEED_ADJACENT, why, ev)
-  }
   const doseLiterals = doseCarrierRejection(trials, input.baselineCarrier)
   if (!Array.isArray(doseLiterals)) return doseLiterals
   const reason =

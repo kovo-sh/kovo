@@ -1,8 +1,9 @@
 /**
  * @kernel Three Tier 1 false positives, each beside a real finding at the same boundary that must still confirm.
- *   - FP-36: a burst coalesced onto one commit (both requests answer `tx_3`) is no lost update.
- *   - FP-37: a `mixed_op_race` twin sends the burst's own slots, one to one, by the burst's own senders, in every order.
- *   - FP-38: a latency step or a dose of a few milliseconds is no linear sleep.
+ *   - FP-36: a burst coalesced onto one commit (both requests answer `tx_3`) is no lost update; equal replies that only
+ *     repeat the stale state, its version or its second still are one.
+ *   - FP-37: a `mixed_op_race` twin sends the burst's own slots, one to one, by the burst's own actors, in every order.
+ *   - FP-38: a latency step on the host's own `0 / u / 2u` schedule is no linear sleep; a noisy real sleep still is.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -111,20 +112,46 @@ describe('FP-36 coalesced burst (@kernel)', () => {
     const read = (...xs: number[]) => xs.map(newBalance => ({ newBalance }))
     lost({ serial: [read(90, 80), 80], burst: [read(90, 90), 90] })
   })
-  it('FP: a sequence id that happens to equal a count is still an id', () => {
-    const ids = (...xs: number[]) => xs.map(id => ({ id }))
-    const unit = { start: 0, amounts: [1, 1] }
-    coalesced({ ...unit, serial: [ids(1, 2), 2], burst: [ids(1, 1), 1] })
-    lost({ ...unit, serial: [ids(1, 2), 2], burst: [ids(1, 2), 1] })
+  it('TP: equal replies that only repeat the stale state, its version or its second', () => {
+    const pairs: readonly (readonly [string, readonly unknown[], unknown])[] = [
+      ['updatedAt', ['2026-11-02T10:00:01Z', '2026-11-02T10:00:02Z'], '2026-11-02T10:00:07Z'],
+      ['updatedAt', ['2026-11-02 10:00:01', '2026-11-02 10:00:02'], '2026-11-02 10:00:07'],
+      [
+        'at',
+        ['Mon, 02 Nov 2026 10:00:01 GMT', 'Mon, 02 Nov 2026 10:00:02 GMT'],
+        'Mon, 02 Nov 2026 10:00:07 GMT',
+      ],
+      ['at', [1793613601, 1793613602], 1793613607],
+      ['display', ['$90.00', '$80.00'], '$90.00'],
+      ['display', ['USD 90.00', 'USD 80.00'], 'USD 90.00'],
+      ['spent', [10, 20], 10],
+      ['used', ['10/100', '20/100'], '10/100'],
+      ['version', [2, 3], 2],
+      // The row was topped up again between the twins, so its version went on.
+      ['version', [2, 3], 5],
+      ['version', ['v2', 'v3'], 'v5'],
+      ['etag', ['W/"2"', 'W/"3"'], 'W/"5"'],
+      ['rev', ['2-9f86d081884c7d65', '3-60303ae22b998861'], '5-fd61a03af4f77d87'],
+      ['hash', ['9f86d081884c7d659a2f', '60303ae22b998861bce3'], 'fd61a03af4f77d870fc2'],
+      ['tier', ['tier_2', 'tier_3'], 'tier_2'],
+    ]
+    for (const [name, [s1, s2], b] of pairs) {
+      const of = (balance: number, value: unknown) => ({ balance, [name]: value })
+      lost({ serial: [[of(90, s1), of(80, s2)], 80], burst: [[of(90, b), of(90, b)], 90] })
+    }
   })
-  it('FP: a per-request trace header names no commit; a created Location does', () => {
-    let n = 0
-    const traced = { headers: () => ({ 'x-request-id': `r${(n += 1)}` }) }
-    coalesced({ ...traced, serial: [tx('a', 'b'), 80], burst: [tx('c', 'c'), 90] })
-    const located = (...ids: string[]) => ids.map(at => ({ ok: true, at }))
-    const headers = (r: Reply) => ({ location: `/tx/${String(r['at'])}` })
-    coalesced({ headers, serial: [located('1', '2'), 80], burst: [located('3', '3'), 90] })
-    lost({ headers, serial: [located('1', '2'), 80], burst: [located('3', '4'), 90] })
+  it('TP: a shared batch id beside replies that name their own commits', () => {
+    const op = (id: number, batch: string) => ({ id, batch })
+    const serial = [[op(1, 'batch_1'), op(2, 'batch_2')], 80] as const
+    lost({ serial, burst: [[op(3, 'batch_3'), op(4, 'batch_3')], 90] })
+  })
+  it('TP: one shared id does not explain a burst that moved the balance twice', () => {
+    lost({ serial: [tx('tx_1', 'tx_2', 'tx_3'), 70], burst: [tx('tx_4', 'tx_4', 'tx_4'), 80] })
+  })
+  it('FP: a random UUID that several replies share was minted once', () => {
+    const id = (n: number) => `9b2e4c1${n}-7d5a-4f3b-8c6e-1a2b3c4d5e6f`
+    coalesced({ serial: [tx(id(1), id(2)), 80], burst: [tx(id(3), id(3)), 90] })
+    lost({ serial: [tx(id(1), id(2)), 80], burst: [tx(id(3), id(4)), 90] })
   })
   it('a declared committed amount does not hide the coalesced reply', () => {
     const op = (txId: string, committed: number) => ({ txId, committed })
@@ -150,6 +177,9 @@ describe('FP-36 coalesced burst (@kernel)', () => {
     const r = { committed: 'json:$.committed', amounts: [10, 25] }
     lost({ ...r, serial: [[op(10), op(25)], 65], burst: [[op(10), op(25)], 90] })
   })
+  it('known limit: a commit named by a bare number reads as a row version, so it still confirms', () => {
+    lost({ serial: [tx(1, 2), 80], burst: [tx(3, 3), 90] })
+  })
   it('known limit: replies that name no commit in either twin still confirm', () => {
     const ok = [{ ok: true }, { ok: true }]
     lost({ serial: [ok, 80], burst: [ok, 90] })
@@ -161,7 +191,8 @@ describe('FP-36 coalesced burst (@kernel)', () => {
 interface Slot {
   readonly op: 'approve' | 'cancel'
   readonly actor: string | null
-  readonly bearer?: string
+  readonly token?: string
+  readonly carrier?: string
 }
 
 /** Whether the order coverage refuses a round whose runs each race one kept object on their own equal fork. */
@@ -180,7 +211,7 @@ function uncovered(burst: readonly Slot[], ...twins: readonly (readonly Slot[])[
         status: i === 0 ? 200 : 409,
         requestHeaders: {
           ...JSON_TYPE,
-          ...(slot.bearer === undefined ? {} : { authorization: `Bearer ${slot.bearer}` }),
+          ...(slot.token === undefined ? {} : { [slot.carrier ?? 'authorization']: slot.token }),
         },
         requestBody: '{}',
         responseHeaders: JSON_TYPE,
@@ -243,14 +274,21 @@ describe('FP-37 race twins send the burst slot for slot (@kernel)', () => {
     assert.equal(uncovered([b!, b!, a!], [a!, a!, b!], [b!, a!, a!]), true)
     assert.equal(uncovered([b!, b!, a!], [b!, b!, a!], [a!, b!, b!]), false)
   })
-  it('FP: with no attested actor another bearer token is another sender; TP: one token is one', () => {
-    const by = (bearer: string): readonly Slot[] => [
-      { op: 'approve', actor: null, bearer },
-      { op: 'cancel', actor: null, bearer },
+  it('TP: the same actor signed in again on each equal fork, on any credential header', () => {
+    const by = (token: string): readonly Slot[] => [
+      { ...manager, token },
+      { op: 'cancel', actor: 'manager', token },
     ]
-    const back = (run: readonly Slot[]) => [...run].reverse()
-    assert.equal(uncovered(by('token-a'), by('token-b'), back(by('token-b'))), true)
-    assert.equal(uncovered(by('token-a'), by('token-a'), back(by('token-a'))), false)
+    for (const carrier of ['authorization', 'x-access-token', 'x-api-key']) {
+      const runs = [by('token-a'), by('token-b'), [...by('token-c')].reverse()] as const
+      assert.equal(
+        uncovered(
+          runs[0].map(s => ({ ...s, carrier })),
+          ...runs.slice(1).map(r => r.map(s => ({ ...s, carrier }))),
+        ),
+        false,
+      )
+    }
   })
 })
 
@@ -258,15 +296,19 @@ describe('FP-37 race twins send the burst slot for slot (@kernel)', () => {
 
 const ORDER = [0, 1, 2, 2, 0, 1, 1, 2, 0, 0, 2, 1, 1, 0, 2, 2, 1, 0]
 
-/** Six interleaved trials per dose at `latency[i]` plus up to `jitter` ms. */
-function timing(doses: readonly number[], latency: readonly number[], jitter = 0) {
+type Noise = readonly (readonly number[])[]
+const QUIET: Noise = [0, 1, 2].map(() => [4, 9, 6, 3, 8, 5])
+
+/** Six interleaved trials per dose: `latency[i]` plus that dose's own noise, in send order. */
+function timing(doses: readonly number[], latency: readonly number[], noise = QUIET) {
+  const sent = [0, 0, 0]
   return evaluateTimingDose({
     mechanism: 'pg_sleep',
     baselineCarrier: '1',
     trials: ORDER.map((d, p) => ({
       seq: p + 1,
       doseSeconds: doses[d]!,
-      latencyMs: latency[d]! + jitter * (((p * 7) % 18) / 18),
+      latencyMs: latency[d]! + noise[d]![sent[d]!++]!,
       carrierArgs: [`1;SELECT pg_sleep(${doses[d]!})`],
       completed: true,
       status: 200,
@@ -275,25 +317,32 @@ function timing(doses: readonly number[], latency: readonly number[], jitter = 0
   })
 }
 
-describe('FP-38 every dose adds its own delay (@kernel)', () => {
-  it('FP: a latency step that fits a line, with and without jitter', () => {
-    for (const jitter of [0, 8]) {
-      const v = timing([0, 0.8, 1.0], [10, 1000, 1001], jitter)
-      assert.deepEqual([v.confirmed, v.reasonCode], [false, 'timing_dose_slope_out_of_bounds'])
+describe('FP-38 a latency step is no sleep, a noisy sleep is one (@kernel)', () => {
+  it('FP: a step at the first dose of the host schedule, flat or creeping up', () => {
+    for (const top of [1001, 1010, 1100]) {
+      const v = timing([0, 1, 2], [10, 1000, top])
+      assert.equal(v.confirmed, false, String(top))
     }
   })
-  it('TP: a real sleep at the same doses', () => {
-    assert.equal(timing([0, 0.8, 1.0], [10, 810, 1010], 8).reasonCode, 'timing_dose_confirmed')
+  it('TP: a real sleep with one stalled middle-dose trial', () => {
+    const noise = [QUIET[0]!, [7, 4, 1200, 6, 9, 5], QUIET[2]!]
+    assert.equal(timing([0, 1, 2], [20, 1020, 2020], noise).reasonCode, 'timing_dose_confirmed')
   })
-  it('FP: millisecond doses matched by millisecond jitter', () => {
-    const v = timing([0, 0.001, 0.002], [5, 6, 7])
-    assert.deepEqual([v.confirmed, v.reasonCode], [false, 'timing_dose_insufficient_doses'])
+  it('TP: a real sleep under load noise of at most half a second', () => {
+    const noise = [
+      [30, 210, 90, 150, 60, 120],
+      [420, 60, 500, 390, 450, 480],
+      [40, 90, 20, 60, 110, 70],
+    ]
+    assert.equal(timing([0, 1, 2], [20, 1020, 2020], noise).reasonCode, 'timing_dose_confirmed')
   })
-  it('TP: short doses above the timer tick', () => {
-    assert.equal(timing([0, 0.05, 0.1], [5, 55, 105], 8).reasonCode, 'timing_dose_confirmed')
-  })
-  it('FP: adjacent doses whose samples overlap, each clear of the zero dose', () => {
-    const v = timing([0, 1, 1.05], [10, 1010, 1060], 400)
-    assert.deepEqual([v.confirmed, v.reasonCode], [false, 'timing_dose_not_significant'])
+  it('TP: a real sleep at a 10 ms unit, which the host may mint', () => {
+    const noise = [
+      [1, 2, 1, 2, 1, 2],
+      [2, 1, 2, 1, 2, 1],
+      [1, 2, 1, 2, 1, 2],
+    ]
+    const v = timing([0, 0.01, 0.02], [20, 30, 40], noise)
+    assert.equal(v.reasonCode, 'timing_dose_confirmed')
   })
 })

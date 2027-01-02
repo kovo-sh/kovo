@@ -26,8 +26,8 @@
  *     only on their own forks and only when both setups re-prove it (`support/twin-state-binding.ts`);
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
- *     `k < min` is a lost update (unless the replies name only `k` commits, `support/separate-commits.ts`),
- *     `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
+ *     `k < min` is a lost update (unless one commit answered several writes, {@link coalesced}), `k > serialSuccesses`
+ *     is over-admission. Non-multiples (unexplained drift) reject.
  *     Over-admission reads `serialSuccesses` as the state limit, so no serial write may be refused before an
  *     identical settled write, and one refusal must be no `429` (a rate limiter need not send `Retry-After`).
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
@@ -55,7 +55,6 @@ import {
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { rpcReadTransport } from '../support/protocol-state-arms-view.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { provesSeparateCommits, type ConservedLeaf } from '../support/separate-commits.ts'
 import {
   foldOutcome,
   foldStatus,
@@ -444,11 +443,79 @@ function committedAmount(m: WitnessedWireExchange, path: string): number | null 
   return set.truncated ? null : wireLeafNumberAt(set.leaves, path)
 }
 
-/** FP-36: one commit answered several burst requests (a coalesced duplicate), so no update is shown lost. */
-const sharedCommitReject = (evidence: Record<string, unknown>): EconomicConservationVerdict =>
+const isLetter = (c: string) => c >= 'a' && c <= 'z'
+const isDigit = (c: string) => c >= '0' && c <= '9'
+const UUID_PART_LENGTHS = '8,4,4,4,12'
+
+/**
+ * A minted id: a letter prefix and its serial (`tx_3`, `txn-b0`), or a version 4 / 7 UUID (RFC 9562). Numbers, versions,
+ * hashes, money and clock text are none: two separate writes that read one stale state may share them.
+ */
+function isMintedId(value: string): boolean {
+  const text = value.toLowerCase()
+  const parts = text.split('-')
+  if (parts.map(part => part.length).join() === UUID_PART_LENGTHS)
+    return (
+      (parts[2]![0] === '4' || parts[2]![0] === '7') &&
+      parts.every(part => [...part].every(c => isDigit(c) || (c >= 'a' && c <= 'f')))
+    )
+  const [prefix, serial, ...more] = text.replaceAll('_', '-').split('-')
+  return (
+    more.length === 0 &&
+    prefix!.length > 1 &&
+    [...prefix!].every(isLetter) &&
+    serial !== undefined &&
+    [...serial].some(isDigit) &&
+    [...serial].every(c => isLetter(c) || isDigit(c))
+  )
+}
+
+/** A response's body leaves, `[path, value]` in order (`null`: not read whole). */
+function bodyLeaves(m: WitnessedWireExchange): readonly (readonly [string, string])[] | null {
+  const { leaves, truncated } = responseWireLeaves(m)
+  const body = leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie')
+  return truncated ? null : body.map(l => [l.path, l.value] as const)
+}
+
+/**
+ * FP-36: the server answered several burst writes with ONE commit's reply, so the leaf moved for every commit made and
+ * nothing was lost. Equal replies alone never show that: two writes that read the same stale state answer the same
+ * balance, running total, row version or second. It takes one minted id ({@link isMintedId}) that every serial commit
+ * drew anew, that no serial reply and no settled read carries, and distinct whole replies worth exactly what the leaf moved.
+ */
+function coalesced(
+  serial: readonly WitnessedWireExchange[],
+  burst: readonly WitnessedWireExchange[],
+  settledRead: WitnessedWireExchange,
+  moved: readonly number[],
+  effect: number,
+): boolean {
+  const [drawn, answered, state] = [
+    serial.map(bodyLeaves),
+    burst.map(bodyLeaves),
+    bodyLeaves(settledRead),
+  ]
+  if (serial.length < 2 || state === null || [...drawn, ...answered].includes(null)) return false
+  const replies = answered.map(leaves => JSON.stringify(leaves))
+  const named = moved.reduce((a, d, i) => (replies.indexOf(replies[i]!) === i ? a + d : a), 0)
+  if (!near(named, effect)) return false
+  const seen = new Set(state.map(([, value]) => value))
+  const valuesAt = (rs: typeof drawn, path: string) => rs.map(leaves => new Map(leaves).get(path))
+  return (answered[0] ?? []).some(([path]) => {
+    const before = new Set(valuesAt(drawn, path))
+    return (
+      before.size === serial.length &&
+      !before.has(undefined) &&
+      valuesAt(answered, path).every(
+        id => id !== undefined && isMintedId(id) && !before.has(id) && !seen.has(id),
+      )
+    )
+  })
+}
+const coalescedReject = (evidence: Record<string, unknown>): EconomicConservationVerdict =>
   reject(
     'burst_insufficient_successes',
-    'the burst replies name no more separate commits than the leaf moved (one coalesced write)',
+    'one commit answered several burst writes, and the leaf moved for every commit made',
     evidence,
   )
 
@@ -459,7 +526,6 @@ const sharedCommitReject = (evidence: Record<string, unknown>): EconomicConserva
  */
 function reconcileCommitted(
   c: ConservationCustody,
-  leaf: ConservedLeaf,
   path: string,
   s: ConservationTwin,
   b: ConservationTwin,
@@ -527,12 +593,8 @@ function reconcileCommitted(
       full,
     )
   }
-  const signed = (xs: readonly (number | null)[]) => xs.map(x => sign * (x as number))
-  const [serial, burst] = [
-    { writes: okS, requests: okS.map(c.identity), moved: signed(amtS) },
-    { writes: okB, requests: okB.map(c.identity), moved: signed(amtB) },
-  ]
-  if (!provesSeparateCommits({ leaf, serial, burst, effect: dB })) return sharedCommitReject(full)
+  const moved = amtB.map(a => sign * (a as number))
+  if (coalesced(okS, okB, closeOf(b), moved, dB)) return coalescedReject(full)
   return verdict(
     true,
     'lost_update',
@@ -747,14 +809,13 @@ export function evaluateEconomicConservation(
   if (bOk < 2)
     return reject('burst_insufficient_successes', 'the burst needs >= 2 successful mutations')
   // Equal success counts never imply equal committed value: only a strictly homogeneous workload may use the unit delta.
-  const leaf = { path: input.leafPath, start: sb }
   const amountPath = input.committedAmountLeafPath,
     base = { leafPath: input.leafPath, serialSuccesses: sOk, burstSuccesses: bOk }
   if (amountPath !== undefined) {
     if (typeof amountPath !== 'string' || !LEAF_PATH_RE.test(amountPath)) {
       return reject('invalid_leaf_path', 'invalid committed-amount leaf path')
     }
-    const settledVerdict = reconcileCommitted(c, leaf, amountPath, s, b, sa - sb, ba - bb, base)
+    const settledVerdict = reconcileCommitted(c, amountPath, s, b, sa - sb, ba - bb, base)
     if (settledVerdict) return settledVerdict
   } else if (new Set(s.mutations.map(m => c.identity(m))).size !== 1) {
     return reject(
@@ -805,13 +866,10 @@ export function evaluateEconomicConservation(
       'every serial refusal was a throttle, or one passed before an identical write settled: no state limit is proven',
       evidence,
     )
-  const writesOf = (t: ConservationTwin) => {
-    const writes = t.mutations.filter(c.settled)
-    return { writes, requests: writes.map(c.identity), moved: writes.map(() => unit) }
-  }
-  const replies = { leaf, serial: writesOf(s), burst: writesOf(b), effect: ba - bb }
-  if (subRule === 'lost_update' && !provesSeparateCommits(replies))
-    return sharedCommitReject(evidence)
+  const [okS, okB] = [s.mutations.filter(c.settled), b.mutations.filter(c.settled)]
+  const moved = okB.map(() => unit)
+  if (subRule === 'lost_update' && coalesced(okS, okB, closeOf(b), moved, ba - bb))
+    return coalescedReject(evidence)
   return verdict(
     true,
     subRule,
