@@ -101,6 +101,7 @@
     "src/server/kernel/causal/calibrated-probe-intent.ts",
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
+    "src/server/kernel/causal/created-object-access.ts",
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/db-row-actor-link.ts",
@@ -2248,6 +2249,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/created-object-access.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
     },
     {
       "file": "src/server/kernel/causal/credential-custody.ts",
