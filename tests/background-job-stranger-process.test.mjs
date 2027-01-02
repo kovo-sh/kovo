@@ -138,15 +138,28 @@ test('a system that takes 15 s for each answer leaves the job its time to end', 
   assert.deepEqual([signalled, answer.kind], [[pid], 'ended'])
 })
 
-test('a job that ends while the system is asked leaves no record for the next install', async t => {
-  const late = pid => `if [ -e "$HOME/asked" ]; then
+/** At the second question the job is gone; `first`: what happened to its record before that. */
+const goneMeanwhile = (first = ':') => pid => `if [ -e "$HOME/asked" ]; then
+  ${first}
   kill -- -${pid}
   while kill -0 ${pid} 2>/dev/null; do sleep 0.02; done
   exit 1
 fi
 : > "$HOME/asked"`
+
+test('a job that ends while the system is asked leaves no end for the next install', async t => {
+  const late = goneMeanwhile()
   const { signalled, answer, left } = await signalledBy(t, { ...MAC, ending: 'all jobs', late })
   assert.deepEqual([signalled, answer, left], [[], { stopped: [], unsure: [] }, null])
+})
+
+test('the next job that took the name while the system is asked keeps its record', async t => {
+  const record = '"$HOME/home/run/start.json"'
+  const late = goneMeanwhile(
+    `sed 's/"startedAt":[0-9]*/"startedAt":1/' ${record} > "$HOME/next"; mv "$HOME/next" ${record}`,
+  )
+  const { signalled, left } = await signalledBy(t, { ...MAC, ending: 'all jobs', late })
+  assert.deepEqual([signalled, left], [[], 'running'])
 })
 
 test('a signal goes to the process group of a job, and on Windows, which has none, to its process', t => {

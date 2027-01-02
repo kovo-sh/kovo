@@ -593,6 +593,13 @@ function stoppedRecord({ schema, pid, identity, task, startedAt }, reason, said)
   }
 }
 
+/**
+ * Whether the file still has a record of the job of `seen`, which no command has ended.
+ * @param {ReturnType<typeof storedJob>} stored @param {JobRecord} seen
+ */
+const isOfJob = (stored, seen) =>
+  stored !== null && !isTold(stored.record) && stored.record.pid === seen.pid && stored.record.startedAt === seen.startedAt
+
 /** Whether job `name` may be signalled. @param {string} home @param {string} name @param {JobRecord} record @param {StopPort} port */
 const isSurelyJob = (home, name, record, port) =>
   isSurelySameProcess(record, () => recordedAt(home, name), { ...HOST_PROCESSES, answers: port.isAlive })
@@ -691,8 +698,8 @@ export function stopAllJobs(home, port, reason) {
     try {
       if (!isSurelyJob(home, name, view.record, port)) {
         if (port.isAlive(view.record.pid)) jobs.unsure.push(unsureText(name, view.record))
-        // It has ended by itself meanwhile.
-        else rmSync(jobPath(home, name), { force: true })
+        // It has ended by itself meanwhile: no call that waits for it starts it again. Another job's record is not touched.
+        else if (isOfJob(storedJob(home, name), view.record)) publishJob(home, name, stoppedRecord(view.record, reason, 'told'))
         continue
       }
       signalJob(view.record.pid, port.kill)
