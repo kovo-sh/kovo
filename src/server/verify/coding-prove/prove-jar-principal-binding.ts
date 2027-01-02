@@ -82,31 +82,58 @@ function leafAt(answer: AccountAnswer, path: readonly string[]): unknown {
   }
 }
 
+/** Where an answer names a persona, or why the host looked at no place of it. */
+export type PrincipalLeafPaths =
+  /** The answer was read whole (no paths: it names someone else). */
+  | { readonly kind: 'read'; readonly paths: readonly (readonly string[])[] }
+  | { readonly kind: 'no_account_served' }
+  | { readonly kind: 'answer_unreadable' }
+  /** The host attests no identity for the persona, so no value can name it. */
+  | { readonly kind: 'identity_unknown' }
+
 /**
  * Every place of the exchange's answer that serves an identity the host attests for `persona`: an own-property path of a
  * JSON object, or a whole text node or attribute value of an HTML page. These are the leaves
- * {@link resolveElevatedPrincipal} can bind that persona at (`[]`: none, or the host attests no identity for it).
+ * {@link resolveElevatedPrincipal} can bind that persona at.
  */
 export function principalLeafPathsOf(
   factLog: HostFactLog,
   persona: string,
   { exchangeId }: Pick<RecordedProveExchange, 'exchangeId'>,
-): readonly (readonly string[])[] {
+): PrincipalLeafPaths {
   const identity = proberIdentityAttestationOf(factLog, persona)
-  if (identity.kind !== 'attested') return []
+  if (identity.kind !== 'attested') return { kind: 'identity_unknown' }
   const answer = accountAnswerOf(factLog, exchangeId)
-  if (answer.kind === 'not_served' || answer.kind === 'served_unreadable') return []
-  if (answer.kind === 'html')
-    return [...answer.leaves].flatMap(([at, v]) => (identity.identities.has(v) ? [[at]] : []))
+  switch (answer.kind) {
+    case 'not_served':
+      return { kind: 'no_account_served' }
+    case 'served_unreadable':
+      return { kind: 'answer_unreadable' }
+    case 'html': {
+      const named = [...answer.leaves].filter(([, v]) => identity.identities.has(v))
+      return { kind: 'read', paths: named.map(([at]) => [at]) }
+    }
+    case 'json':
+      return { kind: 'read', paths: jsonPathsOf(answer.root, identity.identities) }
+    default:
+      return assertNever(answer, 'AccountAnswer')
+  }
+}
+
+/** The own-property paths of `root` at which a scalar is one of `identities`. */
+function jsonPathsOf(
+  root: Readonly<Record<string, unknown>>,
+  identities: ReadonlySet<string>,
+): readonly (readonly string[])[] {
   const paths: (readonly string[])[] = []
   const stack: (readonly [Readonly<Record<string, unknown>>, readonly string[]])[] = [
-    [answer.root, []],
+    [root, []],
   ]
   for (let next = stack.pop(); next; next = stack.pop()) {
     const [node, at] = next
     for (const [key, value] of Object.entries(node)) {
       if (isRecord(value)) stack.push([value, [...at, key]])
-      else if (isNonEmptyScalar(value) && identity.identities.has(String(value)))
+      else if (isNonEmptyScalar(value) && identities.has(String(value)))
         paths.push([...at, key])
     }
   }

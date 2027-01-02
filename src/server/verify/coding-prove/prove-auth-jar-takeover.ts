@@ -53,7 +53,11 @@ import {
   refreshLoginToken,
   type LoginTemplate,
 } from './prove-login-template.ts'
-import { principalLeafPathsOf, resolveElevatedPrincipal } from './prove-jar-principal-binding.ts'
+import {
+  principalLeafPathsOf,
+  resolveElevatedPrincipal,
+  type PrincipalLeafPaths,
+} from './prove-jar-principal-binding.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -186,6 +190,23 @@ function boundaryOf(
   return isShared ? 'same_tenant' : 'cross_tenant'
 }
 
+/**
+ * The places that can show the persona. A read that served no account, could not be read, or belongs to a persona without
+ * a known identity shows none, and the takeover then lacks the owner's read: `GAPS` has no finer code for these three.
+ */
+function shownPathsOf(found: PrincipalLeafPaths): readonly (readonly string[])[] {
+  switch (found.kind) {
+    case 'read':
+      return found.paths
+    case 'no_account_served':
+    case 'answer_unreadable':
+    case 'identity_unknown':
+      return []
+    default:
+      return assertNever(found, 'PrincipalLeafPaths')
+  }
+}
+
 /** `persona`'s own latest read of its account before the probe. */
 const ownerReadOf = (
   state: RoundState,
@@ -199,7 +220,7 @@ const ownerReadOf = (
       e.actorPersona === persona &&
       isWireOk(e) &&
       replayableReadOf(e).kind === 'replayable' &&
-      principalLeafPathsOf(factLog, persona, e).length > 0,
+      shownPathsOf(principalLeafPathsOf(factLog, persona, e)).length > 0,
   )
 
 /** Whose password the probe set, and to what; `null`: no one persona's. */
@@ -450,7 +471,7 @@ async function proveTakeover(
     core.onCounter?.(`${TAKEOVER_COUNTER}.transition.${seal.reason}`)
     return unsealed('fresh_sign_in_unattested')
   }
-  const isTargets = principalLeafPathsOf(factLog, target, ownerMe).some(path =>
+  const isTargets = shownPathsOf(principalLeafPathsOf(factLog, target, ownerMe)).some(path =>
     [actorMe, signedOut].every(
       other =>
         resolveElevatedPrincipal(core, factLog, path, ownerMe, other, enrolledMe).kind === 'bound',
