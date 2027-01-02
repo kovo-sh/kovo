@@ -58,10 +58,12 @@ const grant = {
 
 const GUARDED: BrowserRequestGuard = Object.freeze({ kind: 'guarded', consult: () => 'proceed' })
 
+const BARE = { runId: null, origin: APP, pathAndQuery: '/' }
+
 /** Compile-time pins: each `@ts-expect-error` must stay an error or `tsc` fails. */
 function illegalUnguardedVisits(runtime: ScopedBrowserRuntime): readonly unknown[] {
   // @ts-expect-error -- an isolated visit request without its request guard is unrepresentable.
-  const req: BrowserVisitRequest = { runId: null, origin: APP, pathAndQuery: '/' }
+  const req: BrowserVisitRequest = { ...BARE, universe: CANONICAL_LOGIN }
   // @ts-expect-error -- grant visit options without a request guard are unrepresentable.
   const opts: ScopedBrowserVisitOptions = { universe: CANONICAL_LOGIN, timeoutMs: 1_000 }
   // @ts-expect-error -- a runtime visit cannot omit its options (and with them the guard).
@@ -164,8 +166,8 @@ describe('scoped browser request guard is a required seam member', () => {
     const copy = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, onCopy)
     await copy.visitPage('alice', `${APP}/`, { ...ofCopy, universe: CANONICAL_LOGIN })
     assert.deepEqual(
-      seen.map(r => r.forkDial),
-      [undefined, dial],
+      seen.map(r => r.universe),
+      [CANONICAL_LOGIN, onCopy],
     )
   })
 

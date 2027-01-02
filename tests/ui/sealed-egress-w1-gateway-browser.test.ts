@@ -64,7 +64,7 @@ import {
   tunnelCargoOf,
   type TunnelCargoKind,
 } from '../../src/server/boundary/egress/connect-tunnel-cargo.ts'
-import { roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
 import { gate6ProveRetestDeps } from '../../src/server/remediation/patch-workflow-gate6-prove.ts'
 import type { PersistedProveArtifact } from '../../src/server/verify/coding-prove/prove-artifact.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from '../helpers/quirk-kit/quirks-wire.ts'
@@ -702,7 +702,7 @@ function visit(
     tier: 3,
     isStateChangeApproved: () => STATE_CHANGE_APPROVED,
   }
-  const page = { requestGuard, origin, pathAndQuery: '/', runId: 'run-w1' }
+  const page = { universe: CANONICAL_LOGIN, requestGuard, origin, pathAndQuery: '/', runId: 'run-w1' }
   const dwell = { actions, waitAfterLoadMs: 1_000, timeoutMs: 6_000 }
   return scoped.visitPage({ ...page, ...dwell }, grant, AbortSignal.timeout(30_000))
 }

@@ -12,6 +12,7 @@ import { setImmediate as tick } from 'node:timers/promises'
 
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { realGrant } from './helpers/real-grant.ts'
@@ -105,7 +106,7 @@ async function visitAbortedAt(t: TestContext, lateAt: 'context' | 'page'): Promi
   try {
     await assert.rejects(
       scoped.visitPage(
-        { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
+        { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
         GRANT(t),
         controller.signal,
       ),

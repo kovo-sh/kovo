@@ -17,6 +17,7 @@ import { BROWSER_TEARDOWN_STEP_DEADLINE_MS } from '../../src/server/run-safety-b
 import { findings } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { advisoryRun, ORIGIN, OUTSIDER, SEARCH, type AdvisoryFixture } from './advisory-run.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 import { placeRun } from './place-run.ts'
 
@@ -100,7 +101,7 @@ function isRunning(pid: number): boolean {
 /** One visit by the engine's own pooled browser. */
 export async function visit(engine: Execution, origin: string, signal: AbortSignal): Promise<void> {
   await engine.browser.visitPage(
-    { runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
+    { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
     {
       ...{ origin, tier: 2, maxRpsPerOrigin: 30, allowLocalLab: true, audit: () => {} },
       canRead: candidate => candidate === origin,

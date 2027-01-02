@@ -14,6 +14,7 @@ import type {
   PlaywrightBrowserLike,
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -84,6 +85,7 @@ describe('isolated visit bounds the callback settle by its deadline', () => {
       scoped.visitPage(
         {
           runId: null,
+          universe: CANONICAL_LOGIN,
           requestGuard: UNGUARDED_REQUESTS,
           origin: TARGET,
           pathAndQuery: '/app',

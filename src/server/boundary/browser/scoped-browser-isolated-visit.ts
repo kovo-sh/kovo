@@ -16,7 +16,7 @@ import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
-import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -31,7 +31,7 @@ import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
 import { answeredExchangeOf } from './wire-tap-delivery.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
-import type { WireTapContext } from './wire-tap.ts'
+import type { WireTapBrokerScope, WireTapContext } from './wire-tap.ts'
 import { bindLabVendorSession, scanFirebaseBrowser } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
@@ -273,9 +273,8 @@ export async function runIsolatedVisit(
   visitGrant: Grant,
   signal: AbortSignal,
 ): Promise<BrowserVisitResult> {
-  const { forkDial } = req
-  const universe: LoginUniverse = forkDial ? { kind: 'fork', dial: forkDial } : CANONICAL_LOGIN
-  const grant = forkDial ? forkConfinedGrant(visitGrant, forkDial) : visitGrant
+  const { universe } = req
+  const grant = universe.kind === 'fork' ? forkConfinedGrant(visitGrant, universe.dial) : visitGrant
   const { tier, initialOrigin, targetUrl, actions } = validateIsolatedVisit(host, req, grant)
 
   const started = Date.now()
@@ -314,9 +313,14 @@ export async function runIsolatedVisit(
   )
 
   const runId = req.runId ?? undefined
+  // One scope for the cookies the page starts with and for every hop it sends.
+  const brokerScope: WireTapBrokerScope = {
+    runId,
+    ...(universe.kind === 'fork' ? { forkDial: universe.dial } : {}),
+  }
   const seed = pageSeedOf(host.broker, grant, {
     ...{ persona: req.persona, requestGuard: req.requestGuard },
-    scope: { runId, forkDial },
+    scope: brokerScope,
   })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
@@ -458,7 +462,7 @@ export async function runIsolatedVisit(
         assetScope: host.assetScopeFor(req),
         pageOrigin: initialOrigin,
         persona: req.persona,
-        brokerScope: { runId, forkDial },
+        brokerScope,
         // A popup's first request reaches the target only once the popup carries the visit's binding.
         quiesceOf: async origin => {
           await popups?.instrumented()

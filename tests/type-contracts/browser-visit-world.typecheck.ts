@@ -7,6 +7,7 @@ import type {
   ScopedBrowserRuntime,
   ScopedBrowserVisitOptions,
 } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
+import type { BrowserVisitRequest } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
 import type { BrowserRequestGuard } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
@@ -31,6 +32,28 @@ export const copy: ScopedBrowserVisitOptions = {
 }
 // @ts-expect-error a visit that names no world
 export const unnamed: ScopedBrowserVisitOptions = { requestGuard, signal }
+
+// --- the request the grant builds from it ---
+const target = { runId: null, origin: 'https://app.example', pathAndQuery: '/' }
+export const liveRequest: BrowserVisitRequest = {
+  ...target,
+  universe: CANONICAL_LOGIN,
+  requestGuard,
+}
+export const copyRequest: BrowserVisitRequest = {
+  ...target,
+  universe: { kind: 'fork', dial },
+  requestGuard,
+}
+// @ts-expect-error a request that names no world
+export const unnamedRequest: BrowserVisitRequest = { ...target, requestGuard }
+export const dialRequest: BrowserVisitRequest = {
+  ...target,
+  universe: CANONICAL_LOGIN,
+  requestGuard,
+  // @ts-expect-error the world carries the dial, never a field beside it
+  forkDial: dial,
+}
 
 // --- a round's browser ---
 export const inRound = () => round.visitPage('alice', '/', { requestGuard, signal })

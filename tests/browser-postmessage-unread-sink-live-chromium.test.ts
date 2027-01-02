@@ -12,6 +12,7 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -54,7 +55,7 @@ describe('a page that posts itself a message under the sink hook', () => {
       })
       const visit = await scoped.visitPage(
         {
-          ...{ runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
+          ...{ runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
           enableSinkHook: true,
         },
         makeLabGrant(origin, { tier: 3 }) as unknown as Grant,
