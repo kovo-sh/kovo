@@ -142,9 +142,6 @@ describe('TP: an answer that did serve something stays live', () => {
   test('a page the envelope codec cannot read is no stated refusal', () => {
     const reply = { responseHeaders: { 'content-type': 'text/html' } }
     const page = '<html><body><h1>Payroll</h1><p>Ines Okafor 4800</p></body></html>'
-    assert.equal(
-      settle('missing_authentication', TRPC, page, { reply }).outcome,
-      'live_effect',
-    )
+    assert.equal(settle('missing_authentication', TRPC, page, { reply }).outcome, 'live_effect')
   })
 })
