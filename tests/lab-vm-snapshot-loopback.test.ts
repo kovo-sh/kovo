@@ -268,7 +268,14 @@ test(
     assert.equal(identity.s0StateDigest, hashFrozenStateDigest(binding.s0State))
     const wake = async (forkId: string) => {
       const startedAt = performance.now()
-      const restored = await restoreClone({ ports, template, binding, forkId: labForkIds.of(forkId), target, signal })
+      const restored = await restoreClone({
+        ports,
+        template,
+        binding,
+        forkId: labForkIds.of(forkId),
+        target,
+        signal,
+      })
       assert.ok(restored.kind === 'restored', JSON.stringify(restored))
       scope.defer(restored.clone.dispose)
       assert.equal(restored.clone.phase, 'restored_paused')
@@ -393,7 +400,14 @@ test(
     const { template, imageSource, dispose } = await capture()
     assert.deepEqual(imageSource, { kind: 'layer' })
     assert.deepEqual(refused, [])
-    const restored = await restoreClone({ ports, template, binding, forkId: labForkIds.of('f1'), target, signal })
+    const restored = await restoreClone({
+      ports,
+      template,
+      binding,
+      forkId: labForkIds.of('f1'),
+      target,
+      signal,
+    })
     assert.ok(restored.kind === 'restored', JSON.stringify(restored))
     scope.defer(restored.clone.dispose)
     const clone = await openCloneIngress(await restored.clone.gate(signal), signal)

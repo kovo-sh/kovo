@@ -185,7 +185,12 @@ function kvmHost(
         },
       }
       const serving = (gates: CloneGatesReceipt) => ({
-        ...{ ...base, phase: 'serving' as const, gates, engine: guestEngine(textOf(forkId), up.signal) },
+        ...{
+          ...base,
+          phase: 'serving' as const,
+          gates,
+          engine: guestEngine(textOf(forkId), up.signal),
+        },
         appOrigin: app.origin,
         agent: { hostPort: 9, key: Buffer.alloc(32) },
         entropy: {
@@ -385,7 +390,11 @@ describe('a kvm_snapshot host', () => {
     const [clone, boot] = [await open(FRESH_STATE), await open(ROUND_TWO)]
     assert.equal(databasesOf(boot).dbExecutor.endpoint.kind, 'host')
     assert.deepEqual(databasesOf(clone).dbExecutor.endpoint, {
-      ...{ kind: 'guest', cloneId: clone.forkId, engineSocketPath: kvm.socketOf(textOf(clone.forkId)) },
+      ...{
+        kind: 'guest',
+        cloneId: clone.forkId,
+        engineSocketPath: kvm.socketOf(textOf(clone.forkId)),
+      },
     })
     const port = labForkDbSnapshots(clone)
     const read = port.kind === 'bound' ? await port.digestScope(signal()) : assert.fail(port.reason)

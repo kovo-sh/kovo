@@ -137,7 +137,12 @@ export async function reviewedRun(t: TestContext, setup: ReviewedRunSetup) {
       const forkId = `kovo_fork_${String(++copies).padStart(16, '0')}`
       const containerName = `kovo-lab-fork-${forkId}`
       const launched = {
-        ...{ forkId: labForkIds.of(forkId), backend: 'sqlite_s0' as const, containerName, origin: await serve() },
+        ...{
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0' as const,
+          containerName,
+          origin: await serve(),
+        },
         sql: testForkSql({ engine: 'sqlite', container: containerName, file: `/${forkId}.db` }),
         fsSentinel: { kind: 'not_armed' as const },
       }

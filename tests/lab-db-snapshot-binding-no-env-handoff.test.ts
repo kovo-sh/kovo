@@ -250,7 +250,10 @@ describe('a fork that left a database out', () => {
       auth: { kind: 'password_env', password: ROOT_PW },
     }
     const port = labForkDbSnapshots({
-      lifetime: openForkLifetime(labForkIds.of('fork-1'), async () => ({ kind: 'gone', faults: [] })),
+      lifetime: openForkLifetime(labForkIds.of('fork-1'), async () => ({
+        kind: 'gone',
+        faults: [],
+      })),
       sql: {
         ...{ kind: 'bound', connections: [billing], gaps },
         dbExecutor: { ...exec, endpoint: { kind: 'host' } },

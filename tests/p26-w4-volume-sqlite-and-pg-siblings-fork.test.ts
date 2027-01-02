@@ -240,7 +240,9 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
     discovery: { kind: 'discovered', conns: [MAINT, APP, REPORTS, pg('appdb', db2)] },
     template: templateOf(env, []),
   })
-  const outcome = await h.router.portFor(labRunIds.of('run-fork-a')).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor(labRunIds.of('run-fork-a'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.equal(outcome.fork.backend, 'cloned_server')
@@ -376,7 +378,9 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
     ]),
   })
   assert.deepEqual(
-    await refused.router.portFor(labRunIds.of('run-fork-a')).fork(AbortSignal.timeout(4_000), FRESH_STATE),
+    await refused.router
+      .portFor(labRunIds.of('run-fork-a'))
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE),
     {
       kind: 'unavailable',
       reason: 'live_mount_shared',
@@ -394,7 +398,9 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
   })
   assert.deepEqual(
     bareRefusal(
-      await gap.router.portFor(labRunIds.of('run-fork-a')).fork(AbortSignal.timeout(4_000), FRESH_STATE),
+      await gap.router
+        .portFor(labRunIds.of('run-fork-a'))
+        .fork(AbortSignal.timeout(4_000), FRESH_STATE),
     ),
     {
       kind: 'unavailable',

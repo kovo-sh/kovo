@@ -127,7 +127,11 @@ function labOf(t: TestContext, { docker }: Engine, onClosed: () => void = () => 
     launch: async () =>
       pooledLaunch(
         {
-          ...{ forkId: labForkIds.of('kovo_fork_1'), backend: 'opaque_s0', origin: 'http://127.0.0.1:4999' },
+          ...{
+            forkId: labForkIds.of('kovo_fork_1'),
+            backend: 'opaque_s0',
+            origin: 'http://127.0.0.1:4999',
+          },
           containerName: 'kovo-lab-fork-1',
           sql: testForkSql({ engine: 'sqlite', container: 'app-a', file: ':memory:' }),
           fsSentinel: { kind: 'not_armed' },

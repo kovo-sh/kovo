@@ -12,7 +12,7 @@ import { channel } from 'node:diagnostics_channel'
 import type { LabRunId } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isErr, isOk } from '../../core/fx/result.ts'
-import { textOf } from '../../core/ids/lab-ids.ts'
+import { labRunIds, textOf } from '../../core/ids/lab-ids.ts'
 import { removeLabTempDirs, validateLabRunId } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { keep } from '../../interlock/memory.ts'
@@ -499,14 +499,8 @@ export abstract class ContainerSupervisorRegistry {
     if (!storage) return []
     const runIds = new Set<string>()
     try {
-      for (const row of storage.listOrphanedLabContainers()) {
-        if (
-          typeof row.runId === 'string' &&
-          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.runId)
-        ) {
-          runIds.add(row.runId)
-        }
-      }
+      for (const row of storage.listOrphanedLabContainers())
+        if (isOk(labRunIds.read(row.runId))) runIds.add(row.runId)
     } catch (err) {
       console.warn(`[container-supervisor] lab registry orphan scan failed: ${errorText(err)}`)
     }

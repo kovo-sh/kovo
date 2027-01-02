@@ -184,7 +184,14 @@ export async function runAdvertisedExample(
       const origin = `http://127.0.0.1:${++port}`
       const fsSentinel = { kind: 'not_armed' } as const
       const fork = pooledFork(
-        { forkId: labForkIds.of(forkId), backend: 'sqlite_s0', origin, containerName, fsSentinel, sql },
+        {
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0',
+          origin,
+          containerName,
+          fsSentinel,
+          sql,
+        },
         async () => void forks.delete(forkId),
       )
       return { kind: 'forked', fork }

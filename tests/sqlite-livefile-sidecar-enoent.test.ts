@@ -272,7 +272,10 @@ async function booted(t: TestContext, gone: readonly string[]) {
     fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
-  return { outcome: await router.portFor(labRunIds.of(RUN)).fork(signal(), FRESH_STATE), cloned: b.cloned }
+  return {
+    outcome: await router.portFor(labRunIds.of(RUN)).fork(signal(), FRESH_STATE),
+    cloned: b.cloned,
+  }
 }
 
 for (const [label, fork] of [

@@ -196,7 +196,12 @@ export async function openAuthzLab(round: AuthzLoopbackLab) {
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
       const container = `kovo-lab-fork-${forkId}`
       const launched = {
-        ...{ forkId: labForkIds.of(forkId), backend: 'sqlite_s0' as const, containerName: container, origin: copy.origin },
+        ...{
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0' as const,
+          containerName: container,
+          origin: copy.origin,
+        },
         sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
         fsSentinel: { kind: 'not_armed' as const },
       }

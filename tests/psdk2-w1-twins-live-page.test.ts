@@ -143,7 +143,12 @@ async function raceOn(t: TestContext, app: App, oracle: string, script: string) 
       const db = { engine: 'sqlite', container: containerName, file: '/data/app.sqlite' } as const
       const fork = pooledFork(
         {
-          ...{ forkId: labForkIds.of(forkId), backend: 'sqlite_s0', origin: copy.origin, containerName },
+          ...{
+            forkId: labForkIds.of(forkId),
+            backend: 'sqlite_s0',
+            origin: copy.origin,
+            containerName,
+          },
           ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
         },
         async () => {},

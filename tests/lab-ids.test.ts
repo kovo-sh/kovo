@@ -5,7 +5,12 @@ import { labForkIds, labRunIds, textOf } from '../src/server/core/ids/lab-ids.ts
 import { validateLabRunId } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 
 test('a well-formed id is read, and printed as it was spelled', () => {
-  for (const text of ['run-1', 'Run_a.b:c', '0f8fad5b-d9cb-469f-a165-70867728950e', 'a'.repeat(128)]) {
+  for (const text of [
+    'run-1',
+    'Run_a.b:c',
+    '0f8fad5b-d9cb-469f-a165-70867728950e',
+    'a'.repeat(128),
+  ]) {
     const read = labRunIds.read(text)
     assert.ok(read.ok)
     assert.equal(textOf(read.value), text)
@@ -16,7 +21,18 @@ test('a well-formed id is read, and printed as it was spelled', () => {
 
 test('an empty or malformed id is refused by name', () => {
   for (const kind of [labRunIds, labForkIds])
-    for (const raw of ['', ' ', '../target', '-a', 'a b', 'a\n', 'a'.repeat(129), undefined, null, 7]) {
+    for (const raw of [
+      '',
+      ' ',
+      '../target',
+      '-a',
+      'a b',
+      'a\n',
+      'a'.repeat(129),
+      undefined,
+      null,
+      7,
+    ]) {
       const read = kind.read(raw)
       assert.ok(!read.ok, String(raw))
       assert.equal(read.error.kind, 'malformed_lab_id')

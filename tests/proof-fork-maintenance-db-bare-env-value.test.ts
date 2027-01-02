@@ -235,7 +235,9 @@ test('an env naming the live server by any other spelling still launches only on
   ]
   for (const extra of spellings) {
     const h = await bootedRun(t, { user: 'app', env: { ...ENV_BASE, ...extra }, extraEnv: {} })
-    const outcome = await h.router.portFor(labRunIds.of('run-pf')).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    const outcome = await h.router
+      .portFor(labRunIds.of('run-pf'))
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(extra))
     const [run] = h.engine.forkApps
     assert.deepEqual(flagValues(run ?? [], '--network'), h.engine.networks)
@@ -256,7 +258,11 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     const mountArgs = ['--mount', mount]
     const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
     assert.deepEqual(
-      bareRefusal(await h.router.portFor(labRunIds.of('run-pf')).fork(AbortSignal.timeout(4_000), FRESH_STATE)),
+      bareRefusal(
+        await h.router
+          .portFor(labRunIds.of('run-pf'))
+          .fork(AbortSignal.timeout(4_000), FRESH_STATE),
+      ),
       { kind: 'unavailable', reason },
       JSON.stringify(mountArgs),
     )
@@ -272,7 +278,9 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     extraEnv: {},
     mountArgs: ['--mount', 'type=volume,source=kovo-lab-data-app-0011,target=/app/uploads'],
   })
-  const outcome = await twin.router.portFor(labRunIds.of('run-pf')).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await twin.router
+    .portFor(labRunIds.of('run-pf'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   await twin.router.disposeRun(labRunIds.of('run-pf'))
 })

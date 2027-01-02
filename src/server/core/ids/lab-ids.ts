@@ -42,8 +42,10 @@ function labIds<Id extends LabId>(
   return { read, of, fresh: prefix => of(`${prefix}-${randomBytes(8).toString('hex')}`) }
 }
 
+// @syntactic-regex: canary `LAB_RUN_ID` — the alphabet of a container label that is also a file name, not a semantic classifier.
+const LAB_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 export const labRunIds = labIds<LabRunId>(
-  /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/,
+  LAB_RUN_ID,
   shown => `Invalid lab run id "${shown}": must match [A-Za-z0-9][A-Za-z0-9._:-]{0,127}.`,
 )
 // @syntactic-regex: canary `SAFE_LAB_FORK_ID` — host-minted fork id alphabet `[a-z0-9_-]`, not a semantic classifier.

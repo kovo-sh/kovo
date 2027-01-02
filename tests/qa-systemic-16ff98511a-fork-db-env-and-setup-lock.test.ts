@@ -154,7 +154,9 @@ test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbat
     DATABASE_URL: 'postgresql://app:pw@db:5432/app',
   }
   const h = await routerHarness(t, { freeze: async () => {}, dockerRun: async () => {}, env })
-  const outcome = await h.router.portFor(labRunIds.of('run-fork-a')).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor(labRunIds.of('run-fork-a'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   const [run = []] = h.engine.forkApps
   for (const [key, value] of Object.entries(env))
@@ -197,7 +199,9 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
 test('a fork launched concurrently with disposeRun is torn down, never leaked', async t => {
   const engine = deferred<void>()
   const h = await routerHarness(t, { freeze: async () => {}, dockerRun: () => engine.promise })
-  const forking = h.router.portFor(labRunIds.of('run-fork-a')).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const forking = h.router
+    .portFor(labRunIds.of('run-fork-a'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   const forkRun = (argv: string[]) => argv[0] === 'run' && argv.includes('dev.kovo.role=fork')
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
   assert.ok(h.calls.some(forkRun), 'the fork reached docker run')

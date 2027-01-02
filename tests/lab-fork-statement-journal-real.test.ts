@@ -182,7 +182,10 @@ describe('MySQL general_log', () => {
   })
 
   it('a server without an admin login stays listed and reads unattested', async () => {
-    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     const exec = {
       run: () => assert.fail('nothing to ask'),
       listSqliteFiles: noSqliteSearch,
@@ -204,7 +207,10 @@ describe('MySQL general_log', () => {
   })
 
   it('a bound journal reads nothing once its fork is torn down', async () => {
-    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     const exec = {
       run: async () => '',
       listSqliteFiles: noSqliteSearch,
@@ -235,7 +241,10 @@ function witnessOver(
       claimArtifact: (_run: string, { name }: { name: string }) => void claimed.push(name),
     },
   } as unknown as ForkIo
-  const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({ kind: 'gone', faults: [] }))
+  const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+    kind: 'gone',
+    faults: [],
+  }))
   const fork = { container, sentinel, image: LAB_PROXY_IMAGE_DEFAULT, readyTimeoutMs: 20_000 }
   const port = bindColdDockerWitness(io, { ...fork, lifetime }, ledger)
   return { port, ledger, claimed, lifetime }

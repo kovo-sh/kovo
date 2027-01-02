@@ -322,10 +322,7 @@ async function startPod(
   const guest = guestForkIo(host, engine)
   const transfer = new PodTransfer(candidate, engine, images, signal)
   const nonce = randomBytes(6).toString('hex')
-  const [forkId, containerName] = [
-    labForkIds.of(`kovo-vmpod-${nonce}`),
-    `kovo-lab-fork-${nonce}`,
-  ]
+  const [forkId, containerName] = [labForkIds.of(`kovo-vmpod-${nonce}`), `kovo-lab-fork-${nonce}`]
 
   await using hostScope = new RunScope()
   const ledger: ForkLedger = { runId, created: [] }

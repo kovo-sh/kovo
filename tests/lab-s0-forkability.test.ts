@@ -394,7 +394,11 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
         const dispose = async () => void log.push(`dispose ${forkId}`)
         return pooledLaunch(
           {
-            ...{ forkId: labForkIds.of(forkId), origin: 'http://127.0.0.1:4000', containerName: forkId },
+            ...{
+              forkId: labForkIds.of(forkId),
+              origin: 'http://127.0.0.1:4000',
+              containerName: forkId,
+            },
             ...{ backend: 'cloned_server', sql: { kind: 'none' } },
             fsSentinel: { kind: 'not_armed' },
           },

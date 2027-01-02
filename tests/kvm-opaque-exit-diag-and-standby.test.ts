@@ -87,7 +87,10 @@ test('a fork whose container died before its hand-over says how it exited', asyn
       kind: 'launched',
       lease: {
         universe: { forkId: labForkIds.of('fork-a'), entropy: OWN_BOOT },
-        lifetime: openForkLifetime(labForkIds.of('fork-a'), async () => ({ kind: 'gone', faults: [] })),
+        lifetime: openForkLifetime(labForkIds.of('fork-a'), async () => ({
+          kind: 'gone',
+          faults: [],
+        })),
         readmit: async () => ({ kind: 'admitted' }),
         vitality: signal => readForkVitality(docker, [container], signal),
       },

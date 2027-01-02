@@ -174,7 +174,12 @@ export const createLabCopyForwarder = (
   bindLoopbackForwarder({ kind: 'lab_copy', host, port }, '127.0.0.1', signal)
 
 /** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
-export function writeLabForkTarget(dir: string, forkId: LabForkId, host: string, port: number): void {
+export function writeLabForkTarget(
+  dir: string,
+  forkId: LabForkId,
+  host: string,
+  port: number,
+): void {
   writeLabProxyTargetFile(dir, labForkTargetFile(forkId), host, port)
 }
 

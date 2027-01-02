@@ -410,7 +410,10 @@ describe("a fork's MySQL-family clone attests no root password", () => {
     }
   }
   const forkPort = (t: TestContext, engine: 'mysql' | 'mariadb') => {
-    const lifetime = openForkLifetime(labForkIds.of('fork-1'), async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-1'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     t.after(() => lifetime.close())
     const port = forkDbSnapshots([{ ...MYSQL, engine, container: 'fork-db' }], lifetime)
     return port.kind === 'bound' ? port : assert.fail('unbound')
