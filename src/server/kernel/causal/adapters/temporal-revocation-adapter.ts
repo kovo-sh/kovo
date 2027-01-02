@@ -31,7 +31,8 @@
  *  - 2B-Pre-4k4 (legacy FP parity): the anonymous control is decisive (never `404` / `5xx`) and host-placed strictly
  *    outside every revocation arm; a credential revocation's effect refuses another surface than the replay; a `3xx`
  *    effect is an account-scoped login challenge (`loginChallengeRedirect`); the fresh login mints G0's very cookie
- *    name and value; a malformed stamp on any arm is unordered (never `seq`-ordered). An empty-bodied `200` revoke
+ *    name and value (U-07: its own answer may be a PRG `302` / `303` or a bodiless `204`, read by `revocationAck` like a
+ *    revoke's); a malformed stamp on any arm is unordered (never `seq`-ordered). An empty-bodied `200` revoke
  *    (`empty_ok`) stands only on the `served_then_denied` obligations.
  *  - 2B-4 (sole temporal settlement; the legacy oracle is deleted): on `password_reset` / `account_disable` a read
  *    replay's fresh login is granted strictly before G0's own baseline read (`fresh_login_after_baseline`), and a
@@ -976,7 +977,8 @@ function scopeGate(
           t.kind === 'minted' &&
           g0.some(a => a.carrier === 'cookie' && a.name === t.name && a.valueHmac === t.valueHmac),
       )
-      if (!servedWrite(p, granted) || mints !== true)
+      // U-07: a form login answers a PRG `302` / `303` or a bodiless `204`; an `empty_ok` one is no grant.
+      if (revocationAck(p, granted) !== 'acknowledged' || mints !== true)
         return revocationMiss('fresh_login_granted_not_minting')
       if (!deniedOnWire(p, denied)) return revocationMiss('fresh_login_still_granted')
       const login = { ...arms, granted: granted.fact.exchangeId, refused: denied.fact.exchangeId }
