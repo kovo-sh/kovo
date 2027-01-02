@@ -11,6 +11,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { labRunIds } from '../../src/server/core/ids/lab-ids.ts'
 import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { LabRunner } from '../../src/server/lab-runner.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
@@ -186,7 +187,7 @@ export async function startScriptedPatchLab(
       profile: newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins }),
       handle: {
         targetId: `${runId}:${BOOT_CONTAINER}`,
-        runId,
+        runId: labRunIds.of(runId),
         networkName: 'kovo-lab-patch-net',
         containerName: BOOT_CONTAINER,
         containerNames: [BOOT_CONTAINER],

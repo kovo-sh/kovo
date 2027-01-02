@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, LabRunner } from '../src/server/lab-runner.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -150,7 +151,7 @@ test('CLI boot: a fresh boot id has no `runs` row, so the pre-run boot hands the
 test('a scan run that adopted the booted lab is a lab run: topology, forks and their teardown', async t => {
   const { runner, bootRunId, calls, web } = await bootedRunner(t)
   assert.equal(runner.oobPeerTopologyFor('scan-a'), undefined, 'no lab before the adoption')
-  runner.adoptLabTarget('scan-a', bootRunId)
+  runner.adoptLabTarget('scan-a', labRunIds.of(bootRunId))
 
   const topology = runner.oobPeerTopologyFor('scan-a')
   const origin = runner.getTarget(bootRunId)?.origin ?? assert.fail('no booted lab')
@@ -179,7 +180,7 @@ test('a scan run that adopted the booted lab is a lab run: topology, forks and t
 
 test("the adopter's teardown ends what is starting on the booted lab", async t => {
   const { runner, bootRunId, stall } = await bootedRunner(t)
-  runner.adoptLabTarget('scan-a', bootRunId)
+  runner.adoptLabTarget('scan-a', labRunIds.of(bootRunId))
   const asked = stall()
   const starting = runner.forkPortFor(bootRunId, { kind: 'lab' }).prewarm(t.signal)
   const settled = starting.then(
@@ -217,14 +218,14 @@ test('adopt-before-bind: the run sensors stream over the adopted lab; bind-first
     scope,
     t.signal,
   )
-  runner.adoptLabTarget('scan-bind-first', bootRunId)
+  runner.adoptLabTarget('scan-bind-first', labRunIds.of(bootRunId))
   const first = await runner.releaseExternalServices('scan-bind-first')
   assert.equal(first?.ebpf.kind, 'unavailable')
   if (first?.ebpf.kind === 'unavailable') assert.equal(first.ebpf.reason, 'cgroup_unmapped')
   assert.equal(pidReads.length, 0, 'no container was ever mapped')
 
   // AFTER (adopt, then bind): the booted lab's live containers join the collector.
-  runner.adoptLabTarget('scan-adopted', bootRunId)
+  runner.adoptLabTarget('scan-adopted', labRunIds.of(bootRunId))
   await runner.bindExternalServices('scan-adopted', bindingOver(daemon.socketPath), scope, t.signal)
   if (!linux) return
   assert.ok(pidReads.includes(web.id) || pidReads.includes(web.name), JSON.stringify(pidReads))

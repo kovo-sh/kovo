@@ -3,6 +3,7 @@ import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { tmpdir } from 'node:os'
 import { egressFetch, isLoopbackLiteral } from '../../boundary/egress/gateway.ts'
 import { assertLabRunnerAllowed, labBootTimeoutMs } from '../../lab-runner.ts'
+import { textOf } from '../../core/ids/lab-ids.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import { readLabMail as readMail } from '../../runtime/lab/lab-mail.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../../runtime/lab/oss-onboarder.ts'
@@ -42,7 +43,7 @@ export function serializeLabTarget(handle: LabTargetHandle | undefined) {
   if (!handle) return null
   return {
     targetId: handle.targetId,
-    runId: handle.runId,
+    runId: textOf(handle.runId),
     networkName: handle.networkName,
     containerName: handle.containerName,
     containerNames: handle.containerNames,

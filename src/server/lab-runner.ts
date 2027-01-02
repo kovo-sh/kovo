@@ -275,16 +275,15 @@ export class LabRunner extends LabRunnerBase {
   }
   private readonly forks: BootedLabForks = bootedLabForks({
     ...this.forkDeps,
-    discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', runId }, signal),
-    templateFor: id => {
-      const runId = this.labOf(id)
-      const active = this.supervisor.getActiveRun(runId)
+    discover: (labRunId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', labRunId }, signal),
+    templateFor: lab => {
+      const active = this.supervisor.getActiveRun(lab)
       const healthTimeoutMs = active?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS
-      const profile = this.profileOf(runId)
-      return labForkTemplateOf({ profile, target: this.targetOf(runId), proxy: active, healthTimeoutMs })
+      const profile = this.profileOf(lab)
+      return labForkTemplateOf({ profile, target: this.targetOf(lab), proxy: active, healthTimeoutMs })
     },
-    dbFronts: runId => dbNames => this.wireSensors.frontsOf(this.labOf(runId), dbNames),
-    forkResolverFor: id => this.wireSensors.forkResolverFor(this.labOf(id)),
+    dbFronts: lab => dbNames => this.wireSensors.frontsOf(lab, dbNames),
+    forkResolverFor: lab => this.wireSensors.forkResolverFor(lab),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new AttachLabForks({
@@ -744,7 +743,7 @@ export class LabRunner extends LabRunnerBase {
 
     const handle: LabTargetHandle = {
       targetId: `${params.runId}:${primaryLaunched.containerName}`,
-      runId: params.runId,
+      runId: lab,
       networkName,
       containerName: primaryLaunched.containerName,
       containerNames: [...containerNames],

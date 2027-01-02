@@ -292,7 +292,7 @@ export abstract class LabRunnerBase {
 
   /** What the lab started under `lab` serves now. */
   protected targetOf(lab: LabRunId): LabTargetHandle | undefined {
-    return this.supervisor.getActiveRun(lab)?.handle as LabTargetHandle | undefined
+    return this.supervisor.getActiveRun(lab)?.handle
   }
 
   /** The lab a patch of the run is tried on: its own, else the one it adopted. */
@@ -318,9 +318,9 @@ export abstract class LabRunnerBase {
     },
   })
 
-  /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors, forks and patch trials; never its stop. */
-  adoptLabTarget(runId: string, bootRunId: string): void {
-    this.adoptedLabTargets.set(runId, this.ownLabOf(bootRunId))
+  /** Bind `lab` to the scan `runId`: its logs, topology, sensors, forks and patch trials; never its stop. */
+  adoptLabTarget(runId: string, lab: LabRunId): void {
+    this.adoptedLabTargets.set(runId, lab)
   }
 
   /** The lab that backs `runId`: its own active one, else the one it adopted, else its own id (nothing is stored there). */
@@ -354,7 +354,7 @@ export abstract class LabRunnerBase {
   }
 
   listTargets(): LabTargetHandle[] {
-    return this.supervisor.listActiveRuns().map(s => s.handle as LabTargetHandle)
+    return this.supervisor.listActiveRuns().map(s => s.handle)
   }
 
   protected abstract launchServiceContainer(
@@ -517,7 +517,7 @@ export abstract class LabRunnerBase {
         state.containerIds = state.containerIds.filter(id => id !== prevContainerId)
         this.supervisor.persistState(runId)
 
-        return state.handle as LabTargetHandle
+        return state.handle
       },
       signal,
     )

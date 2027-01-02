@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
+import { labRunIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import { currentBootId, pidStartTime } from '../scripts/lib/file-lock.mts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
@@ -133,7 +133,7 @@ async function routerHarness(
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,
-    templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
+    templateFor: lab => (textOf(lab) === 'run-fork-a' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),

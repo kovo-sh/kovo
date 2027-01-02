@@ -201,7 +201,7 @@ function runDbSnapshotBinding(
   const env = runtimeConfigEnv()
   const scope: KovoLabDbScope | null =
     lab !== undefined
-      ? { kind: 'kovo_lab', runId: textOf(lab.labRunId) } // the label its containers carry, also when the run adopted it
+      ? { kind: 'kovo_lab', labRunId: lab.labRunId } // the label its containers carry, also when the run adopted it
       : isAttachableOrigin(origin)
         ? { kind: 'attach_origin', runId, origin }
         : null

@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
+import { labRunIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
@@ -142,7 +142,7 @@ async function routerHarness(
     },
     discover: async () => opts.discovery,
     supervisor,
-    templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
+    templateFor: lab => (textOf(lab) === 'run-fork-a' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),

@@ -166,7 +166,7 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
   const forks = hostBootedForks({
     ...{ ...deps, snapshots, s0: new S0Ledger(), templateFor: () => template },
     dbFronts: () => () => [],
-    discover: (id, s) => discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', runId: id }, s),
+    discover: (labRunId, s) => discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', labRunId }, s),
     ...{ forkResolverFor: () => ({ kind: 'engine_internal' }), fsSentinelFor: () => undefined },
     watchForkSensors: unwatchedForks,
   })

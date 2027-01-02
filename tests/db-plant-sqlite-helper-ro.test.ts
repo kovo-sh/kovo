@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   SQLITE_HELPER_IMAGE,
@@ -116,7 +117,7 @@ describe('the SQLite helper labels', () => {
         },
         readSession: HERMETIC_READS,
       },
-      { kind: 'kovo_lab', runId: RUN },
+      { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) },
       t.signal,
       new Set(),
     )

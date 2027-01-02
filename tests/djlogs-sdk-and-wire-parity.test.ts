@@ -18,6 +18,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { TargetLogReaderPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
@@ -628,7 +629,7 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
       existsSync(join(dir, 'lab-state')),
       'the active run is recorded under the temp lab state dir',
     )
-    runner.adoptLabTarget('run-lab', 'boot-1')
+    runner.adoptLabTarget('run-lab', labRunIds.of('boot-1'))
     // A public primary origin: the adopted lab target still binds (never the attach resolver).
     const { session, dispose } = liveSession('run-lab', 'https://app-a.example.test')
     const port_ = sessionTargetLogs(session)
