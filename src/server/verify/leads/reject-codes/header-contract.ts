@@ -17,6 +17,8 @@ const KERNEL = {
   redirect_unsafe_method_not_form_deliverable: 'flash_suppliable',
   // A GET / HEAD variant that sent a request body is not what a link navigation delivers; resend it bodiless.
   redirect_navigation_body_undeliverable: 'flash_suppliable',
+  // A GET arm that sent a header no followed link carries (bearer token, API key, custom header); resend it without.
+  redirect_navigation_header_undeliverable: 'flash_suppliable',
   // JUDGE-C-REDIRECT-STORED: a stored-redirect round outside control -> one canary write -> identical GET trigger by a
   // principal sharing no session with the writer is resendable in a fresh round (never evidence the target is safe).
   redirect_stored_trigger_not_navigation: 'flash_suppliable',

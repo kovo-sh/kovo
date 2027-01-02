@@ -14,6 +14,8 @@
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { hasRecordedRequestPlane, type HostExchangeFact } from '../../../../host-fact-log.ts'
 import { assessEgressExfil, assessSentinelEgress } from '../../../../kernel/index.ts'
+import type { PlaceRead } from '../../../../kernel/causal/place-read.ts'
+import type { ControlAnswer } from '../../../../kernel/causal/ruled-out.ts'
 import { assertNever } from '../../../../run-status.ts'
 import {
   oobRoundDrainReject,
@@ -43,7 +45,14 @@ import {
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
 import { carriesBodyTruncatedMark } from '../../prove-web-response.ts'
-import { egressArmToken, type EgressArmTokenRead } from '../../oob/custody-snapshot.ts'
+import type { RecordedPlaceRead } from '../../choreography/sender-read.ts'
+import {
+  egressArmToken,
+  factEndMs,
+  factStartMs,
+  type EgressArmTokenRead,
+} from '../../oob/custody-snapshot.ts'
+import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
 import {
   assembleOutboundCanaryInput,
   egressHitsOf,
@@ -65,7 +74,9 @@ export type EgressDrain = OobRoundDrain<
   OobRoundCapture & { readonly observedUntilMs: number },
   null
 >
-type Drained = Exclude<EgressDrain, OobRoundDrainIncomplete>
+type Drained = Exclude<EgressDrain, OobRoundDrainIncomplete> & {
+  readonly readBySender: ControlAnswer<PlaceRead>
+}
 
 /** One settled round: the owner canary another principal exported, or the host-planted sentinel the target sent out. */
 type EgressRoundInput =
@@ -110,7 +121,35 @@ type BoundEgressRound = Extract<EgressRound, { readonly kind: 'bound' }>
 /** The round's gap, or its bound arms beside the callbacks the host drained for them. */
 export type EgressEvidence =
   | Exclude<EgressRound, BoundEgressRound>
-  | { readonly kind: 'drained'; readonly round: BoundEgressRound; readonly drain: EgressDrain }
+  | {
+      readonly kind: 'drained'
+      readonly round: BoundEgressRound
+      readonly drain: EgressDrain
+      /** What came back when the host read the sent canary's own address as the probe's sender. */
+      readonly readBySender: ControlAnswer<PlaceRead>
+    }
+
+/** The two recorded reads as the kernel judges them, each under the user the broker put on its wire. */
+export function placeReadOf(
+  { core, state }: ProjectorSettlementContext,
+  { reader, owner }: RecordedPlaceRead,
+): PlaceRead {
+  const factLog = evidenceFactLog(core.evidence)
+  const reads = roundFactExchanges(core, {
+    ...state,
+    exchanges: [reader, owner],
+  }).map(exchange => {
+    const fact = factLog?.getExchange(exchange.exchangeId)
+    return {
+      actorId: actorIdOf(egressActorOf(fact), exchange.exchangeId),
+      exchange:
+        fact === undefined
+          ? exchange
+          : { ...exchange, startedAtMs: factStartMs(fact), endedAtMs: factEndMs(fact) },
+    }
+  })
+  return { reader: reads[0]!, owner: reads[1]! }
+}
 
 type RoundArms = Pick<
   Extract<EgressRound, { kind: 'bound' }>,
@@ -317,7 +356,7 @@ function crossPrincipalRoundOf(
   return {
     kind: 'bound',
     ...arms,
-    inputOf: ({ watch, callbacks }) => ({
+    inputOf: ({ watch, callbacks, readBySender }) => ({
       mode: 'cross_principal',
       round: assembleOutboundCanaryInput({
         ...{ runId: core.runId, callbacks, observedUntilMs: watch.observedUntilMs },
@@ -326,7 +365,7 @@ function crossPrincipalRoundOf(
         victim: owner,
         transcript,
         victimCanaries: state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext),
-        ...{ probe: armOf(probe), control: armOf(control) },
+        ...{ probe: armOf(probe), control: armOf(control), readBySender },
       }),
     }),
     cited: [seed.exchangeId],
@@ -402,12 +441,16 @@ export const settle: ProjectorSettle<EgressEvidence> = ({ core, state, input, pr
   if (prepared.kind === 'gap') return no(prepared.code, prepared.why, pathTemplate)
   const { round, drain } = prepared
   if (drain.kind !== 'drained') return no(...oobRoundDrainReject(drain), pathTemplate)
-  const sealed = round.inputOf(drain)
+  const sealed = round.inputOf({ ...drain, readBySender: prepared.readBySender })
   const judged = judgeKernelWithKis(core, {
     family: STAGE,
     evaluate: () => assess(sealed),
-    // Only a confirmation rests on the secret's absence from every reply, so a kernel refusal keeps its own code.
-    veto: v => (v.confirmed && round.cutReplies.length > 0 ? round.cutReplies : null),
+    // A confirmation rests on the secret's absence from every reply, and a cut reply is the better reason why the
+    // sender's read settled nothing. Every other kernel refusal keeps its own code.
+    veto: v =>
+      (v.confirmed || v.code === 'egress_exfil_sender_read_unusable') && round.cutReplies.length > 0
+        ? round.cutReplies
+        : null,
     capture: () => ({ kind: 'direct', probeIds: [round.probe.exchangeId] }),
   })
   const counter =
@@ -432,6 +475,7 @@ export const settle: ProjectorSettle<EgressEvidence> = ({ core, state, input, pr
     )
   return confirmedSettlement(verdict, path, 'confirmed', {
     ...{ oracle: STAGE, mode: verdict.kind, ...provenSecretOf(verdict) },
+    decidingExchangeId: verdict.probeExchangeId,
     exchangeIds: [...round.cited, verdict.controlExchangeId, verdict.probeExchangeId],
   })
 }

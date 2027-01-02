@@ -2,7 +2,6 @@
  * Refcounted `local-lab` OOB canary listener lease for in-process execution cells sharing one canary broker.
  * Extracted from `in-process-execution-seam.ts`; the seam is the sole production caller.
  */
-import { assertNever } from '../engine/coding-swarm/seam-contracts.ts'
 import { isLoopbackLiteral } from '../core/ports/floor-and-load.ts'
 import type { RunComposeDeps } from './compose/compose-run.ts'
 
@@ -57,18 +56,9 @@ function diagnoseLoopbackCanaryOrigin(
  */
 export async function leaseLocalLabCanaryListener(
   broker: CanaryListenerHost,
-  environment: 'public' | 'local-lab',
   diag: CanaryOriginDiagnostics,
 ): Promise<() => Promise<void>> {
   const { bump } = diag
-  switch (environment) {
-    case 'public':
-      return async () => {}
-    case 'local-lab':
-      break
-    default:
-      return assertNever(environment, 'InProcessExecutionSeamOptions.environment')
-  }
   // Wait out every seam-started stop in flight: a stopping listener still reports `running` until `stopListener`
   // clears its server, so it must never be mistaken for a caller-started one. Loop, since a last holder may release
   // (starting a new stop) while we await; the final check and the owned/external decision below share one tick

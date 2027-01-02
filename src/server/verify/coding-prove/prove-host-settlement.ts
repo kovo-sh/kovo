@@ -81,6 +81,8 @@ import { openPolicyClaimsOf, withMadeUpTwinVeto } from './scoped-candidate-veto.
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { verifyRoundSessions } from './prove-session-gap.ts'
 import { burstReleasesOf } from './prove-burst.ts'
+import { FILE_BOUNDARY_REJECT_CODES } from '../leads/reject-codes/file-boundary.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 
 // Fail closed at load: the universal id never names a route, alias, near-miss or kernel v8 family.
@@ -161,18 +163,30 @@ function calledModesOf(
   ]
 }
 
+/** What a universal round may settle. */
+interface RoundClaims {
+  readonly claims: readonly AdmittedClaim[]
+  /** The claims its staged sentinel read shut out, by key (`[]`: none, or it took no such arm). */
+  readonly shutOut: readonly string[]
+}
+
+const isSentinelRead = ({ input }: AdmittedClaim): boolean =>
+  input.oracle === 'file_boundary' && input.mode === 'out_of_root_read'
+
 /**
  * Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. A restart of the
- * round's fork ends sessions and drops state no probe touched, so only the claim that cites it may read such a round.
+ * round's fork ends sessions and drops state no probe touched, so only the claim that cites it may read such a round. A
+ * round with a two-write phase (`usedStagedSentinelRead`) settles as the sentinel read that allowed it, or not at all: the
+ * phase saw only the mints made before it, and an access-control claim needs no mint.
  */
 function admittedClaimsOf(
   facts: SealedRoundFacts,
   called: ProofScriptInput,
-  coldRestart: RoundState['fork']['coldRestart'],
-): readonly AdmittedClaim[] {
+  { fork: { coldRestart }, usedStagedSentinelRead }: RoundState,
+): RoundClaims {
   const { onlyClaims } = called
   const held = labelHeldOraclesOf(facts)
-  return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
+  const all = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([oracle]) => onlyClaims === undefined || onlyClaims.some(c => c.oracle === oracle))
     .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle, held) && canSettle(facts))
     .flatMap(([oracle]) => {
@@ -200,6 +214,38 @@ function admittedClaimsOf(
       }
     })
     .filter(claim => coldRestart.kind === 'none' || settlesTemporalSameSurface(claim.input))
+  if (!usedStagedSentinelRead) return { claims: all, shutOut: [] }
+  const shutOut = all.filter(c => !isSentinelRead(c)).map(c => c.key)
+  return { claims: all.filter(isSentinelRead), shutOut }
+}
+
+/** Whether no kernel judged the round's sentinel read: nothing settled, or the host missed what the read needs. */
+const isSentinelReadUnarmed = ({ witness, reasonCode }: RoundExecutionResult): boolean =>
+  witness?.kind === 'no_candidate' ||
+  reasonCode === 'ambiguous_role_slot' ||
+  Object.hasOwn(FILE_BOUNDARY_REJECT_CODES.host, reasonCode)
+
+/**
+ * `out`, or the refusal of a two-write round that shut other claims out and armed no sentinel read either. A
+ * confirmation, a kernel's own rejection and a lost send stand as they are.
+ */
+function stagedReadRefusalOf(
+  out: RoundExecutionResult,
+  { claims, shutOut }: RoundClaims,
+  onCounter: (name: string) => void,
+): RoundExecutionResult {
+  if (out.confirmed || shutOut.length === 0 || !isSentinelReadUnarmed(out)) return out
+  onCounter('coding_prove.universal.staged_read_scope_refused')
+  const why =
+    'a kovo.control / kovo.probe of this round sent two state-changing requests, which only a file_boundary ' +
+    `out_of_root_read of its minted fsSentinel may do: not judged as ${shutOut.join(', ')}. Prove any other claim in ` +
+    'its own script, without the fsSentinel and with one state-changing request per kovo.control / kovo.probe'
+  const own = claims.length > 0 && out.hint !== undefined ? `\n${out.hint}` : ''
+  return {
+    ...rejectedSettlement(out.pathTemplate, 'sandbox_api_misuse', `${why}${own}`),
+    errorClass: 'script_error',
+    witness: out.witness,
+  }
 }
 
 /** A claim and the result it settled with. */
@@ -226,7 +272,7 @@ async function settleUniversal(
   called: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const { core, state, roundPlaintexts, onCounter } = round
-  const seal = () => {
+  const seal = async () => {
     const facts = sealedRoundFactsOf(
       state,
       core.personaMap,
@@ -234,9 +280,9 @@ async function settleUniversal(
       NON_AUTHZ_PREMISE_MINTS,
       crossSiteSurfaceOf(state),
       claimFactsOf(core, state),
-      roundSensorDigestOf(core, state),
+      await roundSensorDigestOf(core, state),
     )
-    return { facts, claims: admittedClaimsOf(facts, called, state.fork.coldRestart) }
+    return { facts, ...admittedClaimsOf(facts, called, state) }
   }
   // Only a confirmed oracle's consumed plaintexts merge back (a rejected or withheld round consumes none).
   const consume = (
@@ -250,7 +296,7 @@ async function settleUniversal(
   // One pass over the round's CURRENT transcript (sealed facts and claims re-derived on every pass) of the claims `isDue`
   // selects, beside what earlier claims were already judged (`held`).
   const pass = async (
-    { facts, claims }: ReturnType<typeof seal>,
+    { facts, claims }: Awaited<ReturnType<typeof seal>>,
     isDue: (c: AdmittedClaim) => boolean,
     held: Pick<UniversalPass, 'judged' | 'plaintexts'>,
   ): Promise<UniversalPass> => {
@@ -263,9 +309,10 @@ async function settleUniversal(
     const settledOf = new Map<string, SettledCandidate>()
     // The results that settled while the phase ran: one an aborted send produced is never kept.
     const judged = new Map(held.judged.map(({ claim, result }) => [claim.key, result]))
-    const settleSet = (resultOf: (c: AdmittedClaim) => RoundExecutionResult) =>
+    // The candidates' own settlements seal sensor records (the probe's row delta), so the set reads the sensors again.
+    const settleSet = async (resultOf: (c: AdmittedClaim) => RoundExecutionResult) =>
       settleUniversalSet(
-        facts,
+        { ...facts, sensors: await roundSensorDigestOf(core, state) },
         all.map(c => ({ oracle: c.oracle, mode: c.mode, settle: async () => resultOf(c) })),
         onCounter,
       )
@@ -322,14 +369,15 @@ async function settleUniversal(
       plaintexts,
     }
   }
-  let firstSnapshot: ReturnType<typeof seal> | undefined = seal()
-  const opening = firstSnapshot.claims
+  let firstSnapshot: Awaited<ReturnType<typeof seal>> | undefined = await seal()
+  const scope: RoundClaims = firstSnapshot
+  const opening = scope.claims
   const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[2]) =>
     runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
-      pass: () => {
+      pass: async () => {
         // Take the opening snapshot before the first pass can send. Every later pass reseals.
-        const snapshot = firstSnapshot ?? seal()
+        const snapshot = firstSnapshot ?? (await seal())
         firstSnapshot = undefined
         return pass(snapshot, isDue, held)
       },
@@ -349,7 +397,7 @@ async function settleUniversal(
     const { out, plaintexts, judged } = last.settled
     standing = standingCandidateOf(out, judged)
     const discharged = siblings === last ? [] : (siblings?.discharged ?? [])
-    return withTacticLoopEnd(consume(out, plaintexts), {
+    return withTacticLoopEnd(stagedReadRefusalOf(consume(out, plaintexts), scope, onCounter), {
       end: last.end,
       discharged: [...discharged, ...last.discharged],
     })

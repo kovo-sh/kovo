@@ -49,7 +49,8 @@ import {
   ORIGIN,
   silentSweep,
 } from './helpers/live-witness-round.ts'
-import { multipartWireOf } from './helpers/multipart-wire.ts'
+import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
+import { sealedBodyOf } from './helpers/multipart-wire.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -110,9 +111,13 @@ describe('file_boundary: upload, then extract', () => {
       ]),
       fsSentinels: labFsSentinelPortOf(mount, 'unused'),
       send: async (_persona: string, req: RuntimeHttpRequest) => {
-        const wire = req.multipartParts && multipartWireOf(req.multipartParts)
-        const headers = { ...req.headers, ...(wire && { 'content-type': wire.contentType }) }
-        const body = wire ? new Uint8Array(wire.bytes) : req.body
+        const staged = stageOutboundHeaders({})
+        const wire = req.multipartParts && sealedBodyOf(req, staged)
+        const headers = {
+          ...req.headers,
+          ...(wire && { 'content-type': staged['content-type'] ?? '' }),
+        }
+        const body = wire ? new Uint8Array(wire) : req.body
         const res = await fetch(req.url, { method: req.method, headers, body })
         return {
           status: res.status,

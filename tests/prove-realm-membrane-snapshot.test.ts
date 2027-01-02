@@ -385,12 +385,12 @@ describe('prove realm membrane snapshot: host dispatch entries (prepareExchange,
 
   it('kovo.ws: an own toString never runs on the host; a throwing getter stays a script error', async () => {
     const spun = await runScript(
-      `await kovo.ws('alice', '/ws', { headers: { 'x-a': { toString() { for (;;) {} } } } })`,
+      `await kovo.ws('alice', { url: '/ws', headers: { 'x-a': { toString() { for (;;) {} } } } })`,
       500,
     )
     assert.equal(spun.out.reasonCode, 'sandbox_api_misuse')
     assert.ok(
-      (spun.out.hint ?? '').includes('args[2].headers.x-a.toString is a function'),
+      (spun.out.hint ?? '').includes('args[1].headers.x-a.toString is a function'),
       String(spun.out.hint),
     )
     checkPerfBudget({
@@ -400,7 +400,7 @@ describe('prove realm membrane snapshot: host dispatch entries (prepareExchange,
       budgetMs: 5_000,
     })
     const thrown = await runScript(`
-      try { await kovo.ws('alice', '/ws', { get headers() { throw new Error('boom') } }) } catch (e) {
+      try { await kovo.ws('alice', { url: '/ws', get headers() { throw new Error('boom') } }) } catch (e) {
         console.log('msg', e.message)
       }
     `)
@@ -520,16 +520,19 @@ describe('prove realm membrane: live page arguments run script code only under t
   /** One explore script over a live page; every load or action reaching the browser port lands in `reached`. */
   async function pageRound(script: string, timeoutMs = 30_000) {
     const reached: unknown[] = []
-    const port = withRenderedLivePages({
-      visitPage: async (_persona, url) => {
-        reached.push(url)
+    const port = withRenderedLivePages(
+      {
+        visitPage: async (_persona, url) => {
+          reached.push(url)
+          throw new Error('port reached')
+        },
+      },
+      undefined,
+      (_persona, actions) => {
+        reached.push(actions)
         throw new Error('port reached')
       },
-      runSession: async (_persona, _url, steps) => {
-        reached.push(steps)
-        throw new Error('port reached')
-      },
-    })
+    )
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'realm-live-page',

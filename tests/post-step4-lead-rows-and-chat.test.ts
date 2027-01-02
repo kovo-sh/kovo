@@ -360,7 +360,7 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
     [
       ['Prepare the review (pass 2)', 'not reached'],
       ['Review the leads (pass 2)', 'not reached'],
-      ['Write the results (pass 2)', 'partly recorded'],
+      ['Write the results (pass 2)', 'ok'],
     ],
   )
   const ids = rowsOf(phases).map(row => row.id)

@@ -61,7 +61,9 @@ export function sendPageHop<T>(hop: RecoverablePageHop, send: () => Promise<T>):
       const sendHop = resendingExploreReset(send, { method, hopCustody }, signal, () => undefined)
       if (!worthWaitingFor(hop)) return sendHop()
       const policyOf = resolveOriginRecoveryPolicies(normalizeRunKey(hop.runId), hop.runtime())
-      return sendThroughOriginRecovery(sendHop, resendScopeOf(false), signal, policyOf(hop), onWait)
+      const args = [sendHop, resendScopeOf(false), signal, policyOf(hop), onWait] as const
+      // The broker throws what it refuses, so a hop that settled was asked.
+      return sendThroughOriginRecovery(...args, () => null)
     }
     default:
       return assertNever(round, 'RuntimeHopRound')

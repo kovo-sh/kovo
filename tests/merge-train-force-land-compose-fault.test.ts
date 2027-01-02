@@ -140,7 +140,7 @@ test('a ticket that changes while its tip composes lands nothing, and says what 
       edit(s.queueFile, e => void (e.failedMainSha = 'c'.repeat(40)))
       const again = enqueueBranch(
         { branch: BRANCH, sha: s.sha, mainSha: s.base },
-        { file: s.queueFile },
+        { file: s.queueFile, repo: s.repo },
       )
       assert.equal(again.enqueued, true)
     },

@@ -5,7 +5,7 @@
 import { isLabProject } from '../../../domain/project-inputs.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
-import { environmentModes, normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
@@ -15,11 +15,11 @@ const unionOf = (
   field: 'targetOrigins' | 'authOrigins' | 'assetOrigins',
 ): string[] => [...new Set(policies.flatMap(policy => [...(policy[field] ?? [])]))]
 
-/** Every origin some run approved, and the strictest mode (`environmentModes` order). */
+/** Every origin some run approved. */
 function unionScope(policies: readonly [ScopePolicy, ...ScopePolicy[]]): ScopePolicy {
   if (policies.length === 1) return policies[0]
   return {
-    mode: environmentModes.find(mode => policies.some(policy => policy.mode === mode))!,
+    mode: 'ephemeral_lab',
     targetOrigins: unionOf(policies, 'targetOrigins'),
     authOrigins: unionOf(policies, 'authOrigins'),
     assetOrigins: unionOf(policies, 'assetOrigins'),
@@ -53,6 +53,8 @@ export function resolveBrowserRefresherHostInputs(
   const activeRunIds = boundaryRows.nonTerminalProjectRunIds(project.id)
 
   const projectTargetOrigins = (): string[] => {
+    // An older draft with a site outside every lab is never sent a request.
+    if (!isLabProject(project)) return []
     const firstParty = boundaryRows
       .projectAssetOrigins(project.id)
       .filter(asset => !asset.thirdParty)
@@ -74,7 +76,7 @@ export function resolveBrowserRefresherHostInputs(
   const scopePolicy: ScopePolicy =
     first === undefined
       ? {
-          mode: isLabProject(project) ? 'ephemeral_lab' : 'prod_readonly',
+          mode: 'ephemeral_lab',
           targetOrigins: projectTargetOrigins(),
           authOrigins: [...(approvedIdpOrigins ?? [])],
         }

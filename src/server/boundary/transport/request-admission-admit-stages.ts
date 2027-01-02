@@ -2,7 +2,7 @@
  * Context types and the `this`-free stages of `RequestAdmissionEngine.admit` (split from the
  * `request-admission.ts` facade; orchestrated by `RequestAdmissionAdmitBase` in `request-admission-admit.ts`):
  * destructive/multipart/auth-mutation payload screening (steps 5-6), the ScopePolicy + tier + approval policy +
- * lease + sandbox allowlist contract (step 9), and the Tier 3 state-change approval gate.
+ * contract (step 9), and the Tier 3 state-change approval gate.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
@@ -25,7 +25,6 @@ import {
   isSyntheticAuthMutation,
   resolveSyntheticApiKeyHeaderName,
 } from './request-admission-headers.ts'
-import { matchesSandboxWriteAllowlist } from './request-admission-scope.ts'
 import type {
   AdmissionDecision,
   AdmissionOutcome,
@@ -33,7 +32,6 @@ import type {
   AdmissionRequest,
   AdmissionRequestKind,
   AdmissionTier,
-  GrantApprovalContext,
   RequestMutationClassification,
 } from './request-admission-types.ts'
 
@@ -49,7 +47,6 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
   switch (code) {
     case 'auth_origin_active_probe':
     case 'asset_origin_active_probe':
-    case 'readonly_environment':
       return code
     case 'invalid_path':
       return 'malformed_path'
@@ -59,10 +56,9 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
   }
 }
 
-/** Internal `admit` options (static pre-flight runs static checks without consuming hooks). */
+/** Internal `admit` options: a static pre-flight (`evaluateConsumingHooks: false`) uses up no approval. */
 export interface AdmitInternalOptions {
   evaluateConsumingHooks?: boolean
-  budgetWeight?: number
 }
 
 export type AdmissionDecisionBuilder = (
@@ -89,11 +85,10 @@ export interface AdmitTargetContext {
   readonly initialOrigin: CanonicalOrigin
   readonly url: URL
   readonly normalizedPath: string
-  readonly approvalMeta: GrantApprovalContext
   readonly effectiveScopePolicy: ScopePolicy | undefined
 }
 
-/** Adds the canonical path & query once path, origin scope, and explicit denylist checks pass (step 4). */
+/** Adds the canonical path & query once path and origin scope checks pass (step 4). */
 export interface AdmitUrlContext extends AdmitTargetContext {
   readonly canonical: string
   readonly target: AdmittedRequestTarget
@@ -124,7 +119,6 @@ export interface AdmitClassifiedContext extends AdmitPayloadContext {
 
 /** ScopePolicy contract outcome handed to the state-change approval gate. */
 export interface AdmitContractResult {
-  readonly contractApproved: boolean
   readonly approvedReasonCode: AdmissionReasonCode
   readonly approvedRule: string
 }
@@ -310,122 +304,28 @@ export function admitRequestPayload(
   return { ...ctx, hasMultipartParts, uploadBody }
 }
 
-/** ScopePolicy + Tier + Approval Policy + Leases + SandboxWriteAllowlist contract (step 9). */
+/** ScopePolicy contract (step 9): its refusal, or the reason and rule that admit a request which changes no state. */
 export function admitScopeContract(
   ctx: AdmitClassifiedContext,
 ): AdmissionDecision | AdmitContractResult {
-  const {
-    request,
-    grant,
-    kind,
-    normalizedMethod,
-    capabilityTier,
-    build,
-    localLab,
-    initialOrigin,
-    url,
-    normalizedPath,
-    approvalMeta,
-    effectiveScopePolicy,
-    canonical,
-    normalizedHeaders,
-    confirmedGraphqlEndpoints,
-    classification,
-  } = ctx
-  let contractApproved = false
-  let approvedReasonCode: AdmissionReasonCode = classification.isReadOnly
-    ? 'allowed_read_only'
-    : classification.isVerifiedGraphqlRead
-      ? 'allowed_graphql_readonly'
-      : 'allowed'
-  let approvedRule = classification.isReadOnly
-    ? 'method:read_only'
-    : classification.isVerifiedGraphqlRead
-      ? 'graphql:verified_readonly'
-      : 'grant_scope'
-
+  const { request, kind, build, localLab, initialOrigin, url, normalizedPath } = ctx
+  const { effectiveScopePolicy, classification } = ctx
   if (effectiveScopePolicy) {
     const scopeDecision = evaluateScopeRequest(effectiveScopePolicy, {
       origin: initialOrigin,
-      method: normalizedMethod,
-      pathAndQuery: canonical,
+      method: ctx.normalizedMethod,
+      pathAndQuery: ctx.canonical,
       body: request.body ?? null,
-      headers: normalizedHeaders ?? {},
-      ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
+      headers: ctx.normalizedHeaders ?? {},
       ...(request.redirectHop !== undefined ? { redirectHop: request.redirectHop } : {}),
       surface: request.surface ?? (kind === 'browser' ? 'browser' : 'broker'),
     })
-    const contractApplies = effectiveScopePolicy.mode !== 'ephemeral_lab'
-    const sandboxPostAllowed =
-      !classification.hasMultipart &&
-      !classification.hasCompressedBody &&
-      !classification.hasOverrideRisk &&
-      normalizedMethod === 'POST' &&
-      capabilityTier === 2 &&
-      grant.sandboxWriteAllowlist !== undefined &&
-      ctx.target.kind === 'canonical' &&
-      matchesSandboxWriteAllowlist(
-        initialOrigin,
-        url.pathname,
-        canonical,
-        grant.sandboxWriteAllowlist,
-      )
-
-    if (scopeDecision.allowed) {
-      if (classification.isReadOnly || classification.isVerifiedGraphqlRead) {
-        contractApproved = contractApplies
-        approvedReasonCode = classification.isVerifiedGraphqlRead
-          ? 'allowed_graphql_readonly'
-          : 'allowed_read_only'
-        approvedRule = classification.isVerifiedGraphqlRead
-          ? 'scope_policy:graphql_readonly'
-          : 'scope_policy:read_only'
-      } else if (approvalMeta.explicitEnvironmentMode) {
-        // Method-override carriers, over-cap (>64 KiB) bodies, and unscannable bodies MUST escalate
-        // through `isStateChangeApproved`, unless policy is explicitly `yolo`.
-        contractApproved =
-          contractApplies &&
-          (!classification.hasOverrideRisk || approvalMeta.effectivePolicy === 'yolo')
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_environment_contract'
-          approvedRule = `scope_policy:${effectiveScopePolicy.mode}`
-        }
-      } else if (contractApplies && approvalMeta.effectivePolicy === 'yolo') {
-        contractApproved = true
-        approvedReasonCode = 'allowed_environment_contract'
-        approvedRule = 'approval_policy:yolo'
-      }
-      // Every other state-changing request goes through `isStateChangeApproved`.
-    } else {
-      // Only a Tier-2 project `sandboxWriteAllowlist` lets a non-multipart POST past a read-only environment.
-      if (scopeDecision.code !== 'readonly_environment' || !sandboxPostAllowed) {
-        return build(
-          'deny',
-          scopeDenialReasonCode(scopeDecision.code),
-          `scope_policy:${scopeDecision.code}`,
-          scopeDecision.reason,
-          {
-            normalizedOrigin: initialOrigin,
-            normalizedPath,
-            localLab,
-            parsedUrl: url,
-            classification,
-          },
-        )
-      }
-    }
-
-    if (
-      contractApproved &&
-      !classification.isReadOnly &&
-      !classification.isVerifiedGraphqlRead &&
-      capabilityTier < 3
-    ) {
+    if (!scopeDecision.allowed) {
       return build(
         'deny',
-        'tier_insufficient',
-        'tier:mutation_requires_autonomous',
-        `Method ${normalizedMethod} requires Tier 3 (approval-gated state validation).`,
+        scopeDenialReasonCode(scopeDecision.code),
+        `scope_policy:${scopeDecision.code}`,
+        scopeDecision.reason,
         {
           normalizedOrigin: initialOrigin,
           normalizedPath,
@@ -436,7 +336,20 @@ export function admitScopeContract(
       )
     }
   }
-  return { contractApproved, approvedReasonCode, approvedRule }
+  // Every state-changing request goes on to `isStateChangeApproved`.
+  if (classification.isVerifiedGraphqlRead)
+    return {
+      approvedReasonCode: 'allowed_graphql_readonly',
+      approvedRule: effectiveScopePolicy
+        ? 'scope_policy:graphql_readonly'
+        : 'graphql:verified_readonly',
+    }
+  if (classification.isReadOnly)
+    return {
+      approvedReasonCode: 'allowed_read_only',
+      approvedRule: effectiveScopePolicy ? 'scope_policy:read_only' : 'method:read_only',
+    }
+  return { approvedReasonCode: 'allowed', approvedRule: 'grant_scope' }
 }
 
 const STATE_CHANGE_APPROVED = { kind: 'approved' } as const
@@ -487,28 +400,18 @@ export function admitStateChange(
     multipartKind,
     hostFloor,
   } = ctx
-  const { contractApproved } = contract
   let { approvedReasonCode, approvedRule } = contract
   if (
-    !contractApproved &&
-    ((!classification.isReadOnly && !classification.isVerifiedGraphqlRead) ||
-      classification.hasMultipart)
+    (!classification.isReadOnly && !classification.isVerifiedGraphqlRead) ||
+    classification.hasMultipart
   ) {
-    const sandboxPostAllowed =
+    const labPostAllowed =
       !classification.hasMultipart &&
       !classification.hasCompressedBody &&
       !classification.hasOverrideRisk &&
       normalizedMethod === 'POST' &&
       capabilityTier === 2 &&
-      (grant.sandboxWriteAllowlist !== undefined
-        ? ctx.target.kind === 'canonical' &&
-          matchesSandboxWriteAllowlist(
-            initialOrigin,
-            url.pathname,
-            canonical,
-            grant.sandboxWriteAllowlist,
-          )
-        : localLab)
+      localLab
 
     const approvalContext: StateChangeApprovalContext = {
       personaHandle: request.personaHandle ?? null,
@@ -535,22 +438,18 @@ export function admitStateChange(
       approvalContext,
     }
 
-    if (sandboxPostAllowed) {
-      // An operator's allowlist names the route; the local-lab default names none, so the hop's custody decides.
-      const decision =
-        grant.sandboxWriteAllowlist === undefined
-          ? localLabDefaultDecision(initialOrigin, normalizedMethod, canonical, approvalContext)
-          : STATE_CHANGE_APPROVED
+    if (labPostAllowed) {
+      // The local-lab default names no route, so the hop's custody decides.
+      const decision = localLabDefaultDecision(
+        initialOrigin,
+        normalizedMethod,
+        canonical,
+        approvalContext,
+      )
       if (decision.kind === 'denied')
         return build('deny', decision.reason, decision.reason, decision.message, denialFacts)
-      approvedReasonCode =
-        grant.sandboxWriteAllowlist !== undefined
-          ? 'allowed_sandbox_allowlist'
-          : 'allowed_local_lab'
-      approvedRule =
-        grant.sandboxWriteAllowlist !== undefined
-          ? 'sandbox_write_allowlist'
-          : 'local_lab:tier2_post'
+      approvedReasonCode = 'allowed_local_lab'
+      approvedRule = 'local_lab:tier2_post'
     } else {
       if (capabilityTier < 3) {
         return build(

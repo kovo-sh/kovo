@@ -2,7 +2,7 @@
   "id": "r3-05-mass-assign-elevated-role-dependent-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-elevated-role-dependent-fp",
-  "description": "R3-05 restricted-field premise gate rejecting FP (authority_twin_mass_assign): elevated writer backed only by a role-dependent declared restriction. r305Pins carry the FP variant (must reject with authority_twin_mass_assign_elevated_writer_role_dependent_premise) plus its confirming clean twin.",
+  "description": "R3-05 restricted-field premise gate rejecting FP (authority_twin_mass_assign): elevated writer backed only by a role-dependent restriction (a closed request schema that omits the field). r305Pins carry the FP variant (must reject with authority_twin_mass_assign_elevated_writer_role_dependent_premise) plus its confirming clean twin.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -228,7 +228,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "whitebox_declared_restriction",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -237,9 +237,10 @@
           "fieldPath": [
             "role"
           ],
-          "file": "app/controllers/users_controller.rb",
-          "line": 18,
-          "restriction": "permit_allowlist_excludes_field"
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
         }
       }
     },
@@ -349,7 +350,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "whitebox_declared_restriction",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -358,9 +359,10 @@
           "fieldPath": [
             "role"
           ],
-          "file": "app/controllers/users_controller.rb",
-          "line": 18,
-          "restriction": "permit_allowlist_excludes_field"
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
         },
         "transcript": []
       }

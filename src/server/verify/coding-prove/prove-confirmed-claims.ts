@@ -2,6 +2,7 @@
  * The confirmed claims of one proof (`layer: verify`, pure): each distinct kernel confirmation its rounds share, as its own
  * verdict with its own receipt and its own decisive probe. The first is the proof's verdict; the rest stand beside it.
  */
+import { antiForgeryWritesOf } from '../../boundary/transport/broker-anti-forgery-fields.ts'
 import type {
   ConfirmedProofClaim,
   SettledProofClaim,
@@ -54,7 +55,7 @@ function confirmationsOf(result: RoundExecutionResult): readonly Confirmation[] 
 function receiptOnFactLog(
   { result: { receipt }, attempt }: ConfirmedRound,
   factLog: HostFactLog | undefined,
-): RoundExecutionResult['receipt'] | null {
+): Readonly<Record<string, unknown>> | null {
   if (receipt === undefined) return null
   if (factLog === undefined || confirmedChainCompositeOf(receipt) !== null) return receipt
   const cited = receiptExchangeIdsOf(receipt)
@@ -122,6 +123,7 @@ export function confirmedClaimsOf(
           round1: receiptOnFactLog({ ...first, result: r1.result }, factLog),
           round2: second === null ? null : receiptOnFactLog({ ...second, result }, factLog),
         },
+        antiForgeryWrites: antiForgeryWritesOf(first.attempt.exchanges),
       },
     }
   }

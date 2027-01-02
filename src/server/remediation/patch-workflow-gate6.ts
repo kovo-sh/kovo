@@ -20,6 +20,7 @@ import { invertUnifiedDiff, parseUnifiedDiff } from '../unified-diff.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import { retestProveScript } from '../verify/coding-prove/retest-prove-script.ts'
 import { retestReplaySpec } from '../verify/replay/replay-verifier.ts'
+import { retestReasonText } from '../verify/replay/retest-broker-request.ts'
 import {
   evaluateGate6BaselineDecision,
   settleGate6TrialOutcome,
@@ -387,7 +388,7 @@ async function runProveScriptGate6Trial(
     recordGate6(
       st,
       false,
-      `Dynamic prove-script retest inconclusive: the unpatched control did not reproduce (${control.verdict}: ${control.reasonCode}).`,
+      `Dynamic prove-script retest inconclusive: the unpatched control did not reproduce (${control.verdict}: ${retestReasonText(control.reasonCode)}).`,
     )
     return
   }
@@ -408,7 +409,7 @@ async function runProveScriptGate6Trial(
     still_reproduced: () =>
       `Prove script still reproduced on the patched lab (${retest.reasonCode}); the kernel re-confirmed the finding.`,
     retest_inconclusive: () =>
-      `Dynamic prove-script retest inconclusive on the patched lab (${retest.reasonCode}).`,
+      `Dynamic prove-script retest inconclusive on the patched lab (${retestReasonText(retest.reasonCode)}).`,
   }
   applyGate6Decision(trial, decision, summaries[decision.reasonCode](), replay)
 }

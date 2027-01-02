@@ -79,6 +79,7 @@ const BOB = `/api/users/${BOB_ID}`
 const NOTE = '/api/notes/n-1'
 const TRANSIENT = [
   'fork_volume_clone_failed',
+  'fork_helper_image_missing',
   'run_disposed',
   'not_started',
   'db_discovery_incomplete',
@@ -199,7 +200,6 @@ const browserOver = (
   kind: 'bound',
   forRound: () => ({
     visitPage: () => Promise.reject(new Error('unused')),
-    runSession: () => Promise.reject(new Error('unused')),
     openLivePage: () => Promise.reject(new Error('unused')),
   }),
   crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
@@ -253,7 +253,6 @@ function writingBrowser(write: string) {
     kind: 'bound',
     forRound: () => ({
       visitPage: visit,
-      runSession: (p, u, _steps, o) => visit(p, u, o),
       openLivePage: async (_persona, o) => {
         await pageWrites(o.requestGuard, origin)
         return {

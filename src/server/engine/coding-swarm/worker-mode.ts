@@ -55,6 +55,8 @@ const AUDITOR_LINE =
   "`kovo-board lead <area> --at <file:line> --route 'METHOD /path' <text>`. " +
   'Separate endpoints are separate leads. Repeat --at and --route on one lead only for one chain that spans several ' +
   'files or requests, such as a stored write and the read that serves it, the request that carries the input first. ' +
+  'When your area produces a token, a stored file or a state change that nothing you read there consumes, search ' +
+  '`/kovo-shared/source-routes.jsonl` for the route that consumes it and post one lead that names both routes. ' +
   'Route not known yet: post with --at alone. The text says briefly what looks wrong and why.'
 
 /** What a prover that has not read the lead's code does first. */
@@ -102,7 +104,7 @@ const PROVER_LINE =
   PROVE_LEAD_STEPS +
   OWN_FLAW_LINE
 
-/** The duty line of a prover forked from its auditor: that source is read, so only the live proof is left. */
+/** The duty line of a prover forked from the worker that read its lead's source (`isSameAreaLeadFork`): only the live proof is left. */
 export const FORKED_PROVER_LINE =
   '[prover] Settle the lead this brief names; without one, take an open one of your area (`kovo-board leads --open`), or ' +
   'post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that has it) ' +

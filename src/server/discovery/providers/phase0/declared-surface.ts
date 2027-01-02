@@ -7,9 +7,9 @@
 import type { ParamLocation } from '../../../../domain.ts'
 import { assertNever } from '../../../../shared/run-status.ts'
 import type { Grant } from '../../../boundary/transport/broker.ts'
+import { isSecretWorkspacePath } from '../../../core/fs/secret-workspace-path.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
-import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
 import {
   type DeclaredSecurity,
@@ -19,8 +19,8 @@ import {
   readDeclaredSpecDocument,
   type ServerMountGap,
 } from '../../graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../../graph/world-graph-openapi-body.ts'
-import { phase0MountedRepos } from './repo-files.ts'
+import { declaredBodyFieldPaths } from '../../graph/world-graph-openapi-body.ts'
+import { repoQualifiedPath } from '../code-routes.ts'
 import { upsertSurfaceParam } from './surface-classifier.ts'
 import { withRepoRelativeCodeLocations } from './static-route-merge.ts'
 import { extractStaticSdlRoutes } from './static-routes.ts'
@@ -36,7 +36,8 @@ export interface DeclaredSurfaceInput {
   /** Origin scope: a declared server's origin receives rows only when the grant can read it. */
   readonly grant: Pick<Grant, 'canRead'>
   readonly reposDir: string | undefined
-  readonly staticSnapshot: StaticWorkspaceSnapshot | undefined
+  /** `owner/repo` of every mount under `reposDir`. */
+  readonly mountedRepos: readonly string[]
   readonly signal: AbortSignal
 }
 
@@ -88,7 +89,7 @@ function persistDeclaredDocument(
     const authRequirement = authRequirementOf(op.security)
     const slots: Array<{ name: string; location: ParamLocation }> = [
       ...op.params,
-      ...declaredBodySlots(op.bodies),
+      ...declaredBodyFieldPaths(op.bodies),
     ]
     for (const { origin, routePath } of placeDeclaredRoute(op, scope.targets, scope.inScope)
       .routes) {
@@ -114,16 +115,20 @@ function persistDeclaredDocument(
 
 /**
  * Repo GraphQL SDL operations on every readable target origin, as path-less `#gql:<kind>:<field>` rows: no transport row is
- * stored, because no request has shown which path serves the schema.
+ * stored, because no request has shown which path serves the schema. An operation of a document whose path custody
+ * withholds is kept without its location: the path must not reach a worker.
  */
-function persistRepoSdlRoutes(input: DeclaredSurfaceInput): {
+function persistRepoSdlRoutes(
+  input: DeclaredSurfaceInput,
+  reposDir: string,
+): {
   readonly rows: number
   readonly unread: number
 } {
-  const { storage, runId, scopeRevision, reposDir, staticSnapshot } = input
+  const { storage, runId, scopeRevision } = input
   const { routes, unread } = withRepoRelativeCodeLocations(
-    extractStaticSdlRoutes(reposDir ?? '', staticSnapshot),
-    phase0MountedRepos(reposDir, staticSnapshot),
+    extractStaticSdlRoutes(reposDir),
+    input.mountedRepos,
   )
   const origins = input.origins.filter(origin => input.grant.canRead(origin))
   for (const origin of origins) {
@@ -139,7 +144,7 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput): {
         source: 'repo_ast',
         framework,
         sinkKinds,
-        codeLocation,
+        codeLocation: isSecretWorkspacePath(repoQualifiedPath(codeLocation)) ? null : codeLocation,
         authRequirement,
         ownershipGuard,
       })
@@ -181,6 +186,10 @@ export function declaredReadWarnings(read: DeclaredReadCompleteness): string[] {
         notes.push(`${read.incompleteBodies} request body schema(s) could not be read in full`)
       if (read.serverMountGaps.length > 0)
         notes.push(`some spec servers were not fully read: ${read.serverMountGaps.join(', ')}`)
+      if (read.refusedPathKeys > 0)
+        notes.push(
+          `${read.refusedPathKeys} spec path(s) are not well-formed routes and were refused`,
+        )
       if (read.unreadSdlDocuments > 0)
         notes.push(`${read.unreadSdlDocuments} GraphQL schema file(s) could not be read`)
       return notes
@@ -212,6 +221,7 @@ export async function ingestDeclaredSurface(
   if (origins.length === 0) return { ...summary, completeness: { kind: 'complete' } }
   let unresolvedRefs = 0
   let incompleteBodies = 0
+  let refusedPathKeys = 0
   let unreadSdlDocuments = 0
   const serverMountGaps = new Set<ServerMountGap>()
   for (const spec of storage.listProjectSpecsFull(storage.run(runId).projectId)) {
@@ -242,17 +252,22 @@ export async function ingestDeclaredSurface(
     summary.params += persisted.params
     unresolvedRefs += persisted.gaps.unresolvedPathRefs
     incompleteBodies += persisted.gaps.incompleteBodies
+    refusedPathKeys += persisted.gaps.refusedPathKeys
     for (const gap of persisted.gaps.serverMountGaps) serverMountGaps.add(gap)
   }
   // SDL rows describe the GraphQL transport, never a REST surface: counted in `sdlRoutes` only, so they never gate an
   // origin's runtime OpenAPI / Swagger probe (`endpointsByOrigin` feeds `staticRowsByOrigin`).
-  if (input.reposDir || input.staticSnapshot) {
-    const sdl = persistRepoSdlRoutes(input)
+  if (input.reposDir) {
+    const sdl = persistRepoSdlRoutes(input, input.reposDir)
     summary.sdlRoutes = sdl.rows
     unreadSdlDocuments = sdl.unread
   }
   const partial =
-    unresolvedRefs > 0 || incompleteBodies > 0 || serverMountGaps.size > 0 || unreadSdlDocuments > 0
+    unresolvedRefs > 0 ||
+    incompleteBodies > 0 ||
+    serverMountGaps.size > 0 ||
+    refusedPathKeys > 0 ||
+    unreadSdlDocuments > 0
   return {
     ...summary,
     completeness: partial
@@ -261,6 +276,7 @@ export async function ingestDeclaredSurface(
           unresolvedRefs,
           incompleteBodies,
           serverMountGaps: [...serverMountGaps],
+          refusedPathKeys,
           unreadSdlDocuments,
         }
       : { kind: 'complete' },

@@ -15,6 +15,12 @@ export interface HydratableEntry {
   op?: string
   seq?: number
   timestampMs?: number
+  /**
+   * The exchange's host order on the run's ONE dispatch counter (`prove-origin-dispatch-ledger.ts`), across every round:
+   * the step its request was admitted to the wire and the step its response had landed. Absent = a writer that stamps none.
+   */
+  runSentOrder?: number
+  runDoneOrder?: number
   origin?: string
   actorPersona?: string | null
   actorRoleLabel?: string | null

@@ -7,7 +7,8 @@
  *    canary, and from then on the same refusal bracket holds around a probe that shows the second canary (no stale copy).
  * In both, a credential-free copy of the probe is refused and no unlisted hop ran inside the bracket. Everything else
  * leaves the policy open for Tier 2: a route that never refused, a semantic argument, or no canonical 401 / 403. A 404 is
- * no refusal (a lagging replica or a deleted object answers it too), and a refused write says nothing about reading.
+ * no refusal (a lagging replica or a deleted object answers it too), and a refused write says nothing about reading. A
+ * refusal with `Retry-After` may be a throttle.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
@@ -23,8 +24,9 @@ import { foldUnreservedEscapes } from '../support/request-plane-diffs.ts'
 import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzEffectInput, AuthzEffectResult } from './authz-effect-witness.ts'
-import { evaluateAuthzEffectWitness } from './authz-effect-witness.ts'
+import { evaluateAuthzEffectWitness, requestCarriesCredit } from './authz-effect-witness.ts'
 import type { AuthzVerdict, FramingDeltaKind, ScopeProofMode } from './types.ts'
+import { mayBeThrottle } from './wire-rbac-core.ts'
 
 type Hop = SightingExchange
 type Round = AuthzEffectInput['round']
@@ -143,10 +145,6 @@ function isFraming(round: Round, kind: FramingDeltaKind, plain: Hop, framed: Hop
       const single = !Array.isArray(jsonBody(plain)) && canonical?.aliased === false
       return single && slots.length > 0 && slots.every(m => m?.key === canonical.key)
     }
-    // Two readings each: a server may take the first key, or ignore the override and run the bare method's own operation.
-    case 'duplicate_json_key':
-    case 'method_override':
-      return false
     case 'content_type_or_next_action_framing': {
       const [x, y] = [flatFields(plain), flatFields(framed)]
       const recoded = x !== null && y !== null && x.media !== y.media && x.key === y.key
@@ -173,6 +171,7 @@ function reading(round: Round, x: Hop, canaries: readonly string[]) {
   if (decoded.outcome !== 'denied') return 'unproven'
   const { denial: d, cleanTypedEnvelope: clean } = decoded
   if (d.basis === 'auth_redirect') return 'login'
+  if (mayBeThrottle(view, x)) return 'unproven'
   const typed = d.basis === 'structured_code' && d.isTableCode && clean
   return d.basis === 'http_status' || typed ? 'denied' : 'unproven'
 }
@@ -205,7 +204,8 @@ function flipPlant(round: Round, s: Flip, plant: Hop, live: Hop, first: Hop): Ho
   // Only the post-flip plant ever sent the canary: no earlier copy, and no echo of the prober's own.
   const soleSender = ledger.every(x => sends(round, x, canary) === (x === planted))
   const ordered = inOrder(round, [plant, live, flip, planted, first])
-  return ownerWrites && soleSender && ordered ? planted : null
+  const sent = soleSender && requestCarriesCredit(planted, canary)
+  return ownerWrites && sent && ordered ? planted : null
 }
 
 /** Why the scope arms do not prove the refusal (`null`: they do). */

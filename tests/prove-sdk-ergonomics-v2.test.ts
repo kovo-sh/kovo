@@ -7,6 +7,7 @@
  * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -79,14 +80,17 @@ const misuse =
     err.message.includes(needle)
 
 describe('uniform HTTP verb call forms', () => {
-  test('(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
+  test('(persona, url, opts) / (persona, { url, ... }) normalize identically; the one-object shape is refused', () => {
     const calls: unknown[][] = [
       ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
       ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
-      [{ method: 'POST', persona: 'alice', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
     ]
     const normalized = calls.map(a => normalizeProveHttpCall(...a))
-    assert.equal(normalized.length, 3)
+    assert.equal(normalized.length, 2)
+    assert.throws(
+      () => normalizeProveHttpCall({ persona: 'alice', url: '/api/x' }),
+      misuse('expected (persona, url, options?) or (persona, req)'),
+    )
     for (const n of normalized) assert.deepEqual(n, normalized[0])
     assert.equal(normalized[0]!.req.method, 'POST')
     assert.equal(normalized[0]!.req.csrf, 'omit')
@@ -96,7 +100,6 @@ describe('uniform HTTP verb call forms', () => {
     for (const call of [
       ['alice', '/api/x', { role: 'probe' }],
       ['alice', { url: '/api/x', role: 'control' }],
-      [{ persona: 'alice', url: '/api/x', role: 'afterRead' }],
     ] as unknown[][])
       assert.throws(
         () => normalizeProveHttpCall(...call),
@@ -109,29 +112,24 @@ describe('uniform HTTP verb call forms', () => {
   })
 })
 
-describe('kovo.ws call forms', () => {
-  test('(persona, url, opts) normalizes like (persona, { url, ...opts }) and ({ persona, url, ...opts })', () => {
-    const opts = { protocol: 'graphql-transport-ws', timeoutMs: 500 }
-    const a = normalizeProveWsCall('alice', '/ws', opts)
-    assert.deepEqual(a, normalizeProveWsCall('alice', { url: '/ws', ...opts }))
-    assert.deepEqual(a, normalizeProveWsCall({ persona: 'alice', url: '/ws', ...opts }))
-    assert.equal(a.url, '/ws')
-    assert.equal(a.persona, 'alice')
-  })
-
-  test('the 3-arg form fails closed on conflicts, a non-object 3rd argument and a 4th argument', () => {
+describe('kovo.ws call form', () => {
+  test('(user, req) is the one shape: every retired or malformed shape fails closed', () => {
+    const req = { url: '/ws', protocol: 'graphql-transport-ws', timeoutMs: 500 }
+    assert.deepEqual(normalizeProveWsCall('alice', req), { ...req, persona: 'alice' })
+    const { url, ...opts } = req
+    for (const call of [
+      ['alice', url],
+      ['alice', url, opts],
+      [{ persona: 'alice', ...req }],
+      ['alice', req, {}],
+    ] as unknown[][])
+      assert.throws(() => normalizeProveWsCall(...call), misuse('expected (user, { url, ... })'))
     assert.throws(
-      () => normalizeProveWsCall('alice', '/ws', { url: '/other' }),
-      misuse('url given twice'),
+      () => normalizeProveWsCall('alice', { ...req, persona: 'bob' }),
+      misuse('the user is the 1st argument'),
     )
     assert.throws(
-      () => normalizeProveWsCall('alice', '/ws', { persona: 'bob' }),
-      misuse('persona given twice'),
-    )
-    assert.throws(() => normalizeProveWsCall('alice', '/ws', 'x'), misuse('3 arguments must be'))
-    assert.throws(() => normalizeProveWsCall('alice', '/ws', {}, {}), misuse('at most 3 arguments'))
-    assert.throws(
-      () => normalizeProveWsCall('alice', '/ws', { bogus: 1 }),
+      () => normalizeProveWsCall('alice', { ...req, bogus: 1 }),
       misuse('unknown option key(s): bogus'),
     )
   })
@@ -223,7 +221,7 @@ describe('structured mints', () => {
 describe('browser session and page C-8 options', () => {
   const APP = 'http://127.0.0.1:9'
   /** The real grant binder over a browser that records each visit request it is handed. */
-  function grantOver(t: TestContext, seen: BrowserVisitRequest[]) {
+  function grantOver(t: TestContext, seen: BrowserVisitRequest[], runId: string) {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
@@ -241,6 +239,7 @@ describe('browser session and page C-8 options', () => {
       }),
     })
     const { grant } = realGrant(t, {
+      runId,
       origins: [APP],
       personas: [
         { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' },
@@ -251,7 +250,7 @@ describe('browser session and page C-8 options', () => {
   /** One explore script on the real prove host; every page it opened lands in `opened`. */
   async function pageRound(t: TestContext, script: string) {
     const opened: { dialogNonces: readonly string[]; viewport: unknown }[] = []
-    const rendered = withRenderedLivePages(grantOver(t, []))
+    const rendered = withRenderedLivePages(grantOver(t, [], randomUUID()))
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'prove-sdk-ergonomics-page',
@@ -277,26 +276,25 @@ describe('browser session and page C-8 options', () => {
     return { out: await host.runExploreScript({ script }), opened }
   }
 
-  test('session forwards attest / attestationNonce / timeoutMs exactly like visit', async t => {
+  test('a visit forwards attestationNonce / timeoutMs exactly, and adds nothing unasked', async t => {
     const seen: BrowserVisitRequest[] = []
-    const runtime = grantOver(t, seen)
+    const runId = randomUUID()
+    const runtime = grantOver(t, seen, runId)
     const base = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
     const attestationNonce = 'n0nce-'.padEnd(24, 'x')
     const armed = { ...base, attestationNonce, timeoutMs: 900 }
-    await runtime.runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], armed)
     await runtime.visitPage('alice', `${APP}/app`, armed)
-    await runtime.runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], base)
-    const { actions, ...session } = seen[0]!
-    assert.deepEqual(actions, [{ type: 'click', selector: '#go' }])
-    assert.deepEqual(session, {
-      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
-      ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
-    })
-    assert.deepEqual(seen[1], session)
-    assert.deepEqual(seen[2], {
-      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
-      ...{ requestGuard: UNGUARDED_REQUESTS, actions },
-    })
+    await runtime.visitPage('alice', `${APP}/app`, base)
+    assert.deepEqual(seen, [
+      {
+        ...{ runId, origin: APP, pathAndQuery: '/app', persona: 'alice' },
+        ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
+      },
+      {
+        ...{ runId, origin: APP, pathAndQuery: '/app', persona: 'alice' },
+        requestGuard: UNGUARDED_REQUESTS,
+      },
+    ])
   })
 
   test('a script page is armed with every minted browserExecNonce, no option needed', async t => {
@@ -336,7 +334,7 @@ describe('browser session and page C-8 options', () => {
   test('invalid options fail closed: a weak nonce or page option opens nothing', async t => {
     const seen: BrowserVisitRequest[] = []
     await assert.rejects(
-      grantOver(t, seen).runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], {
+      grantOver(t, seen, randomUUID()).visitPage('alice', `${APP}/app`, {
         ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
         attestationNonce: 'short',
       }),

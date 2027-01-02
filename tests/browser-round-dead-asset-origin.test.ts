@@ -86,7 +86,7 @@ async function appWithAssets(
     audit: (outcome: string, origin: string) => {
       if (outcome === 'circuit_open') onCircuitOpen(origin)
     },
-    scopePolicy: { mode: 'staging_isolated', targetOrigins, runId },
+    scopePolicy: { mode: 'ephemeral_lab', targetOrigins, runId },
   } as unknown as Grant
   const browser = bindLiveSeamBrowser(scoped, grant, targetOrigins, () => 'ex')
   const seam = createTestExecutionSeam({

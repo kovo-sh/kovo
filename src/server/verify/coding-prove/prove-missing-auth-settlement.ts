@@ -26,6 +26,7 @@ import {
 } from './prove-db-insert-bracket.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import { brokerVisitorReads, memberReadsOf } from './prove-missing-auth-witness.ts'
 import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
   ambiguousProbeTagRejection,
@@ -49,6 +50,7 @@ type AnonymousCreateClaim =
   | {
       readonly kind: 'sealed'
       readonly differential: DifferentialInput
+      readonly control: RecordedProveExchange | undefined
       readonly probe: RecordedProveExchange | undefined
       readonly resolvedPath: string | undefined
       readonly exchangeIds: readonly string[]
@@ -101,12 +103,14 @@ function armsOf(
   return { control: twin ?? authed.find(isServedWrite), probe }
 }
 
-/** The round's control / probe arms as the kernel differential's input, over host fact-log entries only. */
-function anonymousCreateClaimOf({
-  core,
-  state,
-  input,
-}: ProjectorSettlementContext): AnonymousCreateClaim {
+/**
+ * The round's control / probe arms as the kernel differential's input, over host fact-log entries only. `runReads`: reads
+ * of the run outside the round that showed a member the control's object.
+ */
+function anonymousCreateClaimOf(
+  { core, state, input }: ProjectorSettlementContext,
+  runReads: readonly string[] = [],
+): AnonymousCreateClaim {
   const pathTemplate = inferPathTemplate(input, state)
   const gap = (code: string, hint: string): AnonymousCreateClaim => ({
     kind: 'settled',
@@ -140,7 +144,7 @@ function anonymousCreateClaimOf({
   const armOverrides = new Map<string, ImpactStep['arm']>()
   if (control) armOverrides.set(control.exchangeId, 'control')
   if (probe) armOverrides.set(probe.exchangeId, 'probe')
-  const roundIds = new Set(recorded.map(e => e.exchangeId))
+  const roundIds = new Set([...recorded.map(e => e.exchangeId), ...runReads])
   const entries = (factLog.toReceiptTranscript({ armOverrides }).entries ?? []).filter(e =>
     roundIds.has(e.exchangeId),
   )
@@ -152,27 +156,55 @@ function anonymousCreateClaimOf({
     hostMints: round.canaries.map(c => c.plaintext),
   }
   return {
-    ...{ kind: 'sealed', differential, probe },
+    ...{ kind: 'sealed', differential, control, probe },
     resolvedPath: probe ? normalizePathTemplate(probe.path) : pathTemplate,
     exchangeIds: recorded.map(e => e.exchangeId),
   }
 }
 
 /**
- * Host preparation: the sealed claim, then (only when the pure differential refuses its probe) the DB insert bracket.
+ * The sealed claim once the host read the control's object signed out. The kernel names that object only when every other
+ * rule holds, so a round it refuses anyway sends nothing.
+ */
+async function withVisitorReads(
+  ctx: ProjectorSettlementContext,
+  claim: Extract<AnonymousCreateClaim, { readonly kind: 'sealed' }>,
+): Promise<AnonymousCreateClaim> {
+  const { control, differential } = claim
+  const object = assessMissingAuthenticationDifferential(differential).createdObject
+  const { evidence } = ctx.core
+  if (object === undefined || control === undefined || evidence.kind !== 'recorded') return claim
+  const { factLog } = evidence
+  const run = factLog.toReceiptTranscript().entries ?? []
+  const shown = memberReadsOf(factLog, run, control.exchangeId, object)
+  await brokerVisitorReads(ctx.core, ctx.state, control, object, shown)
+  return anonymousCreateClaimOf(
+    ctx,
+    shown.map(e => e.exchangeId),
+  )
+}
+
+/**
+ * Host preparation: the sealed claim, the control's object read signed out, then (only when the pure differential refuses its probe) the DB insert bracket.
  * That evaluation only plans the bracket; {@link settleAnonymousCreate}'s own is the round's verdict.
  */
 export async function prepareAnonymousCreate(
   ctx: ProjectorSettlementContext,
 ): Promise<PreparedAnonymousCreate> {
-  const claim = anonymousCreateClaimOf(ctx)
+  const first = anonymousCreateClaimOf(ctx)
+  const claim = first.kind === 'settled' ? first : await withVisitorReads(ctx, first)
   if (claim.kind === 'settled') return claim
   const { core, state } = ctx
   const { differential, probe } = claim
-  if (probe === undefined || assessMissingAuthenticationDifferential(differential).confirmed)
+  const judged = assessMissingAuthenticationDifferential(differential)
+  // A row shows that the create landed, never that visitors may not read it: no bracket answers these two.
+  const isVisitorReadOpen =
+    judged.rejectedBy === 'visitor_read_unanswered' ||
+    judged.evidence.anonReadEntitledExchangeId !== undefined
+  if (probe === undefined || judged.confirmed || isVisitorReadOpen)
     return { ...claim, bracket: { kind: 'not_applicable', reason: 'db_insert_bracket_not_needed' } }
   const bracket = await armDbInsertBracket(core, state, probe)
-  if (bracket.kind === 'unarmed')
+  if (bracket.kind === 'unarmed' || bracket.kind === 'no_sibling_guard')
     core.onCounter?.(`coding_prove.db_row_insert.unarmed.${bracket.reason}`)
   return { ...claim, bracket }
 }
@@ -183,13 +215,14 @@ export function settleAnonymousCreate(
   prepared: PreparedAnonymousCreate,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
-  const { differential, resolvedPath, exchangeIds, bracket } = prepared
+  const { differential, probe, resolvedPath, exchangeIds, bracket } = prepared
   const res = assessMissingAuthenticationDifferential(differential)
-  if (res.confirmed)
+  if (res.confirmed && probe !== undefined)
     return confirmedSettlement(res, resolvedPath, 'confirmed', {
       oracle: 'missing_authentication',
       vulnClass: 'missing_authentication',
       evidence: res.evidence,
+      decidingExchangeId: probe.exchangeId,
       exchangeIds: [...exchangeIds],
     })
   if (bracket.kind === 'armed') {
@@ -200,9 +233,13 @@ export function settleAnonymousCreate(
       vulnClass: 'missing_authentication',
       causalFamily: v.family,
       plane: 'db_row_insert',
+      // The host's own replay of the anonymous write inside the bracket, never a readback after it.
+      decidingExchangeId: bracket.request.probe,
       exchangeIds: bracket.exchangeIds,
     })
   }
+  // Sealed for policy review alone: the request cites no guard, so the kernel refuses it and the round keeps its verdict.
+  if (bracket.kind === 'no_sibling_guard') judgeDbInsertBracket(core, bracket.request)
   // W0C: a missing sibling guard relays the kernel's typed missing control (`sibling_guard`).
   return withObligationUnsat(
     rejectedSettlement(

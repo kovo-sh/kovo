@@ -122,6 +122,9 @@ export function settleAppStatedLimitsRound(
   const mintedCanaries = state.canaries
     .filter(c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle))
     .map(c => ({ value: c.plaintext, mintExchangeId: variedAllowedId }))
+  // One broker-observed egress address for the whole sandwich; an unobserved or differing arm attests none.
+  const egressIps = new Set(armIds.map(id => factLog.getExchange(id)?.egressIp ?? null))
+  const [egressIp = null] = egressIps.size === 1 ? egressIps : []
   const kernelInput: AppStatedLimitsInput = {
     transcript,
     mintedCanaries,
@@ -129,6 +132,7 @@ export function settleAppStatedLimitsRound(
     variedAllowedId,
     recheckDeniedId,
     entitledControlId,
+    egressIp,
   }
   const verdict = core.kernel.evaluateAppStatedLimits(kernelInput)
   const probePath = normalizePathTemplate(probe.pathAndQuery.split('?')[0]!)
@@ -144,6 +148,7 @@ export function settleAppStatedLimitsRound(
     mode: input.mode ?? null,
     vulnClass: vulnClassOf(verdict.limit),
     evidence: { operationKey: verdict.operationKey, variedHeaders: verdict.variedHeaders },
+    decidingExchangeId: variedAllowedId,
     exchangeIds: armIds,
   })
 }

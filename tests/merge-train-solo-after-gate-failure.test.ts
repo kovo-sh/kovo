@@ -6,18 +6,19 @@
  *     `isolateUnverified` path); a flake re-arm, an infra retry and a critical ticket keep batching as before;
  *   - speculation: the waiting tickets gate stacked on it, as on any head (most re-armed heads pass); if it fails
  *     again they are released uncharged and gate as the next head.
- *   - tickets whose pre-enqueue check never ran (no free node) share a batch, as the riders that leave first, also while
- *     a re-check is to come; a check that ran to no verdict still isolates its ticket.
+ *   - tickets whose pre-enqueue check never ran (no free node) share a batch, also while a re-check is to come, but never
+ *     with checked ones; a check that ran to no verdict still isolates its ticket.
  * Hermetic: temp queue dir and the real queue lib (real enqueue -> gate failure -> repair re-enqueue for the record).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { noteWholePass } from '../scripts/lib/branch-failure-record.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import {
   batchPassRate,
@@ -68,14 +69,22 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
   prevSettledAt: new Date(NOW - 35 * 60_000).toISOString(),
 })
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
+/** A queue dir without a failure record (branch-failure-record.mts). */
+const NO_RECORDS = join(tmpdir(), 'kovo-solo-after-fail-no-records')
+/** A queue dir in which the head of `gatesSolo`'s lead passed a whole check after every failure its rows show. */
+const PASSED_SINCE = mkdtempSync(join(tmpdir(), 'kovo-solo-after-fail-passed-'))
+after(() => rmSync(PASSED_SINCE, { recursive: true, force: true }))
+const inAMinute = () => new Date(Date.now() + 60_000).toISOString()
+noteWholePass(PASSED_SINCE, 'agents/lead', { sha: sha(1), at: inAMinute() })
 /** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
 const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
   isolateUnverified(
     [
-      { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
-      { branch: 'agents/v', preEnqueue: VERIFIED },
+      { ...t, branch: 'agents/lead', sha: sha(1), preEnqueue: VERIFIED },
+      { branch: 'agents/v', sha: sha(2), preEnqueue: VERIFIED },
     ],
     false,
+    PASSED_SINCE,
   ).isSolo
 const FAILED_ONCE = [enqueueRow('repair')]
 const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
@@ -114,6 +123,9 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
     file,
     JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
   )
+  // A `verified` head passed a whole check since the failures its rows show.
+  for (const e of entries)
+    if (e.preEnqueue === VERIFIED) noteWholePass(dir, e.branch, { sha: e.sha, at: inAMinute() })
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   return { dir, file, env }
 }
@@ -363,6 +375,7 @@ test('a repaired head that nothing checked never rides in a batch; one whose che
       recordPreEnqueueVerdict(f.dir, {
         ...{ branch, sha: s },
         result: PASS,
+        askedAt: new Date().toISOString(),
       })
     enq('agents/x', sha(11))
     const first = q.dequeueReadyBatch({ ...at, soloSlots: 4 })
@@ -548,45 +561,49 @@ const rechecking = ({ diagnostic }: { readonly diagnostic: string }) => ({
   diagnostic,
 })
 
-test('tickets no node checked share a batch as its riders, also while their re-check is to come', t => {
+test('tickets no node checked share a batch, also while their re-check is to come, and never with checked ones', t => {
   const neverRan = {
     kind: 'unverified',
     diagnostic: 'unplaced local_disabled (pick: pool_saturated); remote wait deadline',
   }
   const noVerdict = { kind: 'unverified', diagnostic: 'timeout pre-enqueue fanout: timed out' }
-  const f = queueOf(t, [
+  const rows = [
     { branch: 'agents/u1', preEnqueue: neverRan },
     { branch: 'agents/v1' },
     { branch: 'agents/u2', preEnqueue: rechecking(neverRan) },
     { branch: 'agents/hung', preEnqueue: noVerdict },
     { branch: 'agents/hung2', preEnqueue: rechecking(noVerdict) },
     { branch: 'agents/v2' },
-  ])
+  ]
+  const f = queueOf(t, rows)
   const c = claim(f)
-  assert.deepEqual(
-    c.branches,
-    ['agents/u1', 'agents/v1', 'agents/u2', 'agents/v2'],
-    c.lines.join(''),
-  )
-  assert.deepEqual(c.leads, ['agents/v1', 'agents/v2'], 'the unchecked tickets are ejected first')
+  assert.deepEqual(c.branches, ['agents/u1', 'agents/u2'], c.lines.join(''))
+  assert.deepEqual(c.leads, [], 'they are alike: none is set apart as the rider that leaves first')
   assert.ok(
     c.lines.some(l =>
       l.includes('LEFT_QUEUED branches=agents/hung reasons=pre_enqueue_no_verdict '),
     ),
     c.lines.join(''),
   )
-  // The one whose check ran to no verdict waits for its re-check, and a batch of unchecked ones alone names no lead.
+  // The one whose check ran to no verdict waits for its re-check, and the checked ones make the next batch.
   assert.equal(stateOf(f.file, 'agents/hung2'), 'queued')
-  const none = claim(
-    queueOf(
-      t,
-      ['agents/u1', 'agents/u2'].map(branch => ({ branch, preEnqueue: neverRan })),
-    ),
-  )
-  assert.deepEqual([none.branches, none.leads], [['agents/u1', 'agents/u2'], []])
+  assert.deepEqual(claim(f).branches, ['agents/v1', 'agents/v2'])
+  assert.deepEqual(claim(f).branches, ['agents/hung'])
+  // Led by a checked ticket, the same queue gives the checked batch first; a critical one does not change that.
+  const checkedFirst = (lead: object) =>
+    claim(queueOf(t, [{ branch: 'agents/v0', ...lead }, ...rows]))
+  for (const lead of [{}, { priority: 'critical' }])
+    assert.deepEqual(checkedFirst(lead).branches, ['agents/v0', 'agents/v1', 'agents/v2'])
   // None of them joins the retest of a red batch.
   for (const preEnqueue of [neverRan, rechecking(neverRan)])
-    assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue }, [{ nonKernel: true }]), false)
+    assert.equal(
+      mayJoinRetest(
+        { branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue },
+        [{ nonKernel: true }],
+        NO_RECORDS,
+      ),
+      false,
+    )
   // A check that ran to no verdict, and an unchecked ticket re-armed after two failures, still gate alone.
   const solo = (row: object) =>
     claim(queueOf(t, [{ branch: 'agents/x', ...row }, { branch: 'agents/v1' }])).branches
@@ -615,8 +632,9 @@ test('tickets whose container suites alone gave way group like checked ones, as 
   assert.deepEqual(claim(queueOf(t, [rearmed, { branch: 'agents/v' }])).branches, [rearmed.branch])
   // The retest of a red batch takes one too, but not the re-armed one.
   const kept = [{ nonKernel: true }]
-  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue }, kept), true)
-  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue, requeues: REARMED }, kept), false)
+  const waiting = { branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue }
+  assert.equal(mayJoinRetest(waiting, kept, NO_RECORDS), true)
+  assert.equal(mayJoinRetest({ ...waiting, requeues: REARMED }, kept, NO_RECORDS), false)
 })
 
 test('a critical ticket left queued is never passed by a normal rider', t => {
@@ -629,7 +647,8 @@ test('a critical ticket left queued is never passed by a normal rider', t => {
     { branch: 'agents/u2', priority, preEnqueue: neverRan },
   ])
   const c = claim(f)
-  assert.deepEqual(c.branches, ['agents/u1', 'agents/u2', 'agents/v'], c.lines.join(''))
+  assert.deepEqual(c.branches, ['agents/u1', 'agents/u2'], c.lines.join(''))
+  assert.deepEqual(claim(f).branches, ['agents/v'])
 
   // A check that ran to no verdict is left queued behind a critical lead too: same order. Checked criticals still group.
   const hung = queueOf(t, [
@@ -642,9 +661,12 @@ test('a critical ticket left queued is never passed by a normal rider', t => {
   assert.deepEqual(claim(hung).branches, ['agents/hung'])
   assert.deepEqual(claim(hung).branches, ['agents/v'])
 
-  // Unchecked tickets, critical or not, hold no rider.
-  const one = [{ branch: 'agents/u1', priority, preEnqueue: neverRan }, { branch: 'agents/v' }]
-  assert.deepEqual(claim(queueOf(t, one)).branches, ['agents/u1', 'agents/v'])
-  const normalLeft = [...one, { branch: 'agents/u3', preEnqueue: neverRan }]
-  assert.deepEqual(claim(queueOf(t, normalLeft)).branches, ['agents/u1', 'agents/v', 'agents/u3'])
+  // Critical tickets ride together, checked or not; the first one decides which normal ones ride with them.
+  const both = [
+    { branch: 'agents/u1', priority, preEnqueue: neverRan },
+    { branch: 'agents/c1', priority },
+    { branch: 'agents/v' },
+    { branch: 'agents/u3', preEnqueue: neverRan },
+  ]
+  assert.deepEqual(claim(queueOf(t, both)).branches, ['agents/u1', 'agents/c1', 'agents/u3'])
 })

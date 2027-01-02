@@ -302,7 +302,10 @@ test('a database of form 22 opens read-only as it is, and gains the costs on a w
 
   const storage = new Store(dir, { autoRecover: false })
   t.after(() => storage.close())
-  assert.deepEqual(storage.migrationReport.applied, [{ version: 23, name: 'v23_run_llm_costs' }])
+  assert.deepEqual(storage.migrationReport.applied, [
+    { version: 23, name: 'v23_run_llm_costs' },
+    { version: 24, name: 'v24_parked_approvals_and_write_rules' },
+  ])
   assert.equal(storage.run(runId).spentUsd, 0.25)
   assert.deepEqual(costRows(storage, runId), [], 'what an older Kovo never stored is not made up')
   storage.recordLlmSpend(runId, {

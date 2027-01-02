@@ -1,6 +1,6 @@
 /** Lab config, scoped asset origin schemas, and project/run/asset/spec creation inputs. */
 import { z } from 'zod'
-import { approvalPolicies, sandboxWriteAllowlistSchema } from './approval.ts'
+import { approvalPolicies, capabilityTiers } from './approval.ts'
 import {
   defaultBudgetRequests,
   defaultBudgetUsd,
@@ -135,7 +135,12 @@ function isLoopbackIpv4(hostname: string): boolean {
   )
 }
 
-function parsePublicOrigin(input: string): string | null {
+/**
+ * A strict public HTTPS hostname: where a lab app's users may sign in or its pages load parts from, and what an older draft
+ * may still name as its site. No run may scan it ({@link isScanTargetOrigin}).
+ */
+export function parsePublicOrigin(raw: string): string | null {
+  const input = raw.trim()
   try {
     const url = new URL(input.includes('://') ? input : 'https://' + input)
     if (
@@ -162,7 +167,8 @@ function parsePublicOrigin(input: string): string | null {
  * A lab target: loopback, a `*.localhost` name (RFC 6761, never public DNS) or a one-label container name of the lab's
  * Docker network. Every other dotted name, private-LAN address and public address is refused.
  */
-function parseLabOrigin(input: string): string | null {
+export function parseLabOrigin(raw: string): string | null {
+  const input = raw.trim()
   try {
     const url = new URL(input.includes('://') ? input : 'http://' + input)
     if (
@@ -194,21 +200,6 @@ function parseLabOrigin(input: string): string | null {
   }
 }
 
-/**
- * The one seed-origin rule shared by the server schemas below and the client chip editor: a local-lab project takes lab
- * origins (`parseLabOrigin`), any other a strict public HTTPS hostname, which a draft may hold but no run may scan
- * ({@link isScanTargetOrigin}). Returns the normalized origin or null. `_labEnabled` is ignored, for callers that still
- * pass the retired opt-in.
- */
-export function parseSeedOrigin(
-  input: string,
-  environment: 'public' | 'local-lab',
-  _labEnabled?: boolean,
-): string | null {
-  const trimmed = input.trim()
-  return environment === 'local-lab' ? parseLabOrigin(trimmed) : parsePublicOrigin(trimmed)
-}
-
 /** Whether a run may scan this origin: an app on this computer or in one of its labs, and nothing else. */
 export function isScanTargetOrigin(origin: string): boolean {
   return parseLabOrigin(origin) !== null
@@ -232,20 +223,13 @@ export function isLabProject(project: { readonly seeds: readonly string[] }): bo
   return project.seeds.every(isScanTargetOrigin)
 }
 
-/** {@link isLabProject} in the words the lab runner and the execution seam take. */
-export function projectEnvironment(project: {
-  readonly seeds: readonly string[]
-}): 'public' | 'local-lab' {
-  return isLabProject(project) ? 'local-lab' : 'public'
-}
-
 export const publicAssetOrigin = z
   .string()
   .trim()
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parseSeedOrigin(input, 'public')
+    const parsed = parsePublicOrigin(input)
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
@@ -265,7 +249,7 @@ export const labAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parseSeedOrigin(input, 'local-lab')
+    const parsed = parseLabOrigin(input)
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
@@ -286,7 +270,7 @@ export const scopedAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parseSeedOrigin(input, 'local-lab') ?? parseSeedOrigin(input, 'public')
+    const parsed = parseLabOrigin(input) ?? parsePublicOrigin(input)
     if (parsed) return parsed
     ctx.addIssue({
       code: 'custom',
@@ -319,7 +303,6 @@ export const newProject = z
     name: shortText,
     seeds: z.array(z.string().trim().min(1).max(253)).min(1).max(maxProjectSeeds),
     labConfig: labConfigSchema.optional(),
-    sandboxWriteAllowlist: sandboxWriteAllowlistSchema.optional(),
   })
   .transform((data, ctx) => {
     const originSchema = seedOriginSchema(data.seeds)
@@ -346,7 +329,7 @@ export const newRun = z.object({
   requestId: id,
   projectId: id,
   goal: goalText,
-  capabilityTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  capabilityTier: z.literal(capabilityTiers).default(1),
   approvalPolicy: z.enum(approvalPolicies).default('auto_review'),
   approvedPersonaIds: z.array(id).max(32).optional(),
   budgetUsd: z.number().min(minBudgetUsd).max(maxBudgetUsd).default(defaultBudgetUsd),

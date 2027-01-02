@@ -35,6 +35,8 @@
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
  *                                                  [--priority critical|high|normal|low|p0..p3] [--critical-reason r] [--skip-check]
  *                                                  [--drum <id>]  (high only: feeds that value-stream drum lane)
+ *     On a host with a private sources file every commit of the branch is first read for private content
+ *     (public-push-entry.mts; `ENQUEUE_REFUSED_PRIVATE_CONTENT` exit 1, `ENQUEUE_REFUSED_PRIVATE_UNCHECKED` exit 75).
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
  *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
  *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
@@ -61,6 +63,7 @@ import * as lane from './merge-train-priority.mts'
 import { overdueP0Tickets } from './merge-train-overdue-p0.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
 import { TICKET_BEING_LANDED } from './merge-train-landing-note.mts'
+import { PRIVATE_CONTENT_UNCHECKED } from './public-push-entry.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
@@ -167,9 +170,9 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
-      .filter(e => !joins.length || size.mayJoinRetest(e, joins))
+      .filter(e => !joins.length || size.mayJoinRetest(e, joins, dirname(file)))
     const { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready } = composeBatch(q, queued, {
-      ...{ max, now, soloSlots, env, role },
+      ...{ max, now, soloSlots, env, role, queueDir: dirname(file) },
       joined: joins.length,
     })
     if (overdue.kind === 'unreadable') log(overdue.line)
@@ -210,7 +213,7 @@ export function dequeueReadyBatch({
       recordClaimStopsOnSignal(file, record, log)
     }
     // `drumLead`: a drum / non-P0 batch's lead (merge-batch-piggyback.mts ejects its piggybacked riders first).
-    const leads = size.batchLeads(ready, sel)
+    const leads = new Set(ready.filter(e => lane.isPiggybackLead(sel, e)))
     return ready.map(e => ({ ...e, drumLead: leads.has(e) }))
   })
 }
@@ -220,7 +223,7 @@ export function dequeueReadyBatch({
  * tickets, oldest first, of one class and gate lane, cut to that pass-rate lane's own batch size and to `max`, less the
  * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
  */
-function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
+function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined, queueDir }) {
   const queued = [...tickets].sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
   const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
   const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
@@ -237,7 +240,7 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
   // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
   const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
   const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
-  const solo = size.isolateUnverified(claim.tickets, q.lastClaim?.isSolo === true) // a check that ran to no verdict gates alone
+  const solo = size.isolateUnverified(claim.tickets, q.lastClaim?.isSolo === true, queueDir)
   const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joined))
   return { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready }
 }
@@ -264,7 +267,15 @@ export function fitsNextBatch({
 } = {}) {
   const q = readQueue(file)
   const waiting = claimableIn(q).filter(e => admit(e))
-  const head = { max, now, soloSlots, env, role: lane.HEAD_CLAIM, joined: 0 }
+  const head = {
+    max,
+    now,
+    soloSlots,
+    env,
+    role: lane.HEAD_CLAIM,
+    joined: 0,
+    queueDir: dirname(file),
+  }
   return composeBatch(q, waiting, head).ready.length === waiting.length
 }
 /**
@@ -423,7 +434,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     },
     err => {
       process.stderr.write(`merge-train-queue: ${err.message}\n`)
-      process.exitCode = err.code === TICKET_BEING_LANDED ? 75 : 1 // retriable: taken once the landing ended
+      // Retriable: taken once the landing ended, or once the private content check can run.
+      process.exitCode = [TICKET_BEING_LANDED, PRIVATE_CONTENT_UNCHECKED].includes(err.code)
+        ? 75
+        : 1
     },
   )
 }

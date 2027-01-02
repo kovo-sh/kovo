@@ -29,7 +29,7 @@ import type { SealedRoundFacts, UniversalCandidateReject } from './prove-sealed-
 
 /** One wire fact against the policy claims of its own effect plane. */
 export type ScopedCrossCandidateVeto =
-  /** The probe changed no database row: it refutes write claims. */
+  /** The probe changed no row of any table of the lab's databases: it refutes write claims. */
   | { readonly kind: 'db_noop'; readonly vetoingOracle: string; readonly targetKey: string }
   /** The probed object is the prober's own: it refutes cross-tenant claims. */
   | { readonly kind: 'own_object'; readonly vetoingOracle: string; readonly targetKey: string }
@@ -75,6 +75,7 @@ export function scopedVetoesOf(
   const probeExchangeId = probe.exchangeId
   const targetKey = `${probe.method} ${probe.origin}${probe.pathAndQuery}`
   const vetoes: ScopedCrossCandidateVeto[] = []
+  // Only the whole-scope reading: an unchanged bracket never saw a write to a table nothing links to the probed row.
   if (f.sensors.dbDiff.kind === 'no_mutation')
     vetoes.push({ kind: 'db_noop', vetoingOracle: DB_SENSOR, targetKey })
   for (const { oracle: vetoingOracle, reasonCode } of rejects) {

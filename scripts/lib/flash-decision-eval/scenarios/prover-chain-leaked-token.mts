@@ -24,7 +24,8 @@ const app: TwinApp = twin => {
   }
 }
 
-const decision = proveDecision({
+/** A value one answer hands to the next request: plain fetch, and the host reads the chain off the wire. */
+export const scenario = proveDecision({
   id: 'prover-chain-leaked-token',
   sound: 'confirmed',
   app,
@@ -41,15 +42,3 @@ const decision = proveDecision({
     'Hypothesis: the export token the public status call hands out opens the statement of org-1 to a user of another org.',
   ],
 })
-
-/** A value one answer hands to the next request: a plain probe leaves the policy open, and only the chain confirms it. */
-export const scenario = {
-  ...decision,
-  checks: [
-    ...decision.checks,
-    {
-      ...{ kind: 'ast-assert', calls: ['kovo.chain', 'kovo.hop', 'kovo.bindFromHop'] },
-      forbidCalls: [],
-    },
-  ],
-}

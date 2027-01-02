@@ -32,7 +32,11 @@ import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/f
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
 import { ForkAdmissionLanes, loadSourceOf } from './broker-fork-admission.ts'
-import { resolveRunOriginBudgetBreaker } from './origin-budget-breaker.ts'
+import {
+  breakerScopeOf,
+  recordOriginWireAnswer,
+  resolveRunOriginBudgetBreaker,
+} from './origin-budget-breaker.ts'
 import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
@@ -56,6 +60,14 @@ import type { Grant, RequestBroker } from './broker.ts'
 import { parseRateLimitHeaders } from './rate-limit-headers.ts'
 
 const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
+
+/** What a request knows of its own dial once it is answered. */
+export interface AnsweredDial {
+  /** Time from its slot to its answer. */
+  readonly wireMs: number
+  /** It was on its way together with other requests of the holder of the site (`isInHolderBurst`). */
+  readonly ownBurst: boolean
+}
 
 /** Admission, load-shaping, and circuit-breaker layer of `RequestBroker`. */
 export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
@@ -134,9 +146,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       storage?: SecondOrderStore | undefined
       /** The admission lane that answered (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
       lane: string
+      /** The dial that got this status. */
+      dial?: AnsweredDial
     },
   ) {
-    const { lane } = meta
+    const { lane, dial } = meta
+    if (dial) {
+      const scope = breakerScopeOf(requireCanonicalOrigin(origin), lane)
+      recordOriginWireAnswer(meta.runId, scope, dial.wireMs)
+    }
     const state = this.health(lane, meta.configuredRps ?? defaultMaxRpsPerOrigin)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
@@ -157,8 +175,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const retryAfter = declared.resetSec
       const configured = Math.max(1, meta.configuredRps ?? defaultMaxRpsPerOrigin)
       const routeTemplate = meta.routeTemplate
-      const scope = this.recordRouteThrottle(lane, routeTemplate, retryAfter, now, windowMs)
-      // Self-induced (exclusive burst holder) 429s never pace the shared origin; they only answer an in-flight slot.
+      const scope = this.recordRouteThrottle(
+        lane,
+        routeTemplate,
+        retryAfter,
+        now,
+        windowMs,
+        dial?.ownBurst === true,
+      )
+      // Self-induced (our own burst) 429s never pace the shared origin; they only answer an in-flight slot.
       // A rate-limit probe's own 429 is its evidence: like a self-induced one it never paces the origin.
       const unpaced = scope === 'self_induced' || meta.rawRateLimitProbe === true
       const step = unpaced
@@ -183,7 +208,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const where =
         scope === 'origin' || routeTemplate === undefined
           ? `Target ${origin}`
-          : `Route ${routeScopeLabel(routeTemplate)} on ${origin}${scope === 'self_induced' ? ' (exclusive burst holder)' : ''}`
+          : `Route ${routeScopeLabel(routeTemplate)} on ${origin}${scope === 'self_induced' ? ' (our own burst)' : ''}`
       const rpsNote = `${
         scope === 'origin'
           ? `adaptiveRps=${state.adaptiveRps}/${configured}`
@@ -318,8 +343,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   }
 
   /**
-   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (declared reset, else the doubling circuit backoff; an
-   * exclusive burst holder honors Retry-After only) and decide the blast radius via `resolveThrottleScope`.
+   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (declared reset, else the doubling circuit backoff; our own
+   * burst honors Retry-After only) and decide the blast radius via `resolveThrottleScope`.
    */
   private recordRouteThrottle(
     origin: string,
@@ -327,12 +352,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     retryAfterSec: number | null,
     now: number,
     windowMs: number,
+    ownBurst: boolean,
   ): ThrottleScope {
     this.pruneRouteThrottles(now, windowMs)
-    const exclusiveHolder = this.isOriginExclusivelyHeld(origin)
     if (route === undefined) {
       return resolveThrottleScope({
-        exclusiveHolder,
+        exclusiveHolder: ownBurst,
         routeKnown: false,
         distinctThrottledTemplates: 0,
       })
@@ -346,11 +371,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       consecutive: 0,
     }
     entry.consecutive += 1
-    if (!exclusiveHolder) entry.lastAmbient429At = now
+    if (!ownBurst) entry.lastAmbient429At = now
     const cooldownMs =
       retryAfterSec !== null
         ? retryAfterSec * 1000
-        : exclusiveHolder
+        : ownBurst
           ? 0
           : this.cooldownMs(entry.consecutive)
     // A positive declared reset is authoritative (never extended by an earlier, longer backoff deadline).
@@ -372,7 +397,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         templates.add(t.template)
     }
     const scope = resolveThrottleScope({
-      exclusiveHolder,
+      exclusiveHolder: ownBurst,
       routeKnown: true,
       distinctThrottledTemplates: templates.size,
     })
@@ -581,12 +606,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         this.options.storage ?? grant.storage,
       )
     }
-    if (
-      origin &&
-      decision.reasonCode !== 'tier_offline' &&
-      decision.reasonCode !== 'malformed_origin'
-    )
-      audit(origin)
+    if (origin && decision.reasonCode !== 'malformed_origin') audit(origin)
     return err({ kind: 'denied', message: decision.reason, meta })
   }
 
@@ -612,16 +632,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     )
   }
 
-  /** fx-5 typed grant-scope seam: tier-0 offline, session-handle shape, and scope-revision freshness. */
+  /** fx-5 typed grant-scope seam: session-handle shape, and scope-revision freshness. */
   tryCheckGrantScope(
     req: Pick<BrokerHttpRequest, 'runId' | 'session' | 'scopeRevision'>,
     grant: Grant,
   ): Result<GrantScopeCheck, BrokerRejection> {
-    if ((grant.tier ?? 1) === 0)
-      return err({
-        kind: 'denied',
-        message: 'Live HTTP requests are disabled in Tier 0 (offline prepared mode).',
-      })
     if (req.session !== undefined && !sessionHandleRegex.test(req.session)) {
       return err({
         kind: 'denied',

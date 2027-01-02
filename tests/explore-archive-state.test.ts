@@ -125,7 +125,8 @@ function openRound() {
       redirectCanaryOrigins: () => new Set<string>(),
       universeOf: () => ({ kind: 'canonical' as const }),
       personaCanaries: () => [],
-      sensors: () => UNARMED_SENSORS,
+      sensors: async () => UNARMED_SENSORS,
+      logsOf: () => ({ kind: 'unavailable' as const, reason: 'no_lab_target' as const }),
       scrub: (t: string) => t,
     }
   }

@@ -93,7 +93,7 @@ describe('tenancyVerdictResult: rejected round result fields', () => {
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'effect_policy_open')
 
-    const r = tenancyVerdictResult(verdict, probePath, [])
+    const r = tenancyVerdictResult(verdict, { path: probePath, exchangeId: 'probe' }, [])
     assert.equal(r.confirmed, false)
     assert.equal(r.hint, verdict.reason)
     assert.equal(r.reasonCode, r.failedStage)

@@ -36,7 +36,7 @@ function wireBodyOf(framing: Framing, field: string, plaintext: string): string 
   const { resolvedBody } = unwrapOrThrow(
     resolveProveWire(
       ORIGIN,
-      new Map([[HANDLE, { handle: HANDLE, kind: 'chainValue' as const, plaintext }]]),
+      new Map([[HANDLE, { handle: HANDLE, kind: 'mutationCanary' as const, plaintext }]]),
       { kind: 'anonymous' },
       {
         method: 'POST',
@@ -100,7 +100,7 @@ async function harness(t: TestContext) {
     const ref = persist({
       ...{ oracle: 'query_differential', vulnClass: 'sqli_boolean', confirmed: true },
       ...{ reasonCode: 'kernel_confirmed', exchangeIds, oobEventIds: [] },
-      target: { kind: 'last_cited_exchange' },
+      target: { kind: 'probe_exchange', exchangeId: exchangeIds.at(-1)! },
       settlement: 'two_round',
     })
     assert.ok(ref)

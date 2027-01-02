@@ -1,13 +1,12 @@
 /**
- * P0-PROVE-HOST-PROBE-ATTRIBUTION: the decisive probe of a CONFIRMED round is the confirming kernel receipt's own probe
- * exchange, never a raw round exchange the receipt did not cite. A multi-endpoint script may read a baseline route
- * (another tagged probe, a setup read) before it probes and confirms the vulnerable route; the round's raw probe anchor
- * then names the baseline exchange, which the kernel never settled. The host-recorded round probe anchor counts only
- * when the receipt cites it; else the anchor is re-resolved over the receipt-cited exchanges alone; a receipt citing
- * no exchange names no probe (`null`: the persistence seam attributes to its last cited exchange or fails closed).
- * A settlement that knows the kernel's own probe input stamps it as `receipt.probeExchangeId` ({@link
- * withSettledProbe}); a stamp the receipt cites wins over the round anchor, a stamp outside the receipt is ignored.
- * A receipt stamped with a `navigatedTarget` (`browser_csrf`) was decided by Chromium's own request: the exchanges it
+ * P0-PROVE-HOST-PROBE-ATTRIBUTION: the decisive probe of a CONFIRMED round is the exchange its own receipt names
+ * (`ConfirmedRoundReceipt`: every settlement names one), never a raw round exchange the receipt did not cite. A
+ * multi-endpoint script may read a baseline route (another tagged probe, a setup read) before it probes and confirms the
+ * vulnerable route; the round's raw probe anchor then names the baseline exchange, which the kernel never settled.
+ * A name outside the receipt's own citations is ignored. Only a receipt that names no exchange (a `browser_exec` page,
+ * whose planting write it cites) is read through the round's anchor, over its cited exchanges alone; one that cites none
+ * names no probe (`null`).
+ * A receipt stamped with a `navigatedTarget` (`browser_csrf`) or a `framedDocument` (`browser_clickjacking`) was decided by Chromium's own request: the exchanges it
  * cites are readbacks, so it names no probe exchange.
  */
 import { unadjudicated, type RoundProbeSource } from './prove-round-probe.ts'
@@ -28,11 +27,12 @@ export function receiptProbeExchangeIdOf<
   round: RoundProbeSource<E>,
   receipt: Readonly<Record<string, unknown>> | null | undefined,
 ): string | null {
-  if (receipt?.['navigatedTarget'] !== undefined) return null
+  if (receipt?.['navigatedTarget'] !== undefined || receipt?.['framedDocument'] !== undefined)
+    return null
   const cited = receiptExchangeIdsOf(receipt)
   if (cited.size === 0) return null
-  const settled = receipt?.['probeExchangeId']
-  if (typeof settled === 'string' && cited.has(settled)) return settled
+  for (const settled of [receipt?.['probeExchangeId'], receipt?.['decidingExchangeId']])
+    if (typeof settled === 'string' && cited.has(settled)) return settled
   const anchor = roundProbeOf(round)
   if (anchor !== undefined && cited.has(anchor.exchangeId)) return anchor.exchangeId
   const citedHops = round.exchanges.filter(e => cited.has(e.exchangeId))

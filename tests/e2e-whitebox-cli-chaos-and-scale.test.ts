@@ -19,7 +19,15 @@
 import { statedAs } from './helpers/stated-verdict.ts'
 import { type PolicyContext, type SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -339,7 +347,7 @@ interface Scan {
   readonly rootOutputs: readonly string[]
   readonly kinds: ReadonlySet<string>
   detailOf(kind: string): Readonly<Record<string, unknown>>
-  /** How long after the last `from` event the last `to` event was recorded. */
+  /** How long after the first `from` event the last `to` event was recorded. */
   msBetween(from: string, to: string): number
   /** One engine or session counter (`0`: never counted). */
   counter(name: string): number
@@ -410,7 +418,11 @@ async function scan(
     rootOutputs,
     kinds,
     detailOf,
-    msBetween: (from, to) => eventOf(to).createdAt - eventOf(from).createdAt,
+    msBetween: (from, to) => {
+      const first = events.find(e => e.kind === from)
+      assert.ok(first, `${from} never persisted\n${report}`)
+      return eventOf(to).createdAt - first.createdAt
+    },
     counter,
     report,
   }
@@ -449,7 +461,10 @@ async function persistedEvent(
   }
 }
 
-/** The CLI's hard-stop `stop` command saves the partial report in the turn its `engine.stop()` starts the drain in. */
+/**
+ * The CLI's hard-stop `stop` command saves the first partial report in the turn its `engine.stop()` starts the drain in.
+ * The close saves the final one.
+ */
 const DRAIN_STARTED_EVENT = 'report.partial'
 
 /**
@@ -576,6 +591,14 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       if (outlivesWindow !== null)
         assert.ok(s.msBetween(DRAIN_STARTED_EVENT, outlivesWindow) > DRAIN_WINDOW_MS, s.report)
+      const [final, early, ...others] = s.store.runDetail(s.runId).reports
+      assert.ok(final?.body.coverageSummary && early, s.report)
+      assert.deepEqual([early.body.coverageSummary, others.length], [undefined, 0], s.report)
+      const reportFile = `kovo-report-${s.runId.slice(0, 8)}-v${final.version}.md`
+      assert.deepEqual(
+        readdirSync(out).filter(name => name.endsWith('.md')),
+        [reportFile],
+      )
       assertClosedCleanly(s, 'stopped')
     })
 

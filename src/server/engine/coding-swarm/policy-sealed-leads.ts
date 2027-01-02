@@ -15,6 +15,8 @@ import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
   operationPartsOf,
   parseCanonicalOperationKey,
+  splitLeadOperationKey,
+  surfaceOperationOf,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import {
@@ -23,6 +25,7 @@ import {
   proofFamiliesOf,
   routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { readRejectCode } from '../../verify/leads/reject-lattice.ts'
 import { refusedPersonasOf } from './access-settlement.ts'
 import type { FrontierLease } from './active-frontier.ts'
 import type { BoardLeadRow, ObservedProof } from './board-lead-lifecycle.ts'
@@ -31,7 +34,7 @@ import { withoutPageFilters } from './lead-page-filter.ts'
 import { sentPathOf } from './lead-wire-answer.ts'
 import type { LeadPlace, LeadRouteReader, SentOperation } from './lead-route-reader.ts'
 import { sealSubjectOf, type PolicySealFact } from './policy-seal-facts.ts'
-import { probingActorOf } from './prove-rejection-disposition.ts'
+import { probingActorOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 
 /** Every name one claim goes by: its own, and the route and sealed name of each route it speaks for. */
 const claimNamesOf = (oracle: string): readonly string[] => [
@@ -158,6 +161,47 @@ const contradictsSeal = (
   return paths === null || sentPath === null || paths.some(path => !isOtherObject(path, sentPath))
 }
 
+/** One proof round {@link openEndOf} reads an open end of, on an operation the host attests. */
+interface OpenRound {
+  readonly roundId: string
+  readonly sent: SentOperation
+  readonly oracle: string
+  readonly reasonCode: string
+}
+
+/** What the run held on a proof round's operation before that round: raw facts, which hold nothing back. */
+export interface PriorRoundFacts {
+  readonly operation: CanonicalOperationKey
+  /** The access-control seals standing there, the prover's own included. */
+  readonly seals: readonly PolicySealFact[]
+  /** The earlier rounds of any worker that ended there on the same oracle and reason (`null`: none). */
+  readonly sameEnd: {
+    readonly oracle: string
+    readonly reasonCode: string
+    readonly count: number
+    readonly lastRoundId: string
+    /** Whether the reason is a host custody or setup block (`structural_block`) instead of a verdict on the target. */
+    readonly isHostBlock: boolean
+  } | null
+}
+
+/**
+ * The reason a round was left open on, whatever its script wrote (`null`: it was confirmed, settled or cut short, its script
+ * failed, or the reason is a script defect, a refutation or one nobody registered).
+ */
+function openEndOf(
+  { kind, reasonCode }: ProveDisposition,
+  { errorClass }: Pick<ObservedProof, 'errorClass'>,
+): { readonly reasonCode: string; readonly isHostBlock: boolean } | null {
+  const isOpen = kind === 'policy_sealed' || kind === 'host_unarmed' || kind === 'kernel_open'
+  if (!isOpen || errorClass !== undefined || reasonCode === null) return null
+  const reading = readRejectCode(reasonCode)
+  if (reading.kind === 'unregistered') return null
+  const { cls } = reading
+  if (cls === 'integrity' || cls === 'glue' || cls === 'refuted') return null
+  return { reasonCode, isHostBlock: cls === 'structural_block' }
+}
+
 /**
  * The run's sealed proofs, whether or not one settled a lead, and the cases of them the review dropped. Run-scoped: its board
  * clears it.
@@ -173,6 +217,8 @@ export class PolicySealLedger {
   >()
   private readonly routes: LeadRouteReader
   private readonly announce: (seal: PolicySealFact) => boolean
+  /** Every round {@link openEndOf} reads an end of, in settling order. */
+  private readonly openRounds: OpenRound[] = []
   /** The rounds whose seal the board told of. */
   private readonly told = new Set<string>()
   private onSealed: () => void = () => {}
@@ -222,6 +268,33 @@ export class PolicySealLedger {
     this.onSealed()
   }
 
+  /**
+   * What the run already held on the operation of a round that just settled (`null`: nothing, or the round was confirmed or
+   * attests no operation); the round counts for the next one. Read before {@link record}, so its own seal is no prior one.
+   */
+  priorTo(roundId: string, d: ProveDisposition, outcome: ObservedProof): PriorRoundFacts | null {
+    const { origin, oracle, kind } = d
+    if (origin === null || d.operation === null || kind === 'confirmed' || kind === 'no_round')
+      return null
+    const sent = { origin, operationKey: d.operation }
+    // Each round mints its own objects: the operation is named by its route, as the surface ledger names it.
+    const { method, path } = splitLeadOperationKey(d.operation)
+    const operation = surfaceOperationOf(method, path, 'concrete')?.key ?? d.operation
+    const isOn = this.isOperation({ origin, route: operation })
+    const seals = this.accessSealsOn(isOn)
+    const end = openEndOf(d, outcome)
+    if (end === null) return seals.length === 0 ? null : { operation, seals, sameEnd: null }
+    const { reasonCode } = end
+    const same = this.openRounds.filter(
+      r => r.oracle === oracle && r.reasonCode === reasonCode && isOn(r.sent),
+    )
+    this.openRounds.push({ roundId, sent, oracle, reasonCode })
+    const last = same.at(-1)
+    if (last === undefined) return seals.length === 0 ? null : { operation, seals, sameEnd: null }
+    const sameEnd = { ...end, oracle, count: same.length, lastRoundId: last.roundId }
+    return { operation, seals, sameEnd }
+  }
+
   /** The review dropped a case, so its seal answers no lead. Each case is told once. */
   drop(dropped: ReportedDrop): 'known' | 'reopenable' | 'without_clean_copy' {
     if (this.dropped.has(dropped.probeExchangeId)) return 'known'
@@ -247,12 +320,15 @@ export class PolicySealLedger {
 
   /** The access-control seals standing on one exact operation: a declared query variant is another one. */
   onOperation(op: SealedPlace): readonly SealedOpRecord[] {
+    return this.accessSealsOn(this.isOperation(op))
+  }
+
+  /** Whether a request was sent to one exact operation. */
+  private isOperation(op: SealedPlace): (sent: SentOperation) => boolean {
     const dispatchOf = (key: CanonicalOperationKey): string =>
       operationPartsOf(withoutPageFilters(key, this.routes.declared)).dispatch
     const dispatch = dispatchOf(op.route)
-    return this.accessSealsOn(
-      sent => this.routes.isOnRoute(op, sent) && dispatchOf(sent.operationKey) === dispatch,
-    )
+    return sent => this.routes.isOnRoute(op, sent) && dispatchOf(sent.operationKey) === dispatch
   }
 
   private accessSealsOn(isOn: (sent: SentOperation) => boolean): readonly SealedOpRecord[] {
@@ -304,6 +380,7 @@ export class PolicySealLedger {
 
   clear(): void {
     this.proofs.length = 0
+    this.openRounds.length = 0
     this.told.clear()
     this.dropped.clear()
     this.byOperation.clear()

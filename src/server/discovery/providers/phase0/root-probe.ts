@@ -121,6 +121,14 @@ export async function probeOriginLiveness(
     rootRedirectPaths,
     rootServiceDescPaths,
   })
+  const probed = (fullSet: number): Phase0OriginProbeOutcome => ({
+    kind: 'probed',
+    reachability: classifyOriginReachability(samples, fullSet),
+    requestsUsed,
+    requests,
+    rootRedirectPaths,
+    rootServiceDescPaths,
+  })
   for (const path of ['/', ...calibrationPaths(samplePaths - 1)]) {
     if (params.signal.aborted) return stopped('aborted')
     if (samples.length === 1 && isSelfServedSuccess(origin, samples[0]!)) break
@@ -192,6 +200,9 @@ export async function probeOriginLiveness(
       if (params.signal.aborted) return stopped('aborted')
       switch (failure.kind) {
         case 'circuit_open':
+          // Paused after these very samples, none answered: the run's own limit of timeouts was lower than the sample set.
+          if (samples.length > 0 && samples.every(s => s.kind === 'transport_error'))
+            return probed(samples.length)
           return stopped('circuit_open')
         case 'throttled':
           return stopped('throttled')
@@ -209,12 +220,5 @@ export async function probeOriginLiveness(
       }
     }
   }
-  return {
-    kind: 'probed',
-    reachability: classifyOriginReachability(samples, samplePaths),
-    requestsUsed,
-    requests,
-    rootRedirectPaths,
-    rootServiceDescPaths,
-  }
+  return probed(samplePaths)
 }

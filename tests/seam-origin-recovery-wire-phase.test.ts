@@ -101,6 +101,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
         AbortSignal.timeout(2_000),
         policy,
         () => void (waits += 1),
+        () => null,
       ),
       e => e instanceof BrokerCircuitOpen && e.scope === 'origin' && e.wire === 'sent',
     )
@@ -134,6 +135,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
       AbortSignal.timeout(2_000),
       policy,
       () => void (waits += 1),
+      () => null,
     )
     assert.equal(out.status, 200)
     assert.ok(waits >= 1, 'the pre-wire refusal was waited out')

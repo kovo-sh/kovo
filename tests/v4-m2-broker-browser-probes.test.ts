@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -14,11 +14,10 @@ import {
   sqlBooleanDiffReplaySpecSchema,
   sqlTimeDiffReplaySpecSchema,
 } from '../src/replay-spec.ts'
-import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { assignments as assignmentsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -307,40 +306,6 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     assert.ok(!JSON.stringify(vaultEx).includes('ATTACKER_JAR'))
     assert.ok(!JSON.stringify(vaultEx).includes('EXTRA_VAL'))
 
-    // Cut 3c: the raw jq `http_chain` VM that used to replay setup->probe jar sharing is retired and
-    // fails closed without touching the target. Live control-vs-probe session isolation is covered by
-    // tests/m2-control-session-iso.test.ts (RequestBroker H1/H2 isolated control sessions).
-    const requestsBeforeRetired = fx1.requests.length
-    const chainRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: fx1.origin,
-        title: 'Jar setup vs control vs probe isolation',
-        category: 'misconfig-exposure',
-        cwe: 'CWE-693',
-        severity: 'medium',
-        severityRationale: 'Verify setup->probe jar sharing and control isolation.',
-        impact: 'Jar isolation',
-        remediation: 'Isolate sessions',
-        recheckInstructions: 'Re-run',
-        steps: [
-          { id: 's1', role: 'setup', description: 'Setup login', request: { origin: fx1.origin, method: 'GET', pathAndQuery: '/login', session: 'shared-s' } },
-          { id: 'c1', role: 'control', description: 'Control modifies its own jar via /vault-collision', request: { origin: fx1.origin, method: 'GET', pathAndQuery: '/vault-collision', session: 'shared-s' } },
-          { id: 'p1', role: 'probe', description: 'Probe sees setup sid but NOT control EXTRA_VAL', request: { origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'shared-s' } },
-        ],
-        assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.json.hasSid == true and .steps.p1.json.hasExtra == false), observed: "isolated", expected: "clean" }',
-      } as unknown,
-      broker,
-      grant,
-      signal: AbortSignal.timeout(30_000),
-    })
-    assert.equal(chainRes.verdict, 'dismissed', JSON.stringify(chainRes.outcome))
-    assert.equal(chainRes.outcome.reason, RETIRED_LEGACY_SPEC_REASON)
-    assert.equal(chainRes.exchanges.length, 0)
-    assert.equal(fx1.requests.length, requestsBeforeRetired, 'retired legacy spec must not send any request')
-    assert.ok(!JSON.stringify(chainRes).includes(secretCookie))
-
     // Scope revocation purges origin cookies immediately
     allowFx1 = false
     await assert.rejects(
@@ -580,32 +545,17 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
 })
 
 // ============================================================================
-// M2.4: Tier-2 sandboxWriteAllowlist
+// M2.4: Tier-2 writes in a local lab
 // ============================================================================
 
-test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, wildcard /actions* works, traversal & DELETE/multipart/destructive blocked', async t => {
+test('M2.4 Tier-2 writes in a local lab: a harmless POST is sent, DELETE/multipart/destructive blocked', async t => {
   const fx = await httpFixture((_req, _b, res) => { res.end('{"ok":true}') })
   t.after(() => fx.close())
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const sig = AbortSignal.timeout(10_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2,
-          sandboxWriteAllowlist: [] }), sig),
-      BrokerDenied,
-    )
-
-    const grant = makeLabGrant(fx.origin, {
-      tier: 2,
-      sandboxWriteAllowlist: [
-        { origin: fx.origin, method: 'POST', pathPattern: '/api/search' },
-        { origin: fx.origin, method: 'POST', pathPattern: '/actions*' },
-      ],
-    })
+    const grant = makeLabGrant(fx.origin, { tier: 2 })
     const ok1 = await broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
@@ -617,14 +567,6 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
     assert.equal(ok1.status, 200)
     assert.equal(ok2.status, 200)
 
-    await assert.rejects(broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search-admin', body: '{}' }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search/../admin', body: '{}' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
@@ -722,38 +664,10 @@ async function m27Fixture(t: { after: (fn: () => unknown) => void }) {
   return { fx }
 }
 
-/** Retired legacy replay of a boolean spec fails closed. */
-async function assertBooleanCarrierRetired(
-  loc: 'form' | 'xml',
-  fx: { origin: string },
-  broker: RequestBroker,
-  grant: ReturnType<typeof makeLabGrant>,
-  sig: AbortSignal,
-): Promise<void> {
-  const legacyRv = await verifyReplaySpec({
-    spec: {
-      version: 1, kind: 'sql_boolean_diff', origin: fx.origin, targetOrigin: fx.origin,
-      title: `Boolean diff (${loc})`, category: 'injection-input', cwe: 'CWE-89', severity: 'high',
-      severityRationale: 'Boolean SQLi differential', impact: 'SQL injection via parameter.', remediation: 'Use parameterized queries', recheckInstructions: 'Replay',
-      method: 'POST', pathAndQuery: loc === 'form' ? '/bool-form' : '/bool-xml',
-      paramName: loc === 'form' ? 'q' : 'id', paramLocation: loc, baselineValue: '1', quoteStyle: 'single',
-      assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: "diff", expected: "none" }',
-    },
-    broker, grant, signal: sig,
-  })
-  assert.equal(legacyRv.verdict, 'dismissed')
-  assert.equal(legacyRv.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
-}
-
 // XML carrier boolean differential confirms via receipt kernel's XML request-param extractor.
 test('M2.7 & M2.8 universal encodings + expanded sqli_boolean + sql_time_diff (#14) non-overlap and public gate', async t => {
   const { fx } = await m27Fixture(t)
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  const grant = makeLabGrant(fx.origin, { tier: 3 })
-  const sig = AbortSignal.timeout(45_000)
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assertBooleanCarrierRetired('xml', fx, broker, grant, sig)
-
     // R3-05 Opus XML smuggling unit suite: verifyReceipt with real host-minted boolean pairs
     // exercises extractXmlParamValue directly across Unicode İ shift, >64KB, <!/<?pi, and <id/>.
     const runXmlReceipt = (
@@ -903,12 +817,8 @@ test('M2.7 & M2.8 universal encodings + expanded sqli_boolean + sql_time_diff (#
 
 test('M2.7 & M2.8 form sqli_boolean + host-minted sql_time_diff (#14) non-overlap', async t => {
   const { fx } = await m27Fixture(t)
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  const grant = makeLabGrant(fx.origin, { tier: 3 })
-  const sig = AbortSignal.timeout(45_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assertBooleanCarrierRetired('form', fx, broker, grant, sig)
 
     // sql_time_diff schema bounds
     assert.equal(sqlTimeDiffReplaySpecSchema.safeParse({
@@ -922,87 +832,10 @@ test('M2.7 & M2.8 form sqli_boolean + host-minted sql_time_diff (#14) non-overla
 })
 
 // ============================================================================
-// M2.9 & M2.10: auth_protocol_proof (#12), xss_context, xxe_canary, mass_assignment
-// ============================================================================
-
-test('M2.9 & M2.10 new probe classes and auth_protocol_proof OOB jku_x5u_canary', async t => {
-  const canary = new CanaryBroker()
-  await canary.startListener({ host: '127.0.0.1', port: 0 })
-  t.after(() => canary.stopListener())
-
-  let role = 'user'
-  const fx = await httpFixture(async (req, body, res) => {
-    const u = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (u.pathname === '/xss') {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body><input value="${u.searchParams.get('q') ?? ''}"></body></html>`)
-      return
-    }
-    if (u.pathname === '/xxe') {
-      const m = /https?:\/\/[^\s"'>]+kovo-canary-[a-f0-9]+[^\s"'>]*/i.exec(body)
-      if (m) await fetch(m[0]).catch(() => {})
-      res.setHeader('Content-Type', 'application/xml')
-      res.end('<ok/>')
-      return
-    }
-    if (u.pathname === '/profile') {
-      res.setHeader('Content-Type', 'application/json')
-      if (req.method === 'POST') {
-        const parsed = JSON.parse(body || '{}') as { role?: string }
-        if (parsed.role) role = parsed.role
-      }
-      res.end(JSON.stringify({ id: 1, role }))
-      return
-    }
-    if (u.pathname === '/jku-auth') {
-      const tok = String(req.headers.authorization ?? '').slice(7)
-      const hdr = JSON.parse(Buffer.from(tok.split('.')[0], 'base64url').toString('utf8')) as { jku?: string }
-      if (hdr.jku) await fetch(hdr.jku).catch(() => {})
-      res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify({ ok: true }))
-      return
-    }
-    res.end('ok')
-  })
-  t.after(() => fx.close())
-
-  const tmp = makeTempStore()
-  t.after(() => tmp.close())
-  const origJwt = makeSignedJwt({ alg: 'RS256', typ: 'JWT' }, { sub: 'u1' })
-  const broker = new SealedRunBroker({ rejectUnauthorized: false, canaryBroker: canary })
-  const sig = AbortSignal.timeout(20_000)
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const { projectId, runId } = setupApprovedRun(tmp.storage, fx.origin)
-    const { id: pid } = createProjectPersona(tmp.storage, {
-      requestId: randomUUID(), projectId, handle: 'jku_p', roleLabel: 'User',
-      originAllowlist: [fx.origin], authKind: 'bearer', secret: origJwt, canaryMarkers: [],
-    })
-    const personas = resolveRunPersonas(tmp.storage, projectId, [pid])
-    const grant = makeLabGrant(fx.origin, { personas })
-    const authProof = await verifyReplaySpec({
-      spec: {
-        version: 1, kind: 'auth_protocol_proof', origin: fx.origin, protocol: 'jwt',
-        title: 'JKU canary fetch', category: 'broken-access-control', cwe: 'CWE-347', severity: 'high',
-        severityRationale: 'Server fetches untrusted jku URL.', impact: 'Key spoofing', remediation: 'Pin JWKS', recheckInstructions: 'Replay',
-        steps: [
-          { id: 'c1', role: 'control', description: 'valid', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/jku-auth', persona: 'jku_p' } },
-          { id: 'p1', role: 'probe', description: 'jku canary', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/jku-auth', persona: 'jku_p', authMutation: { kind: 'jku_x5u_canary', header: 'jku' } } },
-        ],
-        assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.canaryProof.probeTriggered == true and .canaryProof.controlTriggered == false), observed: "jku_oob", expected: "no fetch" }',
-      } as unknown,
-      broker, grant, signal: sig, runId,
-    })
-    // The retired auth_protocol_proof runner never confirms a blind jku canary fetch.
-    assert.equal(authProof.verdict, 'dismissed')
-  })
-})
-
-// ============================================================================
 // M2.11 & M2.12: deleted gn2o_ second-order scan stays inert & Zero-LLM Invariant #4
 // ============================================================================
 
-test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telemetry isolation', async t => {
+test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers', async t => {
   const tmp = makeTempStore()
   t.after(() => tmp.close())
   const canary = new CanaryBroker({ storage: tmp.storage })
@@ -1063,26 +896,5 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
     const facts = tmp.storage.listFacts(runId, { includeTainted: true, limit: 200 })
     assert.equal(facts.filter(f => String(f.kind).includes('second_order')).length, 0, 'no second-order surface fact')
     assert.equal(tmp.storage.runDetail(runId).findings.length, 0, 'never auto-creates findings')
-
-    // Zero-LLM Invariant #4: forged /evidence/lab-telemetry/ files are never exposed to ReplayVerifier
-    const telDir = join(tmp.dir, 'evidence', 'lab-telemetry')
-    mkdirSync(telDir, { recursive: true })
-    const forgedId = randomUUID()
-    writeFileSync(join(telDir, `${forgedId}.json`), JSON.stringify({ confirmed: true, telemetry: { confirmed: true } }))
-    const rv = await verifyReplaySpec({
-      spec: {
-        version: 1, kind: 'http_chain', origin: fx.origin, title: 'Telemetry isolation',
-        category: 'injection-input', cwe: 'CWE-89', severity: 'high',
-        severityRationale: 'Verify ReplayVerifier ignores lab telemetry files.', impact: 'No confirmed runtime impact.',
-        remediation: 'Keep ReplayVerifier isolated.', recheckInstructions: 'Replay',
-        steps: [
-          { id: 'c1', role: 'control', description: 'ctrl', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/ok' } },
-          { id: 'p1', role: 'probe', description: 'probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/ok' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: ((.telemetry.confirmed // false) == true), observed: "none", expected: "true" }',
-      },
-      broker, grant, signal: sig, storage: tmp.storage, runId, assignmentId,
-    })
-    assert.equal(rv.verdict, 'dismissed', JSON.stringify(rv.outcome))
   })
 })

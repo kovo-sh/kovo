@@ -21,7 +21,7 @@ import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { chainBrowserPivotOf } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { chainBrowserPivotOf } from '../src/server/verify/coding-prove/prove-chain-browser-pivot.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import {
@@ -87,7 +87,6 @@ async function pivotRound(twin: RuntimeBrowserHydration | null, routed = false) 
   } as unknown as RecordedProveExchange
   const sentAt = Date.now()
   state.exchanges.push(plant)
-  state.chain = { kind: 'declared', hops: ['plant'] } as unknown as State['chain']
   await delay(3)
   await openPage(state, mint.nonce, 'probe', 1, routed)
   const record = () =>
@@ -99,7 +98,9 @@ async function pivotRound(twin: RuntimeBrowserHydration | null, routed = false) 
   await delay(20)
   const sealedAt = Date.now()
   await record()
-  const pivot = chainBrowserPivotOf(state, { spanOf: () => hostSpanOf(sentAt, sentAt + 1) })
+  const pivot = chainBrowserPivotOf(state, [plant], {
+    spanOf: () => hostSpanOf(sentAt, sentAt + 1),
+  })
   return { state, pivot, record, sentAt, sealedAt }
 }
 

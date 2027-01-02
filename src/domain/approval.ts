@@ -1,10 +1,10 @@
 /** Capability tiers, approval policies/scopes, and browser-safe approval lease eligibility primitives. */
 import { z } from 'zod'
 
-export const capabilityTiers = [0, 1, 2, 3] as const
+export const capabilityTiers = [1, 2, 3] as const
 export type CapabilityTier = (typeof capabilityTiers)[number]
 
-export const approvalPolicies = ['auto_review', 'yolo', 'strict'] as const
+export const approvalPolicies = ['auto_review'] as const
 export type ApprovalPolicy = (typeof approvalPolicies)[number]
 
 export const approvalScopes = ['once', 'route', 'prefix', 'host_nondestructive'] as const
@@ -500,14 +500,8 @@ export function approvalRouteDedupeKey(ap: {
 export function defaultPrimaryApprovalScope(ap: {
   method?: string | null
   riskLevel?: string | null
-  environmentMode?: string | null
 }): 'once' | 'route' {
-  if (
-    ap.environmentMode === 'prod_readonly' ||
-    ap.riskLevel === 'high' ||
-    (ap.method ?? '').trim().toUpperCase() === 'DELETE'
-  )
-    return 'once'
+  if (ap.riskLevel === 'high' || (ap.method ?? '').trim().toUpperCase() === 'DELETE') return 'once'
   return 'route'
 }
 
@@ -527,13 +521,9 @@ export function evaluateClientApprovalLeaseEligibility(input: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
   routePattern?: string | null
 }): ApprovalScopeEligibility {
   const method = input.method.trim().toUpperCase()
-  if (input.environmentMode === 'prod_readonly') {
-    return { eligible: false, reason: 'Read-only environments never permit approval leases.' }
-  }
   if (!method) return { eligible: false, reason: 'HTTP method is required.' }
   if (input.scope === 'route') {
     const route = normalizeClientApprovalPath(input.pathAndQuery)
@@ -591,7 +581,6 @@ export function eligibleApprovalPrefixPattern(ap: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
 }): string | null {
   const res = evaluateClientApprovalLeaseEligibility({ scope: 'prefix', ...ap })
   return res.eligible ? (res.prefixPattern ?? null) : null
@@ -602,7 +591,6 @@ export function isHostNonDestructiveEligibleCard(ap: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
 }): boolean {
   return evaluateClientApprovalLeaseEligibility({ scope: 'host_nondestructive', ...ap }).eligible
 }
@@ -632,51 +620,3 @@ export function formatApprovalScopeHint(
     .filter(Boolean)
     .join(' · ')
 }
-
-export type ApprovalPathPatternSource = 'card_path' | 'operator_explicit'
-
-export interface ApprovedEndpointPattern {
-  origin: string
-  method: string
-  pathPattern: string
-  source?: ApprovalPathPatternSource
-  scopeRevision?: number
-  createdAt?: number
-}
-
-export const approvedEndpointPatternSchema = z.object({
-  origin: z.string().trim().min(1).max(253),
-  method: z.string().trim().min(1).max(16),
-  pathPattern: z.string().trim().min(1).max(512),
-  source: z.enum(['card_path', 'operator_explicit']).optional(),
-  scopeRevision: z.number().int().nonnegative().optional(),
-  createdAt: z.number().int().nonnegative().optional(),
-})
-
-export const sandboxWriteAllowlistSchema = z
-  .array(approvedEndpointPatternSchema)
-  .max(100, 'A project can have at most 100 approved write rules.')
-
-/** What an approved write rule allows; two entries with the same key are the same rule. */
-export const sandboxWriteRuleKeySchema = approvedEndpointPatternSchema.pick({
-  origin: true,
-  method: true,
-  pathPattern: true,
-})
-export type SandboxWriteRuleKey = z.output<typeof sandboxWriteRuleKeySchema>
-
-export function isSameSandboxWriteRule(a: SandboxWriteRuleKey, b: SandboxWriteRuleKey): boolean {
-  return a.origin === b.origin && a.method === b.method && a.pathPattern === b.pathPattern
-}
-
-/** One edit to a project's approved write rules, applied to the stored list (never a client's copy of it). */
-export const sandboxWriteRuleChangeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('add'), rule: sandboxWriteRuleKeySchema }),
-  z.object({
-    kind: z.literal('change'),
-    target: sandboxWriteRuleKeySchema,
-    rule: sandboxWriteRuleKeySchema,
-  }),
-  z.object({ kind: z.literal('remove'), target: sandboxWriteRuleKeySchema }),
-])
-export type SandboxWriteRuleChange = z.output<typeof sandboxWriteRuleChangeSchema>

@@ -1,5 +1,5 @@
 /**
- * The ONE opener of every page a round reads (`layer: verify`): `kovo.browser` visits and sessions, `user.newPage()`,
+ * The ONE opener of every page a round reads (`layer: verify`): `kovo.browser` visits, `user.newPage()`,
  * the settlement's render sweep and inert control, and sealed arm renders. A page lives in one universe from open to
  * close, the round's own: its fork on a forkable lab, else the live target (`openPageDialOf`). Everything the page
  * touches reads that one dial: its proxy and broker jar (`forRound`), its quiesce lane, its round tap and its guard.
@@ -19,7 +19,7 @@ import type {
 import type { HostScopedLivePage } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import type { ForkHopDial, HopDial } from './prove-fork-round-ledger.ts'
-import { hopLoginUniverseOf, openPageDialOf, pageHopDialOf } from './prove-fork-universe.ts'
+import { hopLoginUniverseOf, pageHopDialOf, scriptPageDialOf } from './prove-fork-universe.ts'
 import { dispatchPersonaOf, type ProveHostCore } from './prove-host-core.ts'
 import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
@@ -34,7 +34,7 @@ export type RoundLivePageOptions = Omit<
   readonly jar: 'round' | 'lease'
 }
 
-export interface RoundBrowserPort extends Pick<ScopedBrowserRuntime, 'visitPage' | 'runSession'> {
+export interface RoundBrowserPort extends Pick<ScopedBrowserRuntime, 'visitPage'> {
   readonly openLivePage: (
     persona: string,
     opts: RoundLivePageOptions,
@@ -89,7 +89,7 @@ export function roundBrowserOf(core: ProveHostCore, state: RoundState): RoundBro
       return assertNever(binding, 'ProveBrowserBinding')
   }
   const pageOf = async (persona: string) => {
-    const dial = await openPageDialOf(core, state)
+    const dial = await scriptPageDialOf(core, state)
     assertPagePersona(core, state, dial, persona)
     const guarded = (guard: BrowserRequestGuard): BrowserRequestGuard =>
       dial.kind === 'fork' ? forkPageGuard(core, state, dial) : guard
@@ -107,10 +107,6 @@ export function roundBrowserOf(core: ProveHostCore, state: RoundState): RoundBro
       visitPage: async (persona, url, opts) => {
         const page = await pageOf(persona)
         return page.runtime.visitPage(persona, url, visitOptions(page, opts))
-      },
-      runSession: async (persona, url, steps, opts) => {
-        const page = await pageOf(persona)
-        return page.runtime.runSession(persona, url, steps, visitOptions(page, opts))
       },
       openLivePage: async (persona, opts) => {
         const { dial, universe, runtime, guarded } = await pageOf(persona)

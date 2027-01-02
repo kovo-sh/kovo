@@ -53,7 +53,7 @@ export const USERS: ReadonlyMap<string, Who> = new Map(
  * One copy of the app over state of its own. `perOwner`: a report opens to its author only, else to the owner role.
  * `listing`: the app has no report listing (`404`), or its gateway answers every request for one `503`.
  */
-async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
+export async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
   const reports = new Map<string, Report>()
   const comments = new Map<string, string[]>()
   const roles = new Map<Who, string>([

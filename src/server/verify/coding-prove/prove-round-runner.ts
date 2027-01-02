@@ -10,6 +10,7 @@
  */
 import type { Context } from 'node:vm'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
 import type { ProofCleanupWarning, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeAndDrainScope,
@@ -24,11 +25,7 @@ import { armSettlementClock } from './prove-settlement-clock.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
-import {
-  ProveSandboxApiMisuseError,
-  recordProveNote,
-  type ProveScriptNote,
-} from './prove-sandbox-api.ts'
+import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origin-lease.ts'
@@ -44,8 +41,7 @@ import {
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
-import { sendChainOwnBaseline } from './prove-chain-own-baseline.ts'
-import { settleChainReceipt, withChainHint } from './prove-chain-settlement.ts'
+import { settleRoundChain } from './prove-wire-chain.ts'
 import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
@@ -62,7 +58,7 @@ import {
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import type { CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
-import { proveAutoForkDialOf } from './prove-auto-fork.ts'
+import { copyDialError, proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import { ranOnCopiesOnly } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
@@ -240,14 +236,16 @@ async function heldForkRefusal(
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult | null> {
   if (state.asyncFsControlHoldMs === 0) return null
-  let why = 'the target serves no fork'
-  try {
-    const dial = await proveAutoForkDialOf(core, state, new URL(core.targetOrigin).origin)
-    if (dial !== null) return null
-  } catch (err) {
-    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
-    why = err.message
-  }
+  // A live replay is pinned before it opens: its target may well serve copies, and the round may use none.
+  const isPinnedLive =
+    core.forkUniverse.kind === 'bound' && state.fork.universe.plan.kind === 'shared_recon_readonly'
+  const dial = await proveAutoForkDialOf(core, state, new URL(core.targetOrigin).origin)
+  if (!isErr(dial) && dial.value !== null) return null
+  const why = isErr(dial)
+    ? copyDialError(dial.error).message
+    : isPinnedLive
+      ? 'this round must stay on the original target, the only one that serves all it uses'
+      : 'the target serves no fork'
   core.onCounter?.('coding_prove.file_boundary.async_control_hold.no_fork')
   return rejectedSettlement(
     inferPathTemplate(input, state),
@@ -408,7 +406,7 @@ async function judgeRound(
   state.scriptPhase = { kind: 'ended', lastTick: state.hostClock.tick }
   // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
   // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
-  // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
+  // A chain the round's wire shows is then settled as a kernel composite judged under the caller's oracle class
   // (settles the round only as that class; never un-confirms the single-hop result).
   // C93 M1: bounded by `min(timeoutMs, barrierHoldRemainingMs)` and linked to the run's cancellation.
   const holds = roundSettlementHoldsOf(core, state.session)
@@ -421,9 +419,7 @@ async function judgeRound(
     const closed = closeSettledRound(core, state, input, result)
     hostGap = closed.hostGap
     await recordChainNavigations(state, sandbox.browserCustody, name => core.onCounter?.(name))
-    const baseline = await withSettlementPacing(() => sendChainOwnBaseline(core, state))
-    if (baseline.kind === 'incomplete') return withChainHint(closed.result, baseline.hint)
-    return settleChainReceipt(core, state, closed.result, input.oracle)
+    return settleRoundChain(core, state, closed.result, input.oracle)
   }
   const settled = await runHostSettlementPhase(clock, () =>
     tapSettlement(settlementTap, async () => {
@@ -434,7 +430,7 @@ async function judgeRound(
       )
       await withSettlementPacing(() => sendDecoyHandleRead(core, state, result))
       forkIsolation = countForkIsolation(state, core.onCounter)
-      countHostSensors(core, state)
+      await countHostSensors(core, state)
       return close(result)
     }),
   ).catch(async (err: unknown): Promise<RoundExecutionResult> => {

@@ -22,7 +22,10 @@ import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type { DbSnapshotPort } from '../../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
-import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
@@ -228,13 +231,21 @@ export async function mediaUploadProveHost(
   variant: MediaUploadVariant,
   reply: AnonymousUploadReply = 'plain',
   setting: MediaUploadSetting = { roster: 'two_tenants', folderReply: 'created' },
+  snapshots?: SnapshotPortOf,
 ) {
   const seats: readonly Seat[] = ROSTERS[setting.roster]
   const file = newLabFile()
   seedDb(file)
   const handler = app(file, variant, reply, setting.folderReply)
-  return loopbackProveHost(t, { file, handler, seats, isRolledBack: variant === 'rolled_back' })
+  const lab = { file, handler, seats, isRolledBack: variant === 'rolled_back' }
+  return loopbackProveHost(t, lab, snapshots)
 }
+
+/** The run's kernel snapshot port, for a test that reads the sealed capsules back (default: none bound). */
+export type SnapshotPortOf = (
+  origin: string,
+  seats: readonly Seat[],
+) => CodingProveHostOptions['kernelSnapshots']
 
 /** A loopback app over one SQLite lab file. */
 export interface LoopbackApp {
@@ -249,6 +260,7 @@ export const TWO_TENANTS: readonly Seat[] = ROSTERS.two_tenants
 export async function loopbackProveHost(
   t: TestContext,
   { file, handler, seats, isRolledBack }: LoopbackApp,
+  snapshots?: SnapshotPortOf,
 ) {
   const listener = await listenDisposable(t, (req, res) => {
     const chunks: Buffer[] = []
@@ -300,6 +312,7 @@ export async function loopbackProveHost(
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     dbSnapshots,
+    ...(snapshots === undefined ? {} : { kernelSnapshots: snapshots(origin, seats) }),
     runId: `run-p27-ku3-${fixtures}`,
     targetOrigin: origin,
     onCounter: (name: string, delta = 1) =>
@@ -340,5 +353,5 @@ export async function loopbackProveHost(
       })),
     ),
   })
-  return { host, counters }
+  return { host, counters, factLog }
 }

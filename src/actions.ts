@@ -33,7 +33,6 @@ import {
   registerLabSignInProviderSchema,
   registerLabVendorRoutesSchema,
   runCommand,
-  sandboxWriteRuleChangeSchema,
   shortText,
   updatePersona as updatePersonaSchema,
 } from './domain.ts'
@@ -404,14 +403,6 @@ export const updateProjectLabConfigAction = createServerFn({ method: 'POST' })
     labConfig: labConfigSchema.nullable(),
   }))
   .handler(({ data }) => projectsRpc.updateProjectLabConfig(actionContext(), data))
-
-export const updateProjectSandboxAllowlistAction = createServerFn({ method: 'POST' })
-  .validator(z.object({
-    requestId: id,
-    projectId: id,
-    change: sandboxWriteRuleChangeSchema,
-  }))
-  .handler(({ data }) => projectsRpc.updateProjectSandboxAllowlist(actionContext(), data))
 
 export const startRunLabAction = createServerFn({ method: 'POST' })
   .validator(z.object({ runId: id }))

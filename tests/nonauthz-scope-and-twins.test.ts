@@ -154,8 +154,8 @@ const TEXTS = [defenseAttorneySystemPromptOf(), JSON.stringify(submitVerdictTool
 describe('reviewer contract', () => {
   // These texts replaced the fact table with four confidence levels. A live run on 115 open decoys measured them: `high` alone
   // convicted 3 (2.6%), so it alone surfaces (TIER2-CONFIDENCE-SHIP). An edit here needs that run again.
-  // The pinned texts below (TIER2-VERDICT-SCHEMA: a verdict apart from its confidence, and the pending-intake sentence) have NOT
-  // had that run: the locked-model live decoy check is owed before they merge.
+  // The texts pinned below (TIER2-VERDICT-SCHEMA: a verdict apart from its confidence, and the pending-intake sentence) had it on
+  // 2027-01-02 with the locked model: 4 of 115 convicted (3.5%, within the 5% bar).
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [

@@ -4,8 +4,8 @@
  *
  *   - The 2-persona victim-setup invariant reads credential request headers through the shared kernel credential
  *     predicate (`exchangeAuthHeaderPredicate`, empty attestation) plus the anti-forgery pair, not a private copy of the
- *     header vocabulary: a paired TP (a header-less anonymous 401 control confirms) and clean twins (the same control
- *     presenting any floor credential header is not anonymous and rejects).
+ *     header vocabulary: a paired TP (the prober's own 403 confirms, beside content negotiation too) and clean twins (the
+ *     same control presenting another floor credential header rejects, and so does every credential-free 401: FP-18).
  *   - family-1 stub classification keeps epoch timestamps and `estado` HTTP codes as metadata.
  */
 import assert from 'node:assert/strict'
@@ -135,7 +135,8 @@ const RECEIPT: CompositeProofReceipt = {
   replayMode: 'fresh_clean_replay',
 }
 
-function verifyWithControlHeaders(requestHeaders: Record<string, string>) {
+/** The control is the prober's own refusal (`user_b`, `403`), or a credential-free one (`null`, `401`). */
+function verifyWithControlHeaders(actor: 'user_b' | null, requestHeaders: Record<string, string>) {
   const entries = [
     entry('ex_setup', {
       arm: 'setup',
@@ -151,11 +152,11 @@ function verifyWithControlHeaders(requestHeaders: Record<string, string>) {
       arm: 'control',
       method: 'GET',
       pathAndQuery: `/api/notes/${NOTE}`,
-      status: 401,
+      status: actor === null ? 401 : 403,
       timestampMs: 1500,
-      actor: null,
+      actor,
       requestHeaders,
-      json: { error: 'unauthorized' },
+      json: { error: actor === null ? 'unauthorized' : 'forbidden' },
     }),
     entry('ex_probe', {
       arm: 'probe',
@@ -175,15 +176,22 @@ function verifyWithControlHeaders(requestHeaders: Record<string, string>) {
   })
 }
 
-test('@kernel TP: a header-less (or non-credential-header) anonymous 401 control confirms the 2-persona victim-setup read', () => {
+const PROBER = { authorization: 'Bearer tok-user_b' }
+const MISSING = 'owner_planted_missing_denied_control'
+
+test("@kernel TP: the prober's own 403 control (bare or beside a non-credential header) confirms the 2-persona victim-setup read", () => {
   const controls: Array<Record<string, string>> = [{}, { accept: 'application/json' }]
   for (const headers of controls) {
-    const res = verifyWithControlHeaders(headers)
-    assert.equal(res.confirmed, true, `${JSON.stringify(headers)}: ${res.reason}`)
+    const own = verifyWithControlHeaders('user_b', { ...PROBER, ...headers })
+    assert.equal(own.confirmed, true, `${JSON.stringify(headers)}: ${own.reason}`)
+    // FP-18: the same request refused to an anonymous caller says nothing of the prober.
+    const anon = verifyWithControlHeaders(null, headers)
+    assert.equal(anon.confirmed, false, JSON.stringify(headers))
+    assert.ok(anon.reason.startsWith(MISSING), anon.reason)
   }
 })
 
-test('@kernel clean-twin: an anonymous control presenting any floor or anti-forgery credential header rejects', () => {
+test('@kernel clean-twin: a control presenting any other floor or anti-forgery credential header rejects', () => {
   // The 7 forwarding names + 3 kernel floor names (`exchangeAuthHeaderPredicate`, empty attestation) + the CSRF pair.
   const credentialHeaders = [
     'authorization',
@@ -201,14 +209,16 @@ test('@kernel clean-twin: an anonymous control presenting any floor or anti-forg
     'X-Api-Key',
     ' Private-Token ',
   ]
-  for (const name of credentialHeaders) {
-    const res = verifyWithControlHeaders({ [name]: 'junk-invalid-credential-999' })
-    assert.equal(res.confirmed, false, `${name} on the anonymous control must reject`)
-    assert.ok(
-      res.reason.startsWith('owner_planted_missing_denied_control'),
-      `${name}: ${res.reason}`,
-    )
-  }
+  for (const name of credentialHeaders)
+    for (const actor of [null, 'user_b'] as const) {
+      const own = actor === null ? {} : PROBER
+      const res = verifyWithControlHeaders(actor, {
+        ...own,
+        [name]: 'junk-invalid-credential-999',
+      })
+      assert.equal(res.confirmed, false, `${name} on the control of ${actor} must reject`)
+      assert.ok(res.reason.startsWith(MISSING), `${name} (${actor}): ${res.reason}`)
+    }
 })
 
 test('@kernel family-1 stub classification stays structural: epoch timestamps and `estado` codes remain metadata', () => {

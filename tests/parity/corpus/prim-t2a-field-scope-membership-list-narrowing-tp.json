@@ -2,7 +2,7 @@
   "id": "prim-t2a-field-scope-membership-list-narrowing-tp",
   "side": "tp",
   "archetype": "prim-t2a-field-scope-membership-list-narrowing-tp",
-  "description": "PRIM-T2A: a coworker who only sees masked rows narrows GET /api/users by the private secret value. Two owner canaries and two host stride-permutation decoys in ABBA order (B0 < t1 < f1 < f2 < t2 < B1): each true arm returns exactly its own object, both decoys and both baselines return []. The owner read shows the secret on the same target where the outsider read hides it, and the anonymous control is a 401.",
+  "description": "PRIM-T2A: a coworker who only sees masked rows narrows GET /api/users by the private secret value. Two owner canaries and two host stride-permutation decoys in ABBA order (B0 < t1 < f1 < f2 < t2 < B1): each true arm returns exactly its own object, both decoys and both baselines return []. The owner read shows the secret on the same target where the outsider read hides it, and the anonymous control is a 401. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -31,7 +31,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

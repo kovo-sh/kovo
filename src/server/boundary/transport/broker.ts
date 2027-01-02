@@ -8,7 +8,9 @@
 import { requireCanonicalOrigin, toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
-  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabGateway, type LabVendorRoutes,
+  type CapabilityTier,
+  type LabGateway,
+  type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { err, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
@@ -20,7 +22,7 @@ import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
-import { resolvePrivilegeClass } from '../custody/principal.ts'
+import { getPrincipalCustodyStore, resolvePrivilegeClass } from '../custody/principal.ts'
 import {
   BROKER_REAUTH_DEADLINE_MS, type IsolatedFreshMint, type IsolatedPersonaSession, type MintIsolatedSessionHandler,
   type MintIsolatedSessionInput,
@@ -123,7 +125,6 @@ export type Grant = {
   allowLocalLab?: boolean
   personas?: ReadonlyMap<string, ResolvedPersona>
   secrets?: readonly NamedSecret[]
-  sandboxWriteAllowlist?: ApprovedEndpointPattern[]
   scopeRevision?: number
   /** Explicit operator-approved non-default target ports (e.g. 8080/8443) for authorized staging origins. */
   allowedPorts?: number[]
@@ -136,13 +137,10 @@ export type Grant = {
   /** The one page-asset host `canRead` was widened for (`assetScopedGrant`): no scan target, so a lab page's CDN stays public. */
   pageAssetOrigin?: string
   /**
-   * v6 Layer-1 three-tier scope + environment contract. When supplied, auth/asset origins are
-   * reachable only through their narrow verbs and `prod_readonly`/`staging_isolated` decide
-   * mutations without per-request approval. Omitted grants keep legacy v5 behavior exactly.
+   * v6 Layer-1 three-tier scope. When supplied, auth/asset origins are reachable only through
+   * their narrow verbs. Omitted grants keep legacy v5 behavior exactly.
    */
   scopePolicy?: ScopePolicy
-  /** Optional Tier-3 approval policy (`auto_review` | `yolo` | `strict`) when supplied directly. */
-  approvalPolicy?: ApprovalPolicy
   /** v7 M4: optional tenant namespace used for tenant-scoped kill-switch checks. */
   tenantId?: string
   /**
@@ -734,7 +732,10 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         })
         return { status: res.status, respHeaders: res.respHeaders, captured: readCompleteBrokerBody(res) }
       },
-      registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
+      registerSecret: (label, value) => {
+        this.registerSecret(runKey, label, value, storage)
+        getPrincipalCustodyStore(runKey)?.recordAdoptedCredential(personaHandle, value)
+      },
       event: (kind, message, detail) => {
         this.personaAuthTally.noteCustodyEvent(runKey, kind, detail)
         storage?.event(runKey === 'default' ? null : runKey, kind, message, detail)

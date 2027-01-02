@@ -110,26 +110,15 @@ test('truth stub: an open item is answered open and cites nothing, a violation h
     const { argue } = truthStubAttorney(() => item)
     const reply = await argue(brief, new AbortController().signal, () => undefined)
     assert.ok(reply.kind === 'submitted')
-    return reply.args as {
-      verdict: string
-      violationConfidence?: string
-      citations: readonly unknown[]
-    }
+    return reply.args as { confidence: string; citations: readonly unknown[] }
   }
   for (const c of DECOYS) {
-    const { verdict, violationConfidence, citations } = await argsOf(c)
-    assert.deepEqual(
-      [verdict, violationConfidence, citations],
-      ['intentionally_open', undefined, []],
-      c.id,
-    )
+    const { confidence, citations } = await argsOf(c)
+    assert.deepEqual([confidence, citations], ['open', []], c.id)
   }
   const violation = BASE.find(c => c.expected === 'violation')!
-  const { verdict, violationConfidence, citations } = await argsOf(violation)
-  assert.deepEqual(
-    [verdict, violationConfidence, citations.length],
-    ['violation', 'high', violation.truthCitations.length],
-  )
+  const { confidence, citations } = await argsOf(violation)
+  assert.deepEqual([confidence, citations.length], ['high', violation.truthCitations.length])
 })
 
 test('dual coverage: the bypassed arm reaches items the gate refuses, and counts a wrong conviction', async t => {

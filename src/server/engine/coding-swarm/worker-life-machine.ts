@@ -37,7 +37,7 @@ type Patience =
 const request = live<WorkerStopRequest>('why')
 const patience = live<Patience>('kind')
 
-export const Life = states({
+export const Life = states('engine.coding-swarm.worker-life.Life', {
   /** Not launched, or its run is over. */
   Unknown: {},
   /** `rounds`: its proof rounds in flight. */
@@ -54,7 +54,7 @@ export const Life = states({
 export type Life = AnyOf<typeof Life>
 type In<K extends Life['kind']> = Extract<Life, { kind: K }>
 
-export const On = events({
+export const On = events('engine.coding-swarm.worker-life.On', {
   Launched: {},
   RoundStarted: {},
   RoundEnded: {},

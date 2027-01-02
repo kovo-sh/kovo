@@ -1,9 +1,8 @@
 /**
- * Read-only privileged-route guard, auth token-exchange detection and route denylist.
+ * Read-only privileged-route guard, auth token-exchange detection and the ambiguous-path check.
  * Split out of `policy.ts`, which re-exports the public surface unchanged.
  */
-import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
-import type { RoutePattern, ScopePolicy } from './policy-origins.ts'
+import { canonicalPathAndQuery } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import { isReadOnlyEgressRequest } from './policy-graphql.ts'
@@ -93,23 +92,6 @@ export function isAuthTokenExchangeRequest(
   )
 }
 
-export function isRouteDenylisted(policy: ScopePolicy, pathAndQuery: string): boolean {
-  const canonical = canonicalPathAndQuery(pathAndQuery)
-  // Ambiguous paths never inherit a safe route's denylist classification.
-  if (canonical === null) return true
-  const entries = policy.routeDenylist ?? []
-  if (!entries.length) return false
-  const requestPath: RoutePattern = routePatternForPath(canonical)
-  if (!requestPath) return true
-  for (const entry of entries) {
-    const raw = (entry ?? '').trim()
-    if (!raw) continue
-    const pattern: RoutePattern = routePatternForPath(raw.replace(/\*+$/, '') || '/')
-    if (!pattern) continue
-    const base = pattern !== '/' && pattern.endsWith('/') ? pattern.slice(0, -1) : pattern
-    if (requestPath === base) return true
-    if (base !== '/' && requestPath.startsWith(`${base}/`)) return true
-    if (base === '/') return true
-  }
-  return false
-}
+/** A path that servers may read in more than one way: it never counts as the route it seems to name. */
+export const isAmbiguousPath = (pathAndQuery: string): boolean =>
+  canonicalPathAndQuery(pathAndQuery) === null

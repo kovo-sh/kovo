@@ -149,7 +149,7 @@ function hostFor(t: TestContext, app: App) {
   }
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
@@ -288,7 +288,7 @@ function persistSettled(app: App, receiptRounds: Readonly<Record<string, unknown
     reasonCode: String(round['reasonCode'] ?? 'kernel_confirmed'),
     exchangeIds: cited,
     oobEventIds: [],
-    target: hostReceiptTargetOf(round, null),
+    target: hostReceiptTargetOf(round, (round['decidingExchangeId'] as string | undefined) ?? null),
     settlement: 'two_round',
   }
   const ref = bindHostReceiptPersistence({ sink, factLog, secrets: [] })(receipt)

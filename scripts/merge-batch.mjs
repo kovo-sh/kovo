@@ -61,7 +61,7 @@ import { createRunState, short } from './lib/merge-batch-run-state.mts'
 import { createPreflight } from './lib/merge-batch-preflight.mts'
 import { createRedWaiver } from './lib/merge-batch-red-waiver.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
 import { createPoolBusy } from './lib/merge-train-pool-busy.mts'
@@ -69,6 +69,7 @@ import { verifyPremergeReview } from './lib/merge-train-git-facts.mts'
 import { claimableTickets, criticalClaimable, dequeueReadyBatch, fitsNextBatch } from './lib/merge-train-queue.mjs'
 import { queuePath, readQueue, withQueue } from './lib/merge-train-queue-store.mts'
 import { applyBatchResults, markFailed, markLanded, releaseClaims } from './lib/merge-train-settlement.mts'
+import { noteGateVerdict } from './lib/branch-failure-record.mts'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
 import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
@@ -181,9 +182,9 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   startSync() (pool sync after each pushed landing; default sync-remote-main.mjs --async, off with skipSync)
  *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
- *   startHealthProbe({ repo, sha, logPath }) (gate host left drained: probe it; default: detached lib/gate-worker-health.mts --probe)
  *   poolBusy: PoolBusy (may a named culprit gate beside the rest's retest; default: the train's pool probe)
- *   tipRefused(tip) (a landing lane failed on this gated tip, so it never lands: the train drops what is stacked on it)
+ *   tipRefused(tip) (a landing lane failed on this gated tip or a member was ejected from it, so it never lands: the train drops
+ *     what is stacked on it)
  *   topUp(kept) => ClaimOpts | null (waiting tickets that join a red batch's retest; lib/merge-batch-top-up.mts)
  *   now() => ms
  */
@@ -358,6 +359,9 @@ async function main(argv) {
   if (o.help) { process.stdout.write(USAGE); return 0 }
   const s = await runMergeBatch(o)
   process.stdout.write(o.json ? `${JSON.stringify(s)}\n` : formatTable(s))
+  // Run by itself (fast lane, docs lane, red lanes, a dispatcher, by hand) no queue consumer settles these verdicts.
+  const queueFile = o.trainQueueFile || o.admissionQueueFile
+  for (const r of s.results) noteGateVerdict(queueFile ? dirname(queueFile) : o.stateDir || resolveMergeTrainQueueDir(), r)
   return s.results.every((r) => ['MERGED', 'WOULD_MERGE', 'NOOP'].includes(r.status)) ? 0 : 1
 }
 

@@ -720,7 +720,7 @@ describe('micro cell capability tier', () => {
     for (const bad of ['4', '-1', '2.5', 'max'])
       assert.throws(
         () => parseArgs(['--dry-run', '--capability-tier', bad]),
-        /--capability-tier must be 0\|1\|2\|3/,
+        /--capability-tier must be 1\|2\|3/,
       )
   })
 })

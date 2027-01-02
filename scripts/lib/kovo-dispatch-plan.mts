@@ -80,6 +80,27 @@ function preflightPrompt(
   return { prompt: sized.prompt, pathPreflight: withPaths.notes, fileSizeWarnings: sized.tight }
 }
 
+/** The recorded gate failures an implement job's worker is sent; a branch with no fork point on main is refused. */
+function gateFailureLinesOf(job: DispatchJob, ctx: RepoContext): string[] | KovoDispatchUsageError {
+  const branch = `${BRANCH_PREFIX}${job.stream}`
+  const sent = jobGateFailureLines({
+    repoRoot: ctx.repoRoot,
+    env: ctx.env ?? process.env,
+    branch,
+    main: ctx.headSha,
+    tip: ctx.branchExists(branch) ? ctx.branchTip(branch) : null,
+    git: defaultGit,
+  })
+  if (sent.kind === 'lines') return sent.lines
+  return new KovoDispatchUsageError(
+    `branch ${branch} shares no history with main (rename or delete it, then dispatch again)`,
+  )
+}
+
+/**
+ * `onRefused` gets a job whose existing branch cannot be planned, and the plan holds the other jobs. Without it the
+ * refusal is thrown.
+ */
 export function buildDispatchPlan(
   opts: DispatchOpts,
   ctx: RepoContext,
@@ -87,10 +108,14 @@ export function buildDispatchPlan(
     readFile = p => readFileSync(p, 'utf8'),
     trackedFiles,
     lineCount,
+    onRefused = (_stream, refusal) => {
+      throw refusal
+    },
   }: {
     readFile?: (path: string) => string
     trackedFiles?: TrackedIndex
     lineCount?: (rel: string) => number | null
+    onRefused?: (stream: string, refusal: KovoDispatchUsageError) => void
   } = {},
 ) {
   let tracked = trackedFiles
@@ -119,7 +144,13 @@ export function buildDispatchPlan(
         }),
       ),
   )
-  const jobs = opts.jobs.map((job): PlannedJob => {
+  const jobs = opts.jobs.flatMap((job): PlannedJob[] => {
+    const gateFailureLines =
+      job.mode === 'implement' && !ctx.external ? gateFailureLinesOf(job, ctx) : undefined
+    if (gateFailureLines instanceof KovoDispatchUsageError) {
+      onRefused(job.stream, gateFailureLines)
+      return []
+    }
     let prompt
     try {
       prompt = readFile(job.promptFile)
@@ -205,19 +236,7 @@ export function buildDispatchPlan(
     jobOpts.lease = leaseByStream.get(job.stream) ?? null // the Gemini agent-docs-only implement opt-in reads it
     jobOpts.reviewEffort = opts.reviewEffort // R3-05 reviewer --effort default (a per-job "reviewEffort" wins)
     jobOpts.reviewModel = opts.reviewModel // R3-05 reviewer --review-model default (a per-job "reviewModel" wins)
-    if (job.mode === 'implement' && !ctx.external) {
-      const branch = `${BRANCH_PREFIX}${job.stream}`
-      const tip = ctx.branchExists(branch) ? ctx.branchTip(branch) : null
-      const at = {
-        repoRoot: ctx.repoRoot,
-        env: ctx.env ?? process.env,
-        branch,
-        main: ctx.headSha,
-        tip,
-        git: defaultGit,
-      }
-      jobOpts.gateFailureLines = jobGateFailureLines(at)
-    }
+    if (gateFailureLines) jobOpts.gateFailureLines = gateFailureLines
     const built = buildJobPlan(job, ctx, {
       ...jobOpts,
       effort: opts.effort,
@@ -234,12 +253,9 @@ export function buildDispatchPlan(
       : built
     const jp = wideLease ? { ...leased, wideLease } : leased
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
-    if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
-    return {
-      ...jp,
-      injectedRules,
-      targetMerge: { into: target, lock, gate: 'none (promotion gates)' },
-    }
+    if (!target || !autoMerge || jp.mode !== 'implement') return [{ ...jp, injectedRules }]
+    const targetMerge = { into: target, lock, gate: 'none (promotion gates)' }
+    return [{ ...jp, injectedRules, targetMerge }]
   })
   // --target-branch: no per-job main merge; green implement jobs fast-merge onto the target instead.
   const mainMerge = !target && jobs.some(j => j.autoMerge)

@@ -190,7 +190,7 @@ function hostFor(t: TestContext, app: App, sameSite: SameSite) {
   const { grant, broker } = runOf(t, app.origin, sameSite)
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
@@ -345,6 +345,25 @@ describe('kovo.crossSite.submitForm + browser_csrf (real Chromium)', { concurren
   }
 })
 
+test('a block hands the script a standard response whose body stays with the host (real Chromium)', async t => {
+  if (chromiumGap) return t.skip(chromiumGap)
+  const script = formScript(URLENCODED).replace(
+    'await kovo.probe(',
+    'const { probe } = await kovo.probe(',
+  )
+  const { result, text } = await prove(
+    t,
+    'browser_csrf',
+    'none',
+    'None',
+    `${script}
+    const refused = await probe.json().then(() => 'parsed', err => err.name)
+    const seen = JSON.stringify([probe.status, probe.headers.get('location'), await probe.text(), probe.bodyTruncated, refused])
+    if (seen !== '[303,"/settings","",true,"SyntaxError"]') throw new Error('block result: ' + seen)`,
+  )
+  assert.equal(result.confirmed, true, text)
+})
+
 describe('kovo.crossSite.ws + browser_cswsh (real Chromium)', { concurrency: 3 }, () => {
   test('vulnerable twin: a socket that trusts the cookie alone confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
@@ -420,7 +439,7 @@ describe('what the transports send and return (real Chromium)', { concurrency: 3
       console.log('sent', sent.status, sent.origin)
       const text = await kovo.crossSite.submitForm(owner, { action: '/settings', enctype: 'text/plain', fields: { a: 'b' } })
       console.log('text', text.status)
-      const found = await kovo.crossSite.submitForm(anon, { action: '/search', method: 'GET', fields: { q: 'x&y=1' } })
+      const found = await kovo.crossSite.submitForm(anon, { action: '/search', method: 'GET', fields: { q: 'x&y=1', page: 2, all: true } })
       console.log('found', found.status)`,
     )
     assert.match(notes.sent ?? '', /^303 http:\/\/kovo-xs-[0-9a-f]{16}\.invalid$/)
@@ -435,15 +454,19 @@ describe('what the transports send and return (real Chromium)', { concurrency: 3
     ])
     assert.equal(multipart!.fields[3]![1], 'a"b.txt|application/octet-stream|</script><!-- \u2028')
     assert.deepEqual(plain!.fields, [['text', 'a=b\r\n']])
-    assert.deepEqual(get!.fields, [['q', 'x&y=1']])
+    assert.deepEqual(get!.fields, [
+      ['q', 'x&y=1'],
+      ['page', '2'],
+      ['all', 'true'],
+    ])
   })
 
-  test('submitForm: a dropped connection settles as 502, long before waitMs', async t => {
+  test('submitForm: a dropped connection settles as 502, long before its timeout', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { live, notes } = await explore(
       t,
       `const started = Date.now()
-      const { status } = await kovo.crossSite.submitForm(anon, { action: '/drop', fields: {}, waitMs: 25000 })
+      const { status } = await kovo.crossSite.submitForm(anon, { action: '/drop', timeout: 25000 })
       console.log('dropped', status, Date.now() - started < 20000)`,
     )
     assert.equal(notes.dropped, '502 true')
@@ -458,7 +481,7 @@ describe('what the transports send and return (real Chromium)', { concurrency: 3
       const ws = (opts, user = anon) => kovo.crossSite.ws(user, { url: '/live', ...opts })
       show('two', await ws({ messages: ['markup', 'bytes'], waitMessages: 2, protocol: ['v2', 'v1'] }))
       show('server', await ws({ messages: ['bye'] }))
-      show('silent', await ws({ messages: ['quiet'], timeoutMs: 300 }))
+      show('silent', await ws({ messages: ['quiet'], timeout: 300 }))
       show('sent', await ws({ url: kovo.origin.replace('http', 'ws') + '/live', messages: ['quiet'], waitMessages: 0 }))
       console.log('protocol', await refusal(() => ws({ protocol: 'not a token' })))`,
     )
@@ -489,11 +512,14 @@ describe('what the transports send and return (real Chromium)', { concurrency: 3
       console.log('missing', await refusal(() => kovo.crossSite.submitForm(undefined, { action: '/x', fields: {} })))
       console.log('option', await form({ headers: {} }))
       console.log('method', await form({ method: 'PUT' }))
-      console.log('field', await form({ fields: { n: 1 } }))
+      console.log('field', await form({ fields: { n: { a: 1 } } }))
+      console.log('nil', await form({ fields: { n: null } }))
       console.log('files', await form({ method: 'GET', files: [{ name: 'f', filename: 'f', content: '' }] }))
       console.log('query', await form({ method: 'GET', action: '/x?id=1' }))
       console.log('origin', await form({ action: 'https://elsewhere.example/x' }))
-      console.log('wait', await form({ waitMs: 0 }))
+      console.log('wait', await form({ timeout: 0 }))
+      console.log('waitMs', await form({ waitMs: 5 }))
+      console.log('timeoutMs', await ws({ timeoutMs: 5 }))
       console.log('secret', await form({ fields: { t: '[redacted:token]' } }))
       console.log('frame', await ws({ messages: [{ a: 1 }] }))
       console.log('count', await ws({ waitMessages: -1 }))
@@ -504,11 +530,14 @@ describe('what the transports send and return (real Chromium)', { concurrency: 3
       missing: /first argument is the user/,
       option: /unknown option "headers"/,
       method: /method must be 'POST' or 'GET'/,
-      field: /fields\.n must be a string/,
+      field: /fields\.n must be a string, number or boolean/,
+      nil: /fields\.n must be a string, number or boolean/,
       files: /files need method 'POST'/,
       query: /pass those parameters in fields/,
       origin: /outside the approved scope/,
-      wait: /waitMs must be/,
+      wait: /timeout must be/,
+      waitMs: /submitForm: uses Playwright's \{ timeout \} \(ms\), not waitMs/,
+      timeoutMs: /ws: uses Playwright's \{ timeout \} \(ms\), not timeoutMs/,
       secret: /never holds victim tokens/,
       frame: /messages\[0\] must be a string/,
       count: /waitMessages must be/,

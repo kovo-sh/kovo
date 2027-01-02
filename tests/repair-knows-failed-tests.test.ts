@@ -96,6 +96,7 @@ describe('a repair knows the tests its pre-queue check failed on', () => {
       branch: BRANCH,
       sha,
       result: { ...result, testedMain: main },
+      askedAt: new Date().toISOString(),
     })
   const sent = (state: string, branch = BRANCH, changed = [CHANGED]) =>
     resolveSentGateFailures(wt, { KOVO_STATE_DIR: state }, branch, changed)
@@ -103,14 +104,15 @@ describe('a repair knows the tests its pre-queue check failed on', () => {
 
   /** The worker's selection when `state`'s coordinator dispatches the branch again. */
   const repairSelection = (state: string) => {
-    const lines = jobGateFailureLines({
+    const sent = jobGateFailureLines({
       ...{ repoRoot: wt, env: { ...env, KOVO_STATE_DIR: state }, branch: BRANCH, main, tip },
       git: (cwd, args) => {
         const r = spawnSync('git', args, { cwd, env, encoding: 'utf8' })
         return { code: r.status ?? 1, stdout: r.stdout.trim() }
       },
     })
-    const print = `${lines.join('\n')}\nprintf %s "\${KOVO_JOB_GATE_FAILURES:-}"`
+    assert.ok(sent.kind === 'lines')
+    const print = `${sent.lines.join('\n')}\nprintf %s "\${KOVO_JOB_GATE_FAILURES:-}"`
     const value = execFileSync('bash', ['-c', print], { env, encoding: 'utf8' })
     const r = spawnSync(
       process.execPath,

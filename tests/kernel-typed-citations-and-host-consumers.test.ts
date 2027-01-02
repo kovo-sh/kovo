@@ -220,11 +220,12 @@ describe('kernel producers: additive typed citations beside the byte-identical r
 describe('transport: the rejected round result relays the typed fields', () => {
   it('tenancyVerdictResult carries citations / subReason; a confirmed result carries none (now an open policy, Tier 2)', () => {
     const rejected = judgeRecordedTenancy(derived({ share: share('share', 25) }))
-    const r = tenancyVerdictResult(rejected, `${T}/${SRC}/clone`, [])
+    const probe = { path: `${T}/${SRC}/clone`, exchangeId: 'probe' }
+    const r = tenancyVerdictResult(rejected, probe, [])
     assert.equal(r.confirmed, false)
     assert.equal(r.hint, 'effect_policy_open: no_comparable_own_control')
     assert.deepEqual(r.citations, rejected.citations)
-    const ok = tenancyVerdictResult(judgeRecordedTenancy(derived()), `${T}/${SRC}/clone`, [])
+    const ok = tenancyVerdictResult(judgeRecordedTenancy(derived()), probe, [])
     assert.equal(ok.reasonCode, 'effect_policy_open')
     assert.ok(!('citations' in ok) && !('subReason' in ok))
   })

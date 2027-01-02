@@ -401,7 +401,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     const grant = {
       canRead: (o: string) => o === APP,
       audit: () => undefined,
-      scopePolicy: { mode: 'staging_isolated', targetOrigins: [APP], runId: 'run-live-42' },
+      scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [APP], runId: 'run-live-42' },
       secrets: [],
     } as unknown as Grant
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })

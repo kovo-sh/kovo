@@ -16,6 +16,7 @@ import { PHASE0_ROOT_PROBE_BUDGETS } from '../src/server/run-safety-budgets.ts'
 import { StepAttempt } from '../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 // One lane: origins are probed in input order, so the shared ceiling is spent deterministically.
 process.env.KOVO_PHASE0_ORIGIN_CONCURRENCY = '1'
@@ -44,6 +45,10 @@ const loginRedirect =
       : answer(path === '/v2/login' ? 401 : rest)
 const refused: Site = () => {
   throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+}
+
+const silent: Site = () => {
+  throw Object.assign(new Error('no answer'), { name: 'TimeoutError' })
 }
 
 interface Scenario {
@@ -79,6 +84,7 @@ async function recon(t: TestContext, scenario: Scenario) {
       dialed.push(origin)
       return sites[origin]!(pathname)
     },
+    originBudgetBreaker: {},
     ...(circuit5xxThreshold === undefined ? {} : { circuit5xxThreshold }),
   })
   const grant: Grant = {
@@ -91,13 +97,10 @@ async function recon(t: TestContext, scenario: Scenario) {
     storage,
     runId: run.id,
     scopeRevision: run.scopeRevision,
-    tier,
     origins,
     budgetRequests: ceiling * 2,
     reposDir: undefined,
-    personas: [],
     broker,
-    browser: null,
     timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
     grant,
     signal: AbortSignal.timeout(4_000),
@@ -136,6 +139,22 @@ describe('Phase-0 active-discovery hand-off', () => {
     assert.deepEqual(activeDiscovery.observedPathsByOrigin[API], REDIRECT)
   })
 
+  it('a site that never answers is dead, also when the operator gives it up after fewer timeouts than samples', async t => {
+    for (const limit of [1, SAMPLES - 1, SAMPLES, SAMPLES + 1]) {
+      using _ = withEnv({ KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS: String(limit) })
+      const { activeDiscovery, stops, skippedDeadHosts, dialed } = await recon(t, {
+        sites: { [WWW]: healthy, [API]: silent },
+      })
+      assert.deepEqual(stops, [], `limit ${limit}`)
+      assert.deepEqual(
+        skippedDeadHosts.map(h => [h.origin, h.reason]),
+        [[API, 'transport_error:TimeoutError']],
+      )
+      assert.equal(dialed.filter(o => o === API).length, Math.min(limit, SAMPLES))
+      assert.deepEqual(activeDiscovery.liveOrigins, [WWW])
+    }
+  })
+
   it('transport_dead and broker_denied origins are excluded', async t => {
     const { activeDiscovery, stops, skippedDeadHosts, dialed } = await recon(t, {
       sites: { [WWW]: healthy, [API]: refused, [ADMIN]: healthy },
@@ -157,11 +176,5 @@ describe('Phase-0 active-discovery hand-off', () => {
     assert.deepEqual(stops, [])
     assert.deepEqual(activeDiscovery.liveOrigins, [WWW, API])
     assert.deepEqual(activeDiscovery.observedPathsByOrigin, { [WWW]: [], [API]: REDIRECT })
-  })
-
-  it('Tier 0 dials nothing and hands off no origin', async t => {
-    const { activeDiscovery, dialed } = await recon(t, { sites: { [WWW]: healthy }, tier: 0 })
-    assert.deepEqual(dialed, [])
-    assert.deepEqual(activeDiscovery.liveOrigins, [])
   })
 })

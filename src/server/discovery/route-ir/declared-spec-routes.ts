@@ -4,7 +4,7 @@
  * Framework-agnostic by construction — no route-registration grammar, decorator, or router vocabulary: the walker's
  * bounded `declared_spec` file set (JSON / YAML, gitignore-aware, symlinks never followed), a structural document test
  * (`openapi` / `swagger` version + `paths` object), and the shared catalog primitives for `$ref`, parameter, request-body
- * key, and security-requirement reads. Every `paths` operation becomes one `proven` HTTP record anchored at its
+ * key, and security-requirement reads. Every `paths` operation becomes one HTTP record anchored at its
  * declaring spec line, with its `?` / `#` multiplex key and its declared security (alternatives, scopes) kept.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -14,6 +14,8 @@ import {
   type DeclaredSpecParam,
   readDeclaredSpecDocument,
   isOpenApiDocument,
+  type OpenApiServerMount,
+  resolveOpenApiServerMounts,
   type ServerMountGap,
 } from '../graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
@@ -33,8 +35,6 @@ import {
   selectRouteIRFiles,
   walkRouteIRFiles,
 } from './walker.ts'
-
-const PROVEN_CONFIDENCE = 0.9
 
 /**
  * Where the declared documents come from: a repo root walk, an already-enumerated repo-relative path list read from
@@ -161,6 +161,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
   let parseFailures = 0
   let unresolvedPathRefs = 0
   let incompleteBodies = 0
+  let refusedPathKeys = 0
+  const documentMounts: (readonly OpenApiServerMount[])[] = []
   const serverMountGaps = new Set<ServerMountGap>()
   // Documents reached through a relative-file `$ref`, parsed once (`null`: refused, unreadable or unparseable).
   const referenced = new Map<string, unknown>()
@@ -182,6 +184,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
     const read = readDeclaredSpecDocument(doc, { kind: 'repo_file', path: file.path, load })
     unresolvedPathRefs += read.unresolvedPathRefs
     incompleteBodies += read.incompleteBodies
+    refusedPathKeys += read.refusedPathKeys
+    documentMounts.push(resolveOpenApiServerMounts(doc).mounts)
     for (const gap of read.serverMountGaps) serverMountGaps.add(gap)
     for (const op of read.operations) {
       const pathTemplate = routeTemplateOf(op.routePath)
@@ -203,8 +207,6 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
       }
       byKey.set(key, {
         opKey,
-        protocol: 'http',
-        framework: 'openapi',
         method: op.method,
         pathTemplate,
         multiplex,
@@ -212,12 +214,9 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
         mounts: op.mounts,
         sourceFile: file.path,
         line,
-        mountChain: [],
         security: op.security,
         paramSlots,
         paramRead,
-        provenance: 'proven',
-        confidence: PROVEN_CONFIDENCE,
       })
     }
   }
@@ -235,7 +234,9 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
       unresolvedPathRefs,
       incompleteBodies,
       serverMountGaps: [...serverMountGaps],
+      refusedPathKeys,
     },
+    documentMounts,
     coverage: input.coverage,
   }
 }

@@ -6,15 +6,18 @@
 // proposals, gaps and methodology. Evidence opens in the inspector.
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { downloadReportMarkdown, exportReportTextAction, exportSarifAction, generatePatchAction } from '../../../actions.ts'
-import type { CapabilityTier, Finding as ReportFinding } from '../../../domain.ts'
+import type { Finding as ReportFinding } from '../../../domain.ts'
 import { indexFindingFixStates, projectTriagedFindings, resolveSavedReportTriage, runTaintedFactIds } from '../../../findings-view.ts'
 import type { FindingsViewInputRow } from '../../../findings-view.ts'
 import {
-  capabilityTierLabel, findingVerificationTier,
-  reportEvidenceSource, reportHighlights, reportPlanLabel,
-  retestVerdictLabels, verificationTierLabels,
+  findingVerificationTier,
+  reportEvidenceSource,
+  reportHighlights,
+  reportPlanLabel,
+  retestVerdictLabels,
+  verificationTierLabels,
 } from '../../../report-summary.ts'
-import { capabilityTierMeta } from '../../run-state.ts'
+import { tierMetaOf } from '../../run-state.ts'
 import { Dropdown } from '../controls.tsx'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
 import { notePatchAnswer, patchButtonLabel, usePatchInFlight } from '../patch-inflight.ts'
@@ -275,8 +278,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const chainCount = view.confirmed.filter(x => isChain(x.finding.id)).length
   const evidenceTitle = (id: string) => model.evidenceById.get(id)?.title ?? 'Evidence ' + id.slice(0, 8)
   const ev = (id: string) => { if (model.evidenceById.has(id)) links.evidence(id); else toast.show('This evidence isn’t in the run snapshot', { tone: 'error' }) }
-  const modeMeta = capabilityTierMeta[b.capabilityTier as CapabilityTier]
-  const modeName = modeMeta?.name ?? capabilityTierLabel(b.capabilityTier)
+  const modeMeta = tierMetaOf(b.capabilityTier)
+  const modeName = modeMeta.name
 
   const runExport = async (fn: (opts: { data: { runId: string; reportId: string } }) => Promise<{ content: string; filename: string }>, mime: string, label: string, errMsg: string) => {
     setExporting(true)
@@ -311,9 +314,11 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
 
   return <div className="min-h-0 flex-1 overflow-auto"><article className="mx-auto max-w-[780px] px-4 pb-20 pt-[30px] sm:px-9" aria-label={rep.partial ? 'Partial report' : 'Complete report'}>
     <div data-slot="report-header" className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="flex min-w-0 max-w-full items-center gap-2 text-[12px] font-medium text-fg-muted" title={modeMeta?.name}>
+      <span className="flex min-w-0 max-w-full items-center gap-2 text-[12px] font-medium text-fg-muted" title={modeMeta.name}>
         <Icon name="report" className="flex-none" />
-        <span className="min-w-0 truncate">Report v{rep.version} · <LocalTime ms={rep.createdAt} format={fmtDate} /> · {modeMeta?.short ?? modeName}</span>
+        <span className="min-w-0 truncate">
+          Report v{rep.version} · <LocalTime ms={rep.createdAt} format={fmtDate} /> · {modeMeta.short}
+        </span>
       </span>
       {rep.partial ? <Tag tone="warn" title="Saved as a checkpoint before verification finished">Partial</Tag> : <Tag>Final</Tag>}
       <span className="min-w-2 flex-1" />

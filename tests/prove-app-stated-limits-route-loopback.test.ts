@@ -23,16 +23,17 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 const HOP_HEADER = 'x-client-hop'
 const PATH = '/api/reports/q3'
 const QUOTA = 2
 
 /** Loopback limiter: `QUOTA` hits per bucket, then `429 Retry-After: 30`. `keyOnHop` = the vulnerable twin. */
-function limiter(keyOnHop: boolean): RequestListener {
+function limiter(keyOnHop: boolean, header = HOP_HEADER): RequestListener {
   const hits = new Map<string, number>()
   return (req, res) => {
-    const hop = req.headers[HOP_HEADER]
+    const hop = req.headers[header]
     const key =
       keyOnHop && typeof hop === 'string' ? `hop:${hop}` : `auth:${req.headers.authorization}`
     const n = (hits.get(key) ?? 0) + 1
@@ -87,7 +88,12 @@ const AUTH_STEPS: Step[] = [
   { who: 'mia', role: 'recheck' },
 ]
 
-async function sandwich(t: TestContext, app: RequestListener, steps: readonly Step[]) {
+async function sandwich(
+  t: TestContext,
+  app: RequestListener,
+  steps: readonly Step[],
+  header = HOP_HEADER,
+) {
   const server = createServer(app)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -97,14 +103,14 @@ async function sandwich(t: TestContext, app: RequestListener, steps: readonly St
     const run = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200, personas })
     const egress = realEgressContext(run)
     const { factLog } = egress
-    const transport = createV9BrokerTransport(egress)
+    const transport = answering(createV9BrokerTransport(egress))
     const exchanges: RecordedProveExchange[] = []
     const canaries: { handle: string; kind: 'mutationCanary'; plaintext: string }[] = []
     const send = async (step: Step) => {
       const { who, role: roleTag } = step
       const mint = step.varied ? `kovo${randomBytes(9).toString('hex')}` : null
       if (mint) canaries.push({ handle: 'kovo-mint-1', kind: 'mutationCanary', plaintext: mint })
-      const headers: Record<string, string> = mint ? { [HOP_HEADER]: mint } : {}
+      const headers: Record<string, string> = mint ? { [header]: mint } : {}
       const res = await transport({
         round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
@@ -188,6 +194,34 @@ describe('app_stated_limits route loopback: real broker + fact log -> untouched 
     assert.deepEqual(statuses, [200, 200, 429, 200, 429])
     assert.equal(settled.confirmed, false)
     assert.match(JSON.stringify(settled), /stated_limit_credential_swap/)
+  })
+
+  // A limiter behind `trust proxy: loopback` rightly keys on the address its own (loopback) proxy reports: FP-40.
+  for (const header of ['x-forwarded-for', 'x-real-ip'])
+    it(`clean twin: a loopback-trusting app keyed on ${header} is no bypass (rejected)`, async t => {
+      const { statuses, settled } = await sandwich(
+        t,
+        limiter(true, header),
+        throttleSteps('mia'),
+        header,
+      )
+      assert.deepEqual(statuses, [200, 200, 429, 200, 429])
+      assert.equal(settled.confirmed, false)
+      // The egress address is the broker's own socket, so the host reached the private-peer check, not the unattested one.
+      assert.match(JSON.stringify(settled), /stated_limit_request_mismatch/)
+      assert.match(JSON.stringify(settled), /The host connects from 127\.0\.0\.1/)
+    })
+
+  it('clean twin: an idempotency key answered before the limiter counts is no bypass (rejected)', async t => {
+    const { statuses, settled } = await sandwich(
+      t,
+      limiter(true, 'idempotency-key'),
+      throttleSteps('mia'),
+      'idempotency-key',
+    )
+    assert.deepEqual(statuses, [200, 200, 429, 200, 429])
+    assert.equal(settled.confirmed, false)
+    assert.match(JSON.stringify(settled), /stated_limit_no_variation/)
   })
 
   it('vulnerable twin: any hop value lifts a member-denied read the owner may make (403 -> 200 -> 403)', async t => {

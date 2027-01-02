@@ -11,6 +11,7 @@ import { primitiveOptions } from './prove-exchange-scope.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { isPrimitive } from './prove-sandbox-misuse.ts'
 
 /** What `submitForm` resolves with: the target's first answer, a redirect included. */
 export interface KovoCrossSiteFormOutcome {
@@ -58,10 +59,10 @@ export interface CrossSiteTransportDeps {
 
 const FORM_USAGE =
   "await kovo.crossSite.submitForm(owner, { action: '/settings', fields: { name: 'x' } }) " +
-  '(also method, enctype, files: [{ name, filename, contentType?, content }], waitMs)'
+  '(also method, enctype, files: [{ name, filename, contentType?, content }], timeout)'
 const WS_USAGE =
   "await kovo.crossSite.ws(owner, { url: '/live', messages: ['subscribe'], waitMessages: 1 }) " +
-  '(also protocol, timeoutMs)'
+  '(also protocol, timeout)'
 
 const MULTIPART = 'multipart/form-data'
 const ENCTYPES: readonly unknown[] = ['application/x-www-form-urlencoded', MULTIPART, 'text/plain']
@@ -76,11 +77,25 @@ const refuseWith =
 const stringOf = (v: unknown, what: string, refuse: Refuse): string =>
   typeof v === 'string' ? v : refuse(`${what} must be a string`)
 
-const waitOf = (v: unknown, what: string, fallback: number, refuse: Refuse): number => {
+const timeoutOf = (v: unknown, fallback: number, refuse: Refuse): number => {
   if (v === undefined) return fallback
   return typeof v === 'number' && Number.isFinite(v) && v > 0
     ? v
-    : refuse(`${what} must be a number of ms above 0`)
+    : refuse('timeout must be a number of ms above 0')
+}
+
+/** The options of a transport; a wait spelled another way is pointed at Playwright's `timeout`. */
+function transportOptions(
+  raw: unknown,
+  primitive: 'submitForm' | 'ws',
+  known: readonly string[],
+  usage: string,
+): Record<string, unknown> {
+  if (typeof raw === 'object' && raw !== null)
+    for (const other of ['waitMs', 'timeoutMs'])
+      if (Object.hasOwn(raw, other))
+        refuseWith(primitive, usage)(`uses Playwright's { timeout } (ms), not ${other}`)
+  return primitiveOptions(raw, `crossSite.${primitive}`, known, usage)
 }
 
 // @syntactic-regex: rfc WHATWG HTML attribute value — the characters spelled as numeric references
@@ -154,6 +169,10 @@ function formFilesOf(raw: unknown, deps: CrossSiteTransportDeps, refuse: Refuse)
   })
 }
 
+/** A field's text: a number or boolean as a form sends it; anything else is refused, `null` included. */
+const fieldTextOf = (v: unknown, name: string, refuse: Refuse): string =>
+  isPrimitive(v) ? String(v) : refuse(`fields.${name} must be a string, number or boolean`)
+
 function formPlanOf(opts: Record<string, unknown>, deps: CrossSiteTransportDeps): FormPlan {
   const refuse = refuseWith('submitForm', FORM_USAGE)
   const method = opts.method ?? 'POST'
@@ -168,14 +187,14 @@ function formPlanOf(opts: Record<string, unknown>, deps: CrossSiteTransportDeps)
   const action = deps.targetUrl(stringOf(opts.action, 'action', refuse), 'submitForm action')
   if (method === 'GET' && new URL(action).search !== '')
     return refuse('a GET form replaces the query of its action: pass those parameters in fields')
-  const { fields } = opts
+  const { fields = {} } = opts
   if (fields === null || typeof fields !== 'object' || Array.isArray(fields))
-    return refuse('fields must be an object of strings')
+    return refuse('fields must be an object of field values')
   return {
     ...{ action, method, enctype, files },
     fields: Object.entries(fields).map(([name, value]: [string, unknown]) => [
       deps.text(name, 'submitForm field name'),
-      deps.text(stringOf(value, `fields.${name}`, refuse), `submitForm fields.${name}`),
+      deps.text(fieldTextOf(value, name, refuse), `submitForm fields.${name}`),
     ]),
   }
 }
@@ -253,22 +272,17 @@ function wsPlanOf(opts: Record<string, unknown>, deps: CrossSiteTransportDeps): 
     ).map(text('protocol')),
     messages: stringsOf(opts.messages, 'messages', refuse).map(text('messages')),
     waitMessages,
-    timeoutMs: waitOf(
-      opts.timeoutMs,
-      'timeoutMs',
-      STREAM_CAPTURE_BUDGETS.ws.defaultTimeoutMs,
-      refuse,
-    ),
+    timeoutMs: timeoutOf(opts.timeout, STREAM_CAPTURE_BUDGETS.ws.defaultTimeoutMs, refuse),
   }
 }
 
 export function crossSiteTransports(deps: CrossSiteTransportDeps): KovoCrossSiteTransports {
   return {
     submitForm: async (user, raw) => {
-      const known = ['action', 'method', 'enctype', 'fields', 'files', 'waitMs']
-      const opts = primitiveOptions(raw, 'crossSite.submitForm', known, FORM_USAGE)
+      const known = ['action', 'method', 'enctype', 'fields', 'files', 'timeout']
+      const opts = transportOptions(raw, 'submitForm', known, FORM_USAGE)
       const refuse = refuseWith('submitForm', FORM_USAGE)
-      const timeout = waitOf(opts.waitMs, 'waitMs', PLAYWRIGHT_DEFAULT_TIMEOUT_MS, refuse)
+      const timeout = timeoutOf(opts.timeout, PLAYWRIGHT_DEFAULT_TIMEOUT_MS, refuse)
       const html = formDocument(formPlanOf(opts, deps))
       deps.count('crossSite.submitForm')
       return deps.withPage(user, html, async ({ page, url, origin }) => {
@@ -280,12 +294,12 @@ export function crossSiteTransports(deps: CrossSiteTransportDeps): KovoCrossSite
       })
     },
     ws: async (user, raw) => {
-      const known = ['url', 'protocol', 'messages', 'waitMessages', 'timeoutMs']
-      const plan = wsPlanOf(primitiveOptions(raw, 'crossSite.ws', known, WS_USAGE), deps)
+      const known = ['url', 'protocol', 'messages', 'waitMessages', 'timeout']
+      const plan = wsPlanOf(transportOptions(raw, 'ws', known, WS_USAGE), deps)
       deps.count('crossSite.ws')
       return deps.withPage(user, socketDocument(plan), async ({ page, url, origin }) => {
         await page.goto(url)
-        // The page closes its socket at `timeoutMs`; the rest is the browser's own closing handshake.
+        // The page closes its socket at `plan.timeoutMs`; the rest is the browser's own closing handshake.
         const timeout = plan.timeoutMs + PLAYWRIGHT_DEFAULT_TIMEOUT_MS
         await page.locator('.closed, .refused').waitFor({ state: 'attached', timeout })
         const textsOf = (kind: string) => page.locator(`.${kind}`).allTextContents()

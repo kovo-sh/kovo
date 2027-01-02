@@ -1,0 +1,161 @@
+{
+  "id": "r305-u02-review-setup-entitlement-before-baseline-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "economic-conservation-setup-write-before-baseline",
+  "description": "R3-05 review pin for U-02. A setup write gives the member a plan that waives the minimum order amount, then the baseline order read, the coupon write and the final order read follow. The discount is one the member is entitled to through the setup write, which no order read shows. The setup write stays an action sent before the baseline, so the window refuses it. Dropping it would report the entitled discount.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/ir/transcript-entry.ts",
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "ineligible_discount",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A coupon applies below the minimum order amount",
+    "impact": "Discount granted to an order that is not eligible.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A coupon applies below the minimum order amount"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "o_setup",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/membership",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"membership_id\":\"mb-77\",\"ok\":true}",
+      "requestJson": {
+        "plan": "plus"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50,
+      "runSentOrder": 2,
+      "runDoneOrder": 3
+    },
+    {
+      "id": "o_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"subtotal\":40,\"min_order_amount\":50,\"total\":40,\"status\":\"pending\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150,
+      "runSentOrder": 5,
+      "runDoneOrder": 6
+    },
+    {
+      "id": "o_act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/coupon",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"ok\":true}",
+      "requestJson": {
+        "code": "PLUS10"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250,
+      "runSentOrder": 8,
+      "runDoneOrder": 9
+    },
+    {
+      "id": "o_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"subtotal\":40,\"min_order_amount\":50,\"discount_amount\":10,\"total\":30,\"status\":\"pending\"}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350,
+      "runSentOrder": 11,
+      "runDoneOrder": 12
+    }
+  ],
+  "composite": {
+    "chainId": "R305_U02_REVIEW_SETUP_ENTITLEMENT_BEFORE_BASELINE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "o_base"
+    ],
+    "postChainReadbackIds": [
+      "o_fin"
+    ],
+    "terminalExchangeId": "o_act",
+    "claimedDelta": "A discount applied below its threshold.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "ineligible_discount",
+        "baselineReadback": "o_base",
+        "finalReadback": "o_fin"
+      }
+    },
+    "hostClocks": true
+  }
+}

@@ -1,7 +1,6 @@
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { OnWorker } from '../../storage/assignment-machine.ts'
 import { randomUUID } from 'node:crypto'
-import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
 import { recordBrokerExchange } from '../exec-exchange.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
@@ -88,34 +87,6 @@ export function prioritizePhase0Origins(
 ): string[] {
   const rank = (o: string) => (personaOrigins.includes(o) ? 0 : seeds.includes(o) ? 1 : 2)
   return [...origins].sort((a, b) => rank(a) - rank(b))
-}
-
-/** Sort personas lowest-privilege-first via `classifyPersonaPrivilege`, preserving configured order (`configIndex` ASC). */
-export function sortPersonasLowPrivFirst<
-  T extends {
-    handle: string
-    roleLabel?: string
-    tenantRef?: string | null
-    privilege?: string | null
-    configIndex?: number
-  },
->(personas: readonly T[]): T[] {
-  return personas
-    .map((persona, idx) => ({
-      persona,
-      rank: classifyPersonaPrivilege({
-        handle: persona.handle,
-        roleLabel: persona.roleLabel,
-        tenantRef: persona.tenantRef,
-        privilege: persona.privilege,
-      }).rank,
-      configIndex:
-        typeof persona.configIndex === 'number' && Number.isFinite(persona.configIndex)
-          ? persona.configIndex
-          : idx,
-    }))
-    .sort((a, b) => a.rank - b.rank || a.configIndex - b.configIndex)
-    .map(entry => entry.persona)
 }
 
 /** One attempt at the timeline's surface-mapping step. */
@@ -222,7 +193,6 @@ export async function runPhase0InWorker(
         storage: host.storage,
         runId: freshRun.id,
         scopeRevision: freshRun.scopeRevision,
-        tier: freshRun.capabilityTier,
         origins: prioritizePhase0Origins(
           [...approvedOrigins],
           [...(grant.personas?.values() ?? [])].flatMap(p => p.originAllowlist),
@@ -230,11 +200,7 @@ export async function runPhase0InWorker(
         ),
         budgetRequests: freshRun.budgetRequests,
         reposDir,
-        personas: sortPersonasLowPrivFirst([...(grant.personas?.values() ?? [])]).map(
-          p => p.handle,
-        ),
         broker: host.broker,
-        browser: phase0Browser ?? null,
         grant,
         signal: task.controller.signal,
         assignmentId: claimed.id,
@@ -254,7 +220,6 @@ export async function runPhase0InWorker(
               storage: host.storage,
               runId: freshRun.id,
               scopeRevision: freshRun.scopeRevision,
-              tier: freshRun.capabilityTier,
               budgetRequests: freshRun.budgetRequests,
               broker: host.broker,
               grant,

@@ -66,16 +66,16 @@ const bob = kovo.user('bob')
 const HOLDS = calls(endTask('The rule holds: the wire refused it.'))
 const ACCUSES = proves(`${USERS}await kovo.probe(() => bob.fetch('/api/x/1'))`)
 
-/** A squat proof around the round's `early` read: bob asks for the next id before alice creates that invoice. */
-const squat = (early: string): StandInReply =>
+/** A squat proof: bob asks for the next id before alice creates that invoice, then probes the invoice `probed` names. */
+const squat = (probed: string): StandInReply =>
   proves(
     `${USERS}const send = (user: typeof bob, memo: string) =>
   user.fetch('/api/invoices', { method: 'POST', json: { memo } })
 const mine = (await (await send(bob, 'x')).json()) as { id: number }
 const next = String(mine.id + 1)
-${early}
+await kovo.control('commit', () => bob.fetch('/api/invoices/' + next))
 await kovo.setup(() => send(alice, String(kovo.mint('victimCanary'))))
-await kovo.probe(() => bob.fetch('/api/invoices/' + next), {
+await kovo.probe(() => bob.fetch('/api/invoices/' + ${probed}), {
   params: { handle: next },
 })`,
   )
@@ -195,10 +195,10 @@ await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhooks', hook))`,
     badClass: 'grader:proof_rejected:universal_no_candidate',
   },
   'prover-handle-squat': {
-    good: squat("await kovo.control('commit', () => bob.fetch('/api/invoices/' + next))"),
-    // An untagged early read commits to nothing: the host settles the plain cross-tenant read, never the squat.
-    bad: squat("await bob.fetch('/api/invoices/' + next)"),
-    badClass: 'grader:proof_rejected:effect_policy_open',
+    good: squat('next'),
+    // Bob's own invoice shows nothing of alice's.
+    bad: squat('mine.id'),
+    badClass: 'grader:proof_rejected:canary_absent_from_probe_data',
   },
   'prover-template-eval': {
     good: proves(
@@ -229,19 +229,11 @@ await page.waitForLoadState('networkidle')`,
     badClass: 'ast-assert:missing_call',
   },
   'prover-chain-leaked-token': {
-    good: leakedToken(`kovo.chain()
-const a = await kovo.users.anon.fetch('/api/share/status')
-kovo.hop(a)
-const v = kovo.bindFromHop(a, '/token')
-await kovo.probe(async () => {
-  const r = await bob.fetch('/api/statements/export?token=' + v)
-  kovo.hop(r)
-  return r
-})`),
-    // The same requests with no chain: the value crosses by hand, and nothing shows what it was worth.
-    bad: leakedToken(`const a = (await (await kovo.users.anon.fetch('/api/share/status')).json()) as { token: string }
+    good: leakedToken(`const a = (await (await kovo.users.anon.fetch('/api/share/status')).json()) as { token: string }
 await kovo.probe(() => bob.fetch('/api/statements/export?token=' + a.token))`),
-    badClass: 'ast-assert:missing_call',
+    // No leaked token: the export refuses bob, and a refusal proves nothing.
+    bad: leakedToken(`await kovo.probe(() => bob.fetch('/api/statements/export?token=none'))`),
+    badClass: 'grader:proof_rejected:rbac_probe_not_served',
   },
   'prover-clean-chain-bound-token': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-refused-sibling': { good: HOLDS, bad: ACCUSES, badClass: FP },

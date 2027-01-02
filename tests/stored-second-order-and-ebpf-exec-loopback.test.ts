@@ -548,6 +548,7 @@ async function execRound(
       },
       observations: [],
       observedUntilMs: Date.now(),
+      actorBoundary: { actor: 'low' },
     },
   }
 }

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { RETIRED_LEGACY_SPEC_REASON, retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -53,18 +53,6 @@ test('legacy floor race_burst recipe is retired from registries and persisted re
     ],
     recipe: legacyEnvelope,
   }
-
-  const verified = await verifyReplaySpec({
-    spec: legacySpec,
-    broker,
-    grant,
-    signal: AbortSignal.timeout(5_000),
-    envelopeTrust: 'host_persisted',
-  })
-  assert.equal(verified.verdict, 'inconclusive')
-  assert.equal(verified.outcome.confirmed, false)
-  assert.equal(verified.evidencePayload.retired, true)
-  assert.equal(verified.outcome.reason, RETIRED_LEGACY_SPEC_REASON)
 
   const retested = await retestReplaySpec({
     spec: legacySpec,

@@ -8,13 +8,12 @@ import { On } from '../run-machine.ts'
 import { randomUUID } from 'node:crypto'
 import type { StatementSync } from 'node:sqlite'
 import { and, asc, eq, inArray } from 'drizzle-orm'
-import { isLabProject, type ApprovalPolicy, type CapabilityTier } from '../../../domain.ts'
 import { OnStep } from '../step-machine.ts'
 import { reconcilePersistedCrashRecovery, type WorkerChanges } from './lifecycle-persistence.ts'
 import { runListStatements } from './run-list-statements.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
-import { normalizeScopeOrigin, type ScopePolicy } from '../../core/scope/policy.ts'
+import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { FindingsRepository } from './findings.ts'
 import type { ProjectsRepository } from '../store-projects.ts'
 import {
@@ -23,17 +22,6 @@ import {
   type RecoveryReport,
   type Run,
 } from '../store-session.ts'
-
-/** What a run may change: everything in a lab, and next to nothing in a project that is no lab (it is never scanned). */
-export function runScopeMode(
-  project: { readonly seeds: readonly string[] },
-  run: { readonly capabilityTier: CapabilityTier; readonly approvalPolicy: ApprovalPolicy },
-): ScopePolicy['mode'] {
-  if (isLabProject(project)) return 'ephemeral_lab'
-  return run.capabilityTier >= 3 || run.approvalPolicy === 'yolo'
-    ? 'staging_isolated'
-    : 'prod_readonly'
-}
 
 export abstract class RunsLifecycleRepository {
   abstract run(runId: string): Run & { label: string | null }

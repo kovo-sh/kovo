@@ -3,6 +3,9 @@
  * the patch trial). Each field the prove host stamps on a hop is sent, refused or left out by name here, so a new one
  * does not compile until somebody decides: a field lost in silence can make the app refuse the hop, and that refusal
  * reads as a repaired bug.
+ *
+ * The one field it cannot always send is the anti-forgery token: the scan may have read it from a page before the proof
+ * began, and the saved proof does not read that page. `antiForgeryGapOf` decides when that leaves the retest unable to tell.
  */
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import { brokerAntiForgeryFields } from '../../boundary/transport/broker-anti-forgery-fields.ts'
@@ -13,8 +16,12 @@ import { brokerBodyFields } from '../../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ProveHopRequest } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  ProveHopRequest,
+  RuntimeWireRequestAttestation,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
+import type { ProveArtifactAntiForgeryWrites } from '../coding-prove/prove-artifact.ts'
 
 /**
  * Left out on purpose. A retest sends every hop alone (`followRedirects`), holds no quiet window on its broker
@@ -46,13 +53,12 @@ export function retestBrokerRequest(
   const { session, round, csrf, hopCustody, hostCookieCustody, ...flags } = host
   const { disableAutoReauth, rawRateLimitProbe, discardResponseCookies, ...facts } = flags
   const { roundMints, hostVaultSecrets, execMints, ...unsendable } = facts
-  const { skipOrigin, forkDial, ...leftOut } = unsendable
+  const { forkDial, ...leftOut } = unsendable
   // Every other field must be listed in `LeftOut`: a new one is a compile error on this line.
   void (leftOut satisfies {
     readonly [K in keyof typeof leftOut]: K extends LeftOut ? unknown : never
   })
-  // The scan refuses `skipOrigin` too, and a retest has no lab copy: such a hop must not reach the real target instead.
-  if (skipOrigin === true) throw new Error('prove retest: skipOrigin is not supported')
+  // A retest has no lab copy: such a hop must not reach the real target instead.
   if (forkDial !== undefined) throw new Error('prove retest: a retest has no lab copy to send to')
   const url = new URL(rawUrl)
   const origin = requireCanonicalOrigin(url.origin)
@@ -86,4 +92,57 @@ export function retestBrokerRequest(
     ...(scope.runId ? { runId: scope.runId } : {}),
     ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
   }
+}
+
+/** One request of the retest round, in the order the host recorded it, with what the broker put on the wire. */
+export interface RetestHop {
+  readonly persona: string
+  readonly method: string
+  readonly status: number
+  readonly wire: RuntimeWireRequestAttestation
+}
+
+const ANTI_FORGERY_GAP_TEXT = {
+  retest_anti_forgery_token_missing:
+    'The scan sent an anti-forgery token with this request, and the retest had none to send. The app may have refused the ' +
+    'request for that reason alone, so this does not show a fix. Run a new scan to check it.',
+  retest_anti_forgery_token_unrecorded:
+    'The app refused a signed-in write that carried no anti-forgery token, and this older proof does not say whether the ' +
+    'scan sent one. So this does not show a fix. Run a new scan to check it.',
+} as const
+export type AntiForgeryGap = keyof typeof ANTI_FORGERY_GAP_TEXT
+
+const isAntiForgeryGap = (code: string): code is AntiForgeryGap =>
+  Object.hasOwn(ANTI_FORGERY_GAP_TEXT, code)
+
+/** What a person reads for a retest's reason code: a sentence where there is one, else the code. */
+export const retestReasonText = (code: string): string =>
+  isAntiForgeryGap(code) ? ANTI_FORGERY_GAP_TEXT[code] : code
+
+/** HTTP `403 Forbidden`: an owner check and an anti-forgery check both answer with it. */
+const FORBIDDEN_STATUS = 403
+
+/**
+ * Whether the retest lacked a token the scan sent (`null`: no). The n-th write of a persona and method is compared with the
+ * scan's n-th: the ids in their paths differ. A proof that does not say what the scan sent is judged by its answer: a `403`
+ * to a write that carried a cookie and no token may come from the anti-forgery check.
+ */
+export function antiForgeryGapOf(
+  scan: ProveArtifactAntiForgeryWrites,
+  hops: readonly RetestHop[],
+): AntiForgeryGap | null {
+  const asked = hops.filter(h => h.wire.csrf !== 'not_bound')
+  const lacksToken = (h: RetestHop): boolean => h.wire.csrf !== 'host_bound'
+  if (scan === 'unrecorded') {
+    const isUnsure = (h: RetestHop): boolean =>
+      lacksToken(h) && h.status === FORBIDDEN_STATUS && h.wire.hostAddedHeaders.includes('cookie')
+    return asked.some(isUnsure) ? 'retest_anti_forgery_token_unrecorded' : null
+  }
+  const left = [...scan]
+  const isMissing = (h: RetestHop): boolean => {
+    const at = left.findIndex(w => w.persona === h.persona && w.method === h.method)
+    const [sent] = at < 0 ? [] : left.splice(at, 1)
+    return sent?.isBound === true && lacksToken(h)
+  }
+  return asked.some(isMissing) ? 'retest_anti_forgery_token_missing' : null
 }

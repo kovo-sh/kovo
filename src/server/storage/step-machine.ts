@@ -6,7 +6,7 @@ import type { ChainStepStatus } from '../../step-status.ts'
 import { type AnyOf, events, ignore, machine, states } from '../interlock/machine.ts'
 import { assertNever } from '../run-status.ts'
 
-export const Step = states({
+export const Step = states('storage.step.Step', {
   /** The model gets it with the next chat turn of the running scan. */
   Waiting: {},
   Answered: {},
@@ -18,7 +18,7 @@ export const Step = states({
 })
 export type Step = AnyOf<typeof Step>
 
-export const OnStep = events({
+export const OnStep = events('storage.step.OnStep', {
   Answer: {},
   Fail: {},
   Cancel: {},

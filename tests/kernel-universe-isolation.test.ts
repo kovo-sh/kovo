@@ -388,7 +388,7 @@ describe('closed round: only named arms run between the plant and the probe', ()
         probeRef: r(probeId),
         deniedVerifyRef: r('control'),
         anonAfterRef: r('control'),
-        framingDelta: 'method_override',
+        framingDelta: 'path_normalization',
       })
     assert.equal(judge(inWindow(flip), { scope: scope('probe') }), 'isolated', 'TP twin')
     assert.equal(judge(inWindow(flip), { scope: scope('control') }), 'round_arms_unbound')

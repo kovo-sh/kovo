@@ -145,7 +145,6 @@ const pollutedRead = (code: string, reason = 'kernel rejected'): KernelInputSnap
  * themselves decides whether one was a grant.
  */
 const NON_POLLUTING_INTERVENING: ReadonlySet<string> = new Set([
-  'in_fork_intervening_safe_read',
   'in_fork_intervening_mutation',
   'wire_rbac_intervening_hop',
 ])

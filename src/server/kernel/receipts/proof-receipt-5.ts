@@ -11,6 +11,7 @@ import { namesIdempotency } from '../support/request-idempotency-keys.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
 import { envelopeCarriesErrors } from '../../protocol/wire-outcome-control.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { parseBodyFromCarrierText } from '../../host-fact-log.ts'
@@ -176,9 +177,6 @@ function unobservedConservedReadback(
   }
   return null
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /**
  * A response answer states a failure: it is an error envelope, or a root under its `data` is one or is `null` beside a
@@ -751,7 +749,6 @@ export function verifyConservedBalanceReceipt(
 
   let serialControlKind: 'serial_debit_exact' | 'serial_rejection' | null = null
   let serialDebitObserved: number | null = null
-  const declaredUnitDebit: number | undefined = undefined
   // c60-10e74620fa / c60-9115017b76: an unread serial or acked burst 2xx response never falls back to a unit debit.
   const leg = [serial2xx, ackedBurst].findIndex(l =>
     l.some(e => readStepJson(e.step).kind === 'unread'),
@@ -789,7 +786,7 @@ export function verifyConservedBalanceReceipt(
     const allSerialHostDebits = serialHostDebits.every((d): d is number => d !== null)
     const expectedSerialDebit = allSerialHostDebits
       ? serialHostDebits.reduce((sum, d) => sum + d, 0)
-      : serial2xx.length * (declaredUnitDebit ?? 1)
+      : serial2xx.length
     const decreasing = conserved.post <= conserved.pre && !cap
     const serialDelta = decreasing ? serialPreVal - serialPostVal : serialPostVal - serialPreVal
     if (decreasing && serialPostVal < 0) {
@@ -852,12 +849,8 @@ export function verifyConservedBalanceReceipt(
     hasHostDerivedDebit = !serialPostEntry || serialMutations.length === serial2xx.length
   } else if ((serialDebitObserved ?? 0) > 1e-6 && serialMutations.length === serial2xx.length) {
     const derivedHostUnitDebit = (serialDebitObserved ?? 0) / serial2xx.length // C60: non-2xx may commit
-    const effectiveUnitDebit =
-      declaredUnitDebit !== undefined
-        ? Math.min(declaredUnitDebit, derivedHostUnitDebit)
-        : derivedHostUnitDebit
-    expectedBurstDebit = owing.length * effectiveUnitDebit
-    hostUnitDelta = effectiveUnitDebit
+    expectedBurstDebit = owing.length * derivedHostUnitDebit
+    hostUnitDelta = derivedHostUnitDebit
     hasHostDerivedDebit = true
   } else {
     expectedBurstDebit = owing.length

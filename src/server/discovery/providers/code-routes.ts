@@ -3,7 +3,7 @@
  *
  * Thin hook over the ONE surface walk (`../surface-topology.ts`): projects the declared-spec
  * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (the declared documents of its
- * topology walk) onto the discovery surface — one `EndpointObservation` per HTTP / server-action operation (with its
+ * topology walk) onto the discovery surface — one `EndpointObservation` per HTTP operation (with its
  * `file:line` anchor) and one `DiscoveredParamCandidate` per declared parameter slot. The declared-spec producer emits
  * HTTP operations only; GraphQL root operations (code-first servers included, via their emitted schema) reach the surface through the ONE SDL codec (`phase0/static-routes.ts`), each
  * anchored at its declaring field `file:line`, so this provider never re-projects them. Zero network.
@@ -36,15 +36,10 @@ const SLOT_LOCATION: Readonly<Record<RouteIRParamLocation, ParamLocation>> = {
   form: 'form',
   body: 'json',
   xml: 'xml',
-  input: 'json',
 }
 
 export interface CodeRoutesSource {
-  /**
-   * Repository root: the ONE source (the walker's declared-spec budget admits documents up to
-   * `DECLARED_SPEC_MAX_FILE_BYTES` and reports every ceiling hit; a generic source snapshot's narrower per-file cap
-   * would drop real-sized specs silently, so Phase-0 hands the snapshot's own `reposDir` here, never its source cache).
-   */
+  /** Repository root (the walker's declared-spec budget admits documents up to `DECLARED_SPEC_MAX_FILE_BYTES`). */
   readonly root: string
 }
 
@@ -85,8 +80,7 @@ function routeIRDelta(
   const inScope = originScope(grant)
   const approved = new Set(approvedOrigins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))
   const origins = [...approved].filter(inScope)
-  const http = result.records.filter(r =>
-    (r.protocol === 'http' || r.protocol === 'server_action') && r.pathTemplate.startsWith('/'))
+  const http = result.records.filter(r => r.pathTemplate.startsWith('/'))
   const truncations: Phase0TruncationRecord[] = result.truncated.map(t => ({
     providerId, budget: t.budget, limit: t.limit, dropped: t.dropped, ...(t.reason ? { reason: t.reason } : {}),
   }))

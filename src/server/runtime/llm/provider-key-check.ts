@@ -17,6 +17,10 @@ import {
 } from '../../../domain.ts'
 import { MODEL_CATALOG_PROBE_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { isErr } from '../../core/fx/result.ts'
+import {
+  readProviderAccountId,
+  type ProviderAccountId,
+} from '../../core/ids/provider-account-id.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
@@ -119,16 +123,16 @@ export type CheckedProviderSaveResult =
 
 async function checkSavedKey(
   storage: Store,
-  providerId: string,
+  accountId: ProviderAccountId,
   key: string,
   probe: ProviderKeyProbe,
 ): Promise<ProviderKeyCheck> {
-  const saved = storage.modelProviderRows.find(providerId)
+  const saved = storage.modelProviderRows.find(accountId)
   if (!saved)
     throw new Error('That model provider no longer exists. Reload settings and try again.')
   const check = await probe({ endpoint: saved.endpoint, protocol: saved.protocol, key })
   // Pinned to the checked key file: a rotation that lands while the check runs keeps its own (reset) health.
-  recordProviderKeyCheck(storage, providerId, saved.credentialId, check)
+  recordProviderKeyCheck(storage, accountId, saved.credentialId, check)
   return check
 }
 
@@ -141,7 +145,15 @@ export async function saveProviderCheckingKey(
   const data = providerSaveInput.parse(input)
   const result = saveModelProvider(data, storage)
   if (result.kind === 'renamed') return result
-  return { ...result, keyCheck: await checkSavedKey(storage, result.providerId, data.key, probe) }
+  return {
+    ...result,
+    keyCheck: await checkSavedKey(
+      storage,
+      readProviderAccountId(result.providerId),
+      data.key,
+      probe,
+    ),
+  }
 }
 
 /** `rotateProviderKey`: rotate, then check the new key and record its health. */
@@ -152,5 +164,13 @@ export async function rotateProviderKeyCheckingKey(
 ): Promise<Extract<CheckedProviderSaveResult, { kind: 'rotated' }>> {
   const data = providerRotateKeyInput.parse(input)
   const result = rotateModelProviderKey(data, storage)
-  return { ...result, keyCheck: await checkSavedKey(storage, result.providerId, data.key, probe) }
+  return {
+    ...result,
+    keyCheck: await checkSavedKey(
+      storage,
+      readProviderAccountId(result.providerId),
+      data.key,
+      probe,
+    ),
+  }
 }

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createPersona, runCommand } from '../src/domain.ts'
-import { BrokerApprovalRequired, BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
@@ -40,8 +40,8 @@ function logoutWorkerClones(execution: Execution, assignmentId: string): number 
   return loggedOut
 }
 
-const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
-const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
+const APP_ORIGIN = requireCanonicalOrigin('http://app.localhost:3000')
+const LAB_ADDRESS = { address: '127.0.0.1', family: 4 }
 
 function makeStorage(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-a123-'))
@@ -55,7 +55,7 @@ function makeStorage(t: { after(fn: () => void): void }): Store {
 
 function makeStubBroker(calls: Array<{ method: string; url: string; headers: Record<string, string> }>): RequestBroker {
   return new SealedRunBroker({
-    resolve: async () => [PUBLIC_ADDRESS],
+    resolve: async () => [LAB_ADDRESS],
     transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { method?: string; headers?: Record<string, string> }) => {
       calls.push({ method: options?.method ?? 'GET', url: url.href, headers: { ...(options?.headers ?? {}) } })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
@@ -67,13 +67,10 @@ function createProjectAndRun(
   storage: Store,
   opts: {
     origin?: string
-    environment?: 'public' | 'local-lab'
-    tier?: 0 | 1 | 2 | 3
-    approvalPolicy?: 'auto_review' | 'yolo' | 'strict'
+    tier?: 1 | 2 | 3
     budgetRequests?: number
     workerConcurrency?: number
     maxRpsPerOrigin?: number
-    sandboxWriteAllowlist?: Array<{ origin: string; method: string; pathPattern: string }>
     approvedPersonaIds?: string[]
   } = {},
 ) {
@@ -82,14 +79,12 @@ function createProjectAndRun(
     requestId: randomUUID(),
     name: `UX A123 ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify A1/A2/A3 & Grant propagation',
     capabilityTier: opts.tier ?? 2,
-    ...(opts.approvalPolicy ? { approvalPolicy: opts.approvalPolicy } : {}),
     ...(opts.budgetRequests !== undefined ? { budgetRequests: opts.budgetRequests } : {}),
     ...(opts.workerConcurrency !== undefined ? { workerConcurrency: opts.workerConcurrency } : {}),
     ...(opts.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: opts.maxRpsPerOrigin } : {}),
@@ -100,7 +95,7 @@ function createProjectAndRun(
 function approveScopeForRun(
   storage: Store,
   runId: string,
-  overrides: { approvedPersonaIds?: string[]; capabilityTier?: 0 | 1 | 2 | 3 } = {},
+  overrides: { approvedPersonaIds?: string[]; capabilityTier?: 1 | 2 | 3 } = {},
 ) {
   storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
   const discovered = storage.run(runId)
@@ -318,7 +313,6 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
   const storage = makeStorage(t)
   const { projectId, runId } = createProjectAndRun(storage, {
     origin: labOrigin,
-    environment: 'local-lab',
     tier: 2,
   })
   const createdPersona = createProjectPersona(storage, createPersona.parse({
@@ -389,7 +383,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
   let setCookieForNext = ''
   const observedCookies: Array<{ path: string; cookie: string | undefined }> = []
   const broker = new SealedRunBroker({
-    resolve: async () => [PUBLIC_ADDRESS],
+    resolve: async () => [LAB_ADDRESS],
     transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { headers?: Record<string, string> }) => {
       observedCookies.push({ path: url.pathname, cookie: options?.headers?.Cookie })
       const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -406,13 +400,12 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
     scopeRevision,
     scopePolicy: {
       runId,
-      mode: 'prod_readonly',
+      mode: 'ephemeral_lab',
       targetOrigins: [APP_ORIGIN],
       authOrigins: [],
       assetOrigins: [],
-      routeDenylist: [],
     },
-    canRead: origin => origin === APP_ORIGIN,
+    allowLocalLab: true, canRead: origin => origin === APP_ORIGIN,
     audit: () => undefined,
   })
 
@@ -492,7 +485,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
     }, {
       tier: 1,
       scopeRevision: 1,
-      canRead: origin => origin === APP_ORIGIN,
+      allowLocalLab: true, canRead: origin => origin === APP_ORIGIN,
       audit: () => undefined,
     }, AbortSignal.timeout(5_000)),
     (err: unknown) => err instanceof BrokerDenied && /stale/i.test(err.message),
@@ -500,106 +493,31 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
 })
 
 // ---------------------------------------------------------------------------
-// 5. Bug 4: project.sandboxWriteAllowlist & run.approvalPolicy propagate onto Grant
+// 5. Tier-2 writes through the grant a run really gets
 // ---------------------------------------------------------------------------
 
-test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy propagate cleanly from Execution.buildGrant()', async t => {
+test('a Tier-2 grant of Execution.buildGrant() sends a POST in a local lab and none anywhere else', async t => {
   const storage = makeStorage(t)
-  const allowlist = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/sandbox/*' }]
-
-  // Case A: Non-empty sandboxWriteAllowlist on a Tier-2 public run propagates onto Grant and authorizes matching POSTs
-  const withAllowlist = createProjectAndRun(storage, {
-    tier: 2,
-    approvalPolicy: 'strict',
-    sandboxWriteAllowlist: allowlist,
-  })
-  approveScopeForRun(storage, withAllowlist.runId)
-
   const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
   t.after(() => execution.stop())
-
-  const { grant: grantWithRules } = buildExecutionGrant(execution, storage, withAllowlist.runId)
-  assert.deepEqual(grantWithRules.sandboxWriteAllowlist, allowlist)
-  assert.equal(grantWithRules.approvalPolicy, 'strict')
-
-  // Matching non-multipart POST on Tier-2 public run succeeds via sandboxWriteAllowlist
-  const allowedPost = await execution.broker.executeHttp({
-    hopCustody: 'host_choreography',
-    egress: { plane: 'script_http', roundId: null },
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/sandbox/create',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"ok":true}',
-  }, grantWithRules, AbortSignal.timeout(5_000))
-  assert.equal(allowedPost.status, 200)
-  assert.equal(calls.length, 1)
-
-  // Non-matching POST on the same Tier-2 public run is still denied
-  await assert.rejects(
-    execution.broker.executeHttp({
+  const post = (runOrigin: string) => {
+    const { runId } = createProjectAndRun(storage, { origin: runOrigin, tier: 2 })
+    approveScopeForRun(storage, runId)
+    const { grant } = buildExecutionGrant(execution, storage, runId, runOrigin)
+    return execution.broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
-      origin: APP_ORIGIN,
+      origin: runOrigin,
       method: 'POST',
-      pathAndQuery: '/api/other/create',
+      pathAndQuery: '/api/sandbox/create',
       headers: { 'Content-Type': 'application/json' },
       body: '{"ok":true}',
-    }, grantWithRules, AbortSignal.timeout(5_000)),
-    BrokerDenied,
-  )
+    }, grant, AbortSignal.timeout(5_000))
+  }
+  await assert.rejects(post('https://public.example.test'), BrokerDenied)
+  assert.equal(calls.length, 0)
+
+  assert.equal((await post(APP_ORIGIN)).status, 200)
   assert.equal(calls.length, 1)
-
-  // Case B: Empty sandboxWriteAllowlist is omitted from Grant so local-lab fallback is preserved
-  const prevLocalLab = process.env.KOVO_ALLOW_LOCAL_LAB
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  t.after(() => {
-    if (prevLocalLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
-    else process.env.KOVO_ALLOW_LOCAL_LAB = prevLocalLab
-  })
-  const emptyAllowlist = createProjectAndRun(storage, {
-    origin: 'http://127.0.0.1:41234',
-    environment: 'local-lab',
-    tier: 2,
-    approvalPolicy: 'auto_review',
-  })
-  approveScopeForRun(storage, emptyAllowlist.runId)
-  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, 'http://127.0.0.1:41234')
-  assert.equal(
-    labGrant.sandboxWriteAllowlist,
-    undefined,
-    'empty project.sandboxWriteAllowlist must be omitted so local-lab fallback stays intact',
-  )
-  assert.equal(labGrant.approvalPolicy, 'auto_review')
-
-  // Case C: Live approvalPolicy switch mid-run still takes precedence on an existing Grant
-  const t3 = createProjectAndRun(storage, {
-    ...{ origin: 'http://127.0.0.1:41234', environment: 'local-lab' as const },
-    ...{ tier: 3, approvalPolicy: 'yolo' },
-  })
-  approveScopeForRun(storage, t3.runId)
-  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId, 'http://127.0.0.1:41234')
-  assert.equal(t3Grant.approvalPolicy, 'yolo')
-
-  // Switch live run to strict -> existing grant must now escalate writes with BrokerApprovalRequired!
-  storage.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId: t3.runId,
-    action: 'set_approval_policy',
-    approvalPolicy: 'strict',
-  }))
-  await assert.rejects(
-    execution.broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: 'http://127.0.0.1:41234',
-      method: 'POST',
-      pathAndQuery: '/api/items',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"name":"x"}',
-    }, t3Grant, AbortSignal.timeout(5_000)),
-    BrokerApprovalRequired,
-    'mid-run set_approval_policy(strict) must take live effect even on an already-built Grant',
-  )
 })

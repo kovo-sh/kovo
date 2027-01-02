@@ -16,7 +16,9 @@ Maximise **landed commits/hour** and minimise **enqueue→land latency** without
 - `origin/main` green and pushed (fast-forward only, never force-push); `main-red.lock` stops the train.
 - R3-05 kernel review per [`r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6: always before landing. Never weakened for speed.
 - Gate (tests / static / typecheck) is never skipped or sampled; speed comes from selection, sharding,
-  pipelining, caching — not from running less of what matters. The only exception is operator force-land (`node scripts/lib/merge-train-queue.mjs force-land`, rules in `scripts/lib/merge-train-force-land.mts`): a failed ticket touching only `scripts/**` and `tests/**` (no kernel path) with a passing pre-enqueue receipt, whose every gate failure is base-red or flaky, or whose last attempt hit a no-verdict infra fault with zero failing tests; it needs `--branch`, `--by` and `--reason`.
+  pipelining, caching — not from running less of what matters. The pre-enqueue check refuses a new or changed test file that
+  needs more processor time than `FILE_LIMIT_MS`, unless main's version does too (`scripts/lib/pre-enqueue-test-cpu.mts`).
+  The only exception to the gate is operator force-land (`node scripts/lib/merge-train-queue.mjs force-land`, rules in `scripts/lib/merge-train-force-land.mts`): a failed ticket touching only `scripts/**` and `tests/**` (no kernel path) with a passing pre-enqueue receipt, whose every gate failure is base-red or flaky, or whose last attempt hit a no-verdict infra fault with zero failing tests; it needs `--branch`, `--by` and `--reason`.
 - Non-kernel Opus review is post-merge; open P0s are auto-owned (§1) and block release cuts only (`check-post-merge-review --fail-on-open`).
 - Never drain or exclude a pool worker for a release: refuse the request and send the asking room to `@pino` for a burst Azure VM.
 - Held branches stay held; caps only from `run-safety-budgets.ts`; governance items escalate to `@coordinator`.
@@ -43,30 +45,26 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
 
 - **Breach → card (same turn), one cause per card:** whenever Merge Ops sees any SLO-table breach, it **must** post a `<pino-action>` proposal card in the same turn (not just log or narrate the breach). A card covers one cause: every new `SLO_BREACH` alert (still breached after an hour, a new leading cause, or 50% worse) needs a fresh diagnosis and card in the same turn. Two exceptions: a cause that already has a picked fix in flight (say so in one line), and a cause the act-first rule (§3) lets you fix in-lease (fix it now, then report it with a launch card).
 - **Monitor contract:** the monitor (`scratch/merge-ops/bin/mo-devbox-monitor.sh`) emits `SLO_BREACH <why>: SLO gate_p50=..s gate_p90=..s e2l_p50=..m e2l_p90=..m wait_p50=..m queued=N arrivals_1h=N landed_1h=N leading=<metric> x<ratio>` once a breach holds 15 min, then hourly, on a new leading cause, or when 50% worse; `SLO_OK` follows recovery, and `DEVBOX_CONSUMER_DOWN` fires if the systemd consumer `kovo-merge-queue-daemon.service` stays down for 2+ min. Queue truth: `merge-queue-daemon.mjs --status` (`TRAIN_STALL reasons=… holder=…`, `standing_consumer: pid=… | -`).
-- **Post-merge P0 auto-ownership (`≤ 3 min` claim SLA):** when a post-merge review records a P0,
-  `scripts/lib/post-merge-p0-dispatch.mts` automatically takes a single-owner PID claim (`<state>/post-merge-p0/<id>.pid`)
-  and dispatches one `fix-p0-<id>` fix-forward worker (`POST_MERGE_P0_OWNED` on confirmed start; any failure releases the
-  claim, ledgers `p0_dispatch_error`, and logs `POST_MERGE_P0_UNOWNED` to `<state>/merge-logs/post-merge-p0.log`).
-  `merge-queue-daemon.mjs --status` reports every open P0's age, owner stream, claim state, and `last_error`. Landing a
-  fix-forward commit with the `Fixes-post-merge: <id>` trailer auto-closes the P0 (`POST_MERGE_P0_CLOSED`); The consumer
-  retries unowned, dead and stalled claims with backoff (`P0_RETRY id=… next_in=…`). Merge Ops steps in when a P0
-  shows `next_in=never` or `claim=needs_owner`, or approaches `60 min` open age. Exception: after a repeat-patch refusal (a
-  kernel file with 2 or more bugfixes in 72 h) the backlog row `fix-repeat-patch-*` names the owner room, which starts a
-  deletion or redesign job; check that the room has it, and never dispatch another patch.
+- **Post-merge P0 auto-ownership (`≤ 3 min` claim SLA):** `scripts/lib/post-merge-p0-dispatch.mts` claims each P0 that
+  a review records and dispatches one `fix-p0-<id>` worker. A failed start logs `POST_MERGE_P0_UNOWNED` to
+  `<state>/merge-logs/post-merge-p0.log`, and the consumer retries unowned, dead and stalled claims with backoff
+  (`P0_RETRY id=… next_in=…`). `merge-queue-daemon.mjs --status` shows each open P0's age, owner, claim and `last_error`.
+  A landed `Fixes-post-merge: <id>` trailer closes the P0. Merge Ops steps in when a P0 shows `next_in=never` or
+  `claim=needs_owner`, or approaches `60 min` open age.
 
 ## 2. Operate loop (every tick)
 
 1. Drain: every failed entry gets exactly one owner (its dispatcher, the orphan sweeper, or Merge Ops).
 2. Triage by failure class, not by branch: `MAIN_RED` → fix main first; `CONFLICT` → rebase repair; `GATE_FAILED` → real
-   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix: leave it, `@perf-velocity-ops` shortens it, and one real failure brings the fix worker back); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
+   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix, so no fix worker starts. Once it costs two merge groups within a week, an hourly Merge Ops timer files one p1 ticket: speed it up, split it, or delete it if another test covers it. Never set it aside); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
    `POST_MERGE_P0` → §1 auto-ownership (triage only `next_in=never`, `claim=needs_owner` or age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
-   decision card (after a repeat-patch refusal, follow the §1 exception instead). The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
+   decision card. The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
    hand-edits it (a hand-written pause makes the dispatcher and queue supersede the fix stream it names). To stop a fix
    loop, dispatch a wider fix or post a decision card. Route per routing ladder (Codex `sol` (local or a `codexAttested` node) for mechanical
    non-kernel; Opus for kernel / repeats). **Counts before blame:** call a worker host or test unhealthy only with
-   per-host failure counts per gate run over a stated window (e.g. `node scripts/lib/gate-worker-health.mts --status`). Two incidents alone are not evidence.
+   failure counts over a stated window. `node scripts/lib/gate-worker-health.mts --status` counts each host's gate events in the last 30 minutes: `healthy`, `quarantined` (gets no gates) or `tripped_kept` (faulty, but the last host left, so still used). Two incidents alone are not evidence.
 3. Same failure class twice in a day → stop patching branches, fix the class at the source ([AGENTS.md systemic fix 6](../../../AGENTS.md#systemic-fixes-over-point-patches)).
 
 ## 3. Train stall runbook (act first)

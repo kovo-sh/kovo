@@ -20,6 +20,9 @@ const KERNEL = {
   egress_exfil_control_window: 'flash_suppliable',
   egress_exfil_control_unfired: 'flash_suppliable',
   egress_exfil_victim_secret_unseeded: 'flash_suppliable',
+  // The host sends the sender's read by itself; the prover can show it where the secret lives (a GET by principal_b).
+  egress_exfil_sender_read_missing: 'flash_suppliable',
+  egress_exfil_sender_read_unusable: 'flash_suppliable',
 } as const satisfies Record<
   Exclude<EgressExfilRejectCode, keyof typeof REFUTED>,
   NonRefutedRejectClass

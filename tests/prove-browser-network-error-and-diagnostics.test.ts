@@ -93,7 +93,7 @@ async function proveHostOn(
   const grant = {
     ...makeLabGrant(origin, { tier: 3 }),
     audit: (outcome: string) => outcome === 'circuit_open' && onCircuitOpen(),
-    scopePolicy: { mode: 'staging_isolated', targetOrigins: [origin], runId },
+    scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin], runId },
   } as unknown as Grant
   const browser = bindLiveSeamBrowser(scoped, grant, [origin], () => 'ex')
   const custody = createSeamRoundCustody(

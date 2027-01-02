@@ -39,7 +39,8 @@ function extractLiveHeaderValue(
     const headers = clone.headersFor(origin)
     if (!headers) continue
     const entries = Object.entries(headers)
-    if (!entries.length) continue
+    const [first] = entries
+    if (first === undefined) continue
     const cookieEntry = entries.find(([k]) => k.toLowerCase() === 'cookie')
     const authEntry = entries.find(([k]) => k.toLowerCase() === 'authorization')
     if (fallbackHeaderType === 'cookie' && cookieEntry?.[1]) {
@@ -64,7 +65,7 @@ function extractLiveHeaderValue(
     if (cookieEntry?.[1]) {
       return { headerType: 'cookie', value: cookieEntry[1] }
     }
-    const [firstKey, firstVal] = entries[0]!
+    const [firstKey, firstVal] = first
     if (firstVal) {
       return { headerType: 'header', headerName: firstKey, value: firstVal }
     }
@@ -101,7 +102,8 @@ function bindCloneCustody(
   clone: PersonaSessionClone,
 ): PersonaSessionClone {
   const effectiveRunId = runId ?? clone.runId
-  const custody = effectiveRunId ? getPrincipalCustodyStore(effectiveRunId) : undefined
+  if (!effectiveRunId) return clone
+  const custody = getPrincipalCustodyStore(effectiveRunId)
   if (!custody) return clone
   const headersByOrigin = new Map<string, Record<string, string>>()
   for (const origin of clonedPersona.originAllowlist) {
@@ -129,7 +131,7 @@ function bindCloneCustody(
     cookiesFor: origin => clone.cookiesFor(origin),
     applySetCookie: (origin, setCookieLines) => {
       clone.applySetCookie(origin, setCookieLines)
-      getPrincipalCustodyStore(effectiveRunId!)?.recordRotatedCloneCookies({
+      getPrincipalCustodyStore(effectiveRunId)?.recordRotatedCloneCookies({
         assignmentId,
         personaHandle: clonedPersona.handle,
         setCookieLines,
@@ -212,11 +214,12 @@ export function cloneWorkerPersona(
     get adapterUsed(): string {
       return livePoolSession()?.adapterUsed ?? base.adapterUsed
     },
+    // A renewed login whose end is not known says so: the end of the login before it is not its own.
     get expiresAt(): number | undefined {
-      return livePoolSession()?.expiresAt ?? base.expiresAt
+      return (livePoolSession() ?? base).expiresAt
     },
-    get scrubTokens(): string[] | undefined {
-      return livePoolSession()?.scrubTokens ?? base.scrubTokens
+    get scrubTokens(): string[] {
+      return livePoolSession()?.scrubTokens ?? base.scrubTokens ?? []
     },
     // Needle custody of session headers: a clone redacts what its pool session does.
     get headerCustody(): MintedPersonaSession['headerCustody'] {
@@ -225,6 +228,7 @@ export function cloneWorkerPersona(
     get signedInAs(): MintedPersonaSession['signedInAs'] {
       return (livePoolSession() ?? base).signedInAs
     },
+    // A renewed login without a time of its own is at least as new as the one it replaced.
     get updatedAt(): number | undefined {
       return livePoolSession()?.updatedAt ?? base.updatedAt
     },

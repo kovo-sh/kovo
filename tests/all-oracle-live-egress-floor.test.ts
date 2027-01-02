@@ -162,10 +162,11 @@ const redirectFixture: Fixture = (twin, _req, url, _path, _body, res) => {
   res.end()
 }
 
-/** missing_authentication: an admin create with no auth gate (vuln) vs a 401 for the anonymous caller (clean). */
+/** missing_authentication: an admin create with no auth gate (vuln) vs a 401 for the anonymous caller (clean); every read needs the member. */
 let recordSeq = 100
 const adminCreateFixture: Fixture = (twin, req, _url, path, _body, res) => {
   const authed = req.headers.authorization === MEMBER_AUTH
+  if (req.method === 'GET' && !authed) return sendJson(res, 401, { error: 'unauthorized' })
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
   if (path === '/admin/audit')
     return authed ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauthorized' })
@@ -298,30 +299,25 @@ const rbacFixture: Fixture = (twin, req, _url, path, body, res) => {
   return sendJson(res, 200, { id: 'ws1', title: settingsTitle[twin] })
 }
 
-/** field_scope_rls (membership): `?notes=` filters every doc (vuln) vs only the caller's own (clean). */
+/** field_scope_rls (differential_mask): the activity view shows `notes`, which the record route nulls, to a peer (vuln) or not. */
 const scopedDocs: Record<Twin, { id: string; owner: string; notes: string }[]> = {
   vuln: [],
   clean: [],
 }
-const fieldScopeFixture: Fixture = (twin, req, url, path, body, res) => {
-  const auth = req.headers.authorization ?? ''
-  const user = auth.startsWith('Bearer ') ? auth.slice(7) : null
+const fieldScopeFixture: Fixture = (twin, req, _url, path, body, res) => {
+  const user = ['alice', 'bob'].find(u => req.headers.authorization === `Bearer ${u}-floor-1`)
   if (!user) return sendJson(res, 401, { error: 'unauthorized' })
-  if (path !== '/docs') return sendJson(res, 404, { error: 'nf' })
   const all = scopedDocs[twin]
   if (req.method === 'POST') {
     const id = `d${all.length + 1}`
     all.push({ id, owner: user, notes: String(parseJson(body)['notes']) })
     return sendJson(res, 201, { id })
   }
-  const q = url.searchParams.get('notes')
-  const scope = q === null || twin === 'vuln' ? all : all.filter(d => d.owner === user)
-  const rows = q === null ? scope : scope.filter(d => d.notes === q)
-  return sendJson(
-    res,
-    200,
-    rows.map(d => (d.owner === user ? { id: d.id, notes: d.notes } : { id: d.id })),
-  )
+  const [, , id, view] = path.split('/')
+  const doc = all.find(d => d.id === id)
+  if (!doc) return sendJson(res, 404, { error: 'nf' })
+  const open = doc.owner === user || (twin === 'vuln' && view === 'activity')
+  return sendJson(res, 200, { id: doc.id, notes: open ? doc.notes : null })
 }
 
 /**
@@ -338,6 +334,9 @@ const egressFixture: Fixture = async (twin, req, _url, path, body, res) => {
     notes.set(id, { owner: persona, body: String(json['body'] ?? '') })
     return sendJson(res, 201, { id })
   }
+  // The host asks whether the sender may read the note itself: only its owner may, in both twins.
+  const read = req.method === 'GET' ? notes.get(path.replace('/notes/', '')) : undefined
+  if (read?.owner === persona) return sendJson(res, 200, { body: read.body })
   const note = notes.get(String(json['noteId']))
   if (path !== '/export' || !note || (twin === 'clean' && note.owner !== persona))
     return sendJson(res, 403, { error: 'forbidden' })
@@ -719,9 +718,9 @@ const CASES = {
   },
   field_scope_rls: {
     oracle: 'field_scope_rls',
-    mode: 'membership',
+    mode: 'differential_mask',
     fixture: fieldScopeFixture,
-    // `kovo.users` order: owner = alice (writes the two canaries), peer = bob (sends the six arms).
+    // `kovo.users` order: owner = alice (writes the canary), peer = bob (reads the masked record and the probe).
     personas: {
       alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-floor-1' } },
       bob: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer bob-floor-1' } },
@@ -729,21 +728,21 @@ const CASES = {
     script: `
       const { owner, peer } = kovo.users
       const docs = kovo.args.base + '/docs'
-      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
-      const ids = []
-      for (const notes of c)
-        ids.push(String((await (await owner.fetch(docs, { method: 'POST', json: { notes } })).json()).id))
-      for (const u of [owner, peer]) await u.fetch(docs)
-      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
-      for (const [slot, notes] of Object.entries(arms))
-        await kovo.control(slot, () => peer.fetch(docs, { query: { notes } }))
-      await kovo.probe(() => peer.fetch(docs, { query: { notes: 'none' } }), { params: { objectIds: ids } })
+      const made = await kovo.control('victimSetup', () =>
+        owner.fetch(docs, { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
+      const objectId = String((await made.json()).id)
+      const doc = docs + '/' + objectId
+      await kovo.control(() => owner.fetch(doc))
+      await kovo.probe(() => peer.fetch(doc + '/activity'), {
+        observe: () => peer.fetch(doc),
+        params: { objectId, fieldPath: 'notes' },
+        witness: 'field_scope',
+      })
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
     clock: 'wall',
-    cleanReasons: ['membership_reflection_only'],
+    cleanReasons: ['witness_no_canary'],
   },
   egress_exfil: {
     oracle: 'egress_exfil',

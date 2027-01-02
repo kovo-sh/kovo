@@ -13,6 +13,7 @@ import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { setModelProfilePrioritiesInStore } from '../src/server/app/rpc/models.ts'
 import { Execution } from '../src/server/execution.ts'
+import { providerAccountIdText } from '../src/server/core/ids/provider-account-id.ts'
 import { rotateModelProviderKey } from '../src/server/runtime/llm/model-providers.ts'
 import {
   deleteModelProfile,
@@ -138,6 +139,7 @@ test('a database of form 17 gains the index in the numbered step, with its event
     { version: 21, name: 'v21_unfinished_checks' },
     { version: 22, name: 'v22_mvp_cleanup' },
     { version: 23, name: 'v23_run_llm_costs' },
+    { version: 24, name: 'v24_parked_approvals_and_write_rules' },
   ])
   assertKindLookupUsesIndex(storage, runId)
   assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [{ kind: KIND, detail: { n: 1 } }])
@@ -208,7 +210,10 @@ test('wakes without a change reuse the profiles; each change of the settings is 
   recordProfileSuccess(first, storage)
   assert.equal(firstNow()?.healthState, 'closed')
 
-  rotateModelProviderKey({ providerId, key: 'sk-rotated-fixture-key' }, storage)
+  rotateModelProviderKey(
+    { providerId: providerAccountIdText(providerId), key: 'sk-rotated-fixture-key' },
+    storage,
+  )
   assert.equal(firstNow()?.key, 'sk-rotated-fixture-key')
 
   storage.modelProviderRows.update(providerId, { endpoint: 'http://127.0.0.1:10/v1' })

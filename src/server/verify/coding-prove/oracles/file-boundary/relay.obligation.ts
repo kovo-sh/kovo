@@ -97,6 +97,7 @@ export function relayFileBoundary(
     mode: v.mode,
     vulnClass: 'path_traversal',
     evidence: v.evidence,
+    decidingExchangeId: variant.exchangeId,
     exchangeIds: [...exchangeIds],
   })
 }

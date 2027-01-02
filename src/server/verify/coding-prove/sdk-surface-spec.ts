@@ -38,16 +38,19 @@ import {
 } from './sdk-surface-types.ts'
 
 // Exhaustive `Record`s over the host's own format types: a new format fails tsc until it is rendered here.
-const CANARY_FORMATS: Record<ProveCanaryFormat | 'default', 1> = {
+// `mutationCanary` refuses `uuid` (below its 128-bit bar), so that kind never declares it.
+const MUTATION_CANARY_FORMATS: Record<Exclude<ProveCanaryFormat, 'url' | 'uuid'> | 'default', 1> = {
   default: 1,
   slug: 1,
   email: 1,
-  uuid: 1,
   httpsUrl: 1,
-  url: 1,
+}
+const VICTIM_CANARY_FORMATS: Record<Exclude<ProveCanaryFormat, 'url'> | 'default', 1> = {
+  ...MUTATION_CANARY_FORMATS,
+  uuid: 1,
 }
 const BOOLEAN_OPERAND_FORMATS: Record<BooleanOperandFormat, 1> = { numeric: 1, alphanumeric: 1 }
-const CANARY_OPTS = `{ format?: ${unionOf(Object.keys(CANARY_FORMATS))} }`
+const canaryOptsOf = (formats: object): string => `{ format?: ${unionOf(Object.keys(formats))} }`
 /** Hex digits of the host secret behind `format`, off the runtime's own draw size (one width, or one per kind). */
 const hexWidthOf = (format: ProveCanaryFormat): string => {
   const [victim, mutation] = (['victimCanary', 'mutationCanary'] as const).map(
@@ -57,7 +60,7 @@ const hexWidthOf = (format: ProveCanaryFormat): string => {
 }
 const CANARY_FORMAT_DOC =
   `\`format\` lays the host secret out for strict fields: slug = ${hexWidthOf('slug')} hex, email = ` +
-  `\`<${hexWidthOf('email')} hex>@${MINT_DOMAIN}\`, uuid = RFC 9562 v4, httpsUrl / url = ` +
+  `\`<${hexWidthOf('email')} hex>@${MINT_DOMAIN}\`, uuid = RFC 9562 v4, httpsUrl = ` +
   `\`https://<${hexWidthOf('httpsUrl')} hex>.${MINT_DOMAIN}/cb\` (formatted values are sent verbatim). A formatted ` +
   "victimCanary seeds the owner's object in every mode (read / write / delete), exactly like the default token. " +
   "A uuid mutationCanary is refused at mint (a v4 UUID's fixed version / variant nibbles leave it below the 128-bit " +
@@ -80,7 +83,7 @@ const PASSWORD_CANARY_UNARMED = unionOf(MINT_CONTRACT.passwordCanary.unarmedReas
 
 const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
   victimCanary: {
-    opts: CANARY_OPTS,
+    opts: canaryOptsOf(VICTIM_CANARY_FORMATS),
     optsRequired: false,
     returns: 'KovoMintHandle',
     doc:
@@ -88,7 +91,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       CANARY_FORMAT_DOC,
   },
   mutationCanary: {
-    opts: CANARY_OPTS,
+    opts: canaryOptsOf(MUTATION_CANARY_FORMATS),
     optsRequired: false,
     returns: 'KovoMintHandle',
     doc: 'Attacker-written value; a later readback carrying it proves the mutation landed (`format`: as victimCanary).',
@@ -205,7 +208,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Dose-0 delay literal sent in ONE request; the host replays it over a randomized 0 / u / 2u schedule.',
   },
   passwordCanary: {
-    opts: '{ persona: string }',
+    opts: '{ persona: KovoUser | KovoPersonaId }',
     optsRequired: true,
     returns:
       "{ readonly kind: 'armed'; readonly persona: string; readonly value: KovoMintHandle } | " +
@@ -225,7 +228,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       '`field_scope_rls` `membership` false arm. Send it where the canary goes; the host seals the pairing.',
   },
   stepUpFactor: {
-    opts: '{ persona: string; decoy?: boolean }',
+    opts: '{ persona: KovoUser | KovoPersonaId; decoy?: boolean }',
     optsRequired: true,
     returns: 'KovoMintHandle',
     doc:
@@ -327,17 +330,33 @@ const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, 
 /** `kovo.ws` doc: the runtime's own call signature (`KOVO_WS_USAGE`) plus a worked graphql-ws recipe. */
 const KOVO_WS_RECIPE: readonly string[] = [
   `Signature: ${KOVO_WS_USAGE}.`,
-  "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
+  "Recipe: `const out = await kovo.ws(a, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
     "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
     'untilFirstNext: true })`',
   'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
   'Return the call from a `kovo.probe` / `kovo.control` thunk to mark the conversation as that arm.',
-  'Connect params ride `query: { k: v }` (appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
+  'Connect params ride `query: { k: v }` (primitive values, appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
     "one binary frame, and binary `out.frames` (`opcode: 'binary'`) carry base64 `data`.",
 ]
 
-/** Every `kovo.*` member a proof / explore round exposes (pinned to the runtime by the contract test). */
+/**
+ * Every `kovo.*` member a proof / explore round exposes (pinned to the runtime by the contract test), in the order both
+ * `kovo.d.ts` files render: the proof blocks, the cross-site transports and the token jar first.
+ */
 const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
+  ...PHASE_BLOCK_MEMBERS,
+  crossSite: CROSS_SITE_MEMBER,
+  jar: member(
+    '(opts?: KovoAuthJarOptions) => KovoAuthJar',
+    'Open an isolated, host-custodied anonymous session for login or step-up transitions (refuses manual cookies, auth',
+    "headers and `redirect: 'follow'`: every jar credential comes from the wire). Cookies are automatic. When the login",
+    "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
+    'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
+    "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
+    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
+    'A jar session replayed after its logout never confirms `temporal_revocation`: the host must have signed the session in',
+    'itself, so send login, logout and replay as `kovo.user(id)` or `kovo.users.disposableUser`.',
+  ),
   round: member('0 | 1 | 2', '0 = explore round, 1 / 2 = proof rounds.'),
   args: member(
     'Readonly<Record<string, unknown>>',
@@ -361,23 +380,12 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Replaying a session after its logout (`temporal_revocation`) needs such a configured user, never a `kovo.jar()`:',
     '/kovo-sdk/examples/a07-revoked-session-replay.ts.',
   ),
-  jar: member(
-    '(opts?: { readonly bearer?: string }) => KovoAuthJar',
-    'Open an isolated, host-custodied anonymous session for login or step-up transitions (refuses manual cookies, auth',
-    "headers and `redirect: 'follow'`: every jar credential comes from the wire). Cookies are automatic. When the login",
-    "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
-    'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
-    "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
-    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
-    'A jar session replayed after its logout never confirms `temporal_revocation`: the host must have signed the session in',
-    'itself, so send login, logout and replay as `kovo.user(id)` or `kovo.users.disposableUser`.',
-  ),
   forgeSession: member(
     "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",
     'Open a host-custodied forged session signed inside the host from a secret recovered by a proven `file_boundary`',
     '`out_of_root_read` hop (`secret.from`, never a raw string secret). Never returns the signed token; automatically',
     'replays the safe readback to attest `emittedCapabilities`, runs all 3 required negative controls (anon, wrong-key',
-    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar.',
+    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar. Mark its `fetch` with `kovo.probe`.',
   ),
   sync: member(
     'KovoSync',
@@ -406,7 +414,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Use it as the subject of a revocation that ends the whole account (`password_reset`, `account_disable`).',
   ),
   fetchPageBundles: member(
-    '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
+    '(user: KovoUser | KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
       'contextChars?: number }) => Promise<KovoFetchPageBundlesResult>',
     'Live page + same-origin script assets fetched via a brokered GET, searched for `match`.',
   ),
@@ -416,35 +424,23 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Kinds are the `KovoMintCatalog` keys; an unknown kind or option key fails closed as `sandbox_api_misuse`.',
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
-  chain: member(
-    '() => void',
-    'Declare the round proof chain (once, before its first `kovo.hop`): hops whose later requests carry values',
-    'earlier hop responses produced (create -> reference, issue -> redeem).',
-  ),
-  hop: member(
-    '(exchangeIdOrResponse: KovoExchangeRef) => { readonly step: number; readonly edges: number }',
-    "Append a recorded exchange as the chain's next step (host send order; a 9th hop is refused). Every",
-    '`kovo.bindFromHop` handle its request carried becomes a declared chain edge (`edges` = total so far).',
-  ),
-  bindFromHop: member(
-    "(hop: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' | 'smtp' | 'webhook' }) => " +
-      'KovoMintHandle',
-    "Opaque handle of the scalar at `pointer` of a `kovo.hop` response's 2xx JSON body (or its created Location);",
-    'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
-    "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
-    "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
-    "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
+  delivery: member(
+    "(kind: 'smtp' | 'webhook', opts: { readonly to: KovoMintHandle }) => { readonly kind: 'smtp' | 'webhook'; " +
+      'readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly json: any; ' +
+      'readonly links: readonly string[] }',
+    "The one mail or webhook request this round caused to your own `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`",
+    "address (`slug`: send a URL ending in `'/sink/' + slug`). `links`: a mail's URLs in order; `json`: the parsed body of a",
+    'JSON delivery, else `null`; header names are lower-case. Throws until one landed (retry after a short wait), when two',
+    'landed for one request, and for an address anyone else also sent.',
   ),
   fork: FORK_MEMBER,
   coldRestart: COLD_RESTART_MEMBER,
-  crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
-  ...PHASE_BLOCK_MEMBERS,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `user.fetch`) every registered',
     `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
-      'normalized body) or, with `until`, `until(value)` returns true (a queued job reads `queued` twice; ' +
+      'normalized body) or, with `until`, `until(value)` is truthy (`undefined` is refused; a queued job reads `queued` twice; ' +
       '`res.json()` / `res.text()` / `res.clone()` stay repeatable there), the window (default ' +
       `${OOB_CUSTODY_GRACE_DEFAULT_MS}ms, max ${OOB_CUSTODY_GRACE_MAX_MS}ms, clamped to the round clock) ends, or ` +
       'the round halts. Returns EVERY read in order; the host seals the series for settlement.',

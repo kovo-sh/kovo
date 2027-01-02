@@ -17,6 +17,7 @@ import {
   breakerScopeOf,
   type OriginBudgetEvent,
   recordOriginWireFailure,
+  resolveRunOriginBudgetBreaker,
 } from './origin-budget-breaker.ts'
 import { loadSourceOf, type LoadSource } from './broker-fork-admission.ts'
 import { BrokerJarBase } from './broker-jar.ts'
@@ -26,6 +27,7 @@ import {
   BrokerCircuitOpen,
   normalizeRunKey,
   type OriginHealth,
+  type OriginQuiesceStamp,
   routeCircuitKey,
   type RouteHealth,
   type RouteScope,
@@ -68,6 +70,8 @@ export interface QuiesceEntry {
 /** Live hops of one run's exclusive-lease holder on one origin, its burst debt admissions, and parked slot waiters. */
 interface HolderHopGroup {
   hops: number
+  /** Two of its hops were live together. It ends with its last hop, so every hop it ever had overlapped another one. */
+  burst: boolean
   debtAdmissions: number
   readonly wakers: Set<() => void>
 }
@@ -81,8 +85,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
    * disposes it in `disposeRun`.
    */
   protected readonly originQuiesce = new BrokerOriginQuiesce(this.runtime)
-  /** Live `EXCLUSIVE_PROVE` burst holds per origin; each entry is deleted when its last hold releases. */
-  private readonly exclusiveOriginHolds = new Map<string, number>()
   /** Live exclusive-lease holder hops per run + origin (`trackExclusiveHolderHop`); deleted when the last releases. */
   private readonly holderHopGroups = new Map<string, HolderHopGroup>()
   /** The ONE in-flight half-open probe per expired origin breaker (cleared when that probe's slot settles). */
@@ -99,32 +101,21 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   }
 
   /**
-   * True while this broker holds an `EXCLUSIVE_PROVE` origin quiesce window for a race / batch burst on `origin`
-   * (route throttling treats a 429 inside it as self-induced; diagnostics/tests read it too).
-   */
-  isOriginExclusivelyHeld(origin: string): boolean {
-    return (this.exclusiveOriginHolds.get(origin) ?? 0) > 0
-  }
-
-  /**
    * C47-MWPI: enter the run's ONE origin quiesce barrier for every origin of a hop/burst (sorted, so overlapping bursts
-   * never deadlock). An explicit caller `leaseToken` is re-entered (its exclusive hold yields a reentrant grant);
-   * otherwise the broker opens and releases its own lease. `EXCLUSIVE_PROVE` holds also mark the origin exclusively
-   * held until `release()`. Refusals (`wait_timeout` / `aborted` / `barrier_disposed` / lease mismatch) fail closed
-   * before any byte leaves and unwind every lane already entered.
+   * never deadlock), as a shared mutation. An explicit caller `leaseToken` is re-entered (its exclusive hold yields a
+   * reentrant grant); otherwise the broker opens and releases its own lease. Refusals (`wait_timeout` / `aborted` /
+   * `barrier_disposed` / lease mismatch) fail closed before any byte leaves and unwind every lane already entered.
    */
   protected async enterOriginQuiesce(input: {
     readonly runKey: string
     readonly origins: readonly string[]
-    readonly mode: 'EXCLUSIVE_PROVE' | 'EXPLORE_MUTATION'
-    readonly mutating: boolean
     /** Caller lease re-entered on every origin (`BrokerHttpRequest.leaseToken`); `null` = broker-owned leases. */
     readonly leaseToken: string | null
     readonly workerId: string
     readonly signal: AbortSignal
     /** Load event emitted once per entered origin (`waitMs` = barrier wait; reason names the lease owner). */
     readonly event: {
-      readonly kind: 'broker.quiesce.race_exclusive_grants' | 'broker.quiesce.ws_gated'
+      readonly kind: 'broker.quiesce.ws_gated'
       readonly from: LoadSource
       readonly reason: string
       readonly storage: SecondOrderStore | undefined
@@ -135,7 +126,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     const release = (): void => {
       for (const entry of entered.splice(0).reverse()) {
         entry.hop.release()
-        if (input.mode === 'EXCLUSIVE_PROVE') this.dropExclusiveHold(entry.origin)
         if (entry.ownLease) releaseHopLease(barrier, entry.leaseToken)
       }
     }
@@ -147,11 +137,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         const base = { origin, leaseToken, workerId, signal: input.signal }
         let hop: OriginQuiesceHop
         try {
-          hop = await barrier.enterHop(
-            input.mode === 'EXCLUSIVE_PROVE'
-              ? { ...base, mode: 'EXCLUSIVE_PROVE', mutating: input.mutating }
-              : { ...base, mode: 'EXPLORE_MUTATION' },
-          )
+          hop = await barrier.enterHop({ ...base, mode: 'EXPLORE_MUTATION' })
         } catch (err) {
           if (ownLease) releaseHopLease(barrier, leaseToken)
           throw err
@@ -169,21 +155,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
           waitMs: Math.round(lockWaitMs),
         }
         this.emitLoadEvent({ ...event, reason: `${reason} (${owner})` }, storage)
-        if (input.mode === 'EXCLUSIVE_PROVE') {
-          this.exclusiveOriginHolds.set(origin, (this.exclusiveOriginHolds.get(origin) ?? 0) + 1)
-        }
       }
     } catch (err) {
       release()
       throw err
     }
     return { entered: [...entered], release }
-  }
-
-  private dropExclusiveHold(origin: string): void {
-    const remaining = (this.exclusiveOriginHolds.get(origin) ?? 0) - 1
-    if (remaining > 0) this.exclusiveOriginHolds.set(origin, remaining)
-    else this.exclusiveOriginHolds.delete(origin)
   }
 
   /**
@@ -195,10 +172,16 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     const key = holderGroupKey(runKey, origin)
     let group = this.holderHopGroups.get(key)
     if (!group)
-      this.holderHopGroups.set(key, (group = { hops: 0, debtAdmissions: 0, wakers: new Set() }))
+      this.holderHopGroups.set(
+        key,
+        (group = { hops: 0, burst: false, debtAdmissions: 0, wakers: new Set() }),
+      )
     const live = group
     live.hops += 1
-    if (live.hops >= 2) for (const wake of [...live.wakers]) wake()
+    if (live.hops >= 2) {
+      live.burst = true
+      for (const wake of [...live.wakers]) wake()
+    }
     let released = false
     return () => {
       if (released) return
@@ -206,6 +189,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       live.hops -= 1
       if (live.hops <= 0 && this.holderHopGroups.get(key) === live) this.holderHopGroups.delete(key)
     }
+  }
+
+  /** Whether a hop admitted as `stamp` is part of a burst of its holder; ask before its quiesce release. */
+  protected isInHolderBurst(stamp: OriginQuiesceStamp, runKey: string, origin: string): boolean {
+    if (stamp.leaseMode !== 'exclusive') return false
+    return this.holderHopGroups.get(holderGroupKey(runKey, origin))?.burst === true
   }
 
   /**
@@ -283,8 +272,9 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     }
   }
 
-  /** The run's origin-liveness monitor saw `origin` answer again: close its breaker now (no leftover cooldown). */
-  private closeRecoveredOriginCircuit(origin: string): void {
+  /** The run's origin-liveness monitor saw `origin` answer again: close its breakers now (no leftover cooldown). */
+  private closeRecoveredOriginCircuit(runKey: string, origin: string): void {
+    resolveRunOriginBudgetBreaker(runKey)?.reopen(origin)
     const state = this.origins.get(origin)
     if (state === undefined) return
     this.halfOpenProbes.delete(state)
@@ -301,7 +291,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     const held = this.recoveryGateSubscriptions.get(key)
     if (gate === undefined || held?.gate === gate) return
     held?.unsubscribe()
-    const unsubscribe = gate.onRecovered(origin => this.closeRecoveredOriginCircuit(origin))
+    const unsubscribe = gate.onRecovered(origin => this.closeRecoveredOriginCircuit(key, origin))
     this.recoveryGateSubscriptions.set(key, { gate, unsubscribe })
   }
 

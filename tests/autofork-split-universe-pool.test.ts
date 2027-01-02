@@ -88,7 +88,7 @@ function exploreLab(forkable: boolean) {
       forRound: (quiesceOf, universe) => {
         const open = (plane: string) => () =>
           openedOn(`${plane}@${universeOf(universe)}`, quiesceOf)
-        return { visitPage: open('visit'), runSession: open('visit'), openLivePage: open('page') }
+        return { visitPage: open('visit'), openLivePage: open('page') }
       },
       crossOriginRead: { kind: 'unavailable', reason: 'test' } as never,
       crossSite: {
@@ -118,7 +118,7 @@ function exploreLab(forkable: boolean) {
 const planes = (first: string) => `
   const reach = async fn => { try { await fn() } catch {} }
   ${first}
-  await reach(() => kovo.ws('alice', '/socket'))
+  await reach(() => kovo.ws('alice', { url: '/socket' }))
   await reach(() => kovo.user('alice').newPage())
   await reach(() => kovo.crossSite())
   await reach(() =>

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { ProviderKeyCheck } from '../src/domain.ts'
+import { readProviderAccountId } from '../src/server/core/ids/provider-account-id.ts'
 import { listModelProviders } from '../src/server/runtime/llm/model-providers.ts'
 import {
   checkModelConnection,
@@ -82,7 +83,7 @@ test('saving a provider records the checked key health; a rejected or no-credit 
       assert.equal(health.error, check.error)
     }
     assert.ok(
-      storage.modelProviderRows.find(result.providerId)?.credentialId,
+      storage.modelProviderRows.find(readProviderAccountId(result.providerId))?.credentialId,
       'the key is saved either way',
     )
   }
@@ -107,7 +108,7 @@ test('a key check that cannot reach the provider records nothing new', async t =
   assert.equal(healthOf(storage, created.providerId)?.state, 'rejected')
 
   const offline = fakeProbe({ kind: 'unchecked', reason: 'connect ECONNREFUSED' })
-  const before = storage.modelProviderRows.find(created.providerId)
+  const before = storage.modelProviderRows.find(readProviderAccountId(created.providerId))
   const rotated = await rotateProviderKeyCheckingKey(
     { providerId: created.providerId, key: K2 },
     storage,
@@ -115,7 +116,7 @@ test('a key check that cannot reach the provider records nothing new', async t =
   )
   assert.deepEqual(rotated.keyCheck, { kind: 'unchecked', reason: 'connect ECONNREFUSED' })
   assert.deepEqual(offline.targets, [{ endpoint: ENDPOINT, protocol: 'responses', key: K2 }])
-  const after = storage.modelProviderRows.find(created.providerId)
+  const after = storage.modelProviderRows.find(readProviderAccountId(created.providerId))
   // The rotation itself resets the (old key's) health; the unreachable check adds no verdict on the new key.
   assert.equal(after?.keyHealth, 'ok')
   assert.equal(after?.keyHealthAt, null)

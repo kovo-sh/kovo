@@ -612,6 +612,7 @@ test('the pass: an accepted write is argued as one, never as a state delta; a se
     credential_takeover: 0,
     minted_credential_reach: 0,
     stored_sink_execution: 0,
+    cross_site_redirect_open: 0,
     accepted_write: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,

@@ -51,7 +51,9 @@ import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtim
 import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
 import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
+import { ensureLabHelperImage } from './runtime/lab/lab-image-presence.ts'
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
+import { incompleteStanding } from './runtime/lab/account-standing.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
@@ -616,6 +618,7 @@ export class LabRunner extends LabRunnerBase {
       rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
       'lab proxy',
     )
+    await ensureLabHelperImage(this.docker, proxyImage, this.env, params.signal)
     // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
     await this.wireSensors.arm(this.docker, {
       runId: lab, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
@@ -699,7 +702,7 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
     }
     const egress = await bindLabProxyEgressSink({
-      runId: params.runId, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
+      runId: lab, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
       emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
     })
     if (egress.kind === 'bound') profile.egress = egress
@@ -725,6 +728,8 @@ export class LabRunner extends LabRunnerBase {
     provisionLabPersonasAndCustody({
       runId: params.runId,
       seeded: seededPersonas,
+      seededStanding: incompleteStanding('no_set_up_record'), // the boot makes no account
+      operatorAccounts: 0,
       ...(params.fsSentinelMount ? { fsSentinel: params.fsSentinelMount } : {}),
       emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
     })
