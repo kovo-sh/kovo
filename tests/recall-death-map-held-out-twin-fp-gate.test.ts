@@ -5,11 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { scanStoreDir } from '../scripts/lib/flash-gauntlet/runner.mts'
 // @ts-expect-error -- plain .mjs script without type declarations
 import { loadManifest } from '../scripts/lib/oss-corpus-manifest.mjs'
 // @ts-expect-error -- plain .mjs script without type declarations
@@ -103,3 +104,41 @@ for (const [memberCohort, twinCohort] of [
     ] as const
     assert.deepEqual(fpVerdict(pins), VETOED)
   })
+
+test('runs stored under out/data keep the name of their folder: app, held-out app and clean copies', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-stored-runs-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const manifest = join(dir, 'manifest.json')
+  const repos = { ...REPOS, 'acme/app-b': { cohort: 'held_out_cve', assignedAt } }
+  writeFileSync(
+    manifest,
+    JSON.stringify({ schema: 'kovo.oss-corpus-manifest/v1', heldOutPct: 20, repos }),
+  )
+  const runs = join(dir, 'runs')
+  const cells = ['app-a', 'app-a-fixed', 'app-b', 'case-clean_twin-burn_sized']
+  for (const cell of cells) {
+    const path = join(scanStoreDir(join(runs, 'cells', cell)), 'kovo.sqlite')
+    mkdirSync(dirname(path), { recursive: true })
+    writeFindingsDb(path, cell === 'case-clean_twin-burn_sized' ? 1 : 0)
+  }
+  const report = JSON.parse(
+    runScript('recall-death-map.mjs', [
+      ...['--runs-dir', runs],
+      ...['--corpus-manifest', manifest, '--json'],
+    ]),
+  )
+  assert.deepEqual(
+    report.targets.map((c: { target: string; heldOut: boolean; pairRole: string }) => [
+      c.target,
+      c.heldOut,
+      c.pairRole,
+    ]),
+    [
+      ['app-a', false, 'target'],
+      ['app-a-fixed', false, 'clean_twin'],
+      ['held-out:3', true, 'target'],
+      ['held-out:4-clean', true, 'clean_twin'],
+    ],
+  )
+  assert.deepEqual([report.fp_safety.status, report.control_cells], ['fail', 2])
+})

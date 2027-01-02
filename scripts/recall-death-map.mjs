@@ -46,12 +46,13 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { groundTruthCeilingsByLabel, loadGroundTruthLedger } from './lib/ground-truth-schema.mjs'
 import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
+import { runDirOf, runLabelOf } from './bench-trajectory-digest.mts'
 import { readStoredLeadRejections } from './lib/bench-trajectory-kernel-gaps.mts'
 import {
   DEFAULT_MANIFEST,
@@ -296,7 +297,7 @@ const NON_RUN_DIRS = new Set([
 ])
 
 /**
- * Find `kovo.sqlite` files under `root`; the target label is the nearest dir name relative to root.
+ * Find `kovo.sqlite` files under `root`; `runLabelOf` names the target by its run folder.
  * `truncated` (fail-closed) is set ONLY when the `MAX_DBS` ceiling drops candidate DBs. Subtrees deeper than
  * `MAX_WALK_DEPTH` (OOM guard; dirents never follow symlinks) and unreadable dirs are counted as telemetry
  * (`depthCappedDirs`, `unreadableDirs`): a deep app source tree beside the cells must not blind the funnel.
@@ -325,16 +326,7 @@ export function discoverSqlite(root) {
           truncated = true
           return
         }
-        const rel = relative(root, dirname(p))
-        found.push({
-          target: rel
-            ? (rel
-                .split(/[\\/]/)
-                .filter(s => s !== 'data' && s !== 'kovo-data')
-                .pop() ?? basename(root))
-            : basename(root),
-          path: p,
-        })
+        found.push({ target: runLabelOf(runDirOf(p), root), path: p })
       } else if (e.isDirectory() && !NON_RUN_DIRS.has(e.name) && !e.name.startsWith('.')) {
         if (depth < MAX_WALK_DEPTH) walk(p, depth + 1)
         else depthCappedDirs++
