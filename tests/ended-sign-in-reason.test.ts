@@ -42,7 +42,11 @@ async function refusalOf({ status, headers = {}, signedOut }: Answer): Promise<U
 const ended: ReadonlyArray<readonly [string, Answer, string]> = [
   ['419', { status: 419 }, 'http_419'],
   ['440', { status: 440 }, 'http_440'],
-  ['a 403 that calls the token invalid', { status: 403, headers: EXPIRED }, 'http_403_session_expired'],
+  [
+    'a 403 that calls the token invalid',
+    { status: 403, headers: EXPIRED },
+    'http_403_session_expired',
+  ],
   [
     'such a 403 that signed-out visitors get too',
     { status: 403, headers: EXPIRED, signedOut: 403 },
@@ -77,6 +81,9 @@ test('a plain 403 is not an ended session', async () => {
   ] as const) {
     const failure = await refusalOf(answer)
     assert.equal(failure.kind, 'session_undecided')
-    assert.equal(failure.message, `Browser session refresh refused: liveness probe inconclusive (${reason}).`)
+    assert.equal(
+      failure.message,
+      `Browser session refresh refused: liveness probe inconclusive (${reason}).`,
+    )
   }
 })
