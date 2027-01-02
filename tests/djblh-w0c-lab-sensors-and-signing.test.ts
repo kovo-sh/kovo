@@ -57,6 +57,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const HOST = { kind: 'host_observer' } as const
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -105,17 +106,22 @@ async function driveLiveRun(
     storage.run(runId),
   )
   let bindingKind = ''
-  await runRunSession(graph, storage.run(runId), {
-    kind: 'null',
-    worker: { title: 'w0c probe', objective: 'settle the run through the live seam' },
-    prepare: (_g, run) => run,
-    drive: async session => {
-      bindingKind = session.labSensors.binding.kind
-      const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
-      drive(session, seam)
-      seam.onComplete?.(nothingFound(runId))
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    {
+      kind: 'null',
+      worker: { title: 'w0c probe', objective: 'settle the run through the live seam' },
+      prepare: (_g, run) => run,
+      drive: async session => {
+        bindingKind = session.labSensors.binding.kind
+        const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
+        drive(session, seam)
+        seam.onComplete?.(nothingFound(runId))
+      },
     },
-  })
+    sourceDirOf(storage, runId),
+  )
   const events = storage
     .eventsAfter(runId, 0, 10_000)
     .map(e => ({ kind: e.kind, detail: e.detail }))

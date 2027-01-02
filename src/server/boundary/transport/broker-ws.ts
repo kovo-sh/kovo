@@ -53,6 +53,7 @@ import {
 } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import { heldBackError } from './broker-errors.ts'
+import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import {
@@ -626,10 +627,12 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
               storage: grant.storage,
             },
           })
-        const quiesce = await quiesceHop(
+        const turn = await quiesceHop(
           boundSignal(ctx),
           'WebSocket upgrade admitted at the origin quiesce barrier',
         )
+        if (isErr(turn)) return turn.error
+        const quiesce = turn.value
         restartDeadline(boundSignal(ctx)) // its turn has come: the wait for it cost no time
         req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
         admissionLane = this.forkAdmission.laneOf(wsScopeRunKey, {
@@ -672,10 +675,12 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           enterFrame: async (frameSignal, { opcode, data }, negotiatedSubprotocol) => {
             const socket = { url, dial, negotiatedSubprotocol }
             await admitWsFrame(judge, socket, { opcode, payload: data }, frameSignal)
-            return quiesceHop(
+            const frameTurn = await quiesceHop(
               frameSignal,
               'WebSocket client frame admitted at the origin quiesce barrier',
             )
+            // The conversation ends with the text of whatever kept a frame back: nobody asks what it was.
+            return unwrapOrThrow(frameTurn, why => new OriginQuiesceError(why))
           },
         }
         wsLive = this.wsConversationCustody.begin(

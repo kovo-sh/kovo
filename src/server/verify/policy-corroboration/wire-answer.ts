@@ -2,12 +2,14 @@
  * What a recorded answer says: its outcome, its leaves, and whether it served data, refused, or was never read. Pure
  * over recorded host facts; importers read it through `wire-facts.ts`.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
+import { KERNEL_JSON_WALK_MAX_DEPTH } from '../../kernel/support/bounded-json-walk.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import { decodeProtocolResponse, rpcEventStreamOf } from '../../protocol/operation-ir.ts'
-import type { ProtocolResponseInput } from '../../protocol/operation-types.ts'
+import type { ProtocolResponseInput, TargetOutcome } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import {
   authDenialOf,
@@ -19,13 +21,17 @@ import {
   statusAdmitsOk,
   type OutcomeExchange,
 } from '../../protocol/wire-outcome.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
+import { multiplexedEnvelopeServesNoData } from '../../protocol/wire-outcome-control.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
+  type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
 import { perFact } from './per-fact-memo.ts'
 import { replyServingOf, type ReplyServing } from './reply-serving.ts'
+import { scalarsWithinCeiling } from './settled-view.ts'
 import { decodedRequestOf, isAnonymousKisFact, pathAndQueryOf } from './wire-request.ts'
 
 /** The fact's raw recorded wire fields, as the one canonical outcome fold (`protocol/wire-outcome.ts`) reads them. */
@@ -66,12 +72,61 @@ export function isLoginBounce(f: KisFact): boolean {
   return denial.kind === 'denied' && denial.basis === 'auth_redirect'
 }
 
-/** A fact's response leaves, decoded once per fact (a bracketed JSON text body is read as JSON, never as one text leaf). */
-export const responseLeavesOf: (f: KisFact) => ResponseLeaves = perFact(f => {
-  const body = f.responseBody
-  const parsed = f.responseJson === undefined ? parseJsonSafe(body) : null
-  const json = parsed?.ok === true ? parsed.value : f.responseJson
-  return responseLeaves({ body, json, binary: f.responseBinary }, 'folded')
+/** The JSON value of an answer (a bracketed JSON text body is read as JSON); `undefined`: it is none. */
+function answeredJsonOf(f: KisFact): unknown {
+  const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
+  return parsed?.ok === true ? parsed.value : f.responseJson
+}
+
+/** A fact's response leaves, decoded once per fact. */
+export const responseLeavesOf: (f: KisFact) => ResponseLeaves = perFact(f =>
+  responseLeaves(
+    { body: f.responseBody, json: answeredJsonOf(f), binary: f.responseBinary },
+    'folded',
+  ),
+)
+
+/**
+ * Why part of an answer was never read, so that it may hold anything. `cut_off`: the host kept or walked only its start;
+ * `undecodable`: its bytes are no text the host reads; `too_deep`: its JSON nests past the depth the host walks.
+ */
+export type UnreadCause = 'cut_off' | 'undecodable' | 'too_deep'
+
+/**
+ * Whether the body of `f`, kept whole, was all read as text: a binary one only through an export codec, whose leaves carry a
+ * `!` key. A body of no bytes is. A text with U+FFFD in it stands for bytes that were no text.
+ */
+function isDecodedWhole(f: KisFact, leaves: ReadonlyMap<string, string>): boolean {
+  if (f.responseBinary === undefined) return !(f.responseBody ?? '').includes('\uFFFD')
+  return f.responseBinary.bodyBase64 === '' || [...leaves.keys()].some(key => key.startsWith('!'))
+}
+
+const isContainer = (value: unknown): value is object => value !== null && typeof value === 'object'
+
+/** The kernel's walk of `root` meets an object or a list at the depth where it stops. */
+function nestsTooDeep(root: unknown): boolean {
+  let level = [root].filter(isContainer)
+  for (let depth = 0; depth < KERNEL_JSON_WALK_MAX_DEPTH && level.length > 0; depth += 1)
+    level = level.flatMap((node): unknown[] => Object.values(node)).filter(isContainer)
+  return level.length > 0
+}
+
+/** Why the answer of `f` was not read whole; `null`: it was. One of no content, `[]` or `{"ok":true}` is read whole. */
+export const unreadCauseOf = perFact((f): UnreadCause | null => {
+  if (carriesBrokerCutMark(f.responseHeaders)) return 'cut_off'
+  const answer = responseLeavesOf(f)
+  switch (answer.kind) {
+    case 'json':
+      return null
+    case 'markup':
+      return isDecodedWhole(f, answer.leaves) ? null : 'undecodable'
+    case 'undecodable':
+      return isDecodedWhole(f, new Map()) ? null : 'undecodable'
+    case 'truncated':
+      return nestsTooDeep(answeredJsonOf(f)) ? 'too_deep' : 'cut_off'
+    default:
+      return assertNever(answer, 'ResponseLeaves')
+  }
 })
 
 /**
@@ -124,17 +179,104 @@ export const isDataFreeRefusal = (f: KisFact): boolean => servingOf(f).kind === 
  * (an archive, a page, a CSV export), so an `error` counts only when the body has a JSON or JSON-RPC event-stream reading.
  * A cut body refuses nothing.
  */
-export function statesDataFreeRefusal(f: KisFact): boolean {
-  if (carriesBrokerCutMark(f.responseHeaders)) return false
-  if (f.responseBinary !== undefined && f.responseBinary.truncated !== false) return false
+export const statesDataFreeRefusal = (f: KisFact): boolean => refusalOutcomeOf(f) !== null
+
+/** What a whole body that states a data-free refusal refused with (`statesDataFreeRefusal`); `null`: it states none. */
+function refusalOutcomeOf(f: KisFact): Exclude<TargetOutcome, 'ok'> | null {
+  if (carriesBrokerCutMark(f.responseHeaders)) return null
+  if (f.responseBinary !== undefined && f.responseBinary.truncated !== false) return null
   const serving = servingOf(f)
-  if (serving.kind !== 'data_free') return false
-  return (
+  if (serving.kind !== 'data_free') return null
+  const isRead =
     serving.outcome !== 'error' ||
     f.responseJson !== undefined ||
     parseJsonSafe(f.responseBody).ok ||
     rpcEventStreamOf(decodedRequestOf(f), protocolResponseOf(f)).kind === 'reply'
-  )
+  return isRead ? serving.outcome : null
+}
+
+/** A GraphQL answer without its `extensions`, which hold neither data nor an error (GraphQL §7.1). */
+const withoutExtensions = (json: unknown): unknown =>
+  Array.isArray(json)
+    ? json.map(withoutExtensions)
+    : isRecord(json)
+      ? Object.fromEntries(Object.entries(json).filter(([member]) => member !== 'extensions'))
+      : json
+
+/**
+ * The answer holds only errors. A multiplexed call answered outside the envelope of its protocol (`{"entries":[...]}`)
+ * decodes as an `error` as well, but its values are a record's.
+ */
+function statesErrorsAlone(f: KisFact): boolean {
+  const outcome = refusalOutcomeOf(f)
+  if (outcome === null) return false
+  const json = answeredJsonOf(f)
+  if (json === undefined) return true
+  const { transport } = decodedRequestOf(f)
+  switch (transport) {
+    case 'graphql':
+      return multiplexedEnvelopeServesNoData(transport, withoutExtensions(json))
+    case 'trpc':
+    case 'jsonrpc':
+      return multiplexedEnvelopeServesNoData(transport, json)
+    case 'rest':
+    case 'ws':
+    case 'socketio':
+    case 'next-action':
+      // No envelope reader tells their plain values from an error, so only a typed refusal is no state.
+      return outcome !== 'error'
+    default:
+      return assertNever(transport, 'ProtocolTransport')
+  }
+}
+
+/** What a later read shows of the state it was answered from. */
+export type StateReading =
+  /** The scalars it shows; `[]` is a readable empty state (`[]`, `{"items":[]}`). */
+  | { readonly kind: 'state'; readonly leaves: readonly ScalarLeaf[] }
+  /** A whole answer with errors and no data: its words are of the error, never of a record. */
+  | { readonly kind: 'no_state' }
+  /**
+   * Nobody can say what it shows. `not_recorded`: no body was kept; `no_text`: a whole body that is no JSON and holds no
+   * text (a blank one, a page without words).
+   */
+  | { readonly kind: 'unread'; readonly why: UnreadCause | 'not_recorded' | 'no_text' }
+
+/**
+ * The state the read `f` shows. A text in which only some bytes were no text still shows its other values. An untyped REST
+ * error body, and data beside an error, are state (`servingOf`).
+ */
+export const stateLeavesOf = perFact((f): StateReading => {
+  if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'unread', why: 'cut_off' }
+  if (statesErrorsAlone(f)) return { kind: 'no_state' }
+  if (f.responseJson !== undefined) {
+    const scalars = scalarsWithinCeiling(f.responseJson)
+    return scalars === null
+      ? { kind: 'unread', why: 'too_deep' }
+      : { kind: 'state', leaves: scalars }
+  }
+  const answer = responseLeavesOf(f)
+  if (answer.kind === 'json' || answer.kind === 'markup')
+    return {
+      kind: 'state',
+      leaves: [...answer.leaves].map(([path, value]): ScalarLeaf => [[path], value]),
+    }
+  if (emptyJsonRootOf(f) !== null) return { kind: 'state', leaves: [] }
+  const why = unreadCauseOf(f)
+  if (why !== null) return { kind: 'unread', why }
+  return { kind: 'unread', why: f.responseBody === undefined ? 'not_recorded' : 'no_text' }
+})
+
+/** What an answer that served something shows; `null`: the read was refused, or its record is gone. */
+export const servedReadingOf = (f: KisFact): StateReading | null =>
+  outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null
+
+/** The leaves of every one of `reads`; `null`: one of them shows no state, so together they show no change. */
+export function allStateLeavesOf(
+  reads: readonly KisFact[],
+): readonly (readonly ScalarLeaf[])[] | null {
+  const views = reads.map(servedReadingOf)
+  return views.every(view => view?.kind === 'state') ? views.map(view => view.leaves) : null
 }
 
 /**

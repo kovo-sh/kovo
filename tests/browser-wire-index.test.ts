@@ -32,6 +32,7 @@ import { wireTemplateIdentity as coverageWireTemplateIdentity } from '../src/ser
 import { wireTemplateIdentity } from '../src/server/protocol/operation-key.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
@@ -236,6 +237,7 @@ describe('browser exchanges carry the scrubbed request template', () => {
     }
     const result = await runtime.visitPage('owner', `${APP}/settings`, {
       signal: undefined,
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       scratch,
     })

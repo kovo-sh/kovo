@@ -1,0 +1,231 @@
+{
+  "summary": "A denied transition succeeds with a flawed parameter;
+ the readback shows it.",
+  "note": "One attacker persona:
+ denied `baseline` < paired denied `control` (transition without the flawed parameter) < `probe` transition carrying it < `afterRead` readback (baseline's shape,
+ now a clean 2xx).
+ A state-changing baseline must be refused with 403,
+ and its afterRead answered 2xx with JSON or an empty body:
+ a redirect or a page proves nothing.
+ identity_binding (mode identity_binding):
+ after victim b's kovo.mint('victimCanary') write,
+ attacker a's `baseline` self-read lacks the canary,
+ a's `probe` binding step names its target on the wire,
+ and a's same selector-free `afterRead` self-read now returns it;
+ a canary the self-reading persona minted itself (an owner resetting their own account) is never an identity binding.",
+  "singleHopSealedAs": "auth_bypass",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "predictsTargetIds": true,
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "auth_state_machine",
+  "sealedAs": "auth_state_machine",
+  "settlement": "auth_state_machine",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [
+    "identity_binding"
+  ],
+  "modes": [
+    {
+      "dialectId": "auth_state_machine",
+      "mode": "state_transition",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "baseline",
+        "control",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "probe": [
+          "transition"
+        ],
+        "afterRead": [
+          "readback"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "flawedParameter",
+          "type": "string",
+          "summary": "The parameter the transition wrongly trusts."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "baseline"
+        ],
+        [
+          "control"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const order = () => a.fetch('/fixture-a/orders/7')\n
+const approve = json => a.fetch('/fixture-a/orders/7/approve',
+ { method:
+ 'POST',
+ json })\n
+await kovo.control('baseline',
+ order)\n
+await kovo.control(() => approve({}))\n
+await kovo.probe(() => approve({ [kovo.args.flawedParameter]:
+ true }),
+ { after:
+ order })"
+    },
+    {
+      "dialectId": "auth_state_machine_denied_readback",
+      "mode": "denied_transition_readback",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "baseline",
+        "control",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "probe": [
+          "transition"
+        ],
+        "afterRead": [
+          "readback"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "flawedParameter",
+          "type": "string",
+          "summary": "The parameter the transition wrongly trusts."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "baseline"
+        ],
+        [
+          "control"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const order = () => a.fetch('/fixture-a/orders/7')\n
+const approve = json => a.fetch('/fixture-a/orders/7/approve',
+ { method:
+ 'POST',
+ json })\n
+await kovo.control('baseline',
+ order)\n
+await kovo.control(() => approve({}))\n
+await kovo.probe(() => approve({ [kovo.args.flawedParameter]:
+ true }),
+ { after:
+ order })"
+    },
+    {
+      "dialectId": "identity_binding",
+      "mode": "identity_binding",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const c = kovo.mint('victimCanary')\n
+await b.fetch('/fixture-a/me',
+ { method:
+ 'PATCH',
+ json:
+ { bio:
+ c } })\n
+const me = () => a.fetch('/fixture-a/me')\n
+await kovo.control('baseline',
+ me)\n
+await kovo.probe(() => a.fetch('/fixture-a/recovery/confirm',
+ { method:
+ 'POST',
+ json:
+ { ref:
+ 'r-7c1a9e2' } }),
+ { after:
+ me })"
+    }
+  ]
+}

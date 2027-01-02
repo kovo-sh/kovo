@@ -224,7 +224,7 @@ interface NearMissRoute {
   readonly route: ProveOracleDescriptor
   /**
    * The route-table name the settlement evaluates: the route's name spelling the same tokens (`dom_xss` -> `xss_dom`),
-   * else the first taxonomy alias the route owns, else its canonical.
+   * else the first taxonomy alias the route owns, else its canonical. A kernel family's route settles by its exact id only.
    */
   readonly claim: string
 }
@@ -250,6 +250,7 @@ function nearMissRouteOf(normalized: string): NearMissRoute | null {
   const routes = routesOwning(names)
   if (entry === null || routes.length !== 1) return null
   const route = routes[0]!
+  if (isKernelFamily(route.canonical)) return { route, claim: route.canonical }
   const owned = (a: string): boolean => ROUTE_BY_NAME.get(a) === route
   const claim =
     names.find(n => owned(n) && tokenKey(n) === tokenKey(normalized)) ??

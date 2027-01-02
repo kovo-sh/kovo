@@ -72,32 +72,30 @@ function sh(cmd: string, cwd: string): string {
 const repo = join(tmp, 'repo')
 mkdirSync(join(repo, 'worker'), { recursive: true })
 mkdirSync(join(repo, 'tests'))
-writeFileSync(join(repo, 'worker/a.txt'), 'a\n')
+writeFileSync(join(repo, 'worker/Dockerfile'), 'a\n')
+// What goes into the worker image starts the wipe suite as well; here it passes.
+writeFileSync(join(repo, 'tests/attorney-sandbox-wipe-docker.test.ts'), '')
 const g = 'git -c user.email=t@t -c user.name=t -c commit.gpgsign=false'
 sh(`git init -q && ${g} add -A && ${g} commit -qm base`, repo)
 const base = sh('git rev-parse HEAD', repo)
 writeFileSync(join(repo, 'docs.md'), 'x\n')
 sh(`${g} add -A && ${g} commit -qm plain`, repo)
 const plain = sh('git rev-parse HEAD', repo)
-writeFileSync(join(repo, 'worker/a.txt'), 'b\n')
+writeFileSync(join(repo, 'worker/Dockerfile'), 'b\n')
 writeFileSync(join(repo, 'tests/docker-boundary-fidelity.test.ts'), 'process.exit(1)\n')
 sh(`${g} add -A && ${g} commit -qm tip`, repo)
 const tip = sh('git rev-parse HEAD', repo)
 const VM_SUITE = 'tests/lab-vm-snapshot-x.test.ts'
-writeFileSync(
-  join(repo, VM_SUITE),
-  '/**\n * @landing-docker-images postgres:16-alpine\n */\nprocess.exit(1)\n',
-)
+/** On one line here: at the start of a line the tag would make this file itself a Docker suite. */
+const TAGGED = '/**\n * @landing-docker-images postgres:16-alpine\n */\n'
+writeFileSync(join(repo, VM_SUITE), `${TAGGED}process.exit(1)\n`)
 sh(`${g} add -A && ${g} commit -qm vm`, repo)
 const vmTip = sh('git rev-parse HEAD', repo)
 // A suite whose output says more than any status line keeps, a credential included.
 const SECRET = `ghp_${'a1B2'.repeat(9)}`
 writeFileSync(
   join(repo, VM_SUITE),
-  `/**
- * @landing-docker-images postgres:16-alpine
- */
-for (let i = 0; i < 300; i++) console.log('container log line ' + i)
+  `${TAGGED}for (let i = 0; i < 300; i++) console.log('container log line ' + i)
 console.log('the container was given ${SECRET}')
 process.exitCode = 1
 `,
@@ -161,7 +159,7 @@ test('a real fidelity suite failure is still a lane fault', async () => {
     got.ok ? '' : got.reason,
     /docker landing suites \(tests\/docker-boundary-fidelity\.test\.ts\) exited 1/,
   )
-  assert.match(stderr, /^== merge-stream: docker boundary fidelity \(.*worker\/a\.txt\)$/m)
+  assert.match(stderr, /^== merge-stream: docker boundary fidelity \(.*worker\/Dockerfile\)$/m)
   assert.match(stderr, /^FAIL tests\/docker-boundary-fidelity\.test\.ts$/m)
 })
 
@@ -315,10 +313,7 @@ function landingBatch(t: TestContext, fails = false) {
   const [own, state, live] = [join(dir, 'repo'), join(dir, 'state'), join(dir, 'live')] as const
   for (const d of [join(own, 'scripts'), join(own, 'tests'), state, live])
     mkdirSync(d, { recursive: true })
-  const suite = `/**
- * @landing-docker-images postgres:16-alpine
- */
-import { spawn } from 'node:child_process'
+  const suite = `${TAGGED}import { spawn } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
 const child = spawn('sleep', ['1000'], { stdio: 'ignore' })
 writeFileSync('${live}/pid-' + process.pid, String(child.pid))
@@ -582,11 +577,11 @@ test("a speculative candidate's checks end with its use", async () => {
         if (reply === null) throw new Error('the gate broke')
         return reply
       },
-      (baseSha, tipSha, refs, _time, stop) => {
+      (baseSha, tipSha, members, _time, stop) => {
         seen.started += 1
         return new Promise((res, rej) => {
           if (reply?.host === 'checks-pass')
-            res({ baseSha, tip: tipSha, refs: refs.join(','), kr, lc })
+            res({ baseSha, tip: tipSha, refs: members.map(m => m.name).join(','), kr, lc })
           stop?.addEventListener('abort', () => rej(stop.reason))
           stop?.addEventListener('abort', () => (seen.stopped += 1))
         })
@@ -594,7 +589,15 @@ test("a speculative candidate's checks end with its use", async () => {
       logPath => logPath === 'open-flaky.log',
       () => {},
     )
-    const at = { baseSha: 'b', tipSha: 't', label: 'x', hint: 'any', branches: ['agents/x'] }
+    const members = [{ name: 'agents/x', sha: 's' }]
+    const at = {
+      baseSha: 'b',
+      tipSha: 't',
+      label: 'x',
+      hint: 'any',
+      branches: ['agents/x'],
+      members,
+    }
     const got = gate({
       ...at,
       priorityLane: 'speculative',
@@ -653,14 +656,28 @@ test("a candidate's gate ends with a lane that failed on its tip, and only then"
         for (let i = 0; i < 50 && !dropped?.aborted; i++) await delay(2)
         return dropped?.aborted ? { ok: false, unavailable: true } : { ok: true }
       },
-      async (baseSha, tip, refs) => {
+      async (baseSha, tip, members) => {
         if (lc === null) dropped.abort()
-        return { baseSha, tip, refs: refs.join(','), kr, lc: lc ?? { ok: true, reason: '' } }
+        return {
+          baseSha,
+          tip,
+          refs: members.map(m => m.name).join(','),
+          kr,
+          lc: lc ?? { ok: true, reason: '' },
+        }
       },
       () => false,
       () => {},
     )
-    const at = { baseSha: 'b', tipSha: 't', label: 'x', hint: 'any', branches: ['agents/x'] }
+    const members = [{ name: 'agents/x', sha: 's' }]
+    const at = {
+      baseSha: 'b',
+      tipSha: 't',
+      label: 'x',
+      hint: 'any',
+      branches: ['agents/x'],
+      members,
+    }
     const lane = { priorityLane: 'speculative', shardRequest: DEFAULT_SHARD_REQUEST } as const
     return gate({ ...at, ...lane, dropped: dropped.signal })
   }

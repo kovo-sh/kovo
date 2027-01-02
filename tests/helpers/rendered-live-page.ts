@@ -11,6 +11,7 @@ import type {
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { asRawCallerHeaders } from '../../src/server/core/http/header-planes.ts'
 import type { ScopedBrowserRuntime } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import {
   LiveExecAttestation,
   type LiveExecWitness,
@@ -27,6 +28,7 @@ import type {
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import type { BrokerExchangeResult } from '../../src/server/boundary/transport/broker.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../src/server/core/budgets/run-safety-budgets-witness.ts'
+import type { RoundBrowserPort } from '../../src/server/verify/coding-prove/prove-round-browser.ts'
 import { UNUSED_LOCATOR_MEMBERS, UNUSED_PAGE_MEMBERS } from './live-page-test-fakes.ts'
 import { leasePage } from './live-witness-round.ts'
 
@@ -118,6 +120,16 @@ export type RenderedClick = readonly Extract<
   { readonly kind: 'setInputFiles' | 'click' }
 >[]
 
+/** A raw browser as a round on the live target hands it to the sweep port: every visit opens the live target. */
+export function roundVisitsOf(
+  runtime: Pick<ScopedBrowserRuntime, 'visitPage'>,
+): Pick<RoundBrowserPort, 'visitPage'> {
+  return {
+    visitPage: (persona, url, opts) =>
+      runtime.visitPage(persona, url, { ...opts, universe: CANONICAL_LOGIN }),
+  }
+}
+
 /** `runtime` with live pages that render through its own visits; `bindingOf`: the install receipt of the n-th lease;
  * `onClick`: the app's side of a click, run before the page renders again. */
 export function withRenderedLivePages(
@@ -147,7 +159,8 @@ export function withRenderedLivePages(
       content: async () => renders.at(-1)?.domHtml ?? '',
       url: () => url,
     }
-    const unarmed = { requestGuard: opts.requestGuard, signal: opts.signal }
+    const { requestGuard, signal, universe } = opts
+    const unarmed = { requestGuard, signal, universe }
     let visitOptions: typeof unarmed & { readonly attestationNonce?: string } = unarmed
     let armed = false
     /** The first `goto` arms the lease with the latest nonce, as the real page does. */

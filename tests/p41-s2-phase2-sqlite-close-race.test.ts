@@ -38,6 +38,7 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const DRAIN_MS = 40
 
@@ -148,7 +149,12 @@ async function closingScan(
       },
       storage.run(runId),
     )
-    const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+    const session = openRunSession(
+      graph,
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
     try {
       await closeRunSession(
         session,

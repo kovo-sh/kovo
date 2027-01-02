@@ -11,7 +11,7 @@
  * ticket alone in its lane never shrinks the batch to one branch while lower lanes wait.
  * P0 batch (P0-RECALL-PREEMPT: a, ACCELERATE-WAVE2: b): while a ticket enqueued `critical` is ready, the batch holds
  * every such ticket first, and its spare slots (up to `max`) are filled with the oldest `normal`/`high` rider, ready
- * tickets whose OWN priority is `high`, then (E2L-NORMAL-STARVE a) lane-compatible `normal`, then `low` tickets (oldest
+ * tickets whose OWN priority is `high`, then (E2L-NORMAL-STARVE a) `normal`, then `low` tickets (oldest
  * first; `piggybacked`). An age-boosted ticket never rides in a P0 batch by its boosted lane. merge-batch composes the
  * critical members first and, when the batch fails, ejects the piggybacked highs (re-gating the criticals alone at
  * once, settling the highs solo in parallel), so a high can never defer or split a P0. Queue order only: kernel
@@ -27,12 +27,13 @@
  * `low` never takes that turn from a higher lane (a burst of background fixes would lead every other batch while
  * `high` waits): it fills spare slots and leads when nothing higher is ready. Waiting never lifts a `low` ticket: who sets
  * it asks to land after everyone else.
+ * Kernel and full-suite branches are claimed like any other: a whole-suite check contains every smaller one, and kernel
+ * branches fail no more often (ever red: 4 of 106 against 65 of 924 others, 48 h to 2027-01-02).
  *
  * Overdue P0 lead (P0-FIX-ORDER a): with no ticket enqueued `critical` waiting, a ready ticket that claims an OPEN,
  * non-deferred post-merge P0 past its 60 min resolve target leads the next batch, head or stacked, oldest P0 first, ahead of the
- * lane, drum, starvation-turn, rest-before-kernel and gate-lane choices (`leadWithOverdueP0`, merge-train-overdue-p0.mts).
- * The oldest P0's ticket sets the kernel class and the gate lane; the other overdue tickets of both lead beside it, the
- * rest of the batch fills in the usual order, and overdue tickets of the other class lead a next batch. Queue
+ * lane, drum and starvation-turn choices (`leadWithOverdueP0`, merge-train-overdue-p0.mts). The other overdue tickets
+ * lead beside the oldest P0's, and the rest of the batch fills in the usual order. Queue
  * order only: nothing running is preempted, the ticket stays `high`, every gate is unchanged. A head that already
  * failed (`failedHeads`, merge-train-batch-size.mts) leads no more until its sha changes; an unreadable P0 ledger
  * leaves the usual order. Tickets joining a red batch's retest keep the usual order.
@@ -56,9 +57,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { entryDrum } from './merge-train-drum.mts'
-import { claimMates, gateLaneOrder, sameGateLane } from './merge-train-lane-hint.mts'
 import { queueAgeStart, type QueueAged } from './merge-train-first-enqueue.mts'
-import type { PassRateLane } from './merge-train-batch-size.mts'
 import { openP0s, type OverdueP0Ticket } from './merge-train-overdue-p0.mts'
 
 export const TICKET_PRIORITIES = Object.freeze(['critical', 'high', 'normal', 'low'] as const)
@@ -185,7 +184,7 @@ export type LaneSelection<T> =
       /** The oldest overdue P0: the first lead fixes it. */
       readonly p0: string
       readonly p0AgeMs: number
-      /** Claim order: the overdue tickets (oldest P0 first, both kernel classes), then every other one as usual. */
+      /** Claim order: the overdue tickets (oldest P0 first), then every other one as usual. */
       readonly picked: readonly T[]
       readonly piggybacked: readonly T[]
     }
@@ -238,7 +237,7 @@ export function claimLaneOf(e: DrumTagged, aging: LaneAging, activeDrum: string 
  * normal > low (age-boosted). `lastLane` is the lane of the previous claimed batch (`null` when none was recorded);
  * `activeDrum` the DBR engine's active drum id (`null` = none: drum tags rank as plain `high`, selection unchanged).
  */
-export function selectPriorityBatch<T extends LaneClassified>(
+export function selectPriorityBatch<T extends DrumTagged>(
   ready: readonly T[],
   lastLane: ClaimLane | null,
   max: number,
@@ -286,7 +285,7 @@ export function selectPriorityBatch<T extends LaneClassified>(
   // backlog (e.g. after a red lock) must not crowd a true P0 out of its own lane. A true P0 batch holds its P0s, then
   // its spare slots go first to the oldest ticket enqueued `normal` or `high` (the rider: a steady P0 stream skips
   // the rotation above, so without it the normal lane never lands), then to tickets enqueued `high` (never an
-  // age-boosted one), active-drum feeders first, then lane-compatible `normal` / `low` tickets (spareFill). The rider
+  // age-boosted one), active-drum feeders first, then `normal`, then `low` tickets (NORMAL-STARVE: a). The rider
   // counts against `max`; the P0s keep their order and slots.
   // A true P0 batch orders its P0s by admission class, then age (criticalClassOrder): a main-red fix first, then the
   // operator (campaign) tickets, then train tooling and open-P0 fix-forwards, so a flood of open-P0 tickets never
@@ -296,14 +295,16 @@ export function selectPriorityBatch<T extends LaneClassified>(
   if (trueP0) {
     const spare = max - own.length
     const rider = spare > 0 ? (ready.find(isRiderTicket) ?? null) : null
-    const highs = ready.filter(e => entryPriority(e) === 'high' && e !== rider)
+    const ofLane = (p: TicketPriority) => ready.filter(e => entryPriority(e) === p && e !== rider)
+    const highs = ofLane('high')
     const feeders = highs.filter(e => feedsActiveDrum(e, activeDrum))
-    const riders = [
+    const piggybacked = [
       ...(rider ? [rider] : []),
       ...feeders,
       ...highs.filter(e => !feeders.includes(e)),
-    ]
-    const piggybacked = [...riders, ...spareFill(ready, own, riders)].slice(0, spare)
+      ...ofLane('normal'),
+      ...ofLane('low'),
+    ].slice(0, spare)
     return { kind: 'priority', lane, picked: [...own, ...piggybacked], piggybacked, rider }
   }
   // Any other batch (highest lane or starvation-guard lane): the chosen lane's tickets lead in their order, then the
@@ -322,9 +323,9 @@ export function selectPriorityBatch<T extends LaneClassified>(
 /**
  * `sel` (an uncut selection over every ready ticket) led by the `overdue` P0 fixes among them (merge-train-overdue-p0.mts,
  * oldest P0 first; see the header), the others behind them in `sel`'s order. `sel` itself when none is overdue or a
- * ticket enqueued `critical` waits. `composeClaim` cuts it to the first lead's kernel class and gate lane.
+ * ticket enqueued `critical` waits.
  */
-export function leadWithOverdueP0<T extends LaneClassified>(
+export function leadWithOverdueP0<T extends DrumTagged>(
   sel: LaneSelection<T>,
   overdue: readonly OverdueP0Ticket<T>[],
   aging: LaneAging,
@@ -342,38 +343,6 @@ export function leadWithOverdueP0<T extends LaneClassified>(
     picked: [...leads, ...piggybacked],
     piggybacked,
   }
-}
-
-type LaneClassified = DrumTagged & {
-  readonly nonKernel?: unknown
-  readonly gateLane?: unknown
-}
-
-/**
- * NORMAL-STARVE (E2L-NORMAL-STARVE a): the P0 batch's remaining spare slots go to the ready tickets enqueued
- * `normal`, then `low` (oldest first; never the rider), so a steady critical stream never parks the normal lane for
- * hours. A filler shares the critical lead's kernel class (a kernel batch never carries non-kernel tickets and vice
- * versa) and never splits the batch's gate lane (FULL vs scoped; unhinted tickets ride either). An
- * unverified filler is left queued by the claim's `isolateUnverified` (merge-train-batch-size.mts).
- */
-function spareFill<T extends LaneClassified>(
-  ready: readonly T[],
-  own: readonly T[],
-  riders: readonly T[],
-): T[] {
-  const first = own[0]
-  if (first === undefined) return []
-  const kernelLed = isKernelTicket(first)
-  const mates = claimMates()
-  for (const e of [...own, ...riders]) mates(e) // they ride whatever their lane; the first ones set the batch's
-  const fill: T[] = []
-  for (const p of ['normal', 'low'] as const) {
-    for (const e of ready) {
-      if (entryPriority(e) !== p || riders.includes(e) || isKernelTicket(e) !== kernelLed) continue
-      if (mates(e)) fill.push(e)
-    }
-  }
-  return fill
 }
 
 /**
@@ -456,128 +425,6 @@ export function lastClaimStatusLine(q: { readonly lastClaim?: unknown }): string
   return `  last_claim lane=${rec.lane} rider=${rec.rider ?? '-'} at=${String(rec.at)}`
 }
 
-/**
- * Non-kernel fast lane: inside the chosen lane, ready non-kernel tickets (`nonKernel: true`, classified at enqueue by
- * merge-train-git-facts.mts `isNonKernelBranch`; unclassified tickets count as kernel) form the batch without the lane's
- * kernel tickets, so they never wait on an R3-05 kernel review. Starvation guard: after NON_KERNEL_SWEEP_LIMIT
- * consecutive claims that passed over a ready kernel ticket the lane's kernel tickets form the batch alone (a kernel
- * batch never carries non-kernel tickets: GATE-KERNEL-LANE a); a ticket enqueued `critical` turns the fast lane off
- * (plain lane order: the P0s, then the piggybacked highs), so a true P0 is never delayed or crowded out of the sized
- * batch behind a piggybacked high.
- */
-// Operator-specified fairness bound (THROUGHPUT-5X-C), not a truncation: kernel tickets wait at most 2 claims.
-export const NON_KERNEL_SWEEP_LIMIT = 2 // kovo-cap: physical:MERGE_TRAIN_KERNEL_STARVATION_BOUND
-
-type KernelClassified = QueuedTicket & { readonly nonKernel?: unknown }
-/** A ticket not classified non-kernel at enqueue (legacy unclassified tickets count as kernel). */
-export const isKernelTicket = (e: { readonly nonKernel?: unknown }): boolean => e.nonKernel !== true
-
-/**
- * Where a claim stacks (REST-BEFORE-KERNEL-HEAD): on main as the next `head`, or `stacked` as the depth-2 speculative
- * candidate on the in-flight head batch of pass-rate lane `on` (merge-train-speculative.mts).
- */
-export type ClaimRole =
-  | { readonly kind: 'head' }
-  | { readonly kind: 'stacked'; readonly on: PassRateLane }
-export const HEAD_CLAIM: ClaimRole = Object.freeze({ kind: 'head' })
-
-/** ` stacked_on=<lane>` claim-line tag of a speculative candidate's claim (empty for a head claim). */
-export function claimRoleTag(role: ClaimRole): string {
-  switch (role.kind) {
-    case 'head':
-      return ''
-    case 'stacked':
-      return ` stacked_on=${role.on}`
-    default:
-      return assertNever(role)
-  }
-}
-
-/**
- * Does the chosen lane's kernel class lead a mixed claim? A head claim (and a candidate behind a kernel or critical
- * head) keeps the fast lane: the rest class leads until NON_KERNEL_SWEEP_LIMIT claims passed over a kernel ticket.
- * A candidate stacked on a REST head is the kernel class whenever one is ready (REST-BEFORE-KERNEL-HEAD): the fast,
- * likely-green rest head lands first and the slow, likely-red kernel batch gates beside it instead of heading in front
- * of more rest work, so a ready kernel ticket waits behind one rest head (its candidate slot).
- */
-function kernelLeads(nonKernelSweeps: number, role: ClaimRole): boolean {
-  switch (role.kind) {
-    case 'head':
-      return nonKernelSweeps >= NON_KERNEL_SWEEP_LIMIT
-    case 'stacked':
-      return role.on === 'rest' || nonKernelSweeps >= NON_KERNEL_SWEEP_LIMIT
-    default:
-      return assertNever(role)
-  }
-}
-
-/** Claim order of the chosen lane's `picked` tickets under the fast lane and its starvation guard (one class). */
-export function fastLaneOrder<T extends KernelClassified>(
-  picked: readonly T[],
-  nonKernelSweeps: number,
-  role: ClaimRole,
-): readonly T[] {
-  const kernel = picked.filter(isKernelTicket)
-  const fast = picked.filter(e => !isKernelTicket(e))
-  if (!kernel.length || !fast.length || picked.some(e => entryPriority(e) === 'critical'))
-    return picked
-  return kernelLeads(nonKernelSweeps, role) ? kernel : fast
-}
-
-/** One claim before sizing: its ordered tickets and the pass-rate lane that sizes it (merge-train-batch-size.mts). */
-export interface ComposedClaim<T> {
-  readonly tickets: readonly T[]
-  readonly lane: PassRateLane
-}
-
-/**
- * Compose `sel` (selectPriorityBatch) into one claim under the fast lane's `nonKernelSweeps` (GATE-KERNEL-LANE a)
- * and the gate-lane split's `fullSweeps` (merge-train-lane-hint.mts), for a claim of `role` (head or stacked
- * speculative candidate: `kernelLeads`). A true P0 claim (a ticket enqueued `critical`)
- * is unchanged: its tickets, then the piggybacked riders, sized by the `critical` lane. Any other claim is
- * homogeneous: `fastLaneOrder` picks the lead class, `gateLaneOrder` its gate lane (FULL vs scoped, same starvation
- * bound), only riders of that class and gate lane ride, and it is sized by the `kernel` or `rest` lane of that class.
- * An overdue-P0 batch skips both choices: its first lead (the oldest P0's fix) sets the class and gate lane.
- */
-export function composeClaim<T extends LaneClassified>(
-  sel: LaneSelection<T>,
-  sweeps: { readonly nonKernel: number; readonly full: number },
-  role: ClaimRole,
-): ComposedClaim<T> {
-  if (sel.picked.some(e => entryPriority(e) === 'critical'))
-    return { tickets: sel.picked, lane: 'critical' }
-  const leads = sel.picked.filter(e => !sel.piggybacked.includes(e))
-  const lead =
-    sel.kind === 'overdue_p0'
-      ? leads.filter(e => isKernelTicket(e) === isKernelTicket(leads[0] ?? e))
-      : gateLaneOrder(
-          fastLaneOrder(leads, sweeps.nonKernel, role),
-          sweeps.full >= NON_KERNEL_SWEEP_LIMIT,
-        )
-  const first = lead[0]
-  const kernelLed = first === undefined || isKernelTicket(first)
-  const riders = sel.piggybacked.filter(e => isKernelTicket(e) === kernelLed)
-  return { tickets: sameGateLane([...lead, ...riders]), lane: kernelLed ? 'kernel' : 'rest' }
-}
-
-/** Counter after claiming `claimed` (non-empty) from the lane's `picked`: 0 on a kernel claim, +1 when one waited. */
-export function nextNonKernelSweeps(
-  prev: number,
-  picked: readonly KernelClassified[],
-  claimed: readonly KernelClassified[],
-): number {
-  if (claimed.some(isKernelTicket)) return 0
-  return picked.some(isKernelTicket) ? prev + 1 : prev
-}
-
-/** `consecutiveNonKernelSweeps` recorded on the queue file (0 when absent: queues written before the fast lane). */
-export function queueNonKernelSweeps(q: { readonly consecutiveNonKernelSweeps?: unknown }): number {
-  const n = q.consecutiveNonKernelSweeps
-  if (n === undefined) return 0
-  if (Number.isSafeInteger(n) && (n as number) >= 0) return n as number
-  throw new Error(`merge-train queue has an illegal consecutiveNonKernelSweeps '${String(n)}'`)
-}
-
 /** Previous claim lane recorded on the queue file (absent on queues written before the priority lane). */
 export function queueLastLane(q: { readonly lastLane?: unknown }): ClaimLane | null {
   if (q.lastLane === undefined || q.lastLane === null) return null
@@ -593,7 +440,7 @@ export function priorityTag(entry: { readonly priority?: unknown }): string {
 
 /**
  * Claim log line: `claimed <branch>@<sha12>[ priority=<lane>] ...[ lane=<lane>[ (age-boosted)]` +
- * `[ n=<claimed> (+<k> high +<j> normal)[ rider=<branch>][ normal_fill=<f>]]][ non_kernel_sweeps=<n>]` (`f` = the
+ * `[ n=<claimed> (+<k> high +<j> normal)[ rider=<branch>][ normal_fill=<f>]]]` (`f` = the
  * normal tickets a P0 batch carries beyond its rider; the lane tag shows when the
  * lead is age-boosted or riders ride); a drum batch reports
  * `lane=drum drum=<id> n=<claimed>[ (+<k> high[ +<j> normal])]`, a batch led by an overdue P0's fix
@@ -601,8 +448,8 @@ export function priorityTag(entry: { readonly priority?: unknown }): string {
  * tickets.
  */
 export function formatClaimLine<
-  T extends KernelClassified & { readonly branch: string; readonly sha: string },
->(claimed: readonly T[], sel: LaneSelection<T>, nonKernelSweeps: number): string {
+  T extends QueuedTicket & { readonly branch: string; readonly sha: string },
+>(claimed: readonly T[], sel: LaneSelection<T>): string {
   const tickets = claimed.map(e => `${e.branch}@${e.sha.slice(0, 12)}${priorityTag(e)}`).join(' ')
   const riders = claimed.filter(e => sel.piggybacked.includes(e))
   const counts = TICKET_PRIORITIES.map(
@@ -615,7 +462,7 @@ export function formatClaimLine<
     claimed.some(e => entryPriority(e) !== sel.lane && !sel.piggybacked.includes(e))
   const laneTag = ` lane=${sel.lane}${boosted ? ' (age-boosted)' : ''}`
   const rider = claimedRider(claimed, sel)
-  // NORMAL-STARVE: the `normal` tickets a P0 batch carries beyond its rider (spareFill).
+  // NORMAL-STARVE: the `normal` tickets a P0 batch carries beyond its rider.
   const p0 = sel.kind === 'priority' && claimed.some(e => entryPriority(e) === 'critical')
   const fill = p0 ? riders.filter(e => entryPriority(e) === 'normal' && e !== rider).length : 0
   const lane =
@@ -629,7 +476,7 @@ export function formatClaimLine<
           : boosted
             ? laneTag
             : ''
-  return `claimed ${tickets}${lane}${nonKernelSweeps > 0 ? ` non_kernel_sweeps=${nonKernelSweeps}` : ''}`
+  return `claimed ${tickets}${lane}`
 }
 
 /**

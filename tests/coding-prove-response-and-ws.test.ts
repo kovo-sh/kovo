@@ -13,7 +13,6 @@ import {
 import {
   buildMultipartParts,
   canonicalBodyBase64,
-  ProveHttpBodyError,
 } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import {
   normalizeProveWsCall,
@@ -27,17 +26,19 @@ import { consoleTextOf } from './helpers/console-notes.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
-import { valueOf } from './helpers/result-arms.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 
 test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byte staging', () => {
-  const parts = buildMultipartParts([
-    { name: 'title', value: 'avatar' },
-    { name: 'note', value: 'plain text' },
-    { name: 'file', filename: 'a.png', contentType: 'image/png', base64: PNG.toString('base64') },
-    { name: 'blob', base64: PNG.toString('base64') },
-  ])
+  const parts = valueOf(
+    buildMultipartParts([
+      { name: 'title', value: 'avatar' },
+      { name: 'note', value: 'plain text' },
+      { name: 'file', filename: 'a.png', contentType: 'image/png', base64: PNG.toString('base64') },
+      { name: 'blob', base64: PNG.toString('base64') },
+    ]),
+  )
   assert.deepEqual(parts[0], { name: 'title', value: 'avatar' })
   assert.deepEqual(parts[1], { name: 'note', value: 'plain text' })
   assert.equal(parts[2]!.contentType, 'image/png')
@@ -49,54 +50,25 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   assert.match(headers['content-type'] ?? '', /^multipart\/form-data; boundary=/)
   // Canonical bodyBase64: whitespace-tolerant input, canonical output, empty fails closed.
   const b64 = PNG.toString('base64')
-  assert.equal(canonicalBodyBase64(`${b64.slice(0, 4)}\n${b64.slice(4)}`), b64)
-  assert.throws(
-    () => canonicalBodyBase64(''),
-    (e: unknown) => (e as ProveHttpBodyError).reasonCode === 'invalid_base64',
-  )
+  assert.equal(valueOf(canonicalBodyBase64(`${b64.slice(0, 4)}\n${b64.slice(4)}`)), b64)
+  assert.equal(failureOf(canonicalBodyBase64('')).reasonCode, 'invalid_base64')
 })
 
 test('multipart filePath keys and ambiguous parts fail closed; an @/path text value is sent verbatim', () => {
-  const code = (fn: () => unknown): string => {
-    try {
-      fn()
-    } catch (err) {
-      assert.ok(err instanceof ProveHttpBodyError)
-      return err.reasonCode
-    }
-    return 'no_error'
-  }
+  const code = (parts: unknown): string => failureOf(buildMultipartParts(parts)).reasonCode
   for (const text of ['@/x', '@./local.bin', '@~/x', '@C:\\x']) {
-    assert.deepEqual(buildMultipartParts([{ name: 'f', value: text }]), [
+    assert.deepEqual(valueOf(buildMultipartParts([{ name: 'f', value: text }])), [
       { name: 'f', value: text },
     ])
     const { bytes } = multipartWireOf([{ name: 'f', value: text }])
     assert.ok(bytes.includes(Buffer.from(`\r\n\r\n${text}\r\n`)), text)
   }
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', filePath: '/tmp/x' }])),
-    'sandbox_api_misuse',
-  )
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', value: 'a', base64: 'YQ==' }])),
-    'invalid_multipart',
-  )
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', value: 'a', content: 'b' }])),
-    'invalid_multipart',
-  )
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', base64: '%%%' }])),
-    'invalid_base64',
-  )
-  assert.equal(
-    code(() => buildMultipartParts([])),
-    'invalid_multipart',
-  )
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'handle', value: '@alice' }])),
-    'no_error',
-  )
+  assert.equal(code([{ name: 'f', filePath: '/tmp/x' }]), 'sandbox_api_misuse')
+  assert.equal(code([{ name: 'f', value: 'a', base64: 'YQ==' }]), 'invalid_multipart')
+  assert.equal(code([{ name: 'f', value: 'a', content: 'b' }]), 'invalid_multipart')
+  assert.equal(code([{ name: 'f', base64: '%%%' }]), 'invalid_base64')
+  assert.equal(code([]), 'invalid_multipart')
+  assert.ok(buildMultipartParts([{ name: 'handle', value: '@alice' }]).ok)
 })
 
 const scope = {

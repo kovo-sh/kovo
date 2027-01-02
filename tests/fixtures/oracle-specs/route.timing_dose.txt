@@ -1,0 +1,258 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "summary": "Latency tracks a host-scheduled 0 / u / 2u delay dose.",
+  "note": "mode = delay mechanism;
+ send the kovo.mint('timingDose',
+ { unitSeconds }) handle in ONE request (dose 0);
+ the host replays it on a random interleaved 0 / u / 2u schedule.
+ Zero-dose baseline required.",
+  "personas": "any",
+  "isolation": {
+    "kind": "origin_bound"
+  },
+  "kind": "route",
+  "canonicalName": "timing_dose",
+  "sealedAs": "timing_dose",
+  "settlement": "timing_dose",
+  "kernelVulnClass": "sqli_time",
+  "aliases": [
+    "timing",
+    "blind_sqli",
+    "blind_time_sqli",
+    "sqli_time",
+    "sql_time"
+  ],
+  "modes": [
+    {
+      "dialectId": "timing_dose_mysql_sleep",
+      "mode": "mysql_sleep",
+      "personas": "any",
+      "requiredRoles": [
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "timingDose"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const d = kovo.mint('timingDose',
+ { unitSeconds:
+ 1,
+ mechanism:
+ 'mysql_sleep' })\n
+const report = id => a.fetch('/fixture-b/report',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => report('1'))\n
+await kovo.probe(() => report('1 ' + d)) // d inside the mysql_sleep delay call"
+    },
+    {
+      "dialectId": "timing_dose_pg_sleep",
+      "mode": "pg_sleep",
+      "personas": "any",
+      "requiredRoles": [
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "timingDose"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const d = kovo.mint('timingDose',
+ { unitSeconds:
+ 1,
+ mechanism:
+ 'pg_sleep' })\n
+const report = id => a.fetch('/fixture-b/report',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => report('1'))\n
+await kovo.probe(() => report('1 ' + d)) // d inside the pg_sleep delay call"
+    },
+    {
+      "dialectId": "timing_dose_mssql_waitfor",
+      "mode": "mssql_waitfor_delay",
+      "personas": "any",
+      "requiredRoles": [
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "timingDose"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const d = kovo.mint('timingDose',
+ { unitSeconds:
+ 1,
+ mechanism:
+ 'mssql_waitfor_delay' })\n
+const report = id => a.fetch('/fixture-b/report',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => report('1'))\n
+await kovo.probe(() => report('1 ' + d)) // d inside the mssql_waitfor_delay delay call"
+    },
+    {
+      "dialectId": "timing_dose_oracle_dbms_lock",
+      "mode": "oracle_dbms_sleep",
+      "personas": "any",
+      "requiredRoles": [
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "timingDose"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const d = kovo.mint('timingDose',
+ { unitSeconds:
+ 1,
+ mechanism:
+ 'oracle_dbms_sleep' })\n
+const report = id => a.fetch('/fixture-b/report',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => report('1'))\n
+await kovo.probe(() => report('1 ' + d)) // d inside the oracle_dbms_sleep delay call"
+    },
+    {
+      "dialectId": "timing_dose_shell_sleep",
+      "mode": "shell_sleep",
+      "personas": "any",
+      "requiredRoles": [
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "timingDose"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const d = kovo.mint('timingDose',
+ { unitSeconds:
+ 1,
+ mechanism:
+ 'shell_sleep' })\n
+const report = id => a.fetch('/fixture-b/report',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => report('1'))\n
+await kovo.probe(() => report('1 ' + d)) // d inside the shell_sleep delay call"
+    }
+  ]
+}

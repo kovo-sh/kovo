@@ -43,6 +43,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** `node proxy.cjs <proxy dir> <fork port>`: the attach proxy container's process. */
 const PROXY_PROCESS = `
@@ -299,7 +300,7 @@ async function harness(
       },
       storage.run(runId),
     )
-    return runRunSession(graph, storage.run(runId), source)
+    return runRunSession(graph, storage.run(runId), source, sourceDirOf(storage, runId))
   }
   return {
     storage,

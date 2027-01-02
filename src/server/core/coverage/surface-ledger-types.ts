@@ -334,11 +334,6 @@ export interface OperationParams {
   readonly sentParams: readonly SentParam[]
   /** Requests there whose names the host could not all read. */
   readonly unreadRequests: number
-  /**
-   * How many undeclared sent inputs no verdict had tested when an earlier session's checkpoint dropped their names (a name may
-   * be data). `sentParams` holds this session's alone, so one sent again counts in both: the work stays owed, never closed.
-   */
-  readonly undeclaredSentCount: number
 }
 
 /** {@link OperationParams} while the ledger grows it, one name per plane and spelling. */
@@ -346,7 +341,6 @@ export interface ParamEntry {
   readonly declared: Map<string, DeclaredParam>
   readonly sent: Map<string, SentParam>
   unreadRequests: number
-  undeclaredSentCount: number
 }
 
 /** One operation with everything recorded about it, each list in first-seen order. */

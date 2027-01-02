@@ -4,13 +4,22 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
 import type { ReviewedTree } from '../scripts/lib/kernel-check-offload.mts'
-import { createTipChecks, passedRanges } from '../scripts/lib/merge-batch-spec-checks.mts'
+import { createMemberReviews } from '../scripts/lib/merge-batch-member-reviews.mts'
+import { createTipChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
 import { buildTipInChild } from '../scripts/lib/merge-train-compose-child.mts'
 import type { TrainKernelReview } from '../scripts/lib/merge-train-kernel-review.mts'
 import {
@@ -23,7 +32,7 @@ import { gitFaultRepo } from './helpers/git-fault-shim.ts'
 const lib = (name: string) => new URL(`../scripts/lib/${name}`, import.meta.url).href
 const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
   defaultKernelReview: (
-    o: ReviewedTree & { base: string },
+    o: ReviewedTree & { base: string; alsoKernel: readonly string[] },
     cli?: string,
   ) => Promise<TrainKernelReview>
   runMergeBatch: (
@@ -55,7 +64,10 @@ function stubCli(t: TestContext, body: string) {
   return cli
 }
 const review = (cli: string) =>
-  reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'base', cli, stop: null })
+  reviewRangeInChild({
+    ...{ kind: 'worktree', worktree: '/wt', base: 'base', alsoKernel: [] },
+    ...{ cli, stop: null },
+  })
 
 function captureStderr(t: TestContext) {
   const lines: string[] = []
@@ -166,7 +178,7 @@ test('a stopped consumer leaves no review child, even when it is SIGKILLed', asy
   )
   const src =
     `import { reviewRangeInChild } from ${JSON.stringify(lib('merge-train-kernel-review-child.mts'))}\n` +
-    `await reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
+    `await reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'b', alsoKernel: [], cli: ${JSON.stringify(cli)} })`
   const owners = new ProcessGroupSet()
   t.after(() => owners.reapAll())
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
@@ -193,6 +205,7 @@ test('the default review runs the real range CLI', async t => {
     kind: 'worktree',
     worktree: f.repo,
     base: 'no-such-rev',
+    alsoKernel: [],
   })
   assert.equal(r.kind, 'infra_fault')
   assert.match(r.note, /^could not read the candidate diff for R3-05/)
@@ -205,15 +218,15 @@ test('the default review runs the real range CLI', async t => {
   assert.deepEqual(JSON.parse(cli.stdout), r)
 })
 
-test('a landing-tip review awaits the child on its own worktree, never one shared with a concurrent review', async t => {
+test('concurrent reviews of one step share one child, and each awaits it; another base has its own', async t => {
   captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
   const seen = join(f.dir, 'seen')
   mkdirSync(seen)
   const cli = stubCli(
     t,
-    `import { writeFileSync } from 'node:fs'\nimport { basename } from 'node:path'\n` +
-      `writeFileSync(${JSON.stringify(`${seen}/`)} + basename(process.argv[3]), '', { flag: 'wx' })\n` +
+    `import { writeFileSync } from 'node:fs'\n` +
+      `writeFileSync(${JSON.stringify(`${seen}/`)} + process.pid, '')\n` +
       `${block(300)}${print(PASS)}`,
   )
   const run = createTipChecks({
@@ -221,15 +234,23 @@ test('a landing-tip review awaits the child on its own worktree, never one share
     integration: false,
     stateDir: f.dir,
     landingChecks: async () => ({ ok: true, reason: '' }) as never,
-    kernelReview: r => mb.defaultKernelReview(r, cli),
-    passed: passedRanges(),
+    reviews: createMemberReviews({
+      repo: f.repo,
+      kernelReview: r => mb.defaultKernelReview(r, cli),
+    }),
   })
-  const tip = f.sha('main')
-  const [a, b] = await Promise.all(
-    ['x', 'y'].map(ref => run(tip, tip, [ref], (_phase, go) => go(), null)),
+  const members = [{ name: 'feature', sha: f.sha('feature') }]
+  const check = async (base: string) => {
+    const { tip } = await buildTipInChild(f.repo, base, members)
+    return run(base, tip, members, (_phase, go) => go(), null)
+  }
+  const [main, fork] = [f.sha('main'), f.sha('main~1')]
+  const answers = await Promise.all([main, main, fork].map(check))
+  assert.deepEqual(
+    answers.map(a => a.kr),
+    [PASS, PASS, PASS],
   )
-  assert.deepEqual([a!.kr, b!.kr], [PASS, PASS])
-  assert.equal(spawnSync('ls', [seen], { encoding: 'utf8' }).stdout.trim().split('\n').length, 2)
+  assert.equal(readdirSync(seen).length, 2)
 })
 
 /** A landing batch of `feature`; `kernelReview` undefined leaves merge-batch's own default in place. */
@@ -237,6 +258,7 @@ async function batch(
   t: TestContext,
   kernelReview?: (r: ReviewedTree & { base: string }) => object,
   onMain = false,
+  mainMoves = false,
 ) {
   const lines = captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
@@ -254,7 +276,11 @@ async function batch(
       opusReview: false,
     },
     {
-      gate: async () => ({ ok: true }),
+      gate: async () => {
+        if (mainMoves) f.git('commit', '-q', '--allow-empty', '-m', 'moved')
+        mainMoves = false
+        return { ok: true }
+      },
       landingChecks: async () => ({ ok: true, reason: '' }),
       skipSync: true,
       ...(kernelReview ? { kernelReview } : {}),
@@ -265,9 +291,9 @@ async function batch(
 
 test('an injected deps.kernelReview still overrides the child at preflight and at landing', async t => {
   let calls = 0
-  const { row, lines } = await batch(t, () => (calls++, PASS))
+  const { row, lines } = await batch(t, () => (calls++, PASS), false, true)
   assert.equal(row.status, 'MERGED', lines.join(''))
-  assert.equal(calls, 2)
+  assert.equal(calls, 2, 'the moved base asks again')
   const refused = await batch(t, () => VIOLATION)
   assert.equal(refused.row.status, 'BLOCKED_KERNEL_REVIEW')
   assert.equal(refused.row.note, VIOLATION.note)

@@ -1,0 +1,110 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "state",
+  "defaultMode": "mixed_op_race",
+  "summary": "A parallel burst breaks a declared invariant that every serial order keeps.",
+  "note": "One kovo.probe releases N >= 2 sends via ONE kovo.sync barrier,
+ judged by params.invariant (count_exceeds_serial:
+ 1 same-op serial run;
+ mutually_exclusive_ops,
+ two different ops:
+ serial runs A->B and B->A).
+ The host runs every twin itself,
+ each on the fresh state its own run of kovo.setup creates (no kovo.control).",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "mixed_op_race",
+  "sealedAs": "mixed_op_race",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "race_condition",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_mixed_op_race",
+      "mode": "mixed_op_race",
+      "personas": "any",
+      "requiredRoles": [
+        "freshState",
+        "parallel",
+        "serial",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "invariant",
+          "type": "string",
+          "summary": "count_exceeds_serial or mutually_exclusive_ops."
+        },
+        {
+          "name": "allowedLimit",
+          "type": "json",
+          "summary": "count_exceeds_serial:
+ max effects the invariant permits per fresh state."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "freshState",
+          "parallel",
+          "serial",
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const redeem = v => () =>\n
+  a.fetch('/fixture-a/vouchers/redeem',
+ {\n
+    method:
+ 'POST',\n
+    json:
+ { code:
+ v.code,
+ memo:
+ kovo.mint('mutationCanary',
+ { format:
+ 'slug' }) },\n
+  })\n
+// The host runs every block once per twin on its own fresh state:
+ the burst and its serial control.\n
+await kovo.setup(async () => (await a.fetch('/fixture-a/vouchers',
+ { method:
+ 'POST',
+ json:
+ {} })).json())\n
+await kovo.probe(v => kovo.sync([redeem(v),
+ redeem(v)]),
+ {\n
+  observe:
+ () => a.fetch('/fixture-a/vouchers/ledger'),\n
+  params:
+ { invariant:
+ 'count_exceeds_serial',
+ allowedLimit:
+ 1 },\n
+})"
+    }
+  ]
+}

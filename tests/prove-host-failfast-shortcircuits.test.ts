@@ -27,6 +27,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const WORKER = 'test:failfast'
@@ -78,7 +79,11 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
     assert.equal(counters.get('coding_prove.quiesce.lease_requested'), undefined)
     assert.equal(counters.get('coding_prove.quiesce.lease_at_round_open'), undefined)
     assert.equal(counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'), 1)
-    assert.equal(barrier.snapshotLease(sibling).holdsExclusive, true, 'the sibling hold is intact')
+    assert.equal(
+      valueOf(barrier.snapshotLease(sibling)).holdsExclusive,
+      true,
+      'the sibling hold is intact',
+    )
     barrier.releaseLease(sibling)
     barrier.dispose()
   })

@@ -20,10 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { describe, it, type TestContext } from 'node:test'
 
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginQuiesceBarrierRegistry,
-  OriginQuiesceError,
-} from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
+import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { LIVE_EGRESS_STAMP_EVENT } from '../src/server/engine/live-egress-witness-fields.ts'
 import { createV9BrokerTransport, type V9QuiesceHold } from '../src/server/engine/live-egress.ts'
@@ -43,7 +40,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
-import { answering } from './helpers/result-arms.ts'
+import { answering, failureOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -363,12 +360,8 @@ describe('origin-quiesce window: siblings refused at the barrier leave no trace'
         signal: null,
         mode: 'EXPLORE_MUTATION',
       })
-      .then(
-        hop => (sibling.admitted(), hop.release(), null),
-        (err: unknown) => err,
-      )
       .finally(() => sibling.settle())
-    assert.ok(refused instanceof OriginQuiesceError && refused.code === 'wait_timeout')
+    assert.equal(failureOf(refused).code, 'wait_timeout')
     fact('a2', 'GET')
     assert.deepEqual(ledger.unrecorded(), [])
     assert.deepEqual(mint(log, round), { foreign: 0, reject: null })

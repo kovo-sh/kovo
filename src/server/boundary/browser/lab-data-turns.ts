@@ -40,7 +40,7 @@ import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { isBrokerDenied } from '../transport/broker-denial.ts'
 import type { PlainWrite } from '../transport/broker-exchange-hop-custody.ts'
 import { egressRefusalReasonCode } from '../transport/live-egress-judge.ts'
-import { OriginQuiesceError } from '../transport/origin-quiesce-barrier.ts'
+import { type NoOriginTurn, OriginQuiesceError } from '../transport/origin-quiesce-barrier.ts'
 import {
   isCustodyDenialCode,
   type CustodyDenialCode,
@@ -103,7 +103,7 @@ const documentIn = (name: unknown): string | null =>
   typeof name === 'string' ? name.split('/').slice(5).join('/') : null
 
 /** Why the data was not to be had: a test held it for as long as a write waits, or whoever it was for is gone. */
-function whyNoData({ code }: OriginQuiesceError): WhyNoTurn {
+function whyNoData({ code }: NoOriginTurn): WhyNoTurn {
   switch (code) {
     case 'wait_timeout':
       return 'no_turn'
@@ -113,19 +113,16 @@ function whyNoData({ code }: OriginQuiesceError): WhyNoTurn {
     case 'lease_revoked':
     case 'lease_released':
       return 'stopped'
-    case 'lease_origin_mismatch':
-    case 'lease_worker_mismatch':
-    case 'invalid_origin':
-      return 'not_allowed'
     default:
-      return assertNever(code, 'OriginQuiesceError')
+      return assertNever(code, 'NoOriginTurn')
   }
 }
 
 /** Why the broker does not let a change begin. Whatever else is wrong there, the change is not allowed. */
 function whyRefused(error: unknown, signal: AbortSignal): WhyNoTurn {
   if (signal.aborted) return 'over'
-  if (error instanceof OriginQuiesceError) return whyNoData(error)
+  // The hold of the proof whose page it is (`quiesceOf`).
+  if (error instanceof OriginQuiesceError) return whyNoData(error.noTurn)
   if (error instanceof KillSwitchTrippedError) return 'stopped'
   if (!isBrokerDenied(error)) return 'not_allowed'
   const { reasonCode } = error
@@ -134,9 +131,12 @@ function whyRefused(error: unknown, signal: AbortSignal): WhyNoTurn {
   return isCustodyDenialCode(reasonCode) ? whyShielded(reasonCode) : 'not_allowed'
 }
 
-/** Why the address takes no more requests for now: too many errors, or too many requests. */
-function whyNoSlot({ kind }: SlotRefusal): WhyNoTurn {
+/** Why the address takes no more requests for now: a test holds it, too many errors, or too many requests. */
+function whyNoSlot(refusal: SlotRefusal): WhyNoTurn {
+  const { kind } = refusal
   switch (kind) {
+    case 'no_turn':
+      return whyNoData(refusal)
     case 'circuit_open':
     case 'throttled':
       return 'no_room'
@@ -241,7 +241,9 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
       }
       const changes = plainWrites(change, commit)
       const { takesSlot } = await broker.admitPageWrite(asked, changes, grant, signal)
-      const leave = await broker.enterPageWrite(asked, grant, signal)
+      const turn = await broker.enterPageWrite(asked, grant, signal)
+      if (isErr(turn)) return turn
+      const leave = turn.value
       try {
         const slot = await takesSlot()
         if (isErr(slot)) {
@@ -284,13 +286,9 @@ export function runSignInTurns({
         const leavesAtOnce = (): boolean => requestAsks.aborted && !signal.aborted
         if (leavesAtOnce()) return ok(() => undefined)
         const waits = AbortSignal.any([signal, requestAsks])
-        try {
-          return ok(await broker.enterPageWrite({ origin: commit.origin, runId }, grant, waits))
-        } catch (error) {
-          const isLetGo = error instanceof OriginQuiesceError && error.code === 'aborted'
-          if (isLetGo && leavesAtOnce()) return ok(() => undefined)
-          throw error
-        }
+        const turn = await broker.enterPageWrite({ origin: commit.origin, runId }, grant, waits)
+        const isLetGo = isErr(turn) && turn.error.code === 'aborted'
+        return isLetGo && leavesAtOnce() ? ok(() => undefined) : turn
       })
     },
   })

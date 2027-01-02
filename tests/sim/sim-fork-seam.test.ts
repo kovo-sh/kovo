@@ -37,6 +37,7 @@ import {
 } from './sim-transport.ts'
 import { mulberry32 } from './stateful-sim.ts'
 import { createRecordsApp, type RecordsApp, tenancyScriptOf } from './synth-records-twin.ts'
+import { sourceDirOf } from '../helpers/source-repo.ts'
 
 const SEED = 5
 const BASE_PORT = 18_080
@@ -165,7 +166,9 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
       if (e.kind === 'finding.verified') verifiedAt.push(runtime.wallNow())
     })
     const topology = { approvedHosts: () => 1, mountedRepos: () => 0, explicitOverride: 2 }
-    await runtime.run(() => runRunSession(graph, run, createLlmTurnSource(topology)))
+    await runtime.run(() =>
+      runRunSession(graph, run, createLlmTurnSource(topology), sourceDirOf(graph.storage, run.id)),
+    )
     unsubscribe()
     const rows = (sql: string): Row[] => storage.client.prepare(sql).all(runId) as Row[]
     const events = storage.eventsAfter(runId, 0, 10_000)

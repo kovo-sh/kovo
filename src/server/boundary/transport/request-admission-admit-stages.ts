@@ -110,7 +110,6 @@ export interface AdmitPayloadContext extends AdmitCallerHeadersContext {
 /** Adds mutation classification, and host risk floor (steps 7-9 setup). */
 export interface AdmitClassifiedContext extends AdmitPayloadContext {
   readonly decisionHeaders: HeaderBag
-  readonly confirmedGraphqlEndpoints: readonly string[] | undefined
   readonly classification: RequestMutationClassification
   readonly evaluateConsuming: boolean
   readonly multipartKind: ReturnType<typeof detectMultipartRequest>

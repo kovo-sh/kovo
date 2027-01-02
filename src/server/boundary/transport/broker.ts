@@ -13,7 +13,7 @@ import {
   type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import { err, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { err, flatMapResult, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { type HeldBack, heldBackError, type SlotRefusal } from './broker-errors.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
@@ -32,6 +32,8 @@ import { jarCookieHeaderOf, madeUpTwinExchangeOf } from './broker-host-cookie-cu
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import { siblingMintEscrow } from './persona-sibling-escrow.ts'
 import type {
+  LeaseGone,
+  NoOriginTurn,
   OriginQuiesceBarrier,
   OriginQuiesceHoldDeadline,
   OriginQuiesceLeaseSnapshot,
@@ -128,8 +130,6 @@ export type Grant = {
   scopeRevision?: number
   /** Explicit operator-approved non-default target ports (e.g. 8080/8443) for authorized staging origins. */
   allowedPorts?: number[]
-  /** H-3: Host-confirmed GraphQL endpoints for read-only GraphQL exceptions. */
-  confirmedGraphqlEndpoints?: readonly string[]
   storage?: SecondOrderStore
   canaryBroker?: CanaryBroker
   mintCanary?: (purpose: string, origin?: string) => { httpUrl?: string; url?: string } | null
@@ -333,12 +333,13 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     hop: { readonly url: URL; readonly initialOrigin: string },
     method: string,
     signal: AbortSignal,
-  ): Promise<QuiesceHopGrant> {
-    const admitted = await super.enterOriginQuiesceHop(req, grant, hop, method, signal)
-    if (admitted.stamp.leaseMode !== 'exclusive') return admitted
-    const lane = quiesceLaneOf({ origin: hop.url.origin, forkDial: req.forkDial ?? null })
-    const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), lane)
-    return { ...admitted, release: () => (drop(), admitted.release()) }
+  ): Promise<Result<QuiesceHopGrant, NoOriginTurn>> {
+    return mapResult(await super.enterOriginQuiesceHop(req, grant, hop, method, signal), admitted => {
+      if (admitted.stamp.leaseMode !== 'exclusive') return admitted
+      const lane = quiesceLaneOf({ origin: hop.url.origin, forkDial: req.forkDial ?? null })
+      const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), lane)
+      return { ...admitted, release: () => (drop(), admitted.release()) }
+    })
   }
 
   /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */
@@ -563,7 +564,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return vaultSecretValues(secrets, grant.personas, value => this.appShippedValues.has(runKey, scope, value))
   }
 
-  /** One HTTP exchange. One whose hop got no slot is an `Err`: a caller that reads the app's answer must tell it apart. */
+  /** One HTTP exchange. One whose hop got no turn or no slot is an `Err`: a caller that reads the app's answer must tell it apart. */
   protected async executePreparedHttp(
     prepared: ReturnType<RequestBroker['prepareHttpRequest']> | null,
     req: BrokerHttpRequest,
@@ -643,7 +644,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
    * C47: open an exclusive `hold` quiesce lease on `origin` for one worker (`assignmentId`), waiting (bounded by
    * `ORIGIN_QUIESCE_WAIT_MAX_MS` and `signal`) until foreign in-flight mutations drain. Requests carrying the returned
    * `leaseToken` re-enter the hold; every other worker's mutation on the origin waits until `releaseQuiesceLease` (and,
-   * under an `exclusive_burst` hold, every other worker's read too).
+   * under an `exclusive_burst` hold, every other worker's read too). Rejects with an `OriginQuiesceError`.
    */
   acquireQuiesceHold(
     scope: { runId: string; assignmentId: string; origin: string },
@@ -657,17 +658,17 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   /** Current window of a quiesce lease (own / foreign mutations, `uncertainEpoch` after a stalled drain retirement). */
-  snapshotQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+  snapshotQuiesceLease(runId: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
     return this.originQuiesce.snapshotLease(normalizeRunKey(runId), leaseToken)
   }
 
   /** C93 M1: read-only revocation deadline of a quiesce lease's live exclusive hold (settlement clock bound). */
-  quiesceHoldDeadline(runId: string, leaseToken: string): OriginQuiesceHoldDeadline {
+  quiesceHoldDeadline(runId: string, leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
     return this.originQuiesce.holdDeadlineMs(normalizeRunKey(runId), leaseToken)
   }
 
   /** Restart the revocation clock of a quiesce lease's live exclusive hold (a round's private fork lane). */
-  renewQuiesceHold(runId: string, leaseToken: string): OriginQuiesceHoldDeadline {
+  renewQuiesceHold(runId: string, leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
     return this.originQuiesce.renewHold(normalizeRunKey(runId), leaseToken)
   }
 
@@ -683,10 +684,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
    * Close a quiesce lease window (dropping exclusivity); returns its final snapshot. The lease's own hops still in
    * flight (a timed-out / aborted round) are first retired as an uncertain epoch (`retireUncertainEpoch`).
    */
-  releaseQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
-    const runKey = normalizeRunKey(runId)
-    this.originQuiesce.forRun(runKey).retireUncertainEpoch(leaseToken)
-    return this.originQuiesce.releaseLease(runKey, leaseToken)
+  releaseQuiesceLease(runId: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
+    const barrier = this.originQuiesce.forRun(normalizeRunKey(runId))
+    return flatMapResult(barrier.retireUncertainEpoch(leaseToken), () => barrier.releaseLease(leaseToken))
   }
 
   /**
@@ -695,7 +695,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
    * certain mutation that keeps blocking every foreign exclusive drain until it lands, so no overlapping window is
    * tainted `uncertainEpoch` by a round that neither timed out nor aborted.
    */
-  yieldQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+  yieldQuiesceLease(runId: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
     return this.originQuiesce.releaseLease(normalizeRunKey(runId), leaseToken)
   }
 

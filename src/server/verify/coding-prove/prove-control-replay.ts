@@ -14,7 +14,14 @@ import type {
   RuntimeCsrfMode,
   RuntimeHostCookieCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { err, isErr, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import {
+  err,
+  flatMapResult,
+  isErr,
+  mapResult,
+  type Result,
+  unwrapOrThrow,
+} from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   resolveBooleanPairArms,
@@ -25,14 +32,24 @@ import type { HostEvalDelivery } from './prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { MathTwinHandles } from './prove-host-mints.ts'
 import { dispatchExchange, sendExchange } from './prove-host-dispatch.ts'
+import type { BodyNotBuilt, ProveWireBody } from './prove-http-body.ts'
 import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { type NoAnswer, noAnswerError } from './prove-transport-error.ts'
+import {
+  type NoAnswer,
+  noAnswer,
+  noAnswerError,
+  type ProveHttpTransportError,
+} from './prove-transport-error.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { rehandleExecMints } from './prove-exec-mints.ts'
-import { mapProveWireBodyText, replayProveWireBody } from './prove-recorded-wire-body.ts'
+import {
+  replayProveWireBody,
+  swapRecordedWireBody,
+  swapWireBodyText,
+} from './prove-recorded-wire-body.ts'
 import {
   replayStoredRender,
   type RecordedStoredStep,
@@ -98,11 +115,15 @@ export type ControlReplaySequence =
       ]
     }
 
-/** Why the spine sent nothing: the sources span principals, or carry no single attested anti-forgery binding. */
+/**
+ * Why the spine sent nothing: the sources span principals, carry no single attested anti-forgery binding, or one arm's
+ * body cannot carry its swap.
+ */
 export type ControlReplayRefusal =
   | 'mixed_principal'
   | 'unattested_csrf_binding'
   | 'mixed_csrf_binding'
+  | 'body_not_built'
 
 export type ControlReplayOutcome =
   | {
@@ -164,13 +185,27 @@ const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null 
 }
 
 /**
- * The recorded request of `src` re-sent verbatim (method, script-authored URL / headers / wire body) with each
- * `[from, to]` handle swapped and its attested anti-forgery binding reproduced (unattested: the transport default).
- * The one request builder of every prove-host replay.
+ * The recorded request of `src` re-sent verbatim (method, script-authored URL / headers / wire body), its attested
+ * anti-forgery binding reproduced (unattested: the transport default).
  */
-export function replayRequestOf(
+export const replayRequestOf = (src: RecordedRoundExchange): ProveHttpRequest =>
+  requestWith(src, [], replayProveWireBody(src))
+
+/** {@link replayRequestOf} with each `[from, to]` handle swapped. */
+export const swappedRequestOf = (
   src: RecordedRoundExchange,
   swaps: readonly HandleSwap[],
+): Result<ProveHttpRequest, BodyNotBuilt> =>
+  mapResult(
+    swapRecordedWireBody(src, t => swapHandleMap(t, swaps)!),
+    wire => requestWith(src, swaps, wire),
+  )
+
+/** The one request builder of every prove-host replay. */
+function requestWith(
+  src: RecordedRoundExchange,
+  swaps: readonly HandleSwap[],
+  wire: ProveWireBody,
 ): ProveHttpRequest {
   const csrf = attestedCsrfModeOf(src)
   return {
@@ -180,16 +215,37 @@ export function replayRequestOf(
       Object.entries(src.rawRequestHeaders).map(([k, v]) => [k, swapHandleMap(v, swaps) ?? v]),
     ),
     body: swapHandleMap(src.rawRequestBody, swaps),
-    ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
+    ...wire,
     ...(csrf !== null ? { csrf } : {}),
   }
 }
 
-/** `src` as {@link replayRequestOf} swaps it: the challenges in its sealed wire body named by their handles again. */
-function withHandledWireBody(state: RoundState, src: RecordedRoundExchange): RecordedRoundExchange {
-  if (src.wireRequestBody === undefined) return src
-  const named = rehandleExecMints(state, src.usedHandles)
-  return { ...src, wireRequestBody: mapProveWireBodyText(src.wireRequestBody, named) }
+/** `src` swapped after the challenges in its sealed wire body are named by their handles again. */
+function handledRequestOf(
+  state: RoundState,
+  src: RecordedRoundExchange,
+  swaps: readonly HandleSwap[],
+): Result<ProveHttpRequest, BodyNotBuilt> {
+  if (src.wireRequestBody === undefined) return swappedRequestOf(src, swaps)
+  const named = swapWireBodyText(src.wireRequestBody, rehandleExecMints(state, src.usedHandles))
+  return flatMapResult(named, wireRequestBody =>
+    swappedRequestOf({ ...src, wireRequestBody }, swaps),
+  )
+}
+
+/** Why a replay holds no exchange: no answer came, or its body could not be built and nothing was sent. */
+export type ReplayFailure = NoAnswer | BodyNotBuilt
+
+/** A {@link ReplayFailure} as it ends a settlement: unjudged, under its own reason code. */
+export function replayFailureError(failure: ReplayFailure): ProveHttpTransportError {
+  switch (failure.kind) {
+    case 'no_answer':
+      return noAnswerError(failure)
+    case 'body_not_built':
+      return noAnswerError(noAnswer(failure.message, failure.reasonCode))
+    default:
+      return assertNever(failure, 'ReplayFailure')
+  }
 }
 
 /** Re-send `src` verbatim (same persona, method, headers, wire body, CSRF binding) with each `[from, to]` handle swapped. */
@@ -198,15 +254,15 @@ export async function sendReplay(
   state: RoundState,
   src: RecordedRoundExchange,
   swaps: readonly HandleSwap[],
-): ReturnType<typeof sendExchange> {
-  const req = replayRequestOf(withHandledWireBody(state, src), swaps)
-  return sendExchange(core, state, src.actorPersona, req)
+): Promise<Result<RecordedRoundExchange, ReplayFailure>> {
+  const req = handledRequestOf(state, src, swaps)
+  return isErr(req) ? req : sendExchange(core, state, src.actorPersona, req.value)
 }
 
-/** {@link sendReplay} as a settlement leg: no answer rejects, and ends the settlement unjudged. */
+/** {@link sendReplay} as a settlement leg: a {@link ReplayFailure} rejects, and ends the settlement unjudged. */
 export const replayExchange = async (
   ...args: Parameters<typeof sendReplay>
-): Promise<RecordedRoundExchange> => unwrapOrThrow(await sendReplay(...args), noAnswerError)
+): Promise<RecordedRoundExchange> => unwrapOrThrow(await sendReplay(...args), replayFailureError)
 
 /** Why a host cookie-swap replay holds no exchange: no answer came, or the round never recorded its source. */
 export type CookieSwapFailure = NoAnswer | { readonly kind: 'source_unrecorded' }
@@ -231,7 +287,7 @@ export async function replayExchangeWithHostCookieSwap(
     core.onCounter?.('coding_prove.control_replay.cookie_swap_refused.source_unrecorded')
     return err({ kind: 'source_unrecorded' })
   }
-  const sent = await sendOnHostJar(core, state, src.actorPersona, replayRequestOf(src, []), {
+  const sent = await sendOnHostJar(core, state, src.actorPersona, replayRequestOf(src), {
     sessionKey: roundReadbackJarSessionKey(state.session),
     cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
   })
@@ -285,7 +341,8 @@ const samePrincipal = (srcs: readonly RecordedRoundExchange[]): boolean =>
 
 /**
  * Re-run one family's full `control -> A -> B` differential sequence as fresh host-sent exchanges, in tuple order,
- * each awaited before the next. Refuses (sending nothing) when the sources span principals or bindings.
+ * each awaited before the next. Refuses (sending nothing) when the sources span principals or bindings, or an
+ * arm cannot be built.
  */
 export async function replayDifferentialArm(
   core: ProveHostCore,
@@ -297,17 +354,21 @@ export async function replayDifferentialArm(
   const binding: ReturnType<typeof sequenceCsrfMode> = samePrincipal(srcs)
     ? sequenceCsrfMode(srcs)
     : { kind: 'refused', refusal: 'mixed_principal' }
-  if (binding.kind === 'refused') {
+  const refused = (refusal: ControlReplayRefused): ControlReplayRefused => {
     core.onCounter?.('coding_prove.control_replay.refused')
-    return binding
+    return refusal
+  }
+  if (binding.kind === 'refused') return refused(binding)
+  const requests: { readonly persona: string; readonly req: ProveHttpRequest }[] = []
+  for (const { src, swap } of steps) {
+    const replay = handledRequestOf(state, src, handleSwapsOf(swap))
+    if (isErr(replay)) return refused({ kind: 'refused', refusal: 'body_not_built' })
+    requests.push({ persona: src.actorPersona, req: { ...replay.value, csrf: binding.mode } })
   }
   core.onCounter?.('coding_prove.control_replay.dispatched')
   const sent: RecordedRoundExchange[] = []
-  for (const { src, swap } of steps) {
-    const replay = replayRequestOf(withHandledWireBody(state, src), handleSwapsOf(swap))
-    const req = { ...replay, csrf: binding.mode }
-    sent.push(await dispatchExchange(core, state, src.actorPersona, req))
-  }
+  for (const { persona, req } of requests)
+    sent.push(await dispatchExchange(core, state, persona, req))
   const [control, a, b] = sent
   return { kind: 'replayed', arms: [control!, a!, b!] }
 }
@@ -390,7 +451,7 @@ export async function replayTwinnedChallenge(
     const replayed = await replayStoredRender(state, src.step, patience, () =>
       sendReplay(core, state, { ...src.render, rawRequestUrl }, []),
     )
-    const { render, landing } = unwrapOrThrow(replayed, noAnswerError)
+    const { render, landing } = unwrapOrThrow(replayed, replayFailureError)
     return { delivery: { kind: 'stored', store, render }, landing }
   }
   const separator = await resend([[exprHandle, twins.separatorHandle]])

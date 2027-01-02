@@ -1,0 +1,126 @@
+{
+  "nonAuthz": false,
+  "provesCredentialCheck": true,
+  "effectPlane": "state",
+  "defaultMode": "step_up_bypass",
+  "summary": "A guarded action succeeds although its step-up factor was skipped.",
+  "note": "Arms are the role tags of the mode spec;
+ params.effect names the guarded effect and params.statePath its readback leaf.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "step_up_bypass",
+  "sealedAs": "step_up_bypass",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_step_up_bypass",
+      "mode": "step_up_bypass",
+      "personas": "any",
+      "requiredRoles": [
+        "wrongFactor",
+        "unauthControl",
+        "beforeRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "unauthControl": [
+          "anonControl"
+        ],
+        "wrongFactor": [
+          "control"
+        ]
+      },
+      "hostRoles": [
+        "unauthControl"
+      ],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "effect",
+          "type": "string",
+          "summary": "The state effect the step-up guards.
+ in_session (the 5 roles):
+ factor_removal | resource_deletion | secret_rotation | identity_rebind (credential_rotation is not settleable),
+ plus guardedFactorless before beforeRead:
+ the same user,
+ without a code,
+ at another action that must refuse and ask for one.
+ session_elevation (login stage) binds 7 arms:
+ enrollmentWitness,
+ wrongFactor,
+ wrongFactorReadback,
+ unauthControl,
+ beforeRead,
+ probe,
+ afterRead;
+ sets params.identityPath (leaf serving the enrolled login email or token subject,
+ never a role);
+ runs beforeRead > probe > afterRead back to back on ONE kovo.jar() (no manual cookies or credential headers,
+ no redirect:
+ 'follow')."
+        },
+        {
+          "name": "statePath",
+          "type": "json_path",
+          "summary": "Locates the observed state value in the readbacks.
+ beforeRead and afterRead send 1 read request each:
+ fetch form / CSRF tokens in kovo.setup."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "wrongFactor",
+          "unauthControl"
+        ],
+        [
+          "beforeRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const pay = (user,
+ json) => user.fetch('/fixture-a/payouts',
+ { method:
+ 'POST',
+ json })\n
+await kovo.control(() => pay(a,
+ { otp:
+ '000000' }))\n
+await kovo.control('unauthControl',
+ () => pay(kovo.users.anon,
+ {}))\n
+await kovo.control('guardedFactorless',
+ () => a.fetch('/fixture-a/recovery-codes'))\n
+await kovo.probe(() => pay(a,
+ {}),
+ { observe:
+ () => a.fetch('/fixture-a/payouts') })"
+    }
+  ]
+}

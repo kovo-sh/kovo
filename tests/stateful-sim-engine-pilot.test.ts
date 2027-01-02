@@ -46,6 +46,7 @@ import {
 } from './sim/stateful-sim.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 type PilotPlant = 'dry_run_counts_attempt' | 'shared_default_owner' | 'reset_misread_as_refusal'
 
@@ -162,7 +163,7 @@ function releaseLease(
   lease.refs -= 1
   if (lease.refs > 0) return null
   w.sharedOwnerLeases.delete(`${origin}|default`)
-  return w.quiesce.releaseLease(w.runKey, lease.token)
+  return valueOf(w.quiesce.releaseLease(w.runKey, lease.token))
 }
 
 const exclusiveWorker =
@@ -188,13 +189,15 @@ const exclusiveWorker =
       'inv:no_overlapping_origin_lease',
       () => `${origin}: ${workerId} granted with a foreign mutation in flight`,
     )
-    const atGrant = w.quiesce.snapshotLease(w.runKey, lease.token).foreignMutationsInWindow
+    const atGrant = valueOf(w.quiesce.snapshotLease(w.runKey, lease.token)).foreignMutationsInWindow
     await yieldPoint()
     for (let hop = 0; hop < ownHops; hop += 1) {
-      const own = await w.quiesce.forRun(w.runKey).enterHop({
-        ...{ origin, leaseToken: lease.token, workerId: lease.owner, signal: w.runAbort.signal },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-      })
+      const own = valueOf(
+        await w.quiesce.forRun(w.runKey).enterHop({
+          ...{ origin, leaseToken: lease.token, workerId: lease.owner, signal: w.runAbort.signal },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+        }),
+      )
       await yieldPoint()
       own.release()
     }
@@ -223,10 +226,12 @@ const siblingMutation =
     w.stats.siblingMutations += 1
     bump(w.siblingsLive, origin, 1)
     bump(w.siblingsEntered, origin, 1)
-    const grant = await w.quiesce.enterHop({
-      ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
-      ...{ forkDial: null, mutating: true, signal: w.runAbort.signal },
-    })
+    const grant = valueOf(
+      await w.quiesce.enterHop({
+        ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
+        ...{ forkDial: null, mutating: true, signal: w.runAbort.signal },
+      }),
+    )
     check(
       holdersOf(w, origin).size === 0,
       'inv:no_overlapping_origin_lease',
@@ -243,10 +248,12 @@ const siblingMutation =
 const passiveRead =
   (w: PilotWorld, origin: string, workerId: string): SimTask =>
   async yieldPoint => {
-    const grant = await w.quiesce.enterHop({
-      ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
-      ...{ forkDial: null, mutating: false, signal: w.runAbort.signal },
-    })
+    const grant = valueOf(
+      await w.quiesce.enterHop({
+        ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
+        ...{ forkDial: null, mutating: false, signal: w.runAbort.signal },
+      }),
+    )
     await yieldPoint()
     grant.release()
   }

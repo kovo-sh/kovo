@@ -497,7 +497,7 @@ test('a failure settled while the batch still runs is recorded once, and keeps t
   await x.checked(1, PASS)
   const claimed = x.claim()
   const waiting = { branch: X, sha: shaOf(2), nonKernel: true, preEnqueue: { kind: 'unchecked' } }
-  assert.equal(mayJoinRetest(waiting, [{ nonKernel: true }], x.dir), true)
+  assert.equal(mayJoinRetest(waiting, x.dir), true)
   const row = { branch: X, sha: shaOf(1), status: 'GATE_FAILED' }
   assert.equal(settleFailedNow(row, { file: x.file, mainSha: MAIN }), true)
   const at = () => [...readBranchFailures(x.dir, X).lastFailedMs]
@@ -509,7 +509,7 @@ test('a failure settled while the batch still runs is recorded once, and keeps t
   await tick()
   x.settle(claimed, 'GATE_FAILED', { settledFailed: true })
   assert.deepEqual(at(), first)
-  assert.equal(mayJoinRetest(waiting, [{ nonKernel: true }], x.dir), false)
+  assert.equal(mayJoinRetest(waiting, x.dir), false)
 })
 
 test('an older time never moves a head back', t => {

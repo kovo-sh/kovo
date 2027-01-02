@@ -44,6 +44,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 
 const RUN = 'run-sealed'
 const ADMIN = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -586,7 +587,11 @@ describe('live egress judge', () => {
     assert.equal(app.seen.length, 0)
     const { goalRevision, scopeRevision } = storage.run(run.id)
     const task = { controller: new AbortController(), goalRevision, scopeRevision }
-    await planner.runPhase0IfNeeded(storage.run(run.id), task)
+    await planner.runPhase0IfNeeded(
+      storage.run(run.id),
+      task,
+      approvedOriginsSet(storage.run(run.id)),
+    )
     assert.ok(app.seen.includes('GET /'), 'the Phase-0 root probe reached the target')
 
     broker.disposeRun(run.id)

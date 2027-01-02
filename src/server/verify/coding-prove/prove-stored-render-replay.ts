@@ -13,12 +13,10 @@ import {
   PROVE_SETTLE_POLL_INTERVAL_MS,
 } from '../../run-safety-budgets.ts'
 import { roundHostClockSpan } from './prove-host-order.ts'
-import type { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal, HOST_SETTLE_TIMER } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { settleReadDigest } from './prove-settle-poll.ts'
-import type { NoAnswer } from './prove-transport-error.ts'
 
 /** A recorded stored step: its store and the render series behind it (never empty; the last read is the render). */
 export interface RecordedStoredStep {
@@ -114,12 +112,12 @@ function recordedLeadMs(state: RoundState, { store, reads }: RecordedStoredStep)
  * Replays `step`'s render through `read` (module doc). Past the recorded pace it stops at a read shaped like the recorded
  * render, or at two identical reads of anything else not pending (a failed job). A read without an answer ends it.
  */
-export async function replayStoredRender(
+export async function replayStoredRender<E>(
   state: RoundState,
   step: RecordedStoredStep,
   patience: ReplayPatience,
-  read: () => ReturnType<typeof sendExchange>,
-): Promise<Result<ReplayedRender, NoAnswer>> {
+  read: () => Promise<Result<RecordedProveExchange, E>>,
+): Promise<Result<ReplayedRender, E>> {
   // An aborted round's wait resolves early and its next read hop gets no answer (fail closed).
   const wait = (ms: number): Promise<void> =>
     HOST_SETTLE_TIMER.wait(ms, effectiveRoundSignal(state.signal))

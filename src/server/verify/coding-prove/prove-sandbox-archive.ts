@@ -9,7 +9,8 @@
 import { isUint8Array } from 'node:util/types'
 import { crc32 } from 'node:zlib'
 
-import { assertBodyBound, ProveHttpBodyError } from './prove-http-body.ts'
+import { flatMapResult, isErr, ok, type Result } from '../../core/fx/result.ts'
+import { type BodyNotBuilt, bodyNotBuilt, withinBodyBound } from './prove-http-body.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { hostBytes } from './prove-sandbox-host-bytes.ts'
 
@@ -49,7 +50,10 @@ export const TAR_LAYOUT: ArchiveLayout = {
  * size is checked against `requestBodyBytes` from the entry lengths before any name / data / archive bytes are
  * allocated: an oversized archive fails closed (`request_body_too_large`) instead of growing host memory.
  */
-export function archiveEntriesOf(raw: unknown, layout: ArchiveLayout): ArchiveEntryBytes[] {
+export function archiveEntriesOf(
+  raw: unknown,
+  layout: ArchiveLayout,
+): Result<ArchiveEntryBytes[], BodyNotBuilt> {
   if (!Array.isArray(raw)) throw new TypeError(`${layout.what}: entries must be an array`)
   const max = PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes
   const entries: { readonly name: string; readonly data: string | Uint8Array }[] = []
@@ -65,22 +69,23 @@ export function archiveEntriesOf(raw: unknown, layout: ArchiveLayout): ArchiveEn
       typeof e.data === 'string' ? Buffer.byteLength(e.data, 'utf8') : e.data.byteLength
     total += layout.entryBytes(Buffer.byteLength(e.name, 'utf8'), dataBytes)
     if (total > max) {
-      throw new ProveHttpBodyError(
+      return bodyNotBuilt(
         'request_body_too_large',
         `${layout.what}: the archive exceeds the ${max}-byte in-memory request body bound at entry ${i}`,
       )
     }
     entries.push({ name: e.name, data: e.data })
   }
-  return entries.map(e => ({
-    name: Buffer.from(e.name, 'utf8'),
-    data: typeof e.data === 'string' ? Buffer.from(e.data, 'utf8') : hostBytes(e.data),
-  }))
+  return ok(
+    entries.map(e => ({
+      name: Buffer.from(e.name, 'utf8'),
+      data: typeof e.data === 'string' ? Buffer.from(e.data, 'utf8') : hostBytes(e.data),
+    })),
+  )
 }
 
-function archiveEntryError(what: string, i: number, problem: string): ProveHttpBodyError {
-  return new ProveHttpBodyError('sandbox_api_misuse', `${what} entry ${i}: ${problem}`)
-}
+const entryRefused = (what: string, i: number, problem: string) =>
+  bodyNotBuilt('sandbox_api_misuse', `${what} entry ${i}: ${problem}`)
 
 /** DOS date 1980-01-01 (the ZIP epoch) at 00:00: a fixed timestamp keeps the archive byte-deterministic. */
 const ZIP_DOS_DATE_EPOCH = (1 << 5) | 1
@@ -104,14 +109,13 @@ function writeZipEntryFields(out: Buffer, at: number, e: ArchiveEntryBytes, crc:
 }
 
 /** A stored (uncompressed) ZIP: local headers + data, central directory, end-of-central-directory record. */
-export function buildZipArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
+export function buildZipArchive(
+  entries: readonly ArchiveEntryBytes[],
+): Result<Buffer, BodyNotBuilt> {
   // ZIP's u16 entry-count / name-length fields (no ZIP64): a value that does not fit is refused, never wrapped.
-  if (entries.length > 0xffff)
-    throw archiveEntryError('archive.zip', 0xffff, 'more than 65535 entries')
-  entries.forEach((e, i) => {
-    if (e.name.length > 0xffff)
-      throw archiveEntryError('archive.zip', i, 'name exceeds 65535 bytes')
-  })
+  if (entries.length > 0xffff) return entryRefused('archive.zip', 0xffff, 'more than 65535 entries')
+  const tooLong = entries.findIndex(e => e.name.length > 0xffff)
+  if (tooLong !== -1) return entryRefused('archive.zip', tooLong, 'name exceeds 65535 bytes')
   const size = entries.reduce((n, e) => n + ZIP_LAYOUT.entryBytes(e.name.length, e.data.length), 0)
   const out = Buffer.alloc(size + ZIP_EOCD_BYTES)
   const crcs = entries.map(e => crc32(e.data))
@@ -137,7 +141,7 @@ export function buildZipArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
   at = out.writeUInt16LE(entries.length, at)
   at = out.writeUInt32LE(centralBytes, at)
   out.writeUInt32LE(centralAt, at) // central directory offset; comment length stays 0
-  return out
+  return ok(out)
 }
 
 /** POSIX ustar `name` / `prefix` split of an exact path (`prefix + '/' + name`); `undefined` when none fits. */
@@ -152,12 +156,11 @@ function ustarPathOf(path: Buffer): { readonly name: Buffer; readonly prefix: Bu
 const octal = (n: number, digits: number) => `${n.toString(8).padStart(digits, '0')}\0`
 
 /** One 512-byte ustar header for a regular file (mode 0644, uid / gid / mtime 0: byte-deterministic). */
-function ustarHeader(e: ArchiveEntryBytes, i: number): Buffer {
-  if (e.name.includes(0))
-    throw archiveEntryError('archive.tar', i, 'a ustar name cannot contain NUL')
+function ustarHeader(e: ArchiveEntryBytes, i: number): Result<Buffer, BodyNotBuilt> {
+  if (e.name.includes(0)) return entryRefused('archive.tar', i, 'a ustar name cannot contain NUL')
   const path = ustarPathOf(e.name)
   if (path === undefined) {
-    throw archiveEntryError(
+    return entryRefused(
       'archive.tar',
       i,
       `the ${e.name.length}-byte name has no '/' splitting it into a <=155-byte ustar prefix + <=100-byte name`,
@@ -174,12 +177,19 @@ function ustarHeader(e: ArchiveEntryBytes, i: number): Buffer {
   let sum = 0
   for (const b of h) sum += b
   h.write(`${octal(sum, 6)} `, 148, 'latin1')
-  return h
+  return ok(h)
 }
 
 /** A POSIX ustar archive: header + 512-padded data per entry, then two zero end-of-archive blocks. */
-export function buildTarArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
-  const headers = entries.map(ustarHeader)
+export function buildTarArchive(
+  entries: readonly ArchiveEntryBytes[],
+): Result<Buffer, BodyNotBuilt> {
+  const headers: Buffer[] = []
+  for (const [i, e] of entries.entries()) {
+    const header = ustarHeader(e, i)
+    if (isErr(header)) return header
+    headers.push(header.value)
+  }
   const size = entries.reduce((n, e) => n + TAR_LAYOUT.entryBytes(e.name.length, e.data.length), 0)
   const out = Buffer.alloc(size + TAR_LAYOUT.trailerBytes)
   let at = 0
@@ -188,7 +198,7 @@ export function buildTarArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
     e.data.copy(out, at)
     at += tarPaddedBytes(e.data.length)
   })
-  return out
+  return ok(out)
 }
 
 /** The entries of a stored ZIP this module may have built, read off its local headers (untrusted until rebuilt). */
@@ -243,20 +253,27 @@ const archiveBytesOf = (layout: ArchiveLayout, entries: readonly ArchiveEntryByt
 /**
  * `archive` rebuilt with every entry name and data mapped by `map`, or `undefined` when its bytes are not exactly what
  * `archive.zip` / `archive.tar` builds from its own entries (see the module header). An entry the format cannot hold, or
- * an archive past the request body bound, is refused by name.
+ * an archive past the request body bound, is refused by name; the first entry `map` cannot build ends it.
  */
 export function remapHostArchive(
   archive: Buffer,
-  map: (bytes: Buffer) => Buffer,
-): Buffer | undefined {
+  map: (bytes: Buffer) => Result<Buffer, BodyNotBuilt>,
+): Result<Buffer, BodyNotBuilt> | undefined {
   for (const { layout, read, build } of HOST_ARCHIVES) {
     const entries = read(archive)
     // The exact size first: a body that only starts like an archive is never rebuilt.
     if (entries.length === 0 || archiveBytesOf(layout, entries) !== archive.length) continue
-    if (!build(entries).equals(archive)) continue
-    const mapped = entries.map(e => ({ name: map(e.name), data: map(e.data) }))
-    assertBodyBound(archiveBytesOf(layout, mapped))
-    return build(mapped)
+    const again = build(entries)
+    if (isErr(again) || !again.value.equals(archive)) continue
+    const mapped: ArchiveEntryBytes[] = []
+    for (const e of entries) {
+      const name = map(e.name)
+      if (isErr(name)) return name
+      const data = map(e.data)
+      if (isErr(data)) return data
+      mapped.push({ name: name.value, data: data.value })
+    }
+    return flatMapResult(withinBodyBound(archiveBytesOf(layout, mapped)), () => build(mapped))
   }
   return undefined
 }
