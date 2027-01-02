@@ -26,7 +26,8 @@ function tempHome(t) {
 }
 
 async function goesOn(commands) {
-  for (const command of commands) assert.deepEqual(await command(), { checked: true, active: [] })
+  for (const command of commands)
+    assert.deepEqual(await command(), { checked: true, active: [], kept: [] })
 }
 async function isRefused(commands) {
   for (const command of commands)

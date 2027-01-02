@@ -235,11 +235,8 @@ function commandsAt(t: TestContext, workspace: () => unknown) {
     })
     const config = resolveStackConfig(ctx, home)
     return refuseWhileScanning(ctx, config, flags, { ...words, say: () => {} }).then(
-      (scans: { active: unknown[] }) =>
-        [
-          `goes on, ${scans.active.length} cut off.`,
-          ...ctx.labNews.map((n: { message: string }) => n.message),
-        ].join(' '),
+      ({ active, kept }: { active: unknown[]; kept: { message: string }[] }) =>
+        [`goes on, ${active.length} cut off.`, ...kept.map(({ message }) => message)].join(' '),
       (error: Error & { hint: string }) => `refused: ${error.message}. ${error.hint}`,
     )
   }
@@ -406,7 +403,7 @@ for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.e
       (await interruptedScans(ctx, home)).kind,
     ]
     if (isOff) {
-      assert.deepEqual(await upgrade(), { checked: true, active: [] })
+      assert.deepEqual(await upgrade(), { checked: true, active: [], kept: [] })
       // The second one cannot ask Docker, which is what does not work there.
       assert.deepEqual(kinds, ['none', 'unknown'])
       return

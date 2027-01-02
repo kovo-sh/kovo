@@ -3,8 +3,8 @@ import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
 import { databaseWork } from './server-refusal.mjs'
-import { tellLabNews } from './lab-news.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
+import { isScanAtWork } from './scan-record.mjs'
 import {
   engineHome, ManagedEngineError, readContainerSessionToken, runStackDocker, stackRuntime, UsersDockerDownError,
 } from './stack-engine.mjs'
@@ -148,6 +148,11 @@ export async function detectActiveScans(ctx, config, flags = {}) {
  *   a sign-in is what it lacks; `docker`: what Docker says about a server that does not answer, as a sentence
  */
 
+/**
+ * @typedef {ScansSeen & { kept: import('./lab-news.mjs').LabNews[] }} ScansRefused `active`: without the scans that the command keeps;
+ *   `kept`: what its answer says of those
+ */
+
 /** @type {ScansSeen} */
 const NO_SCANS = { checked: true, active: [] }
 
@@ -192,7 +197,7 @@ function goOnWith({ id, status }) {
 function whyInTheWay({ id, status, work }, line) {
   switch (work) {
     case 'under_way':
-      return status === 'running'
+      return status === 'running' || status === 'waiting'
         ? `Wait for ${id} with ${line(['wait', id])}.`
         : `The last work of ${id} ends by itself: try again in a moment.`
     case 'untold':
@@ -210,10 +215,18 @@ function whyInTheWay({ id, status, work }, line) {
  * @param {object} ctx @param {object} config @param {{ url?: string, dir?: string, json?: boolean, force?: boolean }} flags
  * @param {{ verb: string, doing: string, does: string, keeps: boolean, say: (line: string) => void }} words the command, as in "upgrade",
  *   "upgrading" and "Upgrading restarts Kovo"; `keeps`: a scan that only waits is the same afterwards, so it does not stop the command
- * @returns {Promise<ScansSeen>} `active`: without the scans that the command keeps
+ * @param {ScansRefused | null} [earlier] what this said before a download: a scan can have started or gone on since. It stands when the
+ *   server cannot be asked now, as one that the download has just started with its Docker
+ * @returns {Promise<ScansRefused>}
  */
-export async function refuseWhileScanning(ctx, config, flags, { verb, doing, does, keeps, say }) {
-  const seen = await detectActiveScans(ctx, config, flags)
+export async function refuseWhileScanning(ctx, config, flags, { verb, doing, does, keeps, say }, earlier = null) {
+  const now = await detectActiveScans(ctx, config, flags)
+  if (earlier?.checked && !now.checked) return earlier
+  // A `kovo scan` that has made its run approves the scope itself, in a moment.
+  const isStarting = (/** @type {OpenRun} */ { id, status }) => status === 'waiting' && isScanAtWork(config.home, id)
+  const seen = now.checked
+    ? { ...now, active: now.active.map(run => (isStarting(run) ? { ...run, work: /** @type {const} */ ('under_way') } : run)) }
+    : now
   const isKept = (/** @type {OpenRun} */ run) => keeps && run.work === 'none'
   const scans = seen.checked ? { ...seen, active: seen.active.filter(run => !isKept(run)) } : seen
   const here = [...['dir', 'url'].flatMap(name => (flags[name] ? [`--${name}`, flags[name]] : [])), ...(flags.json ? ['--json'] : [])]
@@ -243,10 +256,7 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
     }
     say(`[kovo] --force: ${doing} without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
   }
-  const kept = seen.active.filter(isKept)
-  if (kept.length) {
-    const ways = kept.map(run => `${named(run)} with ${line(goOnWith(run))}`).join(', ')
-    tellLabNews(ctx, [{ code: 'scans_kept', message: `Kovo keeps each scan that only waits: go on afterwards with ${ways}.` }])
-  }
-  return scans
+  const ways = seen.active.filter(isKept).map(run => `${named(run)} with ${line(goOnWith(run))}`).join(', ')
+  const kept = ways ? [{ code: 'scans_kept', message: `Kovo keeps each scan that only waits: go on afterwards with ${ways}.` }] : []
+  return { ...scans, kept }
 }
