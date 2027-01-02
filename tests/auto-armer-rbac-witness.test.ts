@@ -28,6 +28,7 @@ import { custodyStamps } from './helpers/live-denial-sequential.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -109,7 +110,7 @@ describe('Phase-0 transcript backfill', () => {
       credKey: 'member',
       tenant: 'acme',
       dispatchedAfter: 0,
-      requestHeaders: member.requestHeaders,
+      requestHeaders: sentHeadersOf(member.requestHeaders),
       responseHeaders: JSON_HDR,
       responseBody: member.rawResponseBody,
       ...custodyStamps({ factLogSeq: 1, sessionGeneration: 'g1' }),

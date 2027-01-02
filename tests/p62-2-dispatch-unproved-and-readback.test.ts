@@ -19,6 +19,7 @@ import {
   type FixtureReply,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 useAuthzLoopbackHost()
@@ -48,6 +49,7 @@ async function refusedRound(
       exchangeId: `run-${i}`,
       ...{ origin, method: 'PUT', pathAndQuery: path, status, credKey: persona, tenant: 'org-a' },
       dispatchedAfter: 0,
+      requestHeaders: sentHeadersOf({}),
       responseBody: '{"id":"ws_1"}',
       session: { kind: 'unattested' },
       hostOrder: { kind: 'unsequenced' },

@@ -10,6 +10,7 @@ import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import type { BrokerExchangeResult, BrokerWebsocketResult } from './broker.ts'
 import { wsExchangeCredentialFields } from './broker-ws-plane1-custody.ts'
 import { BrokerDenied, brokerHeaderFields } from './broker-types.ts'
+import { webSocketSentHeaders } from './broker-outbound-request-plane.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
 
 /** Maximum `bodyPreview` length on every projected `BrokerExchangeResult`. */
@@ -66,10 +67,7 @@ export function websocketResultToExchange(result: BrokerWebsocketResult): Broker
     personaHandle: result.personaHandle,
     status,
     mediaType: 'text/plain',
-    reqHeaders: brokerHeaderFields({
-      origin: result.originHeader ?? '',
-      ...(sent ? { 'x-kovo-ws-sent-frames': String(result.sentFrames) } : {}),
-    }),
+    reqHeaders: webSocketSentHeaders(result.originHeader ?? '', sent ? result.sentFrames : null),
     respHeaders: brokerHeaderFields(result.upgradeHeaders),
     setCookies: [],
     bodyPreview: body.slice(0, bodyPreviewLimit),

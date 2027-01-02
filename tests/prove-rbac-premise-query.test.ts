@@ -53,6 +53,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_5e2a9c7f1d3b4a6c8e0f2d4b6a8c0e1f'
@@ -140,7 +141,7 @@ function entityLedger(): ProveRoleWitnessPort {
       status: o.status ?? 200,
       credKey: who,
       tenant: 'tenant-a',
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(o.body ?? { id: 'prj-owner-77', name: 'roadmap' }),
       attestedAuthHeaders: ['cookie'],

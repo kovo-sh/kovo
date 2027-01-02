@@ -24,6 +24,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_3f1c9a7e5d2b4c6a8e0f1d3b5a7c9e2f'
@@ -152,7 +153,7 @@ describe('tenant-wide RBAC settlement: a served lower-role write', () => {
         status: 200,
         credKey: who,
         tenant: 'tenant-a',
-        requestHeaders: { accept: 'application/json' },
+        requestHeaders: sentHeadersOf({ accept: 'application/json' }),
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: JSON.stringify({ id: 'prj-owner-77', name: 'roadmap' }),
         attestedAuthHeaders: ['cookie'],

@@ -38,6 +38,7 @@ import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -472,7 +473,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
         personaHandle: ex.personaHandle,
         status: ex.status,
         mediaType: ex.mediaType,
-        reqHeaders: ex.reqHeaders,
+        reqHeaders: sentHeaderFields(ex.reqHeaders),
         respHeaders: ex.respHeaders,
         body: ex.body,
         extent: 'whole',
@@ -719,7 +720,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
         personaHandle: ex.personaHandle,
         status: ex.status,
         mediaType: ex.mediaType,
-        reqHeaders: ex.reqHeaders,
+        reqHeaders: sentHeaderFields(ex.reqHeaders),
         respHeaders: ex.respHeaders,
         body: ex.body,
         extent: 'whole',

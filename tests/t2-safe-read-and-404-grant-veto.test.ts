@@ -41,6 +41,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -333,7 +334,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
       }
       const exch = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `t2b:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, exch)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(exch))
       recordedIds.add(exchangeId)
       const wire =
         actor === 'anonymous'
