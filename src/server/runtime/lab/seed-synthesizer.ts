@@ -16,20 +16,17 @@
  * Every observation passes through `seed-symbolic-recorder.ts` (host-minted AND app-issued values registered as
  * needles before the text is returned). A proposed recipe is accepted ONLY after the clean-room gate: the injected
  * lifecycle discards the dirty stack and boots a fresh one, then the real `$0` `applySeedRecipe` + `verifySeededState`
- * run and `assertRecipeSecretFree` re-checks the bytes. A failed replay feeds its typed drift site back as a host fact.
+ * run on its exact bytes (the apply parses them through the secret-free gate). A failed replay feeds its typed drift site back as a host fact.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import {
-  assertRecipeSecretFree,
-  parseSeedRecipe,
-  type SeedRecipeStep,
-} from '../../../domain/seed-recipe.ts'
+import { parseSeedRecipe, type SeedRecipeStep } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { isErr, type Result } from '../../core/fx/result.ts'
+import { isErr, mapResult, type Result } from '../../core/fx/result.ts'
 import { applySeedRecipe, type SeedApplyInput } from './seed-apply.ts'
+import type { SeedDrift } from './seed-apply-drift.ts'
 import {
   renderSeedSynthDossier,
   renderSeedSynthHostFacts,
@@ -41,8 +38,6 @@ import {
 } from './seed-synthesizer-prompt.ts'
 import {
   createSeedSymbolicRecorder,
-  driftSiteOf,
-  type SeedDriftSite,
   type SeedExploreObservation,
   type SeedRecipeDraft,
   type SeedSymbolicRecorder,
@@ -114,9 +109,15 @@ export interface SeedCleanRoomStack {
   dispose(): Promise<void>
 }
 
-/** Clean-room lifecycle: discard the dirty stack, boot a fresh stack for `recipeText` (boot env set at `t=0`). */
+/**
+ * Clean-room lifecycle: discard the dirty stack, boot a fresh stack for `recipeText` (boot env set at `t=0`). A drift: the
+ * boot env of the recipe cannot be resolved.
+ */
 export interface SeedCleanRoomPort {
-  bootFresh(req: { recipeText: string; signal: AbortSignal }): Promise<SeedCleanRoomStack>
+  bootFresh(req: {
+    recipeText: string
+    signal: AbortSignal
+  }): Promise<Result<SeedCleanRoomStack, SeedDrift>>
 }
 
 /** Operator governance: USD budget, wall-clock timeout, abort signal, and the clock they are measured on. */
@@ -175,7 +176,7 @@ export type SeedSynthStopReason =
 
 /** The run's last unresolved clean-room replay drift (`message` redacted of every recorded secret). */
 export interface SeedSynthLastDrift {
-  readonly stage: SeedDriftSite['stage']
+  readonly stage: SeedDrift['stage']
   readonly reason: string
   readonly path: string
   readonly message: string
@@ -289,15 +290,14 @@ export const SEED_SYNTH_TOOL_SCHEMAS: readonly SeedSynthToolSchema[] = SEED_SYNT
 )
 
 interface VerifiedGate {
-  readonly kind: 'verified'
   readonly recipeText: string
   readonly report: SeedVerifyReport
 }
-type GateOutcome = VerifiedGate | { readonly kind: 'drift'; readonly site: SeedDriftSite }
+type GateOutcome = Result<VerifiedGate, SeedDrift>
 
 interface LoopState {
   draft: SeedRecipeDraft | null
-  lastDriftSite: SeedDriftSite | null
+  lastDriftSite: SeedDrift | null
   verifiedPersonas: number
   verifiedPrivateObjects: number
   accepted: VerifiedGate | null
@@ -320,22 +320,20 @@ function hashHead(messages: readonly SeedSynthMessage[]): string {
   return createHash('sha256').update(JSON.stringify(head), 'utf8').digest('hex')
 }
 
-/** Clean-room `$0` gate: fresh stack -> applySeedRecipe -> verifySeededState -> assertRecipeSecretFree. */
+/** Clean-room `$0` gate: fresh stack -> applySeedRecipe (schema + secret-free gate) -> verifySeededState. */
 async function cleanRoomGate(
   port: SeedCleanRoomPort,
   recipeText: string,
   signal: AbortSignal,
 ): Promise<GateOutcome> {
-  const stack = await port.bootFresh({ recipeText, signal })
+  const booted = await port.bootFresh({ recipeText, signal })
+  if (isErr(booted)) return booted
+  const stack = booted.value
   try {
     const state = await applySeedRecipe({ ...stack.applyInput, recipeText, signal })
-    const report = await verifySeededState(state)
-    assertRecipeSecretFree(JSON.parse(recipeText) as unknown)
-    return { kind: 'verified', recipeText, report }
-  } catch (err) {
-    const site = driftSiteOf(err)
-    if (site === null) throw err
-    return { kind: 'drift', site }
+    if (isErr(state)) return state
+    const report = await verifySeededState(state.value)
+    return mapResult(report, value => ({ recipeText, report: value }))
   } finally {
     await stack.dispose()
   }
@@ -349,15 +347,9 @@ async function proposeRecipe(
   stepIds: readonly string[],
   signal: AbortSignal,
 ): Promise<GateOutcome> {
-  let recipeText: string
-  try {
-    recipeText = recorder.compile(input.dossier.pin, draft, stepIds).recipeText
-  } catch (err) {
-    const site = driftSiteOf(err)
-    if (site === null) throw err
-    return { kind: 'drift', site }
-  }
-  return cleanRoomGate(input.cleanRoom, recipeText, signal)
+  const compiled = recorder.compile(input.dossier.pin, draft, stepIds)
+  if (isErr(compiled)) return compiled
+  return cleanRoomGate(input.cleanRoom, compiled.value.recipeText, signal)
 }
 
 /** Validates `{ boot, personas, objects }` (+ optional steps) through the one recipe schema + secret-free gate. */
@@ -382,26 +374,20 @@ async function submitToCleanRoom(
   signal: AbortSignal,
 ): Promise<string> {
   const revision = loop.revision
-  let gate: GateOutcome
-  try {
-    gate = await proposeRecipe(input, recorder, draft, stepIds, signal)
-  } catch (err) {
-    const site = driftSiteOf(err)
-    if (site === null) throw err
-    gate = { kind: 'drift', site }
-  }
+  const gate = await proposeRecipe(input, recorder, draft, stepIds, signal)
   loop.gatedRevision = revision
-  if (gate.kind === 'drift') {
+  if (isErr(gate)) {
     loop.counters['seed.synthesize.clean_replay_drift'] += 1
-    loop.lastDriftSite = gate.site
-    return recorder.redact(JSON.stringify({ ok: false, drift: gate.site }))
+    loop.lastDriftSite = gate.error
+    return recorder.redact(JSON.stringify({ ok: false, drift: gate.error }))
   }
+  const { report } = gate.value
   loop.counters['seed.synthesize.clean_replay_verified'] += 1
   loop.lastDriftSite = null
-  loop.verifiedPersonas = gate.report.counters['seed.verify.whoami_distinct_ok']
-  loop.verifiedPrivateObjects = gate.report.counters['seed.verify.owner_readback_ok']
-  loop.accepted = gate
-  return JSON.stringify({ ok: true, accepted: true, verify: gate.report.counters })
+  loop.verifiedPersonas = report.counters['seed.verify.whoami_distinct_ok']
+  loop.verifiedPrivateObjects = report.counters['seed.verify.owner_readback_ok']
+  loop.accepted = gate.value
+  return JSON.stringify({ ok: true, accepted: true, verify: report.counters })
 }
 
 async function dispatchTool(
@@ -415,50 +401,37 @@ async function dispatchTool(
     return recorder.redact(`TOOL_ARGS_MALFORMED: ${call.tool}: ${call.error}`)
   const tool = SEED_SYNTH_TOOL_NAMES.find(name => name === call.tool)
   if (tool === undefined) return `TOOL_UNKNOWN: ${call.tool}`
-  const drift = (site: SeedDriftSite): string =>
+  const drift = (site: SeedDrift): string =>
     recorder.redact(JSON.stringify({ ok: false, drift: site }))
-  const guarded = async (body: () => Promise<string>): Promise<string> => {
-    try {
-      return await body()
-    } catch (err) {
-      const site = driftSiteOf(err)
-      if (site === null) throw err
-      return drift(site)
-    }
-  }
   switch (tool) {
     case 'set_draft': {
       const args = setDraftArgs.safeParse(call.arguments)
       if (!args.success) return argsIssue(tool, args.error)
-      return guarded(async () => {
-        const recipe = parseDraft(input, args.data, [])
-        loop.draft = { boot: recipe.boot, personas: recipe.personas, objects: recipe.objects }
-        loop.revision += 1
-        return JSON.stringify({
-          ok: true,
-          personas: recipe.personas.length,
-          objects: recipe.objects.length,
-        })
-      })
+      const parsed = parseDraft(input, args.data, [])
+      if (isErr(parsed)) return drift(parsed.error)
+      const { boot, personas, objects } = parsed.value
+      loop.draft = { boot, personas, objects }
+      loop.revision += 1
+      return JSON.stringify({ ok: true, personas: personas.length, objects: objects.length })
     }
     case 'run_step': {
       const args = runStepArgs.safeParse(call.arguments)
       if (!args.success) return argsIssue(tool, args.error)
       const draft = loop.draft
       if (draft === null) return 'DRAFT_REQUIRED: call set_draft with at least one persona first'
-      return guarded(async () => {
-        const [step] = parseDraft(input, { ...draft, objects: [] }, [args.data.step]).steps
-        if (step === undefined) throw new Error('parsed run_step probe lost its step')
-        if (recorder.hasStep(step.id))
-          return `STEP_ID_REUSED: ${step.id} is already recorded; use a fresh id`
-        const raw = await input.explore.runStep({ step, draft, signal })
-        const view = recorder.observe(step, raw)
-        if (raw.kind === 'completed') {
-          loop.counters['seed.synthesize.steps_recorded'] += 1
-          loop.revision += 1
-        }
-        return view
-      })
+      const parsed = parseDraft(input, { ...draft, objects: [] }, [args.data.step])
+      if (isErr(parsed)) return drift(parsed.error)
+      const [step] = parsed.value.steps
+      if (step === undefined) throw new Error('parsed run_step probe lost its step')
+      if (recorder.hasStep(step.id))
+        return `STEP_ID_REUSED: ${step.id} is already recorded; use a fresh id`
+      const raw = await input.explore.runStep({ step, draft, signal })
+      const view = recorder.observe(step, raw)
+      if (raw.kind === 'completed') {
+        loop.counters['seed.synthesize.steps_recorded'] += 1
+        loop.revision += 1
+      }
+      return view
     }
     case 'declare_need': {
       const args = declareNeedArgs.safeParse(call.arguments)
@@ -653,23 +626,32 @@ export async function synthesizeSeedRecipe(
         }),
       ),
     })
-    if (result.calls.length === 0) {
-      const draft = loop.draft
-      if (draft !== null && settleFinalizeDue(recorder, loop)) {
-        const content = await settleFinalize(input, recorder, loop, draft, signal)
-        messages.push({ role: 'user', content })
-        if (loop.accepted !== null) outcome = acceptedOutcome(input, loop.accepted)
-        continue
+    try {
+      if (result.calls.length === 0) {
+        const draft = loop.draft
+        if (draft !== null && settleFinalizeDue(recorder, loop)) {
+          const content = await settleFinalize(input, recorder, loop, draft, signal)
+          messages.push({ role: 'user', content })
+          if (loop.accepted !== null) outcome = acceptedOutcome(input, loop.accepted)
+          continue
+        }
+        // A settle after a verified declare_need is the structured "cannot automate" exit, not a silent stop.
+        outcome =
+          recorder.needs().length > 0
+            ? { kind: 'needs_declared' }
+            : { kind: 'ended_without_recipe' }
+        break
       }
-      // A settle after a verified declare_need is the structured "cannot automate" exit, not a silent stop.
-      outcome =
-        recorder.needs().length > 0 ? { kind: 'needs_declared' } : { kind: 'ended_without_recipe' }
+      for (const call of result.calls) {
+        const content = await dispatchTool(input, recorder, loop, call, signal)
+        messages.push({ role: 'tool', name: call.callId, content })
+        if (loop.accepted !== null) break
+      }
+    } catch (err) {
+      // `signal` stops a seed request by throwing its reason: the operator's abort, or the end of the timeout.
+      if (!signal.aborted || err !== signal.reason) throw err
+      outcome = governance.signal.aborted ? { kind: 'aborted' } : { kind: 'timeout' }
       break
-    }
-    for (const call of result.calls) {
-      const content = await dispatchTool(input, recorder, loop, call, signal)
-      messages.push({ role: 'tool', name: call.callId, content })
-      if (loop.accepted !== null) break
     }
     if (loop.accepted !== null) outcome = acceptedOutcome(input, loop.accepted)
   }

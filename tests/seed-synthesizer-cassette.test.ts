@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { parseSeedRecipe, type SeedRecipeStep } from '../src/domain/seed-recipe.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
   createSeedSymbolicRecorder,
@@ -28,6 +29,7 @@ import {
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { err, ok } from '../src/server/core/fx/result.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -184,7 +186,7 @@ async function cleanRoomPort(
           nowMs: () => Date.now(),
         },
       )
-      return {
+      return ok({
         applyInput: {
           applyKey: `clean-room-${boots}`,
           observedPin: PIN,
@@ -195,7 +197,7 @@ async function cleanRoomPort(
           browser: { kind: 'unavailable', reason: 'no browser hook in cassette' },
         },
         dispose: async () => {},
-      }
+      })
     },
   }
 }
@@ -387,7 +389,7 @@ describe('c57 seed synthesizer cassette', () => {
     for (const [name, value] of Object.entries(RAW))
       assert.ok(!recipeText.includes(value), `raw ${name} in recipe`)
     assert.deepEqual(
-      parseSeedRecipe(JSON.parse(recipeText)).steps.map(s => s.id),
+      seedOk(parseSeedRecipe(JSON.parse(recipeText))).steps.map(s => s.id),
       ['signup-alice', 'signup-bob', 'note-a'],
     )
 
@@ -438,12 +440,14 @@ describe('c57 seed synthesizer cassette', () => {
 
   it('compile rejects a recipe that carries a registered app-issued value literally', async () => {
     const recorder = createSeedSymbolicRecorder()
-    const { boot, personas, objects, steps } = parseSeedRecipe({
-      version: 1,
-      pin: PIN,
-      ...DRAFT,
-      steps: [signup('alice', 'acme', 'alice.session')],
-    })
+    const { boot, personas, objects, steps } = seedOk(
+      parseSeedRecipe({
+        version: 1,
+        pin: PIN,
+        ...DRAFT,
+        steps: [signup('alice', 'acme', 'alice.session')],
+      }),
+    )
     const step = steps[0] as SeedRecipeStep
     const raw = await dirtyStack.runStep({
       step,
@@ -452,10 +456,9 @@ describe('c57 seed synthesizer cassette', () => {
     })
     assert.ok(!recorder.observe(step, raw).includes(RAW.sessionA))
     const leaky = { boot: { env: { RESUME: RAW.sessionA } }, personas, objects }
-    assert.throws(() => recorder.compile(PIN, leaky, ['signup-alice']), {
-      reason: 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN',
-      path: '$.boot.env.RESUME',
-    })
+    const leak = seedDriftOf(recorder.compile(PIN, leaky, ['signup-alice']))
+    assert.equal(leak.reason, 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN')
+    assert.equal(leak.path, '$.boot.env.RESUME')
     assert.equal(recorder.redactExact(`boot ${RAW.sessionA}`), 'boot $ref(capture:alice.session)')
   })
 

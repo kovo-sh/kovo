@@ -11,17 +11,14 @@ import {
   collectRecipeRefs,
   containsHostMarkerLiteral,
   type SeedRecipe,
+  type SeedRecipeDriftReason,
   type SeedRecipeObject,
-  SeedRecipeDriftError,
+  type SeedRecipeResult,
+  seedDrift,
 } from '../../../domain/seed-recipe.ts'
 
-function partitionError(
-  reason: SeedRecipeDriftError['reason'],
-  path: string,
-  detail: string,
-): SeedRecipeDriftError {
-  return new SeedRecipeDriftError('canary_partition', reason, path, detail)
-}
+const partitionDrift = (reason: SeedRecipeDriftReason, path: string, detail: string) =>
+  seedDrift('canary_partition', reason, path, detail)
 
 /** Every `$ref(mint:canary:…)` slot under `node`, with its JSON path. */
 function canaryRefs(
@@ -39,34 +36,34 @@ function canaryRefs(
  * Validates the canary partition of a parsed recipe: shared objects carry no canary (ref or literal marker), and every
  * canary ref anywhere in the recipe targets a declared private object owned by a persona with the same `tenantRef`.
  */
-export function validateRecipeCanaryPartition(recipe: SeedRecipe): void {
+export function validateRecipeCanaryPartition(recipe: SeedRecipe): SeedRecipeResult<void> {
   const personas = new Map(recipe.personas.map(p => [p.handle, p]))
   const objects = new Map<string, { index: number; obj: SeedRecipeObject }>(
     recipe.objects.map((obj, index) => [obj.slug, { index, obj }]),
   )
 
-  recipe.objects.forEach((obj, index) => {
+  for (const [index, obj] of recipe.objects.entries()) {
     const path = `$.objects[${index}]`
     switch (obj.visibility) {
       case 'shared':
         if (canaryRefs(obj, path).length > 0 || containsHostMarkerLiteral(obj))
-          throw partitionError(
+          return partitionDrift(
             'SHARED_OBJECT_CANARY_FORBIDDEN',
             path,
             'shared objects are readable by their audience by design and must not hold a tenancy canary',
           )
-        return
+        break
       case 'private':
-        return
+        break
       default:
         return assertNever(obj, 'Unhandled seed object visibility')
     }
-  })
+  }
 
   for (const ref of canaryRefs(recipe, '$')) {
     const target = objects.get(ref.slug)
     if (!target)
-      throw partitionError(
+      return partitionDrift(
         'CANARY_OBJECT_UNDECLARED',
         ref.path,
         'canary slug names no declared seed object',
@@ -74,7 +71,7 @@ export function validateRecipeCanaryPartition(recipe: SeedRecipe): void {
     const { obj, index } = target
     switch (obj.visibility) {
       case 'shared':
-        throw partitionError(
+        return partitionDrift(
           'SHARED_OBJECT_CANARY_FORBIDDEN',
           ref.path,
           `canary targets shared object $.objects[${index}]`,
@@ -82,13 +79,13 @@ export function validateRecipeCanaryPartition(recipe: SeedRecipe): void {
       case 'private': {
         const tenantRef = personas.get(obj.ownerHandle)?.tenantRef ?? null
         if (tenantRef === null)
-          throw partitionError(
+          return partitionDrift(
             'PRIVATE_CANARY_REQUIRES_TENANT_REF',
             ref.path,
             `owner of $.objects[${index}] has no tenantRef; the canary would never reach the mint ledger`,
           )
         if (tenantRef !== ref.tenant)
-          throw partitionError(
+          return partitionDrift(
             'CANARY_TENANT_MISMATCH',
             ref.path,
             `canary tenant differs from the owner tenantRef of $.objects[${index}]`,
@@ -99,4 +96,5 @@ export function validateRecipeCanaryPartition(recipe: SeedRecipe): void {
         return assertNever(obj, 'Unhandled seed object visibility')
     }
   }
+  return { ok: true, value: undefined }
 }
