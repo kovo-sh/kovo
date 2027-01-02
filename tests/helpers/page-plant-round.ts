@@ -99,7 +99,6 @@ export function pagePlantRound(opts: PagePlantOptions) {
   const browser = {
     openLivePage: unexpectedRuntimeLivePage,
     visitPage,
-    runSession: () => Promise.reject(new Error('page-plant: no session is driven')),
   }
   const core = testProveHostCore({
     runId: 'run-page-plant',

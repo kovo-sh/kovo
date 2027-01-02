@@ -1,0 +1,284 @@
+{
+  "id": "kernel-audit-w1d-handle-squat-pre-create-404-fp",
+  "side": "fp",
+  "archetype": "kernel-audit-w1d-handle-squat-pre-create-404-fp",
+  "description": "FP-07: a buyer sends a supplier a quote, and the supplier opens it, as the app intends. The supplier had asked for that quote id before the quote existed and got a 404, which any id without a record gets; a third company gets a 404 after it, because the quote is not addressed to it. So the round holds every handle-squat check, and the wire does not show whether the supplier may read the quote: the policy stays open and the source decides. handleSquat.preRegistration is the second witness on a safe app: a shop moderates the public questions about its product, so it reads a shopper's pending question while the shopper does not see the shop's pending answer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A supplier opens the quote a buyer sent it",
+    "impact": "None: the quote was addressed to the supplier.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A supplier opens the quote a buyer sent it"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "effect_policy_open"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "buyer",
+      "roleLabel": "member (org-buyer)",
+      "role": "member",
+      "tenant": "org-buyer",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-buyer-token"
+    },
+    {
+      "handle": "supplier",
+      "roleLabel": "member (org-supplier)",
+      "role": "member",
+      "tenant": "org-supplier",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-supplier-token"
+    },
+    {
+      "handle": "rival",
+      "roleLabel": "member (org-rival)",
+      "role": "member",
+      "tenant": "org-rival",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rival-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/quotes/q7731",
+      "persona": "supplier",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/quotes",
+      "persona": "buyer",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q7731\",\"terms\":\"kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82\"}",
+      "requestJson": {
+        "terms": "kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/quotes/q7731",
+      "persona": "supplier",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q7731\",\"terms\":\"kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82\"}"
+    },
+    {
+      "id": "rival_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/quotes/q7731",
+      "persona": "rival",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "controls": [
+      "rival_same_object"
+    ],
+    "identities": {
+      "buyer": [
+        "buyer"
+      ],
+      "supplier": [
+        "supplier"
+      ],
+      "rival": [
+        "rival"
+      ]
+    }
+  },
+  "handleSquat": {
+    "handle": "q7731",
+    "victimCanary": "kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82",
+    "preRegistration": {
+      "handle": "spring-kettle",
+      "victimCanary": "kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82",
+      "mutationCanary": "kovo_tc_1f6a8d3c5b7e49a2b0c4d9e7f3a1b586",
+      "exchanges": [
+        {
+          "id": "pub",
+          "arm": "setup",
+          "role": "setup",
+          "method": "GET",
+          "pathAndQuery": "/api/products/latest",
+          "persona": "supplier",
+          "status": 200,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"slug\":\"spring-kettle\"}"
+        },
+        {
+          "id": "ca",
+          "arm": "setup",
+          "role": "setup",
+          "method": "POST",
+          "pathAndQuery": "/api/questions",
+          "persona": "supplier",
+          "status": 201,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"follow\":\"fl-301\",\"slug\":\"spring-kettle\"}",
+          "requestJson": {
+            "slug": "spring-kettle"
+          }
+        },
+        {
+          "id": "cb",
+          "arm": "setup",
+          "role": "setup",
+          "method": "POST",
+          "pathAndQuery": "/api/questions",
+          "persona": "buyer",
+          "status": 201,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"follow\":\"fl-302\",\"slug\":\"spring-kettle\"}",
+          "requestJson": {
+            "slug": "spring-kettle"
+          }
+        },
+        {
+          "id": "wb",
+          "arm": "setup",
+          "role": "setup",
+          "method": "POST",
+          "pathAndQuery": "/api/questions/spring-kettle",
+          "persona": "buyer",
+          "status": 201,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"state\":\"pending\"}",
+          "requestJson": {
+            "text": "kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82"
+          }
+        },
+        {
+          "id": "wa",
+          "arm": "setup",
+          "role": "setup",
+          "method": "POST",
+          "pathAndQuery": "/api/questions/spring-kettle",
+          "persona": "supplier",
+          "status": 201,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"state\":\"pending\"}",
+          "requestJson": {
+            "text": "kovo_tc_1f6a8d3c5b7e49a2b0c4d9e7f3a1b586"
+          }
+        },
+        {
+          "id": "rb",
+          "arm": "setup",
+          "role": "setup",
+          "method": "GET",
+          "pathAndQuery": "/api/questions/spring-kettle",
+          "persona": "buyer",
+          "status": 200,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"posts\":[{\"text\":\"kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82\",\"state\":\"pending\"}]}"
+        },
+        {
+          "id": "ra",
+          "arm": "probe",
+          "role": "probe",
+          "method": "GET",
+          "pathAndQuery": "/api/questions/spring-kettle",
+          "persona": "supplier",
+          "status": 200,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"posts\":[{\"text\":\"kovo_tc_7c1e9a4f2d8b46e0a35f6b9d1c7e4a82\",\"state\":\"pending\"},{\"text\":\"kovo_tc_1f6a8d3c5b7e49a2b0c4d9e7f3a1b586\",\"state\":\"pending\"}]}"
+        },
+        {
+          "id": "d",
+          "arm": "control",
+          "role": "control",
+          "method": "GET",
+          "pathAndQuery": "/api/questions/spring-kettle",
+          "persona": "rival",
+          "status": 403,
+          "mediaType": "application/json",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "body": "{\"error\":\"forbidden\"}"
+        }
+      ]
+    }
+  }
+}

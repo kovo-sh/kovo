@@ -122,7 +122,6 @@ async function storedRound(
       forRound: () => ({
         openLivePage,
         visitPage,
-        runSession: async (p, u, _s, o) => visitPage(p, u, o),
       }),
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
       crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },

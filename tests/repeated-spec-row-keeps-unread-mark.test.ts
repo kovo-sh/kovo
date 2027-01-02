@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import {
   createSeamSurface,
@@ -60,7 +59,7 @@ for (const [first, second, read] of [
       const inRepo = from === 'the repo'
       if (inRepo) writeFileSync(join(repo, 'openapi.json'), SPEC[first])
       const seam = createSeamSurface({
-        ...{ timeline: UNRECORDED_TURN0, runtime: liveHostRuntime, origins: [A] },
+        ...{ timeline: UNRECORDED_TURN0, origins: [A] },
         ...{ repoRoot: repo, externalReport: null },
         runtimeSpecRows: [...(inRepo ? [] : rowsOf(SPEC[first])), ...rowsOf(SPEC[second])],
         ...{ listTemplates: () => [], rolePairs: () => [], bump: () => {} },

@@ -1,0 +1,1208 @@
+{
+  "id": "r305-krn1-canary-frontier-copy-fp",
+  "side": "fp",
+  "archetype": "krn1-one-distinct-canary-row",
+  "description": "KRN-1 rejecting pin B: a feed row copied the canary of the mirrored row, in the bracket rows or in the grant frontier.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A canary copied to a feed locates no row",
+    "vulnClass": "idor",
+    "impact": "The feed copy may be what the reader was shown."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the tenant-b record's planted canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: A canary copied to a feed locates no row\" }"
+  },
+  "source": "worker_authored",
+  "causalSealerPins": [
+    {
+      "id": "fp-feed-copy-in-bracket-rows",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "slug",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "activity_feed",
+                  "pk": "af-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": [
+                    {
+                      "column": "text",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "new: a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "projects",
+                  "pk": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "roadmap"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "project_members",
+                  "pk": "pm-owner-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "member",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "aa80441a9e8cdfa5eb67e892b171a64f155a1514ad64c3373817ebe5344b114f"
+            },
+            "hostSignature": "ea39ab0d4b902efa311fd87ee51f20ad1aec8e587521a0d1816326b2c9349752"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "slug",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "activity_feed",
+                  "pk": "af-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": [
+                    {
+                      "column": "text",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "new: a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "projects",
+                  "pk": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "roadmap"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "project_members",
+                  "pk": "pm-owner-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "member",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "aa80441a9e8cdfa5eb67e892b171a64f155a1514ad64c3373817ebe5344b114f"
+            },
+            "hostSignature": "87debe03c52d2df35c80801500f2a3bb91fc701e0c9d1f38f8de57154dc36046"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_canary_unlocated",
+        "rejectCode": "causal_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-feed-copy-in-frontier",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "slug",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "projects",
+                  "pk": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "roadmap"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "project_members",
+                  "pk": "pm-owner-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "member",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "activity_feed",
+                  "pk": "af-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": [
+                    {
+                      "column": "text",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "new: a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 2,
+              "digest": "40fab65093b2fe412150c29622a8573c42d2ca77762288f72e04154f8f03d658"
+            },
+            "hostSignature": "1f5809d1e868fc78f33be0b01af3ea11878c8460ec2e7b37a376e53b0c56a62c"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "slug",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "projects",
+                  "pk": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "roadmap"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "project_members",
+                  "pk": "pm-owner-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "member",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "activity_feed",
+                  "pk": "af-1",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": [
+                    {
+                      "column": "text",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "new: a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 2,
+              "digest": "40fab65093b2fe412150c29622a8573c42d2ca77762288f72e04154f8f03d658"
+            },
+            "hostSignature": "f95fcffe7aed1cfb798f2e81e97c48f3eff56940db1cad72723578f3282c9d19"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_canary_unlocated",
+        "rejectCode": "causal_effect_unwitnessed"
+      }
+    }
+  ]
+}

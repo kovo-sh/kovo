@@ -629,7 +629,7 @@ test('B6 v2->v3 SQLite auto-migration & Store 3-state closure persistence', asyn
   assert.equal(gaps[0].proofGapReason, 'Requires Tier 3 multipart HITL approval')
 })
 
-test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist cleanly', async t => {
+test('M5-3 Store rejects public iastEnabled', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-store-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -648,12 +648,4 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
     }),
     /forbidden|public|local-lab/i,
   )
-
-  const updated = storage.updateProjectSandboxWriteAllowlist({
-    requestId: randomUUID(),
-    projectId: pubId,
-    change: { kind: 'add', rule: { origin: 'https://northstar.example', method: 'POST', pathPattern: '/api/orders' } },
-  })
-  assert.equal(updated.sandboxWriteAllowlist.length, 1)
-  assert.equal(storage.project(pubId).sandboxWriteAllowlist[0]?.pathPattern, '/api/orders')
 })

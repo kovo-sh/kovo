@@ -73,6 +73,8 @@ async function diffRound(controlId: string, probeId: string) {
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
     isBlindExecHandle: () => false,
+    readsFsSentinel: () => false,
+    onStagedSentinelRead: () => {},
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

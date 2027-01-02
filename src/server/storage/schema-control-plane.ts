@@ -24,7 +24,6 @@ import type { AccessPolicySnapshot } from '../../access-policy.ts'
 import type { UsageCostSource } from '../core/ports/llm-judge.ts'
 import type {
   ApprovalPolicy,
-  ApprovedEndpointPattern,
   BenchmarkFunnel,
   BoardAuthorRole,
   BoardMemberRole,
@@ -152,10 +151,6 @@ export const projects = sqliteTable(
     seeds: text('seeds', { mode: 'json' }).$type<string[]>().notNull(),
     defaultScope: text('default_scope', { mode: 'json' }).$type<string[]>().notNull(),
     labConfig: text('lab_config', { mode: 'json' }).$type<LabConfig | null>(),
-    sandboxWriteAllowlist: text('sandbox_write_allowlist', { mode: 'json' })
-      .$type<ApprovedEndpointPattern[]>()
-      .default([])
-      .notNull(),
     /** Lab sign-in identity providers `kovo lab boot` registered (`domain/lab-sign-in.ts`). */
     labSignInProviders: text('lab_sign_in_providers', { mode: 'json' })
       .$type<LabSignInProvider[]>()

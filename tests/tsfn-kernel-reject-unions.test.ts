@@ -69,6 +69,8 @@ test('an omitted or misspelled reject code does not compile', () => {
     egress_exfil_control_unfired: 'glue',
     egress_exfil_victim_secret_unseeded: 'glue',
     egress_exfil_secret_public: 'glue',
+    egress_exfil_sender_read_missing: 'glue',
+    egress_exfil_sender_read_unusable: 'glue',
   } as const satisfies Record<EgressExfilRejectCode, NonRefutedRejectClass>
   const { egress_exfil_secret_public: _dropped, ...rest } = all
   // @ts-expect-error `egress_exfil_secret_public` is omitted

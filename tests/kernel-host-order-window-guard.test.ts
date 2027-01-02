@@ -921,9 +921,9 @@ describe('tenancy_handle_squat P1 host window', () => {
   const verdict = (orders: Orders | null, withPeek = false) =>
     evaluateTenancyHandleSquat(input(orders, withPeek))
 
-  it('clean host order and the untimed legacy twin confirm (a principal_b read after Ca is no prior appearance)', () => {
+  it('clean host order and the untimed legacy twin leave the policy open (a principal_b read after Ca is no prior appearance)', () => {
     for (const v of [verdict(CLEAN), verdict(null), verdict(CLEAN, true), verdict(null, true)])
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('a publication still in flight when Ca was sent (straddle) never credits predictability', () => {

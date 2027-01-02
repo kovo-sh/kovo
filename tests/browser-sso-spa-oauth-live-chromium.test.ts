@@ -285,7 +285,7 @@ function hostFor(app: App, trace: TraceIdMode, anonWire: RuntimeWireRequestAttes
   const browserGrant = browserGrantFor(app.origin)
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',

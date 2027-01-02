@@ -116,8 +116,8 @@ function seedProjectWithAssetsAndModels(dataDir: string, assetCount = 30, profil
     db.prepare(`
       INSERT INTO projects (
         id, workspace_id, tenant_id, name, seeds, default_scope,
-        lab_config, sandbox_write_allowlist, created_at
-      ) VALUES (?, ?, 'default', ?, ?, ?, NULL, '[]', ?)
+        lab_config, created_at
+      ) VALUES (?, ?, 'default', ?, ?, ?, NULL, ?)
     `).run(
       projectId,
       ws.id,

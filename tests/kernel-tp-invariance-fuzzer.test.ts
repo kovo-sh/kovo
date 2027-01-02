@@ -400,9 +400,22 @@ test('entry builder: broker wire facts reach the kernel verbatim and replay repr
 })
 
 test('entry builder: dropping broker custody turns a rejecting corpus twin into a detected FP identity miss', () => {
-  const twin = discoverFixtures(corpus).find(
+  const recorded = discoverFixtures(corpus).find(
     f => f.id === 'r305-abn-r8-live-atoms-only-no-setcookie-fp',
   )!
+  // Both arms carry the refused signed-out reads the host sends after an anonymous create, so only custody tells them apart.
+  const source = structuredClone(recorded.source)
+  const control = source.exchanges.find(e => e.arm === 'control')!
+  const { id } = JSON.parse(control.body!) as { readonly id: string }
+  const body = '{"error":"Unauthorized"}'
+  for (const [i, pathAndQuery] of [control.pathAndQuery, `${control.pathAndQuery}/${id}`].entries())
+    source.exchanges.push(
+      rx({
+        ...{ id: `visitor_${i}`, arm: 'setup', persona: null, status: 401, pathAndQuery },
+        ...{ responseHeaders: { 'content-type': 'application/json' }, body },
+      }),
+    )
+  const twin = fixtureOf(source)
   const opts = { combos: false, exhaustive: false, seed: GATE_SEED }
   assert.deepEqual(runFuzz([twin], kernelEvaluate, opts).identityMisses, [])
   const stripped = structuredClone(twin.source)

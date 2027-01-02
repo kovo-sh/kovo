@@ -272,7 +272,9 @@ export function planRefusal(req: UnplacedRequest, plan: ShardPlan, env: Env): st
   if (missing.length) return `the merged commit has no ${missing[0]} (${missing.length} such)`
   const runner = git(repo, ['show', `${merged}:${RUN_FAST_TESTS}`])
   const excluded = tierExcluded(runner.code === 0 ? runner.stdout : '')
-  const { changed } = forkDiff((cwd, args) => git(cwd, args), repo, main, tip)
+  const fork = forkDiff((cwd, args) => git(cwd, args), repo, main, tip)
+  if (fork.kind === 'no-common-history') return 'the branch shares no history with main'
+  const { changed } = fork.diff
   // Changed tests and recorded failures of an overlapping change are always selected (pre-enqueue-test-scope.mts).
   const always = [...changed, ...req.gateFailures.overlap].filter(
     f => FAST_TEST_RE.test(f) && there.has(f) && !excluded.has(f),

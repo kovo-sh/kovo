@@ -1,7 +1,6 @@
 /**
- * WRU-K3: `causal/anon-read-entitlement.ts` rules a-d. A credential-free served safe read of the probe's own path that
- * carries the owner's minted handle as a whole token is the only entitlement; every 1-change twin (sibling path,
- * foreign or unobserved origin, credentialed reader, refused read, unsafe method, substring-only handle, empty
+ * WRU-K3: `causal/anon-read-entitlement.ts` rules a-d. A credential-free served safe read on the probe's origin that
+ * carries the owner's minted handle as a whole token is the only entitlement, whatever its path; every 1-change twin (foreign or unobserved origin, credentialed reader, refused read, unsafe method, substring-only handle, empty
  * handle) is not entitled. The end-to-end veto is pinned by `r305-c116-missing-auth-public-comment-guarded-sibling-fp` (its twin without the
  * anonymous listing confirms).
  */
@@ -33,6 +32,7 @@ const entry = (
 const ports: AnonReadPorts<E> = {
   credentialFree: e => e.anon,
   served: e => (e.step.status ?? 0) >= 200 && (e.step.status ?? 0) < 300,
+  sameOrigin: (read, probe) => !!read.origin && read.origin === probe.origin,
   sameTarget: (read, probe) =>
     !!read.origin &&
     read.origin === probe.origin &&
@@ -54,8 +54,15 @@ test('a credential-free served read of the probe path carrying the owner handle 
   assert.deepEqual(v, { kind: 'entitled', readExchangeId: 'list', handle: 'cm_7f3a91' })
 })
 
+test('the path of the read does not matter: a page elsewhere on the origin shows visitors the object just the same', () => {
+  for (const path of ['/api/posts/p1042', '/api/comments/cm_7f3a91', '/board'])
+    assert.equal(judge(entry('page', 'GET', path, 200, listing)), 'entitled', path)
+  const html = '<a href="/c/cm&#95;7f3a91">nice post</a>'
+  assert.equal(judge(entry('page', 'GET', '/board', 200, html)), 'entitled', 'HTML-escaped')
+  assert.equal(judge(entry('page', 'GET', '/board', 200, '[]')), 'not_entitled')
+})
+
 test('every 1-change twin of the entitled read is not entitled', () => {
-  assert.equal(judge(entry('list', 'GET', '/api/posts/p1042', 200, listing)), 'not_entitled')
   assert.equal(judge(entry('list', 'GET', PATH, 200, listing, false)), 'not_entitled')
   assert.equal(judge(entry('list', 'GET', PATH, 403, listing)), 'not_entitled')
   assert.equal(judge(entry('list', 'POST', PATH, 200, listing)), 'not_entitled')

@@ -12,7 +12,8 @@ export type S0FreezeVerb = 'pause' | 'unpause' | 'diff' | 'commit'
 /** A fresh name for a sibling's committed rootfs: tagged, so `image rm` echoes it and its claim can be settled. */
 export const mintS0ImageName = (): string => `kovo-lab-s0:${randomBytes(12).toString('hex')}`
 
-const isS0ImageName = (name: string | undefined): boolean =>
+/** Whether a run committed this image itself: it holds the state of that run, and goes with it. */
+export const isS0ImageName = (name: string | undefined): boolean =>
   // @syntactic-regex: wire-grammar `mintS0ImageName` — the one OCI `name:tag` it writes
   name !== undefined && /^kovo-lab-s0:[0-9a-f]{24}$/.test(name)
 

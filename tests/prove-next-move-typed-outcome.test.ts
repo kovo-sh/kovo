@@ -26,11 +26,13 @@ const CODES = {
   mutation_not_persisted: true,
   missing_non_public_premise: true,
   publicness: true,
+  visitor_read_unanswered: true,
+  create_read_access_unproven: true,
   existing_entity_mutation: true,
 } satisfies Record<MissingAuthenticationRejectCode, true>
 
 describe('missing_authentication reject-code registry', () => {
-  it('registers all 12 kernel codes once, none refuted, probe_denied non-refuted', () => {
+  it('registers all 14 kernel codes once, none refuted, probe_denied non-refuted', () => {
     const owners = ORACLE_REJECT_CODE_REGISTRIES.filter(r =>
       Object.keys(CODES).some(c => Object.hasOwn(r.kernel, c) || Object.hasOwn(r.refuted, c)),
     ).map(r => r.registry)

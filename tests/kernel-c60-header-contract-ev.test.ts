@@ -99,7 +99,7 @@ describe('C60 header_contract EvidenceView host order (@kernel)', () => {
 
 const T = 'https://app.target.test'
 const C = 'https://kovo-redirect-3b9e51d2a7c4f088.invalid'
-const FORM = { 'content-type': 'text/plain', origin: 'null' }
+const FORM = { 'content-type': 'text/plain', origin: 'null', 'sec-fetch-site': 'cross-site' }
 const xch = (
   id: string,
   seq: number,

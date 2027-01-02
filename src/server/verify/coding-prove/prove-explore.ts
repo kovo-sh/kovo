@@ -513,7 +513,7 @@ export interface ExploreRoundDeps {
 export interface ExploreRoundIo {
   readonly state?: KovoExploreState
   /**
-   * Browser page scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
+   * Browser page scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL,
    * with every frame's request template appended to the run-shared wire index (`/kovo-shared/wire-index.jsonl`).
    */
   readonly browserScratch?: BrowserScratchTarget & { readonly bundles: PageBundleArchive }

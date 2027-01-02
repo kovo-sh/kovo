@@ -4,11 +4,11 @@
  *
  *   - `premise`: `--premise '<METHOD> <path>'` (the zero-send RBAC premise query);
  *   - `prove_oracle`: a named oracle (`--oracle <o>`, or the legacy `--prove <o>` alias) settles two isolated rounds;
- *   - `prove_inline`: a bare `--prove`, or a script that calls a proof primitive (`kovo.probe`, `kovo.control`
- *     or `kovo.forgeSession`), settles through the universal witness-gated set settlement (no CLI mode switch
- *     needed: the script's own proof mark selects it);
- *   - `explore`: everything else runs one zero-custody recon round that never settles, a cross-site page
- *     (`kovo.crossSite`) outside a proof block included.
+ *   - `prove_inline`: a bare `--prove`, or a script that calls a proof primitive (`kovo.probe`, `kovo.control`,
+ *     `kovo.forgeSession`, or `kovo.crossSite(...)` itself), settles through the universal witness-gated set
+ *     settlement (no CLI mode switch needed: the script's own proof mark selects it);
+ *   - `explore`: everything else runs one zero-custody recon round that never settles. That includes the one-call
+ *     transports `kovo.crossSite.submitForm(...)` and `kovo.crossSite.ws(...)` outside a proof block: they only send.
  *
  * `scriptCallsKovoProve` reads the TypeScript AST (`typescript-v6`, the parser every script preflight shares), so a
  * proof mark inside a comment, a string or a template literal never routes a script into a proof round.
@@ -30,11 +30,14 @@ interface KovoRunRouteArgs {
 }
 
 const KOVO_GLOBAL = 'kovo'
-/** The `kovo` members only a proof round settles. `kovo.setup` or `kovo.crossSite` alone claims nothing. */
+/**
+ * The `kovo` members whose direct call only a proof round settles. `kovo.crossSite(...)` is one; a call to its members
+ * (`kovo.crossSite.submitForm(...)`, `kovo.crossSite.ws(...)`) is not, and neither is `kovo.setup(...)`.
+ */
 const isProofMember = (name: string): boolean =>
-  name === 'probe' || name === 'control' || name === 'forgeSession'
+  name === 'probe' || name === 'control' || name === 'forgeSession' || name === 'crossSite'
 
-/** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names a `kovo` proof member. */
+/** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee is a proof member read directly off `kovo`. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
   const ts = compiler()
   const target = ts.isParenthesizedExpression(callee) ? callee.expression : callee

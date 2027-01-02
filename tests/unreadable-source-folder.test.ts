@@ -3,7 +3,7 @@
  * real store, and the public entry points a scan goes through. Each case also shows the readable folder beside it.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
@@ -11,7 +11,7 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
-import { enumerateWorkspaceFiles } from '../src/server/discovery/workspace-file-budget.ts'
+import { readPhase0Repository } from '../src/server/discovery/providers/phase0/repository-read.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
 import { Execution } from '../src/server/execution.ts'
 import { leastScanBudget } from '../src/server/orchestration/judging-money.ts'
@@ -22,7 +22,6 @@ import {
   projectReposDir,
 } from '../src/server/remediation/github-repo-sync.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
-import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import type { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
@@ -203,35 +202,23 @@ describe(
       })
     })
 
-    test('a file the snapshot lists by content but cannot open is counted', t => {
-      const root = repoTree(t, { 'acme/app/a.ts': 'a\n', 'acme/app/locked.ts': 'b\n' })
-      const walk = () => {
-        const { files, walkStats } = buildStaticWorkspaceSnapshot(root, {
-          retainSource: () => false,
-        })
-        assert.ok(walkStats.kind === 'walked')
-        return { files, unreadable: { ...walkStats.unreadable } }
+    test('a file or an owner folder the walk cannot open is counted, and the rest is still read', t => {
+      const root = repoTree(t, { 'acme/app/a.ts': 'a\n', 'other/lib/locked.ts': 'b\n' })
+      const read = () => {
+        const repository = readPhase0Repository(root, new AbortController().signal)
+        assert.ok(repository.kind === 'walked')
+        const { files, truncated, mountedRepos, unreadable } = repository
+        return { files, truncated, mountedRepos, unreadable }
       }
-      assert.deepEqual(walk(), { files: ['acme/app/a.ts', 'acme/app/locked.ts'], unreadable: {} })
-      using _locked = lock(join(root, 'acme/app/locked.ts'))
-      assert.deepEqual(walk(), { files: ['acme/app/a.ts'], unreadable: { file_EACCES: 1 } })
+      const mountedRepos = ['acme/app', 'other/lib']
+      assert.deepEqual(read(), { files: 2, truncated: 0, mountedRepos, unreadable: {} })
+      {
+        using _file = lock(join(root, 'other/lib/locked.ts'))
+        assert.deepEqual(read(), { files: 1, truncated: 1, mountedRepos, unreadable: {} })
+      }
+      using _owner = lock(join(root, 'other'))
+      const unreadable = { mount_EACCES: 1 }
+      assert.deepEqual(read(), { files: 1, truncated: 1, mountedRepos: [], unreadable })
     })
   },
 )
-
-test('a directory removed while the walk looks at it is counted, and its sibling is still walked', t => {
-  const root = repoTree(t, { 'kept/a.ts': 'a\n' })
-  mkdirSync(join(root, 'gone'))
-  const walked = enumerateWorkspaceFiles(root, {
-    maxEntries: 10,
-    includeDir: name => {
-      if (name === 'gone') rmdirSync(join(root, name))
-      return true
-    },
-  })
-  assert.deepEqual(
-    walked.entries.map(e => e.rel),
-    ['kept/a.ts'],
-  )
-  assert.deepEqual(walked.unreadable, { realpath_ENOENT: 1 })
-})

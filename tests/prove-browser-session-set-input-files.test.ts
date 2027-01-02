@@ -96,11 +96,12 @@ function app() {
     }
     return out
   }
-  const browser: ProveBrowserPort = withRenderedLivePages({
-    visitPage: async (persona, url, o) => result(persona, url, o?.attestationNonce),
+  const browser: ProveBrowserPort = withRenderedLivePages(
+    { visitPage: async (persona, url, o) => result(persona, url, o?.attestationNonce) },
+    undefined,
     // `setInputFiles #caption` + `click #save`: the page stores the viewer's OWN uploaded caption text.
-    runSession: async (persona, url, steps: readonly RuntimeBrowserStep[], o) => {
-      for (const s of steps) {
+    (persona, actions) => {
+      for (const s of actions) {
         seen.push(s)
         if (s.kind !== 'setInputFiles') continue
         const f = s.files[0]!
@@ -108,9 +109,8 @@ function app() {
           f.encoding === 'utf8' ? f.content : Buffer.from(f.content, 'base64').toString('utf8')
         captions.set(persona, text)
       }
-      return result(persona, url, o?.attestationNonce)
     },
-  })
+  )
   const host = createCodingProveHost({
     ...proveHostTestPorts(run.evidence),
     runId: 'browser-session-set-input-files',
