@@ -12,7 +12,7 @@
  *   - `credentialLifecycleReason`: a credential-issuance / enrollment / public-share route, credential body material
  *     (proven form synchronizers aside) or session/token material minted in the anonymous response.
  * A `Set-Cookie` on the anonymous response is NOT judged here: every cookie the probe sends or is served joins the
- * post-probe session that `sessionStaysAnonymous` (`missing-authentication-anon-carriers.ts` rule 8) must witness still
+ * post-probe session that `anonymousSessionMisses` (`missing-authentication-anon-carriers.ts` rule 8) must witness still
  * refused as unauthenticated on the sibling guard, so a minted sign-in / pending-signup session fails there.
  * Every confirmation-kernel primitive is injected through the required {@link LifecyclePorts} (as in
  * `missing-authentication-anon-carriers.ts`), so this leaf imports no kernel-SCC module and no receipt module upward.
@@ -68,6 +68,9 @@ export interface LifecyclePorts {
   /** A credential-issuance / session-listing route (`isCredentialIssuanceSegments`). */
   readonly issuanceSegments: (segments: readonly string[]) => boolean
 }
+
+// @syntactic-regex: wire-grammar RFC 9110 §5.6.2 field-name token
+const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
 
 const UNSEEN_CREDENTIAL =
   'a possible credential value (a transcript response is unread or past the JSON walk ceiling: unseen)'
@@ -193,6 +196,54 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
   const nonTransport = (h: [string, string]): boolean =>
     !transportHeaderName(h[0].trim().toLowerCase()) || malformedTrace(h)
 
+  /** A header name, lowercased and never its value; one outside the RFC 9110 token grammar is not repeated. */
+  const headerLabel = (raw: string): string => {
+    const name = raw.trim().toLowerCase()
+    return HEADER_NAME_RE.test(name) ? name : 'a header with an invalid name'
+  }
+  /** Every request header outside the transport set, and every trace header whose value breaks its grammar. */
+  const nonTransportLabels = (headers: readonly [string, string][]): string[] =>
+    headers
+      .filter(nonTransport)
+      .map(h => `${headerLabel(h[0])}${malformedTrace(h) ? ' with a malformed value' : ''}`)
+  const listed = (labels: readonly string[]): string => [...new Set(labels)].sort().join(', ')
+
+  /**
+   * Which in-band carriers keep an entry that fails `isCredentialFree` from being anonymous: attribution for the reject
+   * reason, never a verdict. Cookie names are left out, as a malformed `Cookie` can put its token where a name goes.
+   */
+  function inBandCarriers(entry: AnonCarrierEntry): string {
+    const { actor, requestHeaders } = entry.step,
+      wire = entry.wireCredentialProvenance,
+      atoms = entry.wireAuthCustody?.wireCredentialAtoms ?? []
+    const headers = [
+      ...nonTransportLabels(Object.entries(requestHeaders ?? {})),
+      ...[
+        ...(wire?.headerNames ?? []),
+        ...(wire?.vaultHeaderNames ?? []),
+        ...(wire?.callerAuthHeaderNames ?? []),
+        ...atoms.flatMap(a => (a.carrier === 'header' ? [a.name] : [])),
+      ].map(headerLabel),
+      ...(atoms.some(a => a.carrier === 'cookie') || wire?.cookieNames.length ? ['cookie'] : []),
+    ]
+    const found = [
+      ...(anonymousHandle(actor.handle) ? [] : ['an actor handle']),
+      ...(actor.role || actor.tenant ? ['an actor role or tenant'] : []),
+      ...(wire?.personaHandle ? ['a persona'] : []),
+      ...(wire?.session ? ['a session'] : []),
+      ...(headers.length > 0 ? [`headers: ${listed(headers)}`] : []),
+      ...((entry.step.pathAndQuery ?? entry.step.route ?? '').includes('?')
+        ? ['a query string']
+        : []),
+      ...(entry.requestPlaneVaultScrubbed ? ['a credential value the host issued'] : []),
+    ]
+    const cookie = headers.includes('cookie')
+      ? '; a cookie is anonymous only when an earlier signed-out GET of the probe path set it and every request ' +
+        'that sent it was signed out too, with no other non-transport header'
+      : ''
+    return `${found.join('; ') || 'another credential the host recorded'}${cookie}`
+  }
+
   /** Out-of-band credential carrier on the anonymous probe (see the module header), or null. */
   function outOfBandCredential(
     probe: AnonCarrierEntry,
@@ -201,19 +252,18 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
   ): string | null {
     const step = probe.step,
       raw = step.pathAndQuery ?? step.route ?? ''
-    if (raw.includes('?') || (probe.origin ?? step.origin ?? '').includes('@'))
-      return 'a query string or URL userinfo'
+    if (raw.includes('?')) return 'a query string'
+    if ((probe.origin ?? step.origin ?? '').includes('@')) return 'URL userinfo'
     const headers = Object.entries(step.requestHeaders ?? {})
     // ABN R6: on a proven anonymous session, the host-mirrored anti-forgery header only copies one of its jar cookies.
     const mirror = anon.isAnonSession(probe) ? anon.mirrorHeader(probe) : null
     const mirrored = (h: [string, string]): boolean => h[0].trim().toLowerCase() === mirror
     // D4: a proven anonymous-session `Cookie` (missing-authentication-anon-carriers.ts) is not a credential carrier.
-    if (
-      headers.some(
-        h => nonTransport(h) && !mirrored(h) && !(isCookie(h) && anon.isAnonSession(probe)),
-      )
+    const extra = headers.filter(
+      h => nonTransport(h) && !mirrored(h) && !(isCookie(h) && anon.isAnonSession(probe)),
     )
-      return 'a non-transport request header'
+    if (extra.length > 0)
+      return `a non-transport request header (${listed(nonTransportLabels(extra))})`
     const body = ports.carrierBody(step)
     if (bodyUnread(step) || body.kind === 'unobserved')
       return 'an unobservable request body (a lossy record or a repeated JSON key)'
@@ -304,6 +354,7 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
 
   return {
     isCredentialFree,
+    inBandCarriers,
     requestBodyFields,
     nonTransport,
     outOfBandCredential,
