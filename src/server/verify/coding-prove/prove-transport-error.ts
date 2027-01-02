@@ -147,6 +147,8 @@ interface BrokeredSendRejection {
   readonly failedStage: 'settlement_transport_error'
   readonly reasonCode: 'settlement_transport_error'
   readonly errorClass: ProofScriptErrorClass
+  /** The failed send's own structural code: `reasonCode` names only the stage, and `hint` is prose. */
+  readonly sendCode: string
   readonly hint: string
   /** `undefined`: the send failed for another reason than an open circuit. */
   readonly facts: BrokerCircuitFacts | undefined
@@ -195,6 +197,7 @@ export function settlementTransportRejection(
     failedStage: 'settlement_transport_error',
     reasonCode: 'settlement_transport_error',
     errorClass: 'http_error',
+    sendCode: err.reasonCode,
     hint: `host settlement send failed (${err.reasonCode}): ${err.message}${retryAfterNoteOf(err)}`,
     facts: circuitFactsOf(err),
   }

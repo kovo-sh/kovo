@@ -225,6 +225,8 @@ export interface ProofScriptOutcome {
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass
+  /** `settlement_transport_error` rejection only: the transport's own code of the failed send (`ECONNRESET`, `ws_EPIPE`). */
+  readonly sendCode?: string
   readonly hint?: string
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true

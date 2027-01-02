@@ -615,6 +615,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),
+    ...(r.sendCode === undefined ? {} : { sendCode: r.sendCode }),
     ...(hint ? { hint } : {}),
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     timeline: rejecting.exchanges.map(ex => ({
