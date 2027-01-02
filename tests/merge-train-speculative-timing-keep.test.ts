@@ -75,7 +75,7 @@ interface Scenario {
   readonly candidateRefused?: true
   /** The candidate's gate is a process that never ends by itself; what the first head pass does to it. */
   readonly hangs?: Drop
-  /** The head's tip is refused while the candidate is still being composed on it: its gate never starts. */
+  /** The head's tip is refused while the candidate is still being composed on it: its gate ends at once. */
   readonly refusedWhileComposing?: true
 }
 type Drop =
@@ -399,11 +399,11 @@ test('a candidate its own landing check refused is settled on that when it is th
   assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['landed', 'failed'])
 })
 
-test('a candidate still being composed when its head is refused never takes a machine', async t => {
+test('a candidate still being composed when its head is refused is dropped as soon as it is built', async t => {
   const sc = { headLog: ASSERT_LOG, regateMovesTip: false, fastLane: 'none' } as const
   const r = await pipeline(t, { ...sc, refusedWhileComposing: true })
   const text = r.logs.join('\n')
-  assert.deepEqual(r.specGates, [], text)
+  assert.deepEqual(r.drops, [true], text)
   assert.ok(
     r.logs.some(l => l.startsWith('SPECULATIVE_DISCARD reason=head_refused gate=2')),
     text,
