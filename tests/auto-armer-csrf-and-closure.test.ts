@@ -54,7 +54,7 @@ function cookiesOf(req: IncomingMessage): Map<string, string> {
  * A doc store: personas authenticate by header (CSRF-exempt), anonymous writes are Django-style double-submit checked
  * (`csrftoken` cookie echoed in `x-csrftoken`), and with `consentWall` an anonymous doc read first bounces to `/consent`.
  */
-async function startFixture(access: Access, opts: { consentWall?: boolean } = {}) {
+async function startFixture(access: Access, opts: { consentWall?: boolean; wallStatus?: 302 | 304 } = {}) {
   const docs = new Map<string, { id: string; tenant: string; title: string }>()
   const wire: WireLine[] = []
   let nextId = 100
@@ -100,7 +100,7 @@ async function startFixture(access: Access, opts: { consentWall?: boolean } = {}
       if (!doc) return send(404, { error: 'not_found' })
       if (actor === 'anon') {
         if (req.method === 'GET' && opts.consentWall && cookies.get('consent') !== '1')
-          return send(302, {}, { location: '/consent' })
+          return send(opts.wallStatus ?? 302, {}, { location: '/consent' })
         if (req.method !== 'GET') {
           const token = cookies.get('csrftoken')
           if (!token || req.headers['x-csrftoken'] !== token) return send(403, { error: 'csrf' })
@@ -296,5 +296,19 @@ describe('C104b Change 2 credential-free redirect closure', () => {
     })
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok((rt.counters()['coding_prove.anon_control.redirect_closure_denied'] ?? 0) > 0)
+  })
+
+  it('a 304 is no redirect (RFC 9110 §15.4.5): its Location is never followed, and the round never confirms', async () => {
+    const { rt, wire } = await startFixture('public', { consentWall: true, wallStatus: 304 })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: readScript,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.ok(wire.some(w => w.actor === 'anon' && w.status === 304))
+    assert.ok(!wire.some(w => w.path === '/consent'))
+    const closures = Object.keys(rt.counters()).filter(name => name.includes('redirect_closure'))
+    assert.deepEqual(closures, [])
   })
 })

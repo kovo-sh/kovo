@@ -8,7 +8,6 @@ import * as gatewayHeaders from '../src/server/boundary/egress/gateway-headers.t
 import { isRedirectStatus } from '../src/server/core/http/redirect-location.ts'
 import { isRedirect as isMountRedirectStatus } from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
 import { UNATTESTED_TENANT_HIERARCHY } from '../src/server/kernel/support/tenant-boundary-relation.ts'
-import { closeCredentialFreeRedirect } from '../src/server/verify/coding-prove/choreography/anon-control.ts'
 import { isRedirect as isHopRedirect } from '../src/server/verify/coding-prove/projector/round-hops.ts'
 import { judgeCrossSiteClickjacking } from '../src/server/verify/coding-prove/prove-cross-site-clickjacking.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -55,33 +54,15 @@ describe('one redirect status reading', () => {
     }
   })
 
-  it('an anonymous control answered 304 opens no redirect closure', async () => {
-    const countersAt = async (status: number): Promise<string[]> => {
-      const counted: string[] = []
-      const core = { onCounter: (name: string) => counted.push(name) }
-      await closeCredentialFreeRedirect(
-        core as unknown as Parameters<typeof closeCredentialFreeRedirect>[0],
-        ex('control', { status }),
-        { method: 'GET', url: 'http://o/items/42' },
-        true,
-        () => assert.fail('nothing is sent'),
-      )
-      return counted
-    }
-    assert.deepEqual(await countersAt(304), [])
-    assert.deepEqual(await countersAt(302), [
-      'coding_prove.anon_control.redirect_closure_refused.location_unfollowable',
-    ])
-  })
-
   it('a framed document answered 304 is no displayed document (0 FP)', () => {
     const judged = (status: number) =>
       judgeCrossSiteClickjacking(record(1, 1, 'none', undefined, status), evaluate => evaluate())
     assert.equal(judged(200).confirmed, true)
     for (const status of [302, 304]) {
       const j = judged(status)
-      assert.deepEqual([j.confirmed, j.reasonCode], [false, judged(302).reasonCode], `${status}`)
-      assert.equal(j.reasonCode, 'clickjacking_framed_document_unsealed')
+      assert.equal(j.confirmed, false, `${status}`)
+      // The host itself drops the load: the kernel is never handed the 304 to judge.
+      assert.match(j.reason, /no sealed framed-document load into the clicked child frame/)
     }
   })
 })
