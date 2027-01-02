@@ -140,3 +140,18 @@ describe(`R3-05 corpus pin ${CASE_ID}`, () => {
     }
   })
 })
+
+describe('R3-05 corpus pin r305-fp26-csrf-browser-navigation-noise-tp', () => {
+  const url = new URL(
+    './parity/corpus/r305-fp26-csrf-browser-navigation-noise-tp.json',
+    import.meta.url,
+  )
+  const { c13Pins } = JSON.parse(readFileSync(url, 'utf8')) as { readonly c13Pins: readonly Pin[] }
+  it('TP: a cross-site form navigation confirms with ordinary browser and app traffic around it', () => {
+    assert.ok(c13Pins.length > 0)
+    for (const p of c13Pins) {
+      const v = evaluateCsrfBypass(p.input)
+      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy}`)
+    }
+  })
+})
