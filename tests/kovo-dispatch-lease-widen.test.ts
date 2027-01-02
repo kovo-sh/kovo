@@ -315,6 +315,30 @@ describe('retryLeaseWiden', () => {
     ])
   })
 
+  it('lets a kernel job add new parity cases, and nothing else behind the fence', async t => {
+    const corpus = 'tests/parity/corpus'
+    const ask = async (lease: string[], paths: string[]) => {
+      const f = fixture(t, paths.map(p => `LEASE_WIDEN: ${p}\n`).join(''))
+      mkdirSync(join(f.deps.repo, corpus), { recursive: true })
+      writeFileSync(join(f.deps.repo, corpus, 'old-fp.json'), '{}')
+      f.node.lease = lease
+      await retryLeaseWiden([f.row], f.opts, f.deps)
+      return f.reruns[0]?.dag?.[0]?.lease ?? f.lines[0]
+    }
+    const kernel = ['src/server/kernel/k.ts']
+    const added = `${corpus}/r305-new-fp.json`
+    assert.deepEqual(await ask(kernel, [added]), [...kernel, added])
+    const refused: [string[], string[]][] = [
+      [['scripts/lib/a.mts'], [added]],
+      [kernel, [`${corpus}/old-fp.json`]],
+      [kernel, [added, 'src/server/kernel/other.ts']],
+      [kernel, [corpus]],
+      [kernel, ['tests/parity/new.test.ts']],
+    ]
+    for (const [lease, paths] of refused)
+      assert.match(String(await ask(lease, paths)), /LEASE_WIDEN_HARD_FENCE/, paths.join())
+  })
+
   it('leaves fix-p0 streams to their supervisor, rows without a request silent, and refusals logged', async t => {
     const p0 = fixture(t, 'LEASE_WIDEN: scripts/lib/b.mts\n', 'fix-p0-pmr-0123456789ab')
     await retryLeaseWiden([p0.row], p0.opts, p0.deps)

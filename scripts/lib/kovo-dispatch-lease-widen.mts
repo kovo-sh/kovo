@@ -11,7 +11,8 @@
  *
  *  - any requested path inside the HARD FENCE (`isHardFencedPath`: kernel / parity fence + agent docs) -> never
  *    auto-widened: `LEASE_WIDEN_HARD_FENCE` names every requested and fenced path, and the row's detail becomes
- *    `blocked-lease: lease-widen-needed=<paths>` so the coordinator re-leases exactly those;
+ *    `blocked-lease: lease-widen-needed=<paths>` so the coordinator re-leases exactly those. A kernel job's own new
+ *    parity cases are not fenced ({@link isOwnNewParityCase});
  *  - otherwise the request is admitted with the P0 supervisor's own bounds (`p0WidenLease`: literal repo paths only,
  *    inside the repo, existing parent directory, never `.git` / autofix-owned / already leased) and the stream is
  *    re-dispatched ONCE (`noLeaseWidenRetry` on the retry: no loop) with the widened lease and a host-appended brief
@@ -20,7 +21,7 @@
  * `fix-p0-*` streams stay with their supervisor (it ledgers the retry and the needs-owner row), so a P0 never gets
  * two widened retries. Every decision on a requesting row logs exactly one line; rows without a request are silent.
  */
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
@@ -41,6 +42,18 @@ export function isHardFencedPath(raw: string): boolean {
   const path = raw.trim().replace(/^(?:\.\/)+/, '')
   const fenced = (p: string) => isKernelFencedPath(p) || isAgentDocPath(p)
   return fenced(path) || fenced(`${path.replace(/\/+$/, '')}/x`)
+}
+
+const PARITY_CASE_RE = /^tests\/parity\/(?:corpus|pin-signatures)\/[\w.-]+\.json$/
+
+/**
+ * A parity case that does not exist yet, asked for by a job that already holds kernel code. Every kernel fix has to add
+ * such cases and its kernel review reads them; a case that exists stays behind the fence.
+ */
+function isOwnNewParityCase(path: string, lease: readonly string[], repo: string): boolean {
+  return (
+    PARITY_CASE_RE.test(path) && lease.some(isKernelFencedPath) && !existsSync(join(repo, path))
+  )
 }
 
 export type LeaseWidenJobResult =
@@ -91,7 +104,9 @@ export function decideLeaseWiden(
   const request = parseLeaseWidenRequest(result.text)
   if (request.kind === 'none') return { kind: 'no-request' }
   const requested = request.paths
-  const fenced = requested.filter(isHardFencedPath)
+  const fenced = requested.filter(
+    p => isHardFencedPath(p) && !isOwnNewParityCase(p, lease, deps.repo),
+  )
   if (fenced.length) return { kind: 'hard-fence', requested, fenced }
   const plan = p0WidenLease(lease, requested, {
     repo: deps.repo,
