@@ -2,7 +2,7 @@
   "id": "r305-c60-a486f5353b-fp",
   "side": "fp",
   "archetype": "signed-url-unauth-mint-unbound-write-hint",
-  "description": "c60-a486f5353b: the anonymous 2xx answer is the one of corpus case bh101-review-signed-url-unbound-wire-method-get-download-fp, byte for byte: a host-only S3 download link, and a self link in another object whose method POST describes the mint route. That method says nothing about the signed link, so unauth_write_mint must not read it as an upload link.",
+  "description": "c60-a486f5353b: the anonymous 2xx answer is the one of corpus case bh101-review-signed-url-unbound-wire-method-get-download-fp, unchanged except for a placeholder cloud key id: a host-only S3 download link, and a self link in another object whose method POST describes the mint route. That method says nothing about the signed link, so unauth_write_mint must not read it as an upload link.",
   "covers": {
     "files": [
       "src/server/kernel/support/signed-url-exchange.ts",

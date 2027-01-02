@@ -2,7 +2,7 @@
   "id": "r305-c60-a486f5353b-tp",
   "side": "tp",
   "archetype": "signed-url-unauth-mint-bound-write-hint",
-  "description": "c60-a486f5353b genuine twin: the anonymous 2xx answer is the one of the confirmed corpus case bh101-signed-url-wire-named-put-twin-tp, byte for byte: one object holds the signed link and method PUT. The 401 denial is the one of the confirmed case bh67-signed-url-single-key-control-twin-tp. The method describes the link beside it, so unauth_write_mint confirms.",
+  "description": "c60-a486f5353b genuine twin: the anonymous 2xx answer is the one of the confirmed corpus case bh101-signed-url-wire-named-put-twin-tp, unchanged except for a placeholder cloud key id: one object holds the signed link and method PUT. The 401 denial is the one of the confirmed case bh67-signed-url-single-key-control-twin-tp. The method describes the link beside it, so unauth_write_mint confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/signed-url-exchange.ts",
