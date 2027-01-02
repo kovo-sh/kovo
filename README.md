@@ -5,33 +5,34 @@
 [![Verify Kovo](https://github.com/kovo-sh/kovo/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/kovo-sh/kovo/actions/workflows/verify.yml)
 [![Website](https://img.shields.io/badge/website-kovo.sh-black)](https://kovo.sh)
 
-**Open-source AI pentester that won't break prod.**
+**Open-source AI pentester that never touches prod.**
 
-_Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts._
+_Kovo starts a private copy of your app from its source code, tests that copy on your computer, and proves every finding it confirms._
 
 Self-hosted · Apache 2.0 · [Watch the interactive replay on kovo.sh](https://kovo.sh) · [Docker guide](docs/DOCKER.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md)
 
 > [!IMPORTANT]
-> **Authorized testing only.** Only assess applications you own or have explicit written authorization to test.
+> **Authorized testing only.** Kovo scans only apps that run on your computer, from source code that you give it. Only assess applications you own or have explicit written authorization to test.
 
 ---
 
 ## Why Kovo
 
-ARTEX proved autonomous AI agents can run real pentests end to end—but red-team tools are easy to misuse on your own software. Kovo brings that same autonomous depth with host-enforced guardrails, so you never probe third-party hosts, wreck production data, or leak test credentials.
+ARTEX proved autonomous AI agents can run real pentests end to end—but red-team tools are easy to misuse on your own software. Kovo brings that same autonomous depth to a private copy of your app, so your live site, your customers' data and other companies' servers stay out of it.
 
-- **Air-gapped workers (`--network=none`)** — Workers run in hardened `--read-only --network=none --cap-drop=ALL` containers (UID `10001`). They cannot open a raw socket. Every outbound request passes through the **Host Request Broker**, which enforces your scope allowlist, execution tiers (**Tiers 0–3**, starting read-only), and RPS rate limits.
+- **A private copy, never your live app** — Kovo builds your app from your repository and runs it in a local lab: Docker containers with made-up data. Local stand-ins usually answer for services such as Stripe and email. A scan of any address outside your computer and its labs is refused before the first request.
+- **Air-gapped workers (`--network=none`)** — Workers run in hardened `--read-only --network=none --cap-drop=ALL` containers (UID `10001`). They cannot open a raw socket. Every outbound request passes through the **Host Request Broker**, which lets them reach the app under test, refuses every other host, and limits the request rate.
 - **Opaque persona vault (`0 creds to LLM`)** — Test multi-user and cross-tenant authorization without ever showing cookies, tokens, or JWTs to the model. Sessions stay sealed on the host; the broker injects them, and agents only see opaque placeholders like `[redacted:user_b]`.
-- **Code-aware + zero-LLM replay proof (`/repos:ro`, `Verify fix`)** — Mount your repositories read-only (`/repos`) so agents read your actual routes and handlers. Every confirmed finding carries a replayable proof you can re-run after shipping a fix.
+- **Code-aware + zero-LLM replay proof (`/repos:ro`, `Verify fix`)** — Every scan needs your source code. It is mounted read-only (`/repos`), so agents read your actual routes and handlers. Every confirmed finding carries a replayable proof you can re-run after a fix.
 
-### Locked to your apps, by design
+### Locked to the private copy, by design
 
 ```mermaid
 flowchart LR
     W["Worker Container<br/>--network=none · UID 10001"]
-    B["Host Request Broker<br/>Scope Allowlist · Tiers 0–3 · Opaque Persona Vault"]
-    T["Approved Target App"]
-    X["Out-of-Scope / Third-Party Host"]
+    B["Host Request Broker<br/>Scope Allowlist · Opaque Persona Vault"]
+    T["Private Copy of Your App<br/>local lab"]
+    X["Your Live Site / Third-Party Host"]
 
     W -->|"every request"| B
     B -->|"allowed"| T
@@ -44,8 +45,8 @@ flowchart LR
 ```
 
 1. **Isolated** — Worker containers run with `--network=none` and no secrets; raw sockets die at the container wall.
-2. **Brokered** — Approved requests pass through the Host Request Broker, which swaps persona placeholders for sealed credentials before contacting your app.
-3. **Blocked** — Any request targeting an out-of-scope or third-party host hits the scope wall and never gets a packet.
+2. **Brokered** — Requests to the copy pass through the Host Request Broker, which swaps persona placeholders for sealed test credentials.
+3. **Blocked** — A request to your live site or any other host outside the lab is refused, and nothing is sent.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full technical design.
 
@@ -57,19 +58,23 @@ AI pentesters are notorious for confident-sounding findings that don't reproduce
 
 - **Control vs. variant proof** — A finding is only marked confirmed when the host confirmation kernel verifies its stored replay assertions: a benign control request and a variant request whose difference demonstrates the vulnerability.
 - **Verified by the host, not the LLM** — Confirmation runs deterministically on the host. The model can propose; only the kernel can confirm.
-- **Verify fix with zero LLM tokens** — Ship a patch, click **Verify fix**, and Kovo replays the stored assertions against your live app. No model calls, no new tokens, a clear pass/fail.
+- **Verify fix with zero LLM tokens** — Fix the code, start the copy again with `kovo lab boot`, click **Verify fix**, and Kovo replays the stored assertions on the new copy. No model calls, no new tokens, a clear pass/fail.
 
 ---
 
 ## Getting started
 
-First pentest in five minutes—run with Docker Compose (recommended) or build from source.
+The shortest way is through your coding agent. Open it in the folder of your app and paste this line:
 
-From Kovo 0.0.7 on, your coding agent can install Kovo and connect your app: see [Install Kovo](https://kovo.sh/docs/setup.html).
+```text
+Install Kovo by following https://kovo.sh/llms-install.md
+```
+
+It installs Kovo and starts a private copy of your app. See [Install Kovo](https://kovo.sh/guide/setup.html) for what you will be asked and for installing by hand. The rest of this section runs Kovo on your own Docker.
 
 ### 1. Start Kovo
 
-#### Option A — Docker Compose (recommended)
+#### Option A — Docker Compose
 
 Runs Kovo as two unprivileged containers (`kovo` + `docker-socket-proxy`, no `--privileged` and no Docker-in-Docker) using prebuilt multi-arch (`linux/amd64`, `linux/arm64`) images from GHCR:
 
@@ -154,7 +159,13 @@ Prefer the terminal or CI? The same engine runs headless:
 npm run scan -- --help
 ```
 
-The CLI takes approved `--origin` URLs and read-only `--repo` paths, and can write SARIF reports and exit non-zero on findings above a `--fail-on` severity.
+This one can also attach to a dev server that already runs on your computer, for example after `npm run dev`. Give it the source code too:
+
+```sh
+npm run scan -- --repo ~/acme-shop --origin http://localhost:3000
+```
+
+It refuses an address that is not on this computer or in one of its labs, and a scan without `--repo`. Tests change data, so use a dev database that you can throw away. It can write SARIF reports and exit non-zero on findings at or above a `--fail-on` severity.
 
 ### 2. Bring your own model
 
@@ -168,24 +179,28 @@ Open **Model settings** in the UI and plug in any **OpenAI-compatible** (Respons
 
 Why DeepSeek v4.1 Flash? It offers the best speed-to-cost ratio for security testing: pentest runs are long, tool-heavy agent sessions, so fast, inexpensive tokens let Kovo explore more of your app within the same budget.
 
-### 3. Launch your first pentest
+### 3. Scan your app
 
-1. Paste your target website URL.
-2. Review and approve the discovered domains in scope.
-3. Optionally connect read-only GitHub repos (`/repos`) and test accounts in the opaque persona vault.
-4. Launch the run, inspect confirmed replay proofs, and click **Verify fix** after shipping patches.
+Run these in the folder of your app:
+
+1. Start the private copy with `kovo lab boot`. It needs a lab file, `.kovo/lab.compose.yml`, which your coding agent can write. `kovo guide lab-file` explains it.
+2. Add at least two test accounts with `kovo persona add`, so that Kovo can check whether one customer can read the data of another. Use made-up passwords.
+3. Run `kovo scan --persona ada --persona bob`, with the names of your test accounts.
+4. Read the findings and their proofs, fix the code, run `kovo lab boot` again and click **Verify fix**.
+
+Local stand-ins usually answer for outside services. For sign-in, Kovo can also use a provider's real test mode, such as Clerk's. See [Use Kovo](https://kovo.sh/guide/usage.html) for the details.
 
 ---
 
 ## How it stacks up
 
-| Dimension               | **Kovo**                                                | ARTEX                                                  | Strix                                  | Classic DAST (ZAP / Nuclei)                        |
-| ----------------------- | ------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- | -------------------------------------------------- |
-| **Safety & guardrails** | Air-gapped worker, host broker, Tiers 0–3, opaque vault | Built for red-teaming; easy to misuse on your own apps | Containerized; operator-managed safety | Rule/template driven; manual auth and scope tuning |
-| **Finding proof**       | Zero-LLM replay proof + Verify Fix                      | Agent-generated PoCs and reports                       | Agent exploit scripts and PoCs         | Signature match; manual false-positive triage      |
-| **Code context**        | Full read-only `/repos` mounts                          | Primarily external / black-box                         | Source + dynamic hybrid                | Black-box HTTP only                                |
-| **Interface**           | Self-hosted end-to-end management UI                    | Self-hosted web UI                                     | CLI-first                              | Desktop GUI (ZAP) / CLI (Nuclei)                   |
-| **License**             | Apache 2.0                                              | Open-source / source-available                         | Apache 2.0                             | Apache 2.0 / MIT                                   |
+| Dimension               | **Kovo**                                            | ARTEX                                                  | Strix                                  | Classic DAST (ZAP / Nuclei)                        |
+| ----------------------- | --------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- | -------------------------------------------------- |
+| **Safety & guardrails** | Private local copy, air-gapped worker, opaque vault | Built for red-teaming; easy to misuse on your own apps | Containerized; operator-managed safety | Rule/template driven; manual auth and scope tuning |
+| **Finding proof**       | Zero-LLM replay proof + Verify Fix                  | Agent-generated PoCs and reports                       | Agent exploit scripts and PoCs         | Signature match; manual false-positive triage      |
+| **Code context**        | Source required; read-only `/repos` mounts          | Primarily external / black-box                         | Source + dynamic hybrid                | Black-box HTTP only                                |
+| **Interface**           | Self-hosted end-to-end management UI                | Self-hosted web UI                                     | CLI-first                              | Desktop GUI (ZAP) / CLI (Nuclei)                   |
+| **License**             | Apache 2.0                                          | Open-source / source-available                         | Apache 2.0                             | Apache 2.0 / MIT                                   |
 
 ---
 
@@ -204,10 +219,10 @@ See [SECURITY.md](SECURITY.md) for what to include, response expectations, and o
 
 - **Is Kovo free? What are the restrictions?**
   100% free and open source under **Apache 2.0**. Unlimited runs across all your apps—you only pay your own LLM provider.
-- **Can it really not break production?**
-  Workers run with `--network=none`, so every request passes through the host broker. You control the domain allowlist, RPS rate limits, and execution tier (Tiers 0–3, starting read-only), and test credentials stay sealed in the host vault—never shown to the LLM.
+- **Can it touch my live app?**
+  No. Kovo tests only an app that runs on your computer, and it refuses to start a scan of any other address. Workers run with `--network=none`, so every request passes through the host broker. Test credentials stay sealed in the host vault—never shown to the LLM.
 - **Enterprise Edition (in development):**
-  SSO, configurable roles and RBAC, and scheduled routine pentest runs with automated email and Slack reports. Contact [will@kovo.sh](mailto:will@kovo.sh?subject=Kovo%20Enterprise).
+  SSO and configurable roles (RBAC). Contact [will@kovo.sh](mailto:will@kovo.sh?subject=Kovo%20Enterprise).
 
 ---
 

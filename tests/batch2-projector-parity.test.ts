@@ -374,6 +374,7 @@ async function settleRecorded(
     getRoleDenialWitnesses: {
       kind: 'bound',
       witnesses: () => [MANAGER_OVER_MEMBER],
+      vetoWitnesses: () => [],
       dispatchOrderOf: () => null,
     } as unknown as ProveRoleWitnessPort,
     kernelSnapshots: boundKernelSnapshotTestPort({

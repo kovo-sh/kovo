@@ -10,6 +10,7 @@ import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isOk, ok } from '../../core/fx/result.ts'
 import { tryRecordEvent } from '../../core/fx/try-store.ts'
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ForkLoginLatches, type CloneLineage } from '../auth/fork-session-contracts.ts'
 import { S0SessionVault } from '../auth/s0-session-vault.ts'
@@ -40,7 +41,7 @@ import { createTransportRegistry } from './pipeline.ts'
 import type { TransportRegistry } from './spi.ts'
 import { createH1Transport } from './transports/h1.ts'
 import { createWsTransport } from './transports/ws.ts'
-import type { PersonaCookiePresentation, SessionShareReading } from '../identity/cookie-ablation.ts'
+import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
 import { publishBrokerLoadEvent, scrubbedDenialMeta } from './broker-load-audit.ts'
 import {
@@ -49,7 +50,7 @@ import {
   RunRedactionRegistry,
 } from './broker-redaction-registry.ts'
 import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
-import { noteSiblingCloneCollision } from './broker-fork-session.ts'
+import { cloneDrawnOn, noteSiblingCloneCollision } from './broker-fork-session.ts'
 import { PersonaSessionOwners } from './persona-session-owners.ts'
 import {
   type BrokerAuditMeta,
@@ -301,33 +302,39 @@ export abstract class BrokerRecordingBase {
   }
 
   /**
-   * Detect two personas riding one server-side session: a second persona presenting the same value of
-   * a behaviorally classified identity carrier (`IdentityCarrierSet`, never cookie names) on the same
-   * origin. At most one of them is served its declared scope: only a `distinct` reading may send.
+   * The ONE session-sharing check of a brokered hop, HTTP request or WebSocket upgrade: why `persona` must not present
+   * `cookies` at `url` (`null`: the session is its own). Two personas presenting the same value of a behaviorally
+   * classified identity carrier (`IdentityCarrierSet`, never cookie names) on one origin ride one server session, so at
+   * most one of them is served its declared scope. The caller sends nothing on a refusal: the answer, and any claim
+   * drawn from it, would belong to the wrong actor.
    */
-  protected notePersonaSessionSharing(
-    input: PersonaCookiePresentation & {
-      /** The clone the presented login was drawn on (`null`: it was drawn on none). */
-      readonly drawnOn: CloneLineage | null
-      runId?: string | undefined
-      storage?: SecondOrderStore | undefined
+  protected personaSessionRefusal(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    presented: {
+      readonly url: URL
+      readonly persona: string
+      /** The login's vault cookies that reach `url`. */
+      readonly cookies: ReadonlyMap<string, string>
+      readonly login: Parameters<typeof cloneDrawnOn>[1]
     },
-  ): SessionShareReading {
-    const runKey = normalizeRunKey(input.runId)
+  ): string | null {
+    const { persona, cookies, login } = presented
+    if (cookies.size === 0) return null
+    const origin = requireCanonicalOrigin(presented.url.origin)
+    const runKey = normalizeRunKey(this.resolveScopeRunKey(req, grant))
+    const storage = this.options.storage ?? grant.storage
     let owners = this.personaSessionOwnersByRun.get(runKey)
     if (!owners) this.personaSessionOwnersByRun.set(runKey, (owners = new PersonaSessionOwners()))
-    const reading = owners.note(input, input.drawnOn)
+    const reading = owners.note({ origin, persona, cookies }, cloneDrawnOn(req, login))
     for (const share of reading.kind === 'shared' ? reading.shares : []) {
       this.notePersonaScopeMismatch({
-        origin: input.origin,
-        expected: input.persona,
-        observed: share.observed,
-        source: `vault_session:${share.cookie}`,
-        runId: runKey,
-        ...(input.storage ? { storage: input.storage } : {}),
+        ...{ origin, expected: persona, observed: share.observed },
+        ...{ source: `vault_session:${share.cookie}`, runId: runKey },
+        ...(storage ? { storage } : {}),
       })
     }
-    return reading
+    return sessionShareRefusal(reading, persona)
   }
 
   /**

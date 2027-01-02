@@ -12,6 +12,8 @@
  *   2, any other exit, a signal, or JSON that cannot be read: not checked. The first time only the day is kept, in
  *      `<state>/regular-look/<script>.json`. A look seven or more calendar days later that was not checked either, with
  *      no good look in between, opens one item for the whole streak. A run by hand in between changes nothing.
+ * With exit 0 or 1 the JSON may also have a `notChecked` list of sources that could not be read. When it is not empty the
+ * findings are filed as above, and the look counts as not checked too: it starts or continues the streak, never ends it.
  *
  * An item is added and claimed by the owner in one write: the backlog drainer would start an open one as a coding job.
  * `--on-pool` runs the script on one pool node at `refs/heads/main`, for a script that needs npm packages: the merge host
@@ -66,7 +68,13 @@ interface Asked {
   readonly script: string
 }
 type Look =
-  | { readonly kind: 'checked'; readonly answer: unknown; readonly findings: readonly unknown[] }
+  | {
+      readonly kind: 'checked'
+      readonly answer: unknown
+      readonly findings: readonly unknown[]
+      /** What the script could not read, in its own words; empty when it read everything. */
+      readonly unread: readonly unknown[]
+    }
   | { readonly kind: 'not_checked'; readonly reason: string }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -175,10 +183,13 @@ function judge(run: RunResult): Look {
   }
   if (!isRecord(answer) || !Array.isArray(answer.findings))
     return notChecked(`exit ${run.status}, but its JSON has no list of findings`)
-  if (run.status === 0) return { kind: 'checked', answer, findings: [] }
+  const { notChecked: unread = [] } = answer
+  if (!Array.isArray(unread))
+    return notChecked(`exit ${run.status}, but "notChecked" in its JSON is no list`)
+  if (run.status === 0) return { kind: 'checked', answer, findings: [], unread }
   if (answer.findings.length === 0)
     return notChecked('exit 1, but its JSON has an empty list of findings')
-  return { kind: 'checked', answer, findings: answer.findings }
+  return { kind: 'checked', answer, findings: answer.findings, unread }
 }
 
 function look(a: Asked): Look {
@@ -260,7 +271,7 @@ function fileFindings(a: Asked, answer: unknown, findings: readonly unknown[]): 
 const streakFile = (a: Asked): string =>
   join(resolveKovoStateDir(process.env), SOURCE, `${a.script.replaceAll('/', '__')}.json`)
 
-/** Since when no look was checked, or null outside such a streak. */
+/** Since when no look checked everything, or null outside such a streak. */
 function readStreak(path: string): Date | null {
   let text: string
   try {
@@ -293,21 +304,28 @@ function noteNotChecked(a: Asked, reason: string): string {
   return file(a, (items, earlier) => {
     const row = earlier.find(i => i.ref === ref)
     if (row) return { items: null, result: `not checked, known already (${row.id})` }
-    const summary = `The regular look ${a.script} could not be checked, not once since ${from}. The reason now: ${reason}`
+    const summary = `The regular look ${a.script} could not be checked in full, not once since ${from}. The reason now: ${reason}`
     return withItem(items, a, ref, summary)
   })
 }
 
 function handle(a: Asked): string {
   const seen = look(a)
-  if (seen.kind === 'not_checked') {
-    process.stderr.write(`regular-look: ${a.script} not checked: ${seen.reason}\n`)
-    return noteNotChecked(a, seen.reason)
+  const notChecked = (reason: string): string => {
+    process.stderr.write(`regular-look: ${a.script} not checked: ${reason}\n`)
+    return noteNotChecked(a, reason)
   }
-  rmSync(streakFile(a), { force: true })
-  return seen.findings.length === 0
-    ? 'nothing to report'
-    : fileFindings(a, seen.answer, seen.findings)
+  if (seen.kind === 'not_checked') return notChecked(seen.reason)
+  const { answer, findings, unread } = seen
+  const report = (): string =>
+    findings.length === 0 ? 'nothing to report' : fileFindings(a, answer, findings)
+  if (unread.length === 0) {
+    rmSync(streakFile(a), { force: true })
+    return report()
+  }
+  // The streak first: a known finding from one source must not hide that another one is never read.
+  const streak = notChecked(`some sources could not be read: ${JSON.stringify(unread)}`)
+  return `${report()}; ${streak}`
 }
 
 function main(): number {

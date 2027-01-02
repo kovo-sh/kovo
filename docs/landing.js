@@ -100,7 +100,7 @@
 
   // ------------------------------------------------------------ copy
   const CMDS = {
-    docker: 'docker run -p 8000:8000 -v kovo-data:/data ghcr.io/kovo-sh/kovo',
+    agent: 'Install Kovo by following https://kovo.sh/llms-install.md',
     source: 'git clone https://github.com/kovo-sh/kovo.git\ncd kovo && npm ci && npm run worker:build && npm run build && npm start',
   }
   async function copyText(text) {
@@ -116,8 +116,8 @@
   }
   async function copyCmd(key) {
     const ok = await copyText(CMDS[key])
-    if (ok) toast(key === 'docker' ? 'Copied the Docker command' : 'Copied the build-from-source commands', { icon: 'check', sub: key === 'docker' ? 'Then open http://localhost:8000' : 'Needs Node.js 24+ and Docker' })
-    else toast('Could not copy. Select the command and copy it by hand.', { icon: 'alert' })
+    if (ok) toast(key === 'agent' ? 'Copied the line for your coding agent' : 'Copied the build-from-source commands', { icon: 'check', sub: key === 'agent' ? 'Paste it in the folder of your app' : 'Needs Node.js 24+ and Docker' })
+    else toast('Could not copy. Select the text and copy it by hand.', { icon: 'alert' })
   }
   $$('[data-copy]').forEach(b => b.addEventListener('click', () => copyCmd(b.dataset.copy)))
 
@@ -304,7 +304,7 @@
     vBtn.disabled = true; vLbl.textContent = 'Queued'
     vNote.textContent = 'Undo is available while the toast is open'
     undoable('Verify fix queued', {
-      icon: 'replay', sub: 'Replays the check against the live origin when this closes', ms: 4500,
+      icon: 'replay', sub: 'Replays the check on the private copy when this closes', ms: 4500,
       undo: () => { resetVerify(); toast('Retest canceled', { icon: 'undo', sub: 'Nothing was sent' }) },
       commit: () => {
         vLbl.textContent = 'Verifying fix…'; setIcon(vSvg(), 'replay'); if (!reduce) vSvg().classList.add('spin')

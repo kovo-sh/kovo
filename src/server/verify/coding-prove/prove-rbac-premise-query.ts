@@ -57,7 +57,8 @@ export function ledgerWitnessesOf(
 
 /**
  * The settlement's persona privilege order: declared roles + the live ledger's ROLE plane (declared roles alone without
- * one). A `visibility_not_found` witness (ownership 404) never orders personas nor vetoes a real dominance pair.
+ * one). A `visibility_not_found` witness (ownership 404) never orders personas nor vetoes a real dominance pair. A round
+ * on its own fork is ordered by the denials seen there; the live target's only veto.
  */
 export function settlementPersonaOrder(
   deps: Pick<RbacPremiseQueryDeps, 'roleWitnesses' | 'personaInfoOf'>,
@@ -65,8 +66,12 @@ export function settlementPersonaOrder(
   const witnesses = (ledgerWitnessesOf(deps.roleWitnesses, undefined) ?? []).filter(
     isRoleDenialWitness,
   )
+  const { roleWitnesses: port } = deps
+  const vetoWitnesses =
+    port.kind === 'bound' ? port.vetoWitnesses(undefined).filter(isRoleDenialWitness) : []
   return createPersonaRankPort({
     witnesses,
+    vetoWitnesses,
     roleOf: p => declaredPersonaRole(deps.personaInfoOf(p)),
     rawRoleOf: p => deps.personaInfoOf(p).role,
   })
