@@ -14,9 +14,12 @@
  *     supplied by the variant probe (never via any echoable request header: `Referer`, `Origin`, forwarded host, cookie)
  *     and is absent from a benign control on the same object address (path plus every non-canary query pair), which
  *     must not reach it. The control completes after the variant and the round holds no other exchange except earlier
- *     identical variant copies an edge turned away (anything else could have stored the target). An unsafe-method variant
- *     must also be what a cross-site HTML form submits: a credential-free POST with a form body, a cross-site (or
- *     `null`) `Origin` and no anti-forgery or other non-form header (otherwise it is only a self-redirect).
+ *     identical variant copies an edge turned away (anything else could have stored the target). Both arms of a GET round
+ *     must be what a followed link sends: no body, and only headers a browser adds itself, cookies and at most one
+ *     ambient HTTP-auth credential (never a bearer token, API key or custom header). An unsafe-method variant must be
+ *     what a cross-site HTML form submits: a credential-free POST with a form body, a cross-site (or `null`) `Origin`,
+ *     `Sec-Fetch-Site: cross-site` (optional only on a plain-http origin that is not loopback, where browsers omit it)
+ *     and no anti-forgery or other header a form POST never carries (otherwise it is only a self-redirect).
  *     Stored shape (variant never carried the canary): the round is the GET trigger as control, ONE canary-carrying write,
  *     then the identical trigger as variant, by a principal sharing no session (cookie / credential) with the writer.
  *     Writer privilege is not host-declared here, so only a wire-attested credential-free anonymous write counts.
@@ -90,6 +93,7 @@ export type HeaderContractRejectCode =
   | 'redirect_control_before_variant'
   | 'redirect_control_object_mismatch'
   | 'redirect_navigation_body_undeliverable'
+  | 'redirect_navigation_header_undeliverable'
   | 'redirect_round_exchange_outside_arms'
   | 'redirect_stored_control_not_trigger_twin'
   | 'redirect_stored_same_session'
@@ -159,12 +163,35 @@ const BROWSER_SIMPLE_READ_HDRS: ReadonlySet<string> = new Set([
   'dnt',
   'priority',
   'upgrade-insecure-requests',
+  'sec-gpc',
 ])
 const isBrowserSimpleReadHeader = (lower: string): boolean =>
   BROWSER_SIMPLE_READ_HDRS.has(lower) ||
   lower.startsWith('sec-fetch-') ||
   lower.startsWith('sec-ch-') ||
   isVolatileTransportHeader(lower)
+/** Names a browser adds itself to any top-level navigation, an HTML form POST included: hop-by-hop fields, `Alt-Used`
+ * (RFC 7838), `Save-Data` and the unprefixed client hints. */
+// @syntactic-regex: rfc RFC 9110, RFC 7838, RFC 8942 — browser-set request field names
+const BROWSER_FORM_POST_HDRS: ReadonlySet<string> = new Set([
+  ...['te', 'keep-alive', 'proxy-connection', 'alt-used', 'save-data'],
+  ...['device-memory', 'dpr', 'width', 'viewport-width', 'downlink', 'ect', 'rtt'],
+])
+/** Names a browser adds only to a GET navigation: cache revalidation, preload / prefetch, TLS early data, the h2c upgrade
+ * and compression dictionaries. `If-Match` / `If-Unmodified-Since` are in neither set: no navigation sends them. */
+// @syntactic-regex: rfc RFC 9110, RFC 8470, RFC 9842 — request field names of a GET navigation
+const BROWSER_GET_ONLY_NAVIGATION_HDRS: ReadonlySet<string> = new Set([
+  ...['if-none-match', 'if-modified-since', 'if-range', 'service-worker-navigation-preload'],
+  ...['purpose', 'sec-purpose', 'early-data', 'upgrade', 'http2-settings'],
+  ...['available-dictionary', 'dictionary-id'],
+])
+const isBrowserFormNavigationHeader = (lower: string): boolean =>
+  isBrowserSimpleReadHeader(lower) || BROWSER_FORM_POST_HDRS.has(lower)
+const isBrowserGetNavigationHeader = (lower: string): boolean =>
+  isBrowserFormNavigationHeader(lower) || BROWSER_GET_ONLY_NAVIGATION_HDRS.has(lower)
+/** One HTTP-auth credential the browser itself replays (Basic / Digest / Negotiate / NTLM), never a script-set token. */
+const isAmbientCredential = (auth: string): boolean =>
+  AMBIENT_TOKEN68_RE.test(auth) || AMBIENT_DIGEST_RE.test(auth)
 /** Only a no-preflight GET/HEAD read can skip the browser witness: other methods need an (unwitnessed) CORS preflight. */
 
 const verdict = (
@@ -215,7 +242,7 @@ function ambientCredentialOnly(ex: WitnessedWireExchange): boolean {
   for (const [h, vs] of values)
     if (h !== 'authorization' && !isBrowserSimpleReadHeader(h) && vs.some(v => v.trim()))
       return false
-  return AMBIENT_TOKEN68_RE.test(auth[0]!) || AMBIENT_DIGEST_RE.test(auth[0]!)
+  return isAmbientCredential(auth[0]!)
 }
 
 /** RFC 6454 §6.1: the `Origin` a sandboxed frame sends, and the only ACAO value that admits it. */
@@ -969,9 +996,22 @@ function bodilessNavigation(ex: WitnessedWireExchange): boolean {
   return (values.get('content-length') ?? []).every(v => v.trim() === '' || v.trim() === '0')
 }
 
+/** Every non-empty header is one a followed link carries: browser-added, `Cookie`, or a single ambient HTTP-auth credential. */
+function browserNavigationHeaders(ex: WitnessedWireExchange): boolean {
+  const { values, malformed } = wireHeaderValues(ex.requestHeaders)
+  if (malformed) return false
+  for (const [h, vs] of values) {
+    if (h === 'cookie' || isBrowserGetNavigationHeader(h) || !vs.some(v => v.trim())) continue
+    if (h !== 'authorization' || vs.length !== 1 || !isAmbientCredential(vs[0]!.trim()))
+      return false
+  }
+  return true
+}
+
 /**
  * A redirect harms a victim only when a cross-site page steers the victim's top-level navigation into it: a link (GET
- * with no body, whatever headers the broker attached) or an auto-submitted HTML `<form method=post>`. `HEAD` is never a
+ * with no body and only headers a browser sends on one) or an auto-submitted HTML `<form method=post>`, which carries
+ * fewer browser-added headers than a GET (no cache revalidation, prefetch or upgrade field). `HEAD` is never a
  * top-level navigation. An unsafe-method variant that carried an anti-forgery header, or any session (cookie /
  * credential header / persona) able to bind a body anti-forgery token the attacker cannot forge (and that `SameSite`
  * may drop cross-site), is a self-redirect until resent credential-free. Any other method, a non-form body (JSON needs
@@ -982,10 +1022,13 @@ function unsafeMethodDeliveryError(
   c: WitnessedWireExchange,
 ): string | null {
   // Only GET is link-navigable (HEAD is never a top-level navigation), and a link sends no body on either arm.
-  if (canonicalMethod(v.method) === 'GET')
-    return bodilessNavigation(v) && bodilessNavigation(c)
+  if (canonicalMethod(v.method) === 'GET') {
+    if (!bodilessNavigation(v) || !bodilessNavigation(c))
+      return 'redirect_navigation_body_undeliverable'
+    return browserNavigationHeaders(v) && browserNavigationHeaders(c)
       ? null
-      : 'redirect_navigation_body_undeliverable'
+      : 'redirect_navigation_header_undeliverable'
+  }
   const { values, malformed } = wireHeaderValues(v.requestHeaders)
   if (malformed) return 'redirect_unsafe_method_not_form_deliverable'
   if (ANTI_FORGERY_HEADER_NAMES.some(h => values.has(h)) || !isAnonymousExchange(v))
@@ -997,7 +1040,7 @@ function unsafeMethodDeliveryError(
   if (canonicalMethod(v.method) !== 'POST' || !formBody)
     return 'redirect_unsafe_method_not_form_deliverable'
   for (const [h, vs] of values)
-    if (h !== 'content-type' && !isBrowserSimpleReadHeader(h) && vs.some(x => x.trim()))
+    if (h !== 'content-type' && !isBrowserFormNavigationHeader(h) && vs.some(x => x.trim()))
       return 'redirect_unsafe_method_not_form_deliverable'
   return crossSiteProvenance(v, values) ? null : 'redirect_unsafe_method_not_form_deliverable'
 }
@@ -1005,19 +1048,31 @@ function unsafeMethodDeliveryError(
 /** Fail-closed same-site key without a public-suffix list: the last two host labels (siblings and parents collide). */
 const siteKey = (host: string): string => host.toLowerCase().split('.').slice(-2).join('.')
 
+/** Browsers send Fetch Metadata only to a potentially trustworthy origin (W3C Secure Contexts): https or loopback. */
+function sendsFetchMetadata({ protocol, hostname }: URL): boolean {
+  const labels = hostname.split('.').filter(l => l !== '') // `localhost.` is loopback too
+  return (
+    protocol === 'https:' ||
+    hostname === '[::1]' ||
+    labels.at(-1) === 'localhost' ||
+    (labels.length === 4 && labels[0] === '127' && labels.every(l => Number.isInteger(Number(l))))
+  )
+}
+
 /**
  * A cross-site form always sends one `Origin` naming the attacker page (or the opaque `null` of a sandboxed frame),
- * `Sec-Fetch-Site: cross-site` when fetch metadata is sent, and no same-site `Referer`. A variant with a same-site or
- * missing `Origin` may have passed an origin / fetch-metadata CSRF check a real cross-site form fails.
+ * `Sec-Fetch-Site: cross-site` wherever browsers send fetch metadata, and no same-site `Referer`. A variant with a
+ * same-site or missing `Origin`, or without the `Sec-Fetch-Site` a browser would have sent, may have passed an origin /
+ * fetch-metadata CSRF check a real cross-site form fails.
  */
 function crossSiteProvenance(v: WitnessedWireExchange, values: Map<string, string[]>): boolean {
-  const target = URL.parse(normalizeWireOrigin(v.origin) ?? '')?.hostname
+  const target = URL.parse(normalizeWireOrigin(v.origin) ?? '')
+  if (target === null) return false
   const crossSite = (raw: string): boolean => {
     const u = URL.parse(raw.trim())
     return (
-      !!target &&
       (u?.protocol === 'http:' || u?.protocol === 'https:') &&
-      siteKey(u.hostname) !== siteKey(target)
+      siteKey(u.hostname) !== siteKey(target.hostname)
     )
   }
   const origins = values.get('origin') ?? [],
@@ -1025,6 +1080,7 @@ function crossSiteProvenance(v: WitnessedWireExchange, values: Map<string, strin
   return (
     origins.length === 1 &&
     (origins[0]!.trim() === 'null' || crossSite(origins[0]!)) &&
+    (fetchSite.length >= 1 || !sendsFetchMetadata(target)) &&
     fetchSite.every(x => x.trim().toLowerCase() === 'cross-site') &&
     (values.get('referer') ?? []).every(x => !x.trim() || crossSite(x))
   )
@@ -1441,8 +1497,13 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
     return reject(
       sub,
       deliveryErr,
-      'an unsafe-method redirect must be what a cross-site HTML form submits: resend the variant and control as a ' +
-        'credential-free POST with a form-encoded body, `Origin: null` and no anti-forgery or custom header',
+      canonicalMethod(v.method) === 'GET'
+        ? 'a GET redirect must be what a followed link sends: resend the variant and control with no body and only ' +
+            'headers a browser adds itself, cookies or one ambient HTTP-auth credential (never a bearer token, API ' +
+            'key or custom header)'
+        : 'an unsafe-method redirect must be what a cross-site HTML form submits: resend the variant and control as ' +
+            'a credential-free POST with a form-encoded body, `Origin: null`, `Sec-Fetch-Site: cross-site` and no ' +
+            'anti-forgery, conditional, prefetch or custom header',
     )
   return verdict(
     true,
