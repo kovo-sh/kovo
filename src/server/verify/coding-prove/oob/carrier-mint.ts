@@ -6,7 +6,10 @@
  *     `internal*` / `redirect`: a live token riding a host-held internal sentinel (the kernel's boundary evidence).
  *   - `reply`: a realm `new Response(body, init)` read as its construction-time snapshot. Only the round's `oobCanary`
  *     handles interpolate into it, so the broker never serves a principal's secret plaintext to whoever fetches the
- *     live URL. The reply is Stage-1 provenance only: a 2-stage proof still confirms from Stage-2 broker evidence.
+ *     live URL. A plain reply is Stage-1 provenance only: a 2-stage proof still confirms from Stage-2 broker evidence.
+ *     `secretPlaceholder` names the text in the reply that stands for the URL's own readback secret, for a target that
+ *     accepts only its own document shape. The host swaps it for a `ReadbackSecretHandle` at mint and the broker fills that
+ *     in as it serves the URL, so the script holds neither and no reply can name another URL's secret.
  *   - `planOobEscalation`: which carriers the host mints next for a probe the kernel called a blind webhook.
  */
 import {
@@ -16,12 +19,16 @@ import {
   validateDeclaredContentDisposition,
 } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { toReadbackJsonUrl } from '../../../boundary/transport/canary-broker-listeners.ts'
-import type { ReadbackReplyBody } from '../../../boundary/transport/canary-broker-types.ts'
+import type {
+  ReadbackReplyBody,
+  ReadbackSecretHandle,
+} from '../../../boundary/transport/canary-broker-types.ts'
 import type { OobAddressClassAttestation } from '../../../kernel/support/oob-custody-trigger.ts'
 import { err, isErr, ok, type Result } from '../../../core/fx/result.ts'
 import { assertNever } from '../../../run-status.ts'
 import { sinkNoncePlaneMayCarry } from '../../../core/http/sink-nonce-plane.ts'
 import { extractHandles, replaceHandlesRaw } from '../prove-handle-subst.ts'
+import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import type {
   InternalSentinelPort,
   NoCallbackAddress,
@@ -47,10 +54,12 @@ export const OOB_VERBATIM_URL_HINT =
 
 export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' | 'internal' | 'https' | 'internal_https' | " +
-  "'internal_tcp' | 'redirect', reply?: Response }) -> handle string. " +
+  "'internal_tcp' | 'redirect', reply?: Response, secretPlaceholder?: string }) -> handle string. " +
   "live (default) substitutes to the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); " +
   'json substitutes to the same kind of live callback served as JSON (<broker>/r/<token>.json -> ' +
-  '{"kovo_readback":"<secret>"}) for targets that only import JSON; ' +
+  '{"kovo_readback":"<secret>"}) for targets that only import JSON; for a target that checks the document shape, ' +
+  "reply: Response.json({ title: 'SECRET' }), secretPlaceholder: 'SECRET' serves your own document with that secret in place " +
+  'of the placeholder (give it a whole field value); ' +
   "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
   '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
   "still proves the internal boundary; carrier: 'internal' substitutes to a live callback under a fresh internal " +
@@ -192,7 +201,7 @@ export function bindBrokerOobCustody(
     targetScope,
     internalSentinel: () => broker.internalSentinelPort(),
     mintOobCallback: (carrier, reply) => {
-      if (reply.kind === 'declared' && !isReadbackReplyCarrier(carrier)) {
+      if (reply.kind !== 'secret' && !isReadbackReplyCarrier(carrier)) {
         throw new ProveSandboxApiMisuseError(
           `kovo.mint("oobCanary"): reply is served only by a readback carrier (${READBACK_REPLY_CARRIERS.join(', ')}), not '${carrier}'`,
           OOB_MINT_USAGE,
@@ -288,7 +297,8 @@ export function mintRoundOobCanary(
 const REPLY_USAGE =
   "kovo.mint('oobCanary', { reply: new Response(body, { headers: { 'content-type': 'application/xml-dtd' } }) }): " +
   'status 200, a content-type, optionally a content-disposition, and no other header; the body may embed only oobCanary handles ' +
-  '(live or inert); the live URL then serves it verbatim. ' +
+  '(live or inert); the live URL then serves it verbatim. To have the target show a fetched secret, also pass ' +
+  'secretPlaceholder: the exact text in the body to replace with the secret only this URL serves. ' +
   OOB_MINT_USAGE
 
 const refuse = (why: string): never => {
@@ -316,11 +326,41 @@ export function oobReplyOptionOf(
   readonly reply: ReadbackReplyBody
   readonly carrierOpts: Record<string, unknown> | undefined
 } {
-  if (mintOpts === undefined || !Object.hasOwn(mintOpts, 'reply')) {
-    return { reply: SECRET_READBACK_REPLY, carrierOpts: mintOpts }
+  if (mintOpts === undefined) return { reply: SECRET_READBACK_REPLY, carrierOpts: mintOpts }
+  const { reply: raw, secretPlaceholder, ...carrierOpts } = mintOpts
+  if (!Object.hasOwn(mintOpts, 'reply')) {
+    if (secretPlaceholder !== undefined)
+      return refuse('is missing: secretPlaceholder names text in it')
+    return { reply: SECRET_READBACK_REPLY, carrierOpts }
   }
-  const { reply: raw, ...carrierOpts } = mintOpts
-  return { reply: declaredReplyOf(raw, mints), carrierOpts }
+  return { reply: declaredReplyOf(raw, mints, secretPlaceholder), carrierOpts }
+}
+
+/** As long as the broker's 128-bit hex secret, so filling the handle in moves no byte. */
+const READBACK_SECRET_SHAPE = '0'.repeat(32)
+
+/** A declared reply's body text (latin1 bytes) and, when the script named a placeholder, the handle now in its place. */
+type ReplyBodyText =
+  | { readonly kind: 'declared_plain'; readonly text: string }
+  | {
+      readonly kind: 'declared_with_secret'
+      readonly text: string
+      readonly secretHandle: ReadbackSecretHandle
+    }
+
+/** Swap the script's placeholder for a fresh readback secret handle; one that is absent or cuts into a mint is refused. */
+function replyBodyText(text: string, placeholder: unknown): ReplyBodyText {
+  if (placeholder === undefined) return { kind: 'declared_plain', text }
+  if (typeof placeholder !== 'string' || placeholder.length === 0)
+    return refuse('secretPlaceholder must be a non-empty string')
+  const mark = Buffer.from(placeholder, 'utf8').toString('latin1')
+  if (extractHandles(mark).length > 0 || extractHandles(text).some(h => h.includes(mark)))
+    return refuse(
+      'secretPlaceholder must be plain text of its own, never a mint handle or part of one',
+    )
+  if (!text.includes(mark)) return refuse('body does not contain its secretPlaceholder')
+  const secretHandle = mintHandle(READBACK_SECRET_SHAPE) as ReadbackSecretHandle
+  return { kind: 'declared_with_secret', text: text.replaceAll(mark, secretHandle), secretHandle }
 }
 
 /** The reply's `content-disposition`, if it set one: a literal header value, never one a mint handle would fill. */
@@ -339,6 +379,7 @@ function declaredDispositionOf(
 function declaredReplyOf(
   raw: unknown,
   mints: ReadonlyMap<string, ReplyMintEntry>,
+  secretPlaceholder: unknown,
 ): DeclaredReadbackReply {
   const snap = realmResponseSnapshotOf(raw)
   if (snap === undefined) return refuse('must be a `new Response(...)` built in this script')
@@ -351,8 +392,10 @@ function declaredReplyOf(
   if (snap.contentType === null) return refuse('needs a content-type header')
   const disposition = declaredDispositionOf(snap.contentDisposition)
   // Byte-exact handle swap: latin1 maps each byte to one code unit, so non-handle bytes survive untouched.
-  const text = Buffer.from(snap.bodyBytes).toString('latin1')
-  const named = extractHandles(text)
+  const body = replyBodyText(Buffer.from(snap.bodyBytes).toString('latin1'), secretPlaceholder)
+  const { text } = body
+  const own = body.kind === 'declared_with_secret' ? body.secretHandle : null
+  const named = extractHandles(text).filter(h => h !== own)
   const unknown = named.filter(h => !mints.has(h))
   if (unknown.length > 0)
     return refuse(`names handle(s) this round never minted: ${unknown.join(', ')}`)
@@ -376,12 +419,11 @@ function declaredReplyOf(
       .map(([h, m]) => [h, { plaintext: Buffer.from(m.plaintext).toString('latin1') }]),
   )
   const bodyBytes = new Uint8Array(Buffer.from(replaceHandlesRaw(text, latin1Mints), 'latin1'))
-  const declared: DeclaredReadbackReply = {
-    kind: 'declared',
-    bodyBytes,
-    contentType: snap.contentType,
-    ...disposition,
-  }
+  const parts = { bodyBytes, contentType: snap.contentType, ...disposition }
+  const declared: DeclaredReadbackReply =
+    body.kind === 'declared_plain'
+      ? { kind: body.kind, ...parts }
+      : { kind: body.kind, secretHandle: body.secretHandle, ...parts }
   const why = declaredReplyRejection(declared)
   return why === null ? declared : refuse(why)
 }

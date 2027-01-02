@@ -10,7 +10,8 @@
  *      all (with the step-5 supersede) inside ONE store transaction: a failed write never orphans an artifact / spec;
  *   4. reports the route to the run coverage ledger and bumps ONE truthful `confirmedPersisted` counter only when a
  *      NEW confirmed row was created (repeat confirms and canonical-dedupe merges never re-count);
- *   5. supersedes every open C19 `verification_leads` row on the same `(run, origin, operationKey)`.
+ *   5. supersedes every open C19 `verification_leads` row of the run and origin that the finding settles and whose
+ *      operation the proved one (`provedOperationOf`) covers.
  * Confirmed-only: a non-`confirmed` finding copy is a fail-closed `InvariantError` (unverified candidates are leads).
  */
 import { createHash } from 'node:crypto'
@@ -41,11 +42,6 @@ import {
   projectRedactedText,
 } from '../core/redact/redact-path-projection.ts'
 import { canonicalMethod } from '../core/http/method-semantics.ts'
-import {
-  mintOperationKey,
-  withOperationSuffix,
-  type CanonicalOperationKey,
-} from '../protocol/operation-key.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import {
@@ -58,6 +54,7 @@ import {
 import type { SeamTrace } from '../core/ports/run-graph.ts'
 import { confirmedCvssOf, type ConfirmedSeverityInput } from './confirmed-finding-copy.ts'
 import type { CompositeGradeInput } from './composite-grade.ts'
+import { provedOperationOf } from './leads/confirmed-operation.ts'
 import { settlesStoredLead } from './leads/stored-lead-claims.ts'
 import { confirmedFindingFingerprint, resolveConfirmedOpId } from './confirmed-finding-identity.ts'
 
@@ -311,19 +308,11 @@ function resolveFindingAttribution(
   outcome: ConfirmedOutcome,
 ): {
   readonly attribution: FindingAttribution
-  /** Minted from the resolved inventory template (never a producer-supplied raw key). */
-  readonly operationKey: CanonicalOperationKey
   readonly opId: string
 } {
   const path = projectRedactedPath(outcome.path, deps.secrets)
   const resolved = resolveFindingEndpoint(deps.storage, deps.run, { ...outcome, path })
   const opId = resolveConfirmedOpId({ opId: outcome.opId, endpoint: outcome.path })
-  // Multiplexed transports (one `/graphql`, one page receiving several Server Actions) key on the opId so distinct
-  // confirmed operations never collapse or supersede each other's leads; REST keeps the legacy `METHOD path` key.
-  const operationKey = mintOperationKey({
-    method: resolved.method,
-    endpoint: withOperationSuffix(resolved.pathTemplate, opId),
-  })
   const endpoint = projectRedactedPath(resolved.pathTemplate, deps.secrets)
   const dispatch = redact(outcome.dispatch, deps.secrets)
   const { cwe, category } = outcome.finding
@@ -347,7 +336,7 @@ function resolveFindingAttribution(
     fingerprintHash,
     ...(codeLocations.length > 0 ? { codeLocations } : {}),
   }
-  return { attribution, operationKey, opId }
+  return { attribution, opId }
 }
 
 /**
@@ -486,11 +475,13 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       outcome.parentReceiptIds ?? [],
     )
     const calibrated = calibrateFindingCvss(outcome, observers.trace)
+    // The receipt's own verb (`WS` for a conversation), which a resumed run reads this operation back from.
+    const provedMethod = outcome.receipt.receipt.target.method ?? outcome.method
     // Artifact, replay spec, finding row and lead supersede commit as ONE IMMEDIATE transaction (the store retries a
     // BUSY BEGIN / COMMIT within its deadline): a failed write rolls back every sibling, never an orphan artifact / spec.
     // Observers fire only after COMMIT, so a rolled-back confirm never reports coverage or a confirmed operation.
     const { finding, persistedId, opId } = storage.transaction(() =>
-      persistConfirmed(outcome, findingId, calibrated, parentFindingIds),
+      persistConfirmed(outcome, findingId, calibrated, parentFindingIds, provedMethod),
     )
     observers.coverage.report({
       origin: outcome.origin,
@@ -503,8 +494,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     })
     observers.onConfirmedOperation(
       outcome.origin,
-      // The receipt's own verb (`WS` for a conversation), which a resumed run reads this operation back from.
-      outcome.receipt.receipt.target.method ?? outcome.method,
+      provedMethod,
       outcome.path,
       opId || undefined,
       outcome.vulnClass,
@@ -519,8 +509,9 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     findingId: NewFindingId,
     calibrated: ConfirmedFindingCopy,
     parentFindingIds: readonly string[],
+    provedMethod: string,
   ): { finding: Finding & FindingAttribution; persistedId: StoredFindingId; opId: string } => {
-    const { attribution, operationKey, opId } = resolveFindingAttribution(deps, outcome)
+    const { attribution, opId } = resolveFindingAttribution(deps, outcome)
     const lineageIds = acyclicParentFindingIds(
       storage,
       run.id,
@@ -589,7 +580,13 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       origins,
       lineage,
     )
-    // BH16-04: the repository matches the minted key and its canonical lead form (`:id` params, `#<opId>` kept).
+    // Asked with the request the finding proved, as the run's ledger is: the inventory template names no action and may
+    // spell the path in other letters.
+    const { operationKey } = provedOperationOf(
+      { origin: outcome.origin, method: provedMethod, pathAndQuery: outcome.path },
+      opId || undefined,
+      outcome.vulnClass,
+    )
     // Only a lead this class settles: any other contract on the operation, or a script that came in another way, is still unproved.
     storage.supersedeVerificationLeadByOperation(
       run.id,

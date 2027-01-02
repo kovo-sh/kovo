@@ -87,6 +87,7 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
     // Asked on the answer that issued the credential alone, so every row that owes one was answered.
     unprovedCrossSiteCount: owingOf(r.open, 'cross_site').length,
     unprovedProtocolStateCount: owingOf(r.open, 'protocol_state').length,
+    unprovedDisclosureCount: owingOf(r.open, 'disclosure').length,
     untriedInputExecutionWritesCount: untriedCount('input_execution'),
     untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,

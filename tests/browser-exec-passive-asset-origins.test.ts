@@ -47,6 +47,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import {
   browserExecTestHost,
@@ -227,6 +228,7 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
       browser.visitPage(
         {
           runId: null,
+          universe: CANONICAL_LOGIN,
           requestGuard: UNGUARDED_REQUESTS,
           origin: APP,
           pathAndQuery: '/page',

@@ -135,7 +135,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'rejected `missing_minted_operand_handle`).',
   },
   oobCanary: {
-    opts: `{ carrier?: ${OOB_CARRIERS}; reply?: Response }`,
+    opts: `{ carrier?: ${OOB_CARRIERS}; reply?: Response; secretPlaceholder?: string }`,
     optsRequired: false,
     returns: 'KovoMintHandle',
     doc:
@@ -145,7 +145,9 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'The internal / TLS / redirect carriers mint only when the broker has that base; any other carrier fails fast.\n' +
       'Pair a live mint (the probe) with an `inert` one (the control). `reply`: a 200 `new Response(body, ' +
       "{ headers: { 'content-type': type } })` the live URL serves instead (its body may embed oobCanary handles), " +
-      'e.g. an external DTD.',
+      'e.g. an external DTD. For a target that checks the shape of what it fetches, `secretPlaceholder` names the text in ' +
+      "your reply to replace with that URL's own secret: `{ reply: Response.json({ title: 'SECRET' }), " +
+      "secretPlaceholder: 'SECRET' }`.",
   },
   fsSentinel: {
     opts: '{ webRoot: string }',

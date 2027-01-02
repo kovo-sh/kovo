@@ -1,9 +1,11 @@
 /**
  * Canary-broker readback reply: the per-token secret a `/r/<token>` readback serves, as a minimal HTML document or a
  * `{"kovo_readback":"<secret>"}` JSON body, with its `readback_served` receipt (sha256 of the secret only); or, for a
- * token minted with `kovo.mint('oobCanary', { reply })`, the exact declared bytes (`declared_reply`: Stage-1 provenance
- * only, the receipt attests no secret digest, so it never feeds the kernel's Tier A readback).
+ * token minted with `kovo.mint('oobCanary', { reply })`, the declared bytes. A plain declared reply is Stage-1 provenance
+ * only (`declared_reply`: the receipt attests no secret digest, so it never feeds the kernel's Tier A readback). One that
+ * embeds its token's `ReadbackSecretHandle` is served with the secret in its place, under the secret document's receipt.
  */
+import { assertNever } from '../../run-status.ts'
 import { DECLARED_READBACK_REPLY_BUDGETS } from '../../run-safety-budgets.ts'
 import {
   JSON_CONTENT_TYPE,
@@ -42,6 +44,14 @@ function acceptsJson(accept: string | undefined): boolean {
   })
 }
 
+/** The receipt of any body that carried `secret`: its digest, never the secret. */
+const secretReceipt = (secret: string) =>
+  ({
+    receiptKind: 'readback_served',
+    responseBodyMode: 'secret_readback',
+    responseSecretSha256: sha256Hex(secret),
+  }) as const
+
 /** The per-token secret as HTML, or `{"kovo_readback":"<secret>"}` for a `.json` path / `Accept: application/json`. */
 export function readbackReply(
   secret: string,
@@ -49,11 +59,7 @@ export function readbackReply(
   pathname: string,
   accept: string | undefined,
 ): CanaryReply {
-  const receipt = {
-    receiptKind: 'readback_served',
-    responseBodyMode: 'secret_readback',
-    responseSecretSha256: sha256Hex(secret),
-  } as const
+  const receipt = secretReceipt(secret)
   if (pathname.toLowerCase().endsWith('.json') || acceptsJson(accept)) {
     const body = JSON.stringify({ kovo_readback: secret })
     return { status: 200, contentType: JSON_CONTENT_TYPE, body, token, receipt }
@@ -62,7 +68,7 @@ export function readbackReply(
 }
 
 /** A host-validated declared reply (`kovo.mint('oobCanary', { reply })`). */
-export type DeclaredReadbackReply = Extract<ReadbackReplyBody, { kind: 'declared' }>
+export type DeclaredReadbackReply = Exclude<ReadbackReplyBody, { kind: 'secret' }>
 /** A readback token's default body: its per-token secret document. */
 export const SECRET_READBACK_REPLY: ReadbackReplyBody = Object.freeze({ kind: 'secret' })
 
@@ -84,21 +90,47 @@ export function declareReadbackReplyIn(
   return true
 }
 
-/** A `secret_readback` plan's reply: the secret document, or its declared bytes served verbatim (any path / Accept). */
+/** `bytes` with every `from` replaced by `to` (latin1 maps each byte to one code unit, so no other byte changes). */
+const swapBytes = (bytes: Uint8Array, from: string, to: string): Uint8Array =>
+  Buffer.from(Buffer.from(bytes).toString('latin1').replaceAll(from, to), 'latin1')
+
+/**
+ * A `secret_readback` plan's reply: the secret document, or its declared bytes (any path / Accept) with the plan's OWN
+ * secret in place of its handle, if they hold one.
+ */
 export function planReadbackReply(
   plan: Extract<CanaryResponsePlan, { mode: 'secret_readback' }>,
   token: string,
   pathname: string,
   accept: string | undefined,
 ): CanaryReply {
-  if (plan.reply.kind === 'secret') return readbackReply(plan.secret, token, pathname, accept)
-  const { bodyBytes, contentType, contentDisposition } = plan.reply
-  const receipt = { receiptKind: 'readback_served', responseBodyMode: 'declared_reply' } as const
-  return {
-    ...{ status: 200, contentType, body: bodyBytes, token, receipt },
-    ...(contentDisposition === undefined ? {} : { contentDisposition }),
+  const { reply, secret } = plan
+  switch (reply.kind) {
+    case 'secret':
+      return readbackReply(secret, token, pathname, accept)
+    case 'declared_plain':
+      return declaredCanaryReply(reply, token, reply.bodyBytes, {
+        receiptKind: 'readback_served',
+        responseBodyMode: 'declared_reply',
+      })
+    case 'declared_with_secret': {
+      const body = swapBytes(reply.bodyBytes, reply.secretHandle, secret)
+      return declaredCanaryReply(reply, token, body, secretReceipt(secret))
+    }
+    default:
+      return assertNever(reply, 'ReadbackReplyBody')
   }
 }
+
+const declaredCanaryReply = (
+  { contentType, contentDisposition }: DeclaredReadbackReply,
+  token: string,
+  body: Uint8Array,
+  receipt: NonNullable<CanaryReply['receipt']>,
+): CanaryReply => ({
+  ...{ status: 200, contentType, body, token, receipt },
+  ...(contentDisposition === undefined ? {} : { contentDisposition }),
+})
 
 /** Why `raw` is not one non-empty visible-ASCII header value of at most `maxBytes` bytes (`null`: it is). */
 function headerValueRejection(name: string, raw: unknown, maxBytes: number): string | null {
@@ -127,12 +159,19 @@ export function validateDeclaredContentDisposition(raw: unknown): string {
 
 /**
  * Why a declared reply cannot be served (`null` = servable): the body and header byte ceilings
- * (`DECLARED_READBACK_REPLY_BUDGETS`), and headers that are each one visible-ASCII value (no CR / LF).
+ * (`DECLARED_READBACK_REPLY_BUDGETS`), headers that are each one visible-ASCII value (no CR / LF), and a secret handle
+ * that is really in the body (else its receipt would attest a secret nobody was served).
  */
 export function declaredReplyRejection(reply: DeclaredReadbackReply): string | null {
   const { maxBodyBytes, maxContentTypeBytes } = DECLARED_READBACK_REPLY_BUDGETS
   if (reply.bodyBytes.byteLength > maxBodyBytes) {
     return `body is ${reply.bodyBytes.byteLength} bytes (ceiling ${maxBodyBytes})`
+  }
+  if (
+    reply.kind === 'declared_with_secret' &&
+    (reply.secretHandle.length === 0 || !Buffer.from(reply.bodyBytes).includes(reply.secretHandle))
+  ) {
+    return 'body does not embed its readback secret handle'
   }
   return (
     headerValueRejection('content-type', reply.contentType, maxContentTypeBytes) ??

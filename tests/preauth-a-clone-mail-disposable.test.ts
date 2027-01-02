@@ -15,6 +15,7 @@ import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { createRunScopePort, createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
@@ -111,7 +112,8 @@ async function openLab(t: TestContext) {
     const overlayDir = join(dir, forkId)
     mkdirSync(overlayDir)
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, vmId: forkId, socketBaseDir, overlayDir, sinkholeIp: null },
+      ...{ runId: RUN_ID, vm: { kind: 'copy', forkId: labForkIds.of(forkId) } },
+      ...{ socketBaseDir, overlayDir, sinkholeIp: null },
       ...{ ext: { host: extHost, services }, peers: [], peerTransports: new Map() },
       ...{ env: {}, emit: () => undefined },
     })

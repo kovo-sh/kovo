@@ -6,6 +6,7 @@
  * posts alone: nothing is argued, and no reviewer is bound.
  */
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -176,7 +177,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
   storage.supersedeVerificationLeadByOperation(
     runId,
     ORIGIN,
-    'GET /api/files/:id',
+    canonicalLeadOperationKey('GET', '/api/files/:id'),
     storedFindingIdOf({ id: ref.findingId }),
     () => true,
   )

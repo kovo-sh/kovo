@@ -276,7 +276,7 @@ test('the shared validator returns a servable value unchanged and the broker re-
   t.after(() => canaries.closeOob())
   const { token } = canaries.issueReadbackToken('run-1', 'reply', 'http://127.0.0.1')
   const reply = {
-    kind: 'declared',
+    kind: 'declared_plain',
     bodyBytes: new Uint8Array(),
     contentType: 'text/plain',
   } as const

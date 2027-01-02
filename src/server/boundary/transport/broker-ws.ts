@@ -26,7 +26,16 @@ import type {
   WsResultCredentialCustody,
 } from './broker-ws-plane1-custody.ts'
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
-import { type WsReaderStop, wsScriptStop } from './broker-ws-frame-horizon.ts'
+import { wsScriptStop } from './broker-ws-frame-horizon.ts'
+import {
+  admissionTextOf,
+  admittedReplyHook,
+  outboundFrameOf,
+  runRawWsScript,
+  wsFrameText,
+  type WsOutboundMessage,
+  type WsReplyHook,
+} from './broker-ws-script.ts'
 import {
   type RedactedWsHeaders,
   redactWsHeaders,
@@ -44,13 +53,7 @@ import {
   hostCredentialHeadersOf,
   type WsUpgradeCredentials,
 } from './broker-ws-upgrade-credentials.ts'
-import {
-  BrokerWsSession,
-  type WsLiveHooks,
-  type WsMutationGate,
-  wsBudgetErrorOf,
-  wsSendErrorOf,
-} from './broker-ws-session.ts'
+import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import { heldBackError } from './broker-errors.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
@@ -68,37 +71,11 @@ import {
   type GraphqlWsConversationSummary,
   type GraphqlWsSubscriptionPlan,
   graphqlWsAdmissionFrames,
-  graphqlWsFrameType,
   graphqlWsSubprotocol,
   isGraphqlWsDialect,
 } from './ws-broker.ts'
 
-/**
- * One outbound WebSocket message: a string is a text frame (opcode `0x1`); `{ binaryBase64 }` is a binary frame
- * (opcode `0x2`) carrying the decoded bytes. JSON-safe so the request survives every port / record boundary.
- */
-export type WsOutboundMessage = string | { readonly binaryBase64: string }
-
-function isWsBinaryMessage(
-  message: WsOutboundMessage,
-): message is { readonly binaryBase64: string } {
-  return typeof message !== 'string'
-}
-
-/** Wire bytes + opcode of an outbound message. */
-function outboundFrameOf(message: WsOutboundMessage): {
-  readonly opcode: 'text' | 'binary'
-  readonly data: Buffer
-} {
-  return isWsBinaryMessage(message)
-    ? { opcode: 'binary', data: Buffer.from(message.binaryBase64, 'base64') }
-    : { opcode: 'text', data: Buffer.from(message) }
-}
-
-/** Admission text view: binary bytes are scanned (UTF-8 decoded) by the same destructive denylist as text frames. */
-function admissionTextOf(message: WsOutboundMessage): string {
-  return isWsBinaryMessage(message) ? outboundFrameOf(message).data.toString('utf8') : message
-}
+export { wsFrameText, type WsOutboundMessage } from './broker-ws-script.ts'
 
 export interface BrokerWebsocketRequest {
   origin: string
@@ -110,6 +87,8 @@ export interface BrokerWebsocketRequest {
   personaHeaders?: HeaderBag
   subprotocols?: string[]
   sendMessages?: WsOutboundMessage[]
+  /** Host-only hook of an interactive raw conversation: answers each received message (never beside `graphqlSubscription`). */
+  onMessage?: WsReplyHook
   maxFrames?: number
   maxBytes?: number
   timeoutMs?: number
@@ -253,11 +232,6 @@ const wsAbortedMessage = 'WebSocket probe aborted.'
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** Recorded text view of one wire frame: UTF-8 text, or the binary payload base64-encoded. */
-export function wsFrameText(frame: Pick<WsWireFrame, 'opcode' | 'rawBytes'>): string {
-  return frame.rawBytes.toString(frame.opcode === 'binary' ? 'base64' : 'utf8')
-}
-
 /** The wire `Origin` a host attestation pins: the target origin itself, or exactly the minted canary origin. */
 function originMatchesAttestation(
   originHeader: string,
@@ -267,71 +241,6 @@ function originMatchesAttestation(
   if (attestation === undefined) return true
   if (attestation.kind === 'same_origin') return originHeader === targetOrigin
   return originHeader === attestation.canaryOrigin && originHeader !== targetOrigin
-}
-
-/**
- * Raw script over an accepted live session: send `sendMessages` (a `connection_init` opener holds the rest until the
- * server's `connection_ack`), then read up to `maxFrames` complete messages. The caller `timeoutMs` bounds the
- * exchange; once every sent message has drawn a reply it settles after `STREAM_CAPTURE_BUDGETS.ws.replyQuietMs` of server silence.
- * Planned frames carry no host-minted correlation nonce, so each keeps its origin mutation window open until close.
- * Returns the error message, or which bound ended its last wait (the caller's {@link wsScriptStop} says whether as a cut).
- */
-async function runRawWsScript(
-  session: BrokerWsSession,
-  options: Parameters<WebsocketTransport>[3],
-  endsAt: number,
-  signal: AbortSignal,
-): Promise<{ readonly kind: 'error'; readonly message: string } | WsReaderStop> {
-  const log = session.log
-  let sent = 0
-  let received = 0
-  const sendAll = async (messages: readonly WsOutboundMessage[]): Promise<string | null> => {
-    for (const message of messages) {
-      const outcome = await session.send(outboundFrameOf(message), { kind: 'until_close' })
-      const error = wsSendErrorOf(log, outcome)
-      if (error !== null) return error
-      sent += 1
-    }
-    return null
-  }
-  const script = options.sendMessages.slice(0, options.maxFrames)
-  // Planned frames past the frame budget are never sent: counted, never silently dropped.
-  for (const unsent of options.sendMessages.slice(options.maxFrames)) {
-    log.uncaptured(outboundFrameOf(unsent).data.length)
-  }
-  const [first, ...rest] = script
-  const opensWithInit = typeof first === 'string' && graphqlWsFrameType(first) === 'connection_init'
-  let held = opensWithInit ? rest : []
-  const failed = (message: string) => ({ kind: 'error', message }) as const
-  const openFailure = await sendAll(held.length > 0 && first !== undefined ? [first] : script)
-  if (openFailure) return failed(openFailure)
-  while (received < options.maxFrames) {
-    const remaining = endsAt - Date.now()
-    if (remaining <= 0 || signal.aborted) return { kind: 'deadline' }
-    // A full quiet window fits inside the deadline only when it is shorter than what remains; otherwise the deadline
-    // bounds this wait and an idle return is a deadline stop (never re-read from the clock: timers can fire early).
-    const quietBound = held.length === 0 && received >= sent && WS_BUDGETS.replyQuietMs < remaining
-    const outcome = await session.recv(quietBound ? WS_BUDGETS.replyQuietMs : remaining)
-    if (outcome.kind === 'idle') {
-      if (session.socketError) return failed(session.socketError.message)
-      return quietBound ? { kind: 'full_quiet_window' } : { kind: 'deadline' }
-    }
-    if (outcome.kind === 'budget_exhausted') return failed(wsBudgetErrorOf(log, outcome.exhausted))
-    if (outcome.kind === 'session_failed') return failed(outcome.failure.message)
-    const message = outcome.message
-    received += 1
-    if (
-      held.length > 0 &&
-      message.opcode === 'text' &&
-      graphqlWsFrameType(message.text) === 'connection_ack'
-    ) {
-      const queued = held
-      held = []
-      const sendFailure = await sendAll(queued)
-      if (sendFailure) return failed(sendFailure)
-    }
-  }
-  return { kind: 'frame_budget' }
 }
 
 /**
@@ -443,6 +352,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
     // Every planned frame is admitted; the wire sends up to the frame budget and counts the rest (never silent).
     const sendMessages = req.sendMessages ?? []
     const gqlPlan = req.graphqlSubscription ?? null
+    const interactive = req.onMessage !== undefined
     const gqlPlanValid =
       gqlPlan === null ||
       (isGraphqlWsDialect(gqlPlan.dialect) &&
@@ -485,6 +395,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
     const stages: ExchangeHooks['stages'] = {
       'request-admission': () => {
         if (!gqlPlanValid) deny(req.origin, 'Invalid GraphQL-over-WebSocket subscription plan.')
+        if (gqlPlan !== null && interactive)
+          deny(req.origin, 'A GraphQL-over-WebSocket subscription plan takes no message hook.')
         if (subprotocols.some(protocol => !isValidWebsocketSubprotocol(protocol)))
           deny(req.origin, 'Invalid WebSocket subprotocol offer.')
         if (gqlFrames.some(message => hasDestructiveContent(message)))
@@ -500,6 +412,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             wsMessages: {
               universe: egressUniverseOf(wsRoundCustodyOf(req.custody).forkDial),
               texts: [...sendMessages.map(admissionTextOf), ...gqlFrames],
+              interactive,
             },
             wsOriginHeader: req.originHeader,
             wsSubprotocols: subprotocols,
@@ -606,7 +519,14 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           {
             ...{ runKey: wsScopeRunKey, personaHandle: personaHandle ?? null, custody },
             isolated: credentials.isolated,
-            ...{ url, dial, planned, offeredSubprotocols: subprotocols, now: this.now() },
+            ...{
+              url,
+              dial,
+              planned,
+              interactive,
+              offeredSubprotocols: subprotocols,
+              now: this.now(),
+            },
           },
           deadline,
         )
@@ -672,7 +592,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
         }
         const releaseSlot = slot.value
         const channel = openPersonaChannel(this.lineageRegistry, wsScopeRunKey, personaHandle) // DJ-RCP S2 CE-16
-        const sentFrames = sendMessages.length + gqlFrames.length > 0
+        const sentFrames = interactive || sendMessages.length + gqlFrames.length > 0
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
         const gate: WsMutationGate = {
           releaseUpgrade: () => quiesce.release(),
@@ -704,6 +624,10 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           `${initialOrigin}${redact(decision.normalizedPath, secrets)}`,
           () => this.now(),
         )
+        const reply = admittedReplyHook(req.onMessage, () => {
+          const registered = [...this.getRegisteredSecrets(wsScopeRunKey), ...credentials.secrets]
+          return wsRedactionSecrets(grant, req.secrets, registered)
+        })
         restartDeadline(boundSignal(ctx)) // wire clock starts after admission
         wireStartedAt = this.runtime.monotonicNow()
         ctx.hop.method = 'WS'
@@ -726,7 +650,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
               proxy: this.transportConfig.proxy ?? null,
               mtls: this.transportConfig.mtls ?? null,
             },
-            live: { gate, timeline: wsLive },
+            live: { gate, timeline: wsLive, reply },
             logicalHost: null,
           },
           graphqlWs: gqlPlan,

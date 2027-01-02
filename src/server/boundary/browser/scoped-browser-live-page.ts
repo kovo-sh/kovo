@@ -61,11 +61,7 @@ import {
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
 import { resolveVisitTimeoutMs, validateVisitTarget } from './scoped-browser-visit-validation.ts'
-import {
-  browserWsPrincipalOf,
-  BrowserWsVisitLedger,
-  type BrowserWsFrameTap,
-} from './scoped-browser-ws-tap.ts'
+import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from './ws-connect-permits.ts'
 import type { PlaywrightContext } from './scoped-browser-types.ts'
 import {
@@ -109,6 +105,7 @@ import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-li
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { LiveSubframeReads } from './live-subframe-reads.ts'
 import { type CredentialMarkers, redirectSourceOf } from './browser-credentials-mode.ts'
+import { liveRoundSocketTap } from './scoped-browser-live-page-sockets.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
@@ -299,17 +296,11 @@ export async function openIsolatedLivePage(
     signal,
     sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
-  // A frame's bytes are never decoded (an editor may chunk or compress them): once the script handed this lease a nonce,
-  // any client frame may be carrying it. Told before the frame is forwarded.
-  const pageSocketTap: BrowserWsFrameTap = {
-    open: connection => wsTap.open(connection),
-    close: closed => wsTap.close(closed),
-    frame: frame => {
-      const exposed = frame.direction === 'c2s' ? witness.exposedNonces() : []
-      if (round !== null && exposed.length > 0) inOpener(() => round.onExposedSocketFrame(exposed))
-      wsTap.frame(frame)
-    },
-  }
+  const pageSocketTap = liveRoundSocketTap({
+    ...{ round, ledger: wsTap, inOpener },
+    exposedNonces: () => witness.exposedNonces(),
+    secrets: () => secrets,
+  })
   const withheld = new WithheldPageRequests()
   const tapGuard = withheld.watch(req.requestGuard, () => hopRequestStore.getStore())
   const navRequests = new CdpNavRequestListener()

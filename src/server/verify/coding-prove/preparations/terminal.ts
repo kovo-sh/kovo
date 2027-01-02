@@ -14,6 +14,7 @@
 import { isOk } from '../../../core/fx/result.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
+import type { ReadbackReplyBody } from '../../../boundary/transport/canary-broker-types.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { storedSinkPersonasOf } from '../choreography/stored-sink.ts'
@@ -28,7 +29,7 @@ import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { kernelVulnClassOf } from '../prove-oracle-routing.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
-import { internalSentinelOf } from '../prove-host-ports.ts'
+import { internalSentinelOf, type ProveOobMint } from '../prove-host-ports.ts'
 import { mintRoundOobCanary } from '../oob/carrier-mint.ts'
 import { roundOobPortOf } from '../oob/fork-target-scope.ts'
 import { replaySilentDrainLive } from '../prove-auto-fork.ts'
@@ -62,6 +63,12 @@ function oobHostArmPort(
   // The round's ONE drain window, opened at round close: the plain attest, the brokered inert control re-attest and
   // every escalation rung settle inside it (never a fresh window per attest).
   const drain = openOobDrainWindow(effectiveRoundSignal(state.signal))
+  const scriptMintOf = (mint: ProveOobMint) =>
+    [...state.mints.values()].find(m => m.kind === 'oobCanary' && m.plaintext === mint.value)
+  // What each carrier the host minted for this round serves, by token.
+  const hostReplies = new Map<string, ReadbackReplyBody>()
+  const replyOf = (mint: ProveOobMint): ReadbackReplyBody =>
+    hostReplies.get(mint.token) ?? scriptMintOf(mint)?.reply ?? SECRET_READBACK_REPLY
   return {
     internalSentinel: () => internalSentinelOf(port),
     addressClass: () =>
@@ -70,12 +77,17 @@ function oobHostArmPort(
         : { externalIsPrivate: null, internalIsPrivate: null },
     exchanges: () => state.exchanges,
     mints: () => state.oobMints,
-    handleOf: mint =>
-      [...state.mints.values()].find(m => m.kind === 'oobCanary' && m.plaintext === mint.value)
-        ?.handle ?? null,
-    mint: carrier => {
-      const m = mintRoundOobCanary(port, carrier, SECRET_READBACK_REPLY)
-      if (isOk(m)) state.oobMints.push(m.value)
+    handleOf: mint => scriptMintOf(mint)?.handle ?? null,
+    mint: (carrier, inPlaceOf) => {
+      // A target that checks the document's shape must be served that shape again. A plain reply attests no secret, so
+      // its re-run serves the default secret document.
+      const served = inPlaceOf === null ? SECRET_READBACK_REPLY : replyOf(inPlaceOf)
+      const reply = served.kind === 'declared_with_secret' ? served : SECRET_READBACK_REPLY
+      const m = mintRoundOobCanary(port, carrier, reply)
+      if (isOk(m)) {
+        state.oobMints.push(m.value)
+        hostReplies.set(m.value.token, reply)
+      }
       return m
     },
     dispatch: (persona, req) => dispatchExchange(core, state, persona, req),

@@ -39,7 +39,7 @@ const AGAIN = 'kovo persona test ada --project project-1'
 const REMOVE = 'kovo persona remove ada --project project-1'
 
 const told = (code: 'AUTH_FAILED' | 'INVALID_CREDENTIALS' | 'MFA_REQUIRED' | 'ORIGIN_REFUSED') =>
-  ({ kind: 'told', code, message: `It stopped as ${code}.` }) as const
+  ({ kind: 'told', ended: 'on_the_way', code, message: `It stopped as ${code}.` }) as const
 const blocked = (over: Partial<SignInBlockedRequest>): SignInBlockedRequest => ({
   ...{ method: 'POST', resourceType: 'fetch', url: `${APP}/api/session` },
   ...{ code: 'scope_denied', reason: 'why' },

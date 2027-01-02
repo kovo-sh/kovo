@@ -150,13 +150,13 @@ function openBrowser(t: TestContext, live: string, sibling: string) {
   const runId = `run-${randomUUID()}`
   return (
     pathAndQuery: string,
-    forkDial?: RuntimeForkDial,
+    universe: LoginUniverse,
     requestGuard: BrowserRequestGuard = UNGUARDED_REQUESTS,
   ) =>
     browser.visitPage(
       {
         ...{ origin: live, pathAndQuery, runId, persona: 'member', requestGuard },
-        ...{ timeoutMs: 15_000, ...(forkDial ? { forkDial } : {}) },
+        ...{ timeoutMs: 15_000, universe },
       },
       grant,
       AbortSignal.timeout(20_000),
@@ -176,7 +176,7 @@ describe('a scoped browser visit inside a lab fork (real Chromium)', () => {
       dialOf('fork-1', one.origin, live.origin),
       dialOf('fork-2', two.origin, live.origin),
     ]
-    const visits = await Promise.all(dials.map(dial => visit('/enter', dial)))
+    const visits = await Promise.all(dials.map(dial => visit('/enter', forkOf(dial))))
     for (const [i, fork] of [one, two].entries()) {
       const name = `fork-${i + 1}`
       assert.equal(
@@ -199,7 +199,7 @@ describe('a scoped browser visit inside a lab fork (real Chromium)', () => {
     assert.deepEqual([live.seen, other.seen], [[], []])
 
     // TP twin: the same page on the live target reaches the granted sibling and its own socket, on the live jar.
-    await visit('/enter')
+    await visit('/enter', CANONICAL_LOGIN)
     assert.equal(live.reports().sibling, 'reached')
     assert.equal(live.reports().socket, 'open')
     assert.equal(live.reports().binary, [...BINARY].join('.'))
@@ -219,10 +219,12 @@ describe('a scoped browser visit inside a lab fork (real Chromium)', () => {
         return url.endsWith('/home') ? 'abort' : 'proceed'
       },
     }
-    await visit('/enter', dialOf('f', fork.origin, live.origin), guard).catch(() => undefined)
+    await visit('/enter', forkOf(dialOf('f', fork.origin, live.origin)), guard).catch(
+      () => undefined,
+    )
     assert.ok(asked.includes('/home'))
     assert.deepEqual(fork.lines(), ['GET /enter'])
-    await assert.rejects(visit('/enter', dialOf('f', 'http://10.0.0.1:80', live.origin)), {
+    await assert.rejects(visit('/enter', forkOf(dialOf('f', 'http://10.0.0.1:80', live.origin))), {
       message: /fork_dial_invalid/,
     })
     assert.deepEqual(live.seen, [])
@@ -388,6 +390,7 @@ describe('the one CDP session of a page (real Chromium)', () => {
       {
         ...{ origin, pathAndQuery: '/', timeoutMs: 15_000, attestationNonce: nonce },
         runId: null,
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
       },
       grant,

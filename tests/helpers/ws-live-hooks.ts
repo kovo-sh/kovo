@@ -42,6 +42,7 @@ export function recordingWsLiveHooks(): RecordingWsLiveHooks {
         upgraded: () => void (counts.upgrades += 1),
         frame: frame => void frames.push(frame),
       },
+      reply: null,
     },
   }
 }

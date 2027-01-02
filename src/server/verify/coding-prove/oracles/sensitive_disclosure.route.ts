@@ -10,7 +10,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
   effectPlane: 'state',
-  proofFamily: 'authz',
+  proofFamily: 'disclosure',
   // A secret leaked to everyone is leaked all the same.
   publicServe: { sensitive_disclosure: 'immaterial' },
   anonControlPolicy: 'host_replay',

@@ -231,16 +231,6 @@ export function splitLeadOperationKey(operationKey: string): { method: string; p
     : { method: '', path: trimmed }
 }
 
-/** Re-canonicalize any stored / minted `METHOD path[#opId]` key (e.g. `GET /orgs/{orgId}/x` -> `GET /orgs/:id/x`). */
-export function canonicalizeLeadOperationKey(operationKey: string): string {
-  const { unbound, selector } = objectSelectorOf(operationKey.trim())
-  const { method, path } = splitLeadOperationKey(unbound)
-  if (!method) return operationKey.trim()
-  return isUndecodedKey(path)
-    ? canonicalRouteKeyOf(method, path, { kind: 'undecoded' })
-    : objectBoundOperationKey(canonicalLeadOperationKey(method, path), selector)
-}
-
 /**
  * Template coverage between two canonical lead keys: same method, same protocol opId (a multiplexed operation never
  * covers a different one, nor an opId-less key on the same transport), same dispatch query (likewise), same segment count, and every segment of
@@ -330,12 +320,18 @@ export function spelledParamNamesOf(path: string, by: 'source' | 'request'): str
     .filter(Boolean)
 }
 
-/** `operation` as the surface ledger reads it off the request that was sent: with its declarable pairs and parameter names. */
+/**
+ * `operation` as the surface ledger reads it off the request that was sent: with its declarable pairs and parameter names. A
+ * WebSocket conversation that sent no message is its upgrade request alone, so it is the socket's own operation: the one an
+ * answered upgrade is listed under, which its verdict must be able to close.
+ */
 export function sentSpellingOf(
   operation: CanonicalOperationKey,
   pathAndQuery: string,
 ): { method: string; path: string } {
-  const { method, path } = splitLeadOperationKey(operation)
+  const { method, path: keyed } = splitLeadOperationKey(operation)
+  const split = splitOperationSuffix(keyed)
+  const path = split.opId === WS_HANDSHAKE_OP_ID ? split.path : keyed
   if (splitOperationSuffix(path).opId !== '') return { method, path }
   const names = spelledParamNamesOf(pathAndQuery, 'request')
   return {

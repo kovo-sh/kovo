@@ -7,11 +7,8 @@ import { assertNever } from '../../../run-status.ts'
 import { mountsOf, type Phase0RepositoryRead } from './repository-read.ts'
 import type { Phase0OriginProbeOutcome } from './root-probe.ts'
 
-/** One surface-mapping attempt, with the scrubber that removes the run's known secrets from free text. */
-export interface SurfaceMapTimeline {
-  readonly attempt: StepAttempt<'surface_map'>
-  readonly scrub: (text: string) => string
-}
+/** One surface-mapping attempt. */
+export type SurfaceMapTimeline = StepAttempt<'surface_map'>
 
 type SkipReason = 'already_mapped' | 'declared_surface_covers_target' | 'no_repository'
 
@@ -30,16 +27,15 @@ const SKIPPABLE_STEPS: readonly SkippableStep[] = [
 ]
 
 export function recordSkippedStep(
-  { attempt, scrub }: SurfaceMapTimeline,
+  timeline: SurfaceMapTimeline,
   kind: SkippableStep,
   reason: SkipReason,
 ): void {
-  attempt.trace({
+  timeline.trace({
     atom: { kind },
     run: () => undefined,
     succeeded: () => ({ kind, result: { kind: 'skipped', reason } }),
     failed: () => null,
-    scrub,
   })
 }
 
@@ -71,10 +67,10 @@ const unreadableWarnings = (causes: Readonly<Record<string, number>>): string[] 
   Object.entries(causes).map(([cause, n]) => `${n} paths could not be read: ${cause}`)
 
 export function traceRepositoryRead(
-  { attempt, scrub }: SurfaceMapTimeline,
+  timeline: SurfaceMapTimeline,
   read: () => Phase0RepositoryRead,
 ): Phase0RepositoryRead {
-  return attempt.trace({
+  return timeline.trace({
     atom: { kind: 'mounted_repos_read' },
     run: read,
     succeeded: repository => ({
@@ -87,7 +83,6 @@ export function traceRepositoryRead(
       },
     }),
     failed: () => null,
-    scrub,
   })
 }
 
@@ -118,7 +113,7 @@ class OriginNotProbed extends Error {
 
 /** Resolves to the probe's own outcome, whether or not its row reads as failed. */
 export async function traceOriginProbe(
-  { attempt, scrub }: SurfaceMapTimeline,
+  timeline: SurfaceMapTimeline,
   origin: string,
   probe: () => Promise<Phase0OriginProbeOutcome>,
 ): Promise<Phase0OriginProbeOutcome> {
@@ -130,7 +125,7 @@ export async function traceOriginProbe(
     result: probeResult(outcome),
   })
   try {
-    return await attempt.trace({
+    return await timeline.trace({
       atom: { kind: 'origin_probed', origin },
       run: async () => {
         const outcome = await probe()
@@ -144,7 +139,6 @@ export async function traceOriginProbe(
       },
       succeeded: detailOf,
       failed: () => (settled ? detailOf(settled) : null),
-      scrub,
     })
   } catch (error) {
     if (error instanceof OriginNotProbed) return error.outcome

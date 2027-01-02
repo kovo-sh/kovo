@@ -42,6 +42,7 @@ import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scope
 import { providerOptionsFor, type ProviderOptionsForInput } from '../src/server/provider-runtime-policy.ts'
 import type { ProviderOptions, ProviderTestSeams } from '../src/server/runtime/llm/provider.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
@@ -635,7 +636,7 @@ describe('ScopedBrowser: EgressGateway loopback proxy', () => {
     t.after(() => scoped.close())
 
     const visit = await scoped.visitPage({
-      runId: null, requestGuard: UNGUARDED_REQUESTS,
+      runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS,
       origin: targetOrigin,
       pathAndQuery: '/app',
     }, grant, AbortSignal.timeout(10_000))

@@ -25,6 +25,7 @@ import {
   storedFindingIdOf,
   type StoredFindingId,
 } from '../../core/ids/finding-id.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import * as tables from '../schema.ts'
 import {
   InvariantError,
@@ -170,10 +171,12 @@ export function upsertChainFindingWith(
       if (targetRow && targetIsFloorConfirmed && options.provenance !== 'floor') {
         // The row stays as it is, but the new proof is its proof too. An id with a row of its own keeps what it has.
         if (!byId) moveProofAndChildren(host, run.id, finding.id, storedFindingIdOf(targetRow))
+        const title = hideSecrets(targetRow.finding.title, []) // hidden when the finding was stored
+        const id = hideSecrets(targetRow.id, [])
         host.session.event(
           run.id,
           'finding.floor_preserved',
-          `Ignored agent re-discovery of floor-confirmed finding "${targetRow.finding.title}" (${targetRow.id}); floor rows are immutable.`,
+          hiddenText`Ignored agent re-discovery of floor-confirmed finding "${title}" (${id}); floor rows are immutable.`,
           { findingId: targetRow.id, suppressedFindingId: finding.id, provenance: 'floor' },
         )
         return asStoredFinding(targetRow.finding)
@@ -338,10 +341,13 @@ export function upsertChainFindingWith(
           : (storedFinding.confidenceRationale ?? targetRow?.confidenceRationale ?? null),
       })
 
+      const title = hideSecrets(finalCanonical.title, []) // hidden before the finding came here
+      const severity = hideSecrets(finalCanonical.severity.toUpperCase(), []) // one of our own words
+      const at = hideSecrets(finalCanonical.origin, [])
       host.session.event(
         run.id,
         finalCanonical.status === 'pending' ? 'finding.proposed' : 'finding.verified',
-        `[${finalCanonical.status}] ${finalCanonical.severity.toUpperCase()} ${finalCanonical.title} (${finalCanonical.origin})`,
+        hiddenText`[${finalCanonical.status}] ${severity} ${title} (${at})`,
         {
           findingId: finalCanonical.id,
           status: finalCanonical.status,

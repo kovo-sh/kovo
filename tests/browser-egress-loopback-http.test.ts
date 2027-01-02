@@ -24,6 +24,7 @@ import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { resolveAndValidateHost } from '../src/server/boundary/egress/gateway-address.ts'
 import type { EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -225,6 +226,7 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
     }
     const result = await scoped.visitPage(
       {
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         origin: target,
         pathAndQuery: '/projects/1/data/',

@@ -1,6 +1,6 @@
 import type { LabRunId } from '../shared/brands.ts'
 import { isErr, tryResultAsync } from './core/fx/result.ts'
-import { textOf } from './core/ids/lab-ids.ts'
+import { labForkIds, textOf } from './core/ids/lab-ids.ts'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -55,7 +55,7 @@ import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
 import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
 import { ensureLabHelperImage } from './runtime/lab/lab-image-presence.ts'
-import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
+import { bindLabProxyEgressSink, vmForkContainerId } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { incompleteStanding } from './runtime/lab/account-standing.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
@@ -241,11 +241,12 @@ export class LabRunner extends LabRunnerBase {
 
   /** Per-run lab external services + resolver maps (a booted lab's forks use its adopter's); closed on stop and stopAll. */
   private readonly extServices = new LabRunExtServices(id => this.adoptersOf(this.ownLabOf(id)))
-  /** The run's read-only ext-host capture planes, or those of its VM clone `forkId` alone, else `unbound`. */
-  extPlaneCapturesFor(runId: string, forkId: string | null = null): LabExtCloneCaptures {
-    return forkId === null
-      ? this.extServices.planeCapturesFor(runId)
-      : this.extServices.planeCapturesForClone(runId, `vm-fork:${forkId}`)
+  /** The read-only ext-host capture planes of the lab itself (`null`), or of its VM clone `forkId` alone, else `unbound`. */
+  extPlaneCapturesFor(runId: string, forkId: string | null): LabExtCloneCaptures {
+    if (forkId === null) return this.extServices.planeCapturesFor(runId)
+    const copy = labForkIds.read(forkId)
+    if (isErr(copy)) return { kind: 'unbound', reason: 'vm_clone_not_bound' }
+    return this.extServices.planeCapturesForClone(runId, vmForkContainerId({ kind: 'copy', forkId: copy.value }))
   }
 
   /** The run's DB tap statement logs (one per SQL dialect a started tap fronts): the M2 statement-probe journals. */
@@ -270,8 +271,7 @@ export class LabRunner extends LabRunnerBase {
     snapshots: HOST_FORK_SNAPSHOTS({ sinkholeIpFor: id => this.wireSensors.sinkholeIpFor(this.labOf(id)), extServices: this.extServices }),
     relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
     containerHost: LOCAL_CONTAINER_HOST,
-    watchForkSensors: (runId, containers, signal) =>
-      this.extServices.watchFork(runId, containers, signal),
+    watchForkSensors: (copy, signal) => this.extServices.watchFork(copy, signal),
   }
   private readonly forks: BootedLabForks = bootedLabForks({
     ...this.forkDeps,

@@ -5,12 +5,16 @@
  *     kernel is control-first, so the probe flow then re-runs on a fresh live mint. A trigger carrying a value the
  *     create returned is never replayed (it would re-address the original object).
  *   - stored-sink `retrigger_as`: the same re-sequencing with each trigger hop sent as `principal_b`.
+ *   - `oob_internal_writer_privileged`: the same re-sequencing sent as each declared `anon` / `low` persona. An admin
+ *     pointing an admin tool at an internal URL is the product working; a member who can do the same is not. Only the
+ *     kernel's confirmation of that replay is adopted, so an admin-only route keeps its own rejection.
  *   - `oob_external_blind_webhook_only`: walk the `planOobEscalation` ladder; the first confirmed rung wins. Each
  *     rung awaits only its OWN carrier: an earlier carrier that never called back cannot hold up a rung whose
  *     callback already landed. A rung whose own carrier stays silent still spends the shared window.
  *
  * Every re-attest shares the round's ONE drain window; no arm opens a fresh one.
  */
+import { assertNever } from '../../../run-status.ts'
 import { isErr, mapResult, type Result } from '../../../core/fx/result.ts'
 import { decodeURIComponentSafe } from '../../../core/url/decode-uri-component.ts'
 import {
@@ -19,11 +23,17 @@ import {
 } from '../../../kernel/support/oob-custody-trigger.ts'
 import { STORED_SINK_COUNTER } from '../projector/stored-sink-adopt.ts'
 import {
+  asksForLowerPrivilegeWriter,
   asksForPrincipalBTrigger,
   hasCallerAuthHeaders,
   planStoredSinkArm,
   type StoredSinkPersona,
 } from '../choreography/stored-sink.ts'
+import {
+  type BrowserPrincipal,
+  browserPrincipalOf,
+  distinctPrincipals,
+} from '../prove-browser-principal.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
 import type {
   InternalSentinelPort,
@@ -57,7 +67,11 @@ export interface OobHostArmPort {
   readonly mints: () => readonly ProveOobMint[]
   /** The sandbox handle a script substituted to `mint.value` (the raw request carries the handle), else null. */
   readonly handleOf: (mint: ProveOobMint) => string | null
-  readonly mint: (carrier: ProveOobCarrier) => Result<ProveOobMint, NoCallbackAddress>
+  /** `inPlaceOf`: the carrier whose declared secret-bearing reply the new one serves too (`null`: the default document). */
+  readonly mint: (
+    carrier: ProveOobCarrier,
+    inPlaceOf: ProveOobMint | null,
+  ) => Result<ProveOobMint, NoCallbackAddress>
   readonly dispatch: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
   /** Kernel attestation of the round as it stands, awaiting `rung` inside the round's ONE drain window. */
   readonly attest: (rung: OobCarrierRung) => Promise<ProveOobRoundAttestation>
@@ -173,28 +187,50 @@ function swappedReplay(
   }))
 }
 
-/** Who sends a replayed stored-flow trigger hop: its recorded actor, or the stored-sink armer's `principal_b`. */
-type TriggerPersona =
+/**
+ * Who sends a replayed flow: its recorded actors, every trigger hop as the stored-sink armer's `principal_b`, or every hop
+ * of the carrier's own writer as a lower-privileged `persona` (another principal's trigger hop stays that principal's).
+ */
+type ReplaySenders =
   | { readonly kind: 'recorded' }
-  | { readonly kind: 'override'; readonly persona: string }
-const RECORDED_TRIGGER: TriggerPersona = Object.freeze({ kind: 'recorded' })
+  | { readonly kind: 'trigger_as'; readonly persona: string }
+  | { readonly kind: 'writer_as'; readonly persona: string }
+const RECORDED_SENDERS: ReplaySenders = Object.freeze({ kind: 'recorded' })
+
+/** The persona that re-sends `hop` of a flow whose carrier `writer` wrote. */
+function senderOf(
+  senders: ReplaySenders,
+  hop: RecordedProveExchange,
+  writer: RecordedProveExchange,
+): string {
+  switch (senders.kind) {
+    case 'recorded':
+      return hop.actorPersona
+    case 'trigger_as':
+      return hop === writer ? hop.actorPersona : senders.persona
+    case 'writer_as':
+      return hop.actorPersona === writer.actorPersona ? senders.persona : hop.actorPersona
+    default:
+      return assertNever(senders, 'ReplaySenders')
+  }
+}
 
 /** What replaying a carriage with another mint did; `body_not_built`: a hop of it cannot carry the mint, none was sent. */
 type CarriageReplay = 'carried' | 'not_carried' | 'body_not_built'
 
 /**
  * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike and
- * sent as `trigger` names; `carried` iff the recorded create carries `next` and no longer the probe token. An override
+ * sent as `senders` names; `carried` iff the recorded create carries `next` and no longer the probe token. Another
  * persona never replays a flow whose script set its own credential header (nothing is sent): the replay would carry
- * the recorded caller's credential under `principal_b`'s name.
+ * the recorded caller's credential under that persona's name.
  */
 async function replayWith(
   port: OobHostArmPort,
   c: CarriedProbe,
   next: ProveOobMint,
-  trigger: TriggerPersona,
+  senders: ReplaySenders,
 ): Promise<CarriageReplay> {
-  if (trigger.kind === 'override' && [c.exchange, ...c.followUps].some(hasCallerAuthHeaders)) {
+  if (senders.kind !== 'recorded' && [c.exchange, ...c.followUps].some(hasCallerAuthHeaders)) {
     port.onCounter(`${STORED_SINK_COUNTER}.rejected.write_carries_caller_auth_headers`)
     return 'not_carried'
   }
@@ -205,10 +241,9 @@ async function replayWith(
   for (const t of c.followUps) {
     const req = swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG)
     if (isErr(req)) return 'body_not_built'
-    const persona = trigger.kind === 'override' ? trigger.persona : t.actorPersona
-    triggers.push({ persona, req: req.value })
+    triggers.push({ persona: senderOf(senders, t, c.exchange), req: req.value })
   }
-  const sent = await port.dispatch(c.exchange.actorPersona, create.value)
+  const sent = await port.dispatch(senderOf(senders, c.exchange, c.exchange), create.value)
   if (!carries(sent, next.token) || carries(sent, c.mint.token)) return 'not_carried'
   for (const { persona, req } of triggers) await port.dispatch(persona, req)
   return 'carried'
@@ -218,9 +253,10 @@ async function replayWith(
 function mintArm(
   port: OobHostArmPort,
   carrier: ProveOobCarrier,
+  inPlaceOf: ProveOobMint | null,
   counter: string,
 ): Result<ProveOobMint, NoCallbackAddress> {
-  const minted = port.mint(carrier)
+  const minted = port.mint(carrier, inPlaceOf)
   if (isErr(minted)) port.onCounter(`${counter}.unminted`)
   return minted
 }
@@ -237,19 +273,19 @@ const unarmedControl = (
   reason: Extract<BrokeredControl, { kind: 'unarmed' }>['reason'],
 ): BrokeredControl => ({ kind: 'unarmed', reason })
 
-/** Broker the missing inert control, then re-run the probe on a fresh live carrier. */
+/** Broker an inert control for the flow `c`, then re-run its probe on a fresh live carrier. */
 async function brokerInertControl(
   port: OobHostArmPort,
-  trigger: TriggerPersona,
+  c: ProbeCarriage,
+  senders: ReplaySenders,
 ): Promise<BrokeredControl> {
-  const c = probeCarriage(port)
   if (!isCarried(c)) {
     port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_skipped`)
     return unarmedControl('probe_not_replayable')
   }
-  const inert = mintArm(port, 'inert', 'coding_prove.oob.inert_autobroker')
+  const inert = mintArm(port, 'inert', null, 'coding_prove.oob.inert_autobroker')
   if (isErr(inert)) return unarmedControl('unminted')
-  const control = await replayWith(port, c, inert.value, trigger)
+  const control = await replayWith(port, c, inert.value, senders)
   if (control !== 'carried') {
     port.onCounter(`coding_prove.oob.inert_autobroker.${control}`)
     return unarmedControl(control)
@@ -257,9 +293,9 @@ async function brokerInertControl(
   // Kernel control-first (K4 and the causal `TWIN_FIRST` order alike, P2-2B-Pre-5k5): the control's single hop, or its
   // create + trigger, must end before the probe's first arm starts, so the probe (flow) re-runs after the control on a
   // fresh live mint of its own carrier (the newest live carrier is the probe).
-  const live = mintArm(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
+  const live = mintArm(port, c.mint.carrier, c.mint, 'coding_prove.oob.inert_autobroker')
   if (isErr(live)) return unarmedControl('unminted')
-  const rerun = await replayWith(port, c, live.value, trigger)
+  const rerun = await replayWith(port, c, live.value, senders)
   if (rerun !== 'carried') {
     port.onCounter(`coding_prove.oob.inert_autobroker.probe_rerun_${rerun}`)
     return unarmedControl(rerun)
@@ -283,8 +319,8 @@ async function escalateBlindWebhook(
     internalSentinel: port.internalSentinel,
     addressClass: port.addressClass,
     mint: (carrier: ProveOobCarrier) =>
-      mintArm(port, carrier, `coding_prove.auto_armer.oob_escalation.${carrier}`),
-    replay: (mint: ProveOobMint) => replayWith(port, c, mint, RECORDED_TRIGGER),
+      mintArm(port, carrier, null, `coding_prove.auto_armer.oob_escalation.${carrier}`),
+    replay: (mint: ProveOobMint) => replayWith(port, c, mint, RECORDED_SENDERS),
     attest: (mint: ProveOobMint) => port.attest({ kind: 'minted', mint }),
     onCounter: port.onCounter,
   }
@@ -325,7 +361,10 @@ async function retriggerAsPrincipalB(
   for (const step of plan.steps) {
     // Browser render / replant steps never plan on an OOB surface.
     if (step.kind !== 'retrigger_as') continue
-    const control = await brokerInertControl(port, { kind: 'override', persona: step.persona })
+    const control = await brokerInertControl(port, probeCarriage(port), {
+      kind: 'trigger_as',
+      persona: step.persona,
+    })
     if (control.kind === 'unarmed') {
       port.onCounter(`${STORED_SINK_COUNTER}.rejected.${control.reason}`)
       continue
@@ -345,6 +384,80 @@ async function retriggerAsPrincipalB(
     if (next.reasonCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY) break
   }
   return standing
+}
+
+const LOWER_WRITER_COUNTER = 'coding_prove.oob.lower_writer_replay'
+
+/** The one credential the host recorded on `e`'s own send (`unattested`: none). */
+const senderPrincipalOf = (e: RecordedProveExchange): BrowserPrincipal =>
+  browserPrincipalOf(e.actorPersona, () => null, e.credentialFingerprint)
+
+/**
+ * Why the lower persona's replay of `mint` cannot settle the round (`null`: the kernel judges it). `sender_refused`: the
+ * app refused the sender, so no callback can follow and the drain window is left to the next persona.
+ * `sender_not_distinct`: a signed-in persona whose recorded credential is unknown, or is the privileged writer's own.
+ */
+function lowerReplayRefusal(
+  port: OobHostArmPort,
+  writer: RecordedProveExchange,
+  mint: ProveOobMint,
+  sender: StoredSinkPersona | undefined,
+): 'sender_refused' | 'sender_not_distinct' | null {
+  const sent = port.exchanges().filter(e => carries(e, mint.token))
+  if (sent.every(e => e.status === 401 || e.status === 403)) return 'sender_refused'
+  const from = senderPrincipalOf(writer)
+  const distinct =
+    sender?.privilege === 'anon' || sent.every(e => distinctPrincipals(from, senderPrincipalOf(e)))
+  return distinct ? null : 'sender_not_distinct'
+}
+
+/**
+ * The OOB counterpart of the browser `replant_as`: a flow the kernel refused only because a privileged principal chose the
+ * address is replayed control-first (`inert -> live`) as each planned lower persona and re-attested inside the round's ONE
+ * drain window. The first confirmation wins; anything else leaves the kernel's verdict on the script's own round.
+ */
+async function replayAsLowerWriter(
+  port: OobHostArmPort,
+  rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
+): Promise<ProveOobRoundAttestation> {
+  const c = probeCarriage(port)
+  if (!isCarried(c)) {
+    port.onCounter(`${LOWER_WRITER_COUNTER}.${c.kind}_skipped`)
+    return rejected
+  }
+  const personas = port.sinkPersonasOf(c.exchange)
+  const plan = planStoredSinkArm({
+    rejectCode: rejected.reasonCode,
+    write: c.exchange,
+    personas,
+    surface: { kind: 'oob', triggers: c.followUps },
+  })
+  if (plan.kind === 'declined') {
+    port.onCounter(`${LOWER_WRITER_COUNTER}.declined.${plan.reason}`)
+    return rejected
+  }
+  for (const step of plan.steps) {
+    if (step.kind !== 'replant_as') continue
+    const replay = await brokerInertControl(port, c, { kind: 'writer_as', persona: step.persona })
+    if (replay.kind === 'unarmed') {
+      port.onCounter(`${LOWER_WRITER_COUNTER}.rejected.${replay.reason}`)
+      continue
+    }
+    const sender = personas.find(p => p.id === step.persona)
+    const refusal = lowerReplayRefusal(port, c.exchange, replay.mint, sender)
+    if (refusal !== null) {
+      port.onCounter(`${LOWER_WRITER_COUNTER}.rejected.${refusal}`)
+      continue
+    }
+    const next = await port.attest({ kind: 'minted', mint: replay.mint })
+    if (next.kind === 'attested') {
+      port.onCounter(`${LOWER_WRITER_COUNTER}.confirmed`)
+      return next
+    }
+    const reason = next.kind === 'rejected' ? next.reasonCode : next.kind
+    port.onCounter(`${LOWER_WRITER_COUNTER}.rejected.${reason}`)
+  }
+  return rejected
 }
 
 /** The host-arm I/O of one escalating round (the probe carriage, single-hop or stored flow, is resolved by the caller). */
@@ -408,7 +521,8 @@ export async function escalateOobArms(
 
 /**
  * Settle an OOB round with host arms: the plain kernel attestation, then (only on the rejection codes above) an
- * auto-brokered inert control, the stored-sink `principal_b` re-trigger, and the auto-armer escalation ladder. Any
+ * auto-brokered inert control, the stored-sink `principal_b` re-trigger, the lower-privileged writer's replay, and the
+ * auto-armer escalation ladder. Any
  * other verdict is relayed verbatim.
  */
 export async function attestOobRoundWithHostArms(
@@ -416,11 +530,13 @@ export async function attestOobRoundWithHostArms(
 ): Promise<ProveOobRoundAttestation> {
   let out = await port.attest({ kind: 'script' })
   if (out.kind === 'rejected' && out.reasonCode === 'oob_control_missing') {
-    const control = await brokerInertControl(port, RECORDED_TRIGGER)
+    const control = await brokerInertControl(port, probeCarriage(port), RECORDED_SENDERS)
     if (control.kind === 'brokered') out = await port.attest({ kind: 'minted', mint: control.mint })
   }
   if (out.kind === 'rejected' && asksForPrincipalBTrigger(out.reasonCode))
     out = await retriggerAsPrincipalB(port, out)
+  if (out.kind === 'rejected' && asksForLowerPrivilegeWriter(out.reasonCode))
+    return replayAsLowerWriter(port, out)
   if (out.kind === 'rejected' && out.reasonCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY)
     return escalateBlindWebhook(port, out)
   return out

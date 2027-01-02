@@ -73,7 +73,7 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
     this.session.event(
       run.id,
       'threat_model.saved',
-      `Threat model ranked ${entries.length} approved hosts.`,
+      hiddenText`Threat model ranked ${entries.length} approved hosts.`,
       {
         threatModelId: row.id,
         scopeRevision: run.scopeRevision,
@@ -132,7 +132,7 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         this.session.event(
           runId,
           'run.budget_paused',
-          `${reason} Raise the budget and click Resume to continue.`,
+          hiddenText`${reason} Raise the budget and click Resume to continue.`,
           {
             limit,
             spentUsd,

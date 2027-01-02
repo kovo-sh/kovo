@@ -236,7 +236,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
-    const FAMILIES = '(authz,input_execution,header_contract)'
+    const FAMILIES = '(authz,input_execution,header_contract,disclosure)'
     const BOTH = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous'
     const BOB = 'coverage=single_persona_2xx served=bob untested=anonymous,alice'
     const PROFILE = `GET /profile ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
@@ -248,17 +248,18 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.match(
       (await claims()) ?? '',
-      /GET \/orders\/:id \(input_execution,header_contract\) [^;]* accessOpen=bob:unjudged;/,
+      /GET \/orders\/:id \(input_execution,header_contract,disclosure\) [^;]* accessOpen=bob:unjudged;/,
       'the other persona stays a fact',
     )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
-    const LEFT = '(input_execution,header_contract)'
+    const LEFT = '(input_execution,header_contract,disclosure)'
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
       `3 [GET /orders/:id ${LEFT} ${BOTH} proves=2; GET /drafts/:id ${LEFT} ${BOB} proves=1; ${PROFILE}]`,
     )
     judge('GET /orders/7', 'bob', 'cors', 'public_operation_veto')
+    judge('GET /orders/7', 'bob', 'sensitive_disclosure', 'public_operation_veto')
     declareClosedSchema(ledger, ORIGIN, 'GET /orders/7')
     const input = ledger.recordProve({
       ...{ origin: ORIGIN, method: 'GET', path: '/orders/7', oracle: 'xss_stored', persona: 'bob' },
@@ -281,7 +282,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.equal(read?.personaCoverage, 'single_persona_2xx')
     assert.equal(
       await claims(),
-      '1 [GET /orders/:id (authz,input_execution,header_contract) ' +
+      '1 [GET /orders/:id (authz,input_execution,header_contract,disclosure) ' +
         'coverage=single_persona_2xx served=alice untested=anonymous proves=0]',
       'the read is named for the persona it served, the refused write for none',
     )

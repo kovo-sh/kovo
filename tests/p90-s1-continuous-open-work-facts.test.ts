@@ -145,7 +145,12 @@ function harness(t: TestContext) {
   /** Settle every family of an operation whose inputs a spec declares. */
   const settle = (method: string, path: string, persona: string): void => {
     declareClosedSchema(surface, ORIGIN, `${method} ${path}`)
-    for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+    for (const oracle of [
+      'intra_tenant_rbac',
+      'xss_stored',
+      'header_contract',
+      'sensitive_disclosure',
+    ])
       judge(method, path, persona, oracle)
   }
   return { dir, repoRoot, plane, run, root, counters, answer, judge, settle, turn }
@@ -165,6 +170,7 @@ describe('open claims on served operations', () => {
   const FAMILIES = '(authz,input_execution,header_contract)'
   const ALICE = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
   const ALL = `${FAMILIES} ${ALICE} proves=0`
+  const READ_FAMILIES = '(authz,input_execution,header_contract,disclosure)'
 
   test('a write and each served read are named before finish_scan, whose call #1 is accepted', async t => {
     const h = harness(t)
@@ -175,7 +181,7 @@ describe('open claims on served operations', () => {
     h.answer('GET', '/profile', 'alice', 200) // one persona alone is named too
     assert.equal(
       h.turn('unproved_served_claims'),
-      `3 [POST /notes ${ALL}; GET /orders/:id ${FAMILIES} ${BOTH}; GET /profile ${ALL}]`,
+      `3 [POST /notes ${ALL}; GET /orders/:id ${READ_FAMILIES} ${BOTH}; GET /profile ${READ_FAMILIES} ${ALICE} proves=0]`,
     )
     assert.equal((await finish(h.root)).kind, 'finished')
     assert.deepEqual(

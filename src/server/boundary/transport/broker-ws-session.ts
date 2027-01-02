@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { PublicAddress } from './broker-types.ts'
+import type { WireReplyHook } from './broker-ws-script.ts'
 import {
   FrameLog,
   type WsAssembledMessage,
@@ -66,6 +67,8 @@ export interface WsLiveTimeline {
 export interface WsLiveHooks {
   readonly gate: WsMutationGate
   readonly timeline: WsLiveTimeline
+  /** Answers each received message of an interactive raw conversation; `null`: only the planned messages are sent. */
+  readonly reply: WireReplyHook | null
 }
 
 declare const wsCorrelationNonceBrand: unique symbol

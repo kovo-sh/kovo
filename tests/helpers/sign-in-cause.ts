@@ -3,6 +3,7 @@
  */
 import { signInCause, type SignInFacts } from '../../src/server/boundary/auth/sign-in-cause.ts'
 import { describeCause } from '../../src/server/boundary/auth/sign-in-failure.ts'
+import { noSession } from '../../src/server/boundary/auth/sign-in-proof.ts'
 import type {
   SignInBlockedRequest,
   SignInObservation,
@@ -14,7 +15,7 @@ const NOTHING_SHOWN = { identifier: false, password: false, oneTimeCode: false, 
 /** A page that opened and showed no sign-in input, but for what `over` says. */
 export const signInFacts = (over: Partial<SignInFacts>): SignInFacts => ({
   ...{ step: 'open_sign_in', opening: { kind: 'answered', status: 200 }, inputs: NOTHING_SHOWN },
-  stop: { kind: 'told', code: 'AUTH_FAILED', message: 'It stopped.' },
+  stop: { kind: 'told', ended: 'on_the_way', code: 'AUTH_FAILED', message: 'It stopped.' },
   ...{
     notRunning: null,
     networkChanged: false,
@@ -48,7 +49,7 @@ export function serverSays(facts: SignInFacts) {
 
 /** What the server says of a form that stayed on its page when Kovo refused `blocked`; null when they cost it nothing. */
 export function blockedSignInReason(blocked: readonly SignInBlockedRequest[]): string | null {
-  const stop = { kind: 'told', code: 'INVALID_CREDENTIALS', message: 'It stayed.' } as const
+  const stop = noSession('INVALID_CREDENTIALS', 'It stayed.')
   const { cause, message } = serverSays(
     signInFacts({ step: 'completion', stop, blockedRequests: blocked }),
   )

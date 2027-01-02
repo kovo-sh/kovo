@@ -238,8 +238,9 @@ async function bootedHarness(
   /** Every fork app container the router joined to the run's sensors, and whether its release ran (`E5`). */
   const watches: { container: string; reapedFirst: boolean | null }[] = []
   const router = hostBootedForks({
-    watchForkSensors: async (runId, [container]) => {
+    watchForkSensors: async ({ runId, app }) => {
       assert.equal(runId, RUN)
+      const container = app.name
       const watch = { container, reapedFirst: null as boolean | null }
       watches.push(watch)
       const release = async () => {

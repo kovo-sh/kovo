@@ -110,9 +110,11 @@ describe('the frontier', () => {
       rows.map(r => r.op),
       order,
     )
-    for (const row of rows.slice(0, 2)) {
+    const every = 'outstanding=authz,input_execution,header_contract'
+    for (const [i, outstanding] of [`${every},disclosure`, every].entries()) {
+      const row = rows[i]!
       assert.ok(row.facts.includes('proveAttempts=1'), row.op)
-      assert.ok(row.facts.includes('outstanding=authz,input_execution,header_contract'), row.op)
+      assert.ok(row.facts.includes(outstanding), row.op)
     }
   })
 
@@ -227,9 +229,12 @@ describe('an absent canary', () => {
     }
     assert.equal(
       outstandingAfter(CANARY_ABSENT),
-      'outstanding=authz,input_execution,header_contract',
+      'outstanding=authz,input_execution,header_contract,disclosure',
     )
-    assert.equal(outstandingAfter('public_resource'), 'outstanding=input_execution,header_contract')
+    assert.equal(
+      outstandingAfter('public_resource'),
+      'outstanding=input_execution,header_contract,disclosure',
+    )
   })
 
   it('an uninvoked browser binding tests its parameter only on a page rendered without the nonce', () => {
@@ -252,7 +257,7 @@ describe('an absent canary', () => {
       const [proof] = read.surface.operations.flatMap(o => o.proofs)
       assert.equal(proof?.nonceReflection, nonceReflection)
       const facts = s.rows()[0]?.facts ?? []
-      assert.ok(facts.includes('outstanding=authz,input_execution,header_contract'))
+      assert.ok(facts.includes('outstanding=authz,input_execution,header_contract,disclosure'))
       return facts.find(f => /^(testedBy|unsentParams)=/.test(f))
     }
     assert.equal(testedAfter('absent'), 'testedBy=xss_reflected(query:q)')

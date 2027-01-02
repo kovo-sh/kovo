@@ -38,7 +38,13 @@ const PERSONAS = attestedPersonas(
 interface Shape {
   readonly posts: 'raw' | 'escaped'
   /** What the writer page's socket sends, and when; `announces`: the app shows the frame's text raw on every page. */
-  readonly frame: 'none' | 'keepalive_after_execution' | 'announces_before_execution'
+  readonly frame:
+    | 'none'
+    | 'keepalive_after_execution'
+    | 'keepalive_before_execution'
+    | 'binary_before_execution'
+    | 'announces_before_execution'
+    | 'announces_binary_before_execution'
 }
 
 async function pagePlantedRound({ posts: rendering, frame }: Shape) {
@@ -48,10 +54,16 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
   const events: { readonly what: 'typed' | 'executed' | 'frame'; readonly atMs: number }[] = []
   /** The writer page's round tap and the nonce typed into it. */
   let typed: { readonly tap: LiveRoundTap; readonly nonce: string } | null = null
-  const clientFrame = (text: string) => {
+  const clientFrame = (text: string, binary = false) => {
     if (typed === null) throw new Error('the writer page typed nothing yet')
     events.push({ what: 'frame', atMs: Date.now() })
-    typed.tap.onExposedSocketFrame([typed.nonce])
+    typed.tap.onExposedSocketFrame({
+      nonces: [typed.nonce],
+      url: new URL('/live', ORIGIN),
+      body: binary
+        ? { kind: 'binary' }
+        : { kind: 'text', text, wireText: text, byteLength: Buffer.byteLength(text) },
+    })
     if (text !== 'ping') announcement = text
   }
 
@@ -139,7 +151,10 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
       },
       click: async () => {
         await submit(tap, draft)
+        if (frame === 'keepalive_before_execution') clientFrame('ping')
+        if (frame === 'binary_before_execution') clientFrame('ping', true)
         if (frame === 'announces_before_execution') clientFrame(draft)
+        if (frame === 'announces_binary_before_execution') clientFrame(draft, true)
         // The next host-clock reading is strictly later than anything the submit did.
         await delay(10)
       },
@@ -182,7 +197,9 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
   return { outcome, counters, events, executedAt: at('executed'), framesAt: at('frame') }
 }
 
-const UNSEALED = 'coding_prove.browser_exec.egress_unsealed.unrecorded_nonce_release'
+const UNSEALED = 'coding_prove.browser_exec.egress_unsealed'
+const UNRECORDED = `${UNSEALED}.unrecorded_nonce_release`
+const CARRIED = `${UNSEALED}.recorded_frame_carried_nonce`
 
 describe('a stored payload the writer submits from a page with a live socket', () => {
   test('a page with no socket traffic confirms', async () => {
@@ -211,11 +228,35 @@ describe('a stored payload the writer submits from a page with a live socket', (
     assert.equal(round.outcome.confirmed, false, JSON.stringify(round.outcome))
   })
 
-  test('escaped posts, and a socket frame before the execution that delivered the payload: never confirms', async () => {
-    const round = await pagePlantedRound({ posts: 'escaped', frame: 'announces_before_execution' })
+  for (const [frame, unsealed] of [
+    ['announces_before_execution', CARRIED],
+    ['announces_binary_before_execution', UNRECORDED],
+  ] as const)
+    test(`escaped posts, and a socket frame before the execution that delivered the payload (${frame}): never confirms`, async () => {
+      const round = await pagePlantedRound({ posts: 'escaped', frame })
+      assert.ok(round.framesAt[0]! < round.executedAt[0]!, 'the frame precedes the execution')
+      assert.equal(round.outcome.confirmed, false, JSON.stringify(round.outcome))
+      assert.equal(round.outcome.reasonCode, 'browser_exec_write_actor_ambiguous')
+      assert.ok(round.counters.includes(unsealed))
+    })
+
+  test('a recorded text keepalive before the execution shows it carried nothing: the post still confirms', async () => {
+    const round = await pagePlantedRound({ posts: 'raw', frame: 'keepalive_before_execution' })
     assert.ok(round.framesAt[0]! < round.executedAt[0]!, 'the frame precedes the execution')
+    assert.equal(round.outcome.confirmed, true, JSON.stringify(round.outcome))
+    assert.ok(round.counters.includes('coding_prove.live_round.page_ws_frame.recorded_exchange'))
+  })
+
+  test('its clean twin, where the app escapes posts, never confirms', async () => {
+    const round = await pagePlantedRound({ posts: 'escaped', frame: 'keepalive_before_execution' })
+    assert.ok(round.framesAt.length > 0)
+    assert.equal(round.outcome.confirmed, false, JSON.stringify(round.outcome))
+  })
+
+  test('a binary frame before the execution may hold anything: the same post never confirms', async () => {
+    const round = await pagePlantedRound({ posts: 'raw', frame: 'binary_before_execution' })
     assert.equal(round.outcome.confirmed, false, JSON.stringify(round.outcome))
     assert.equal(round.outcome.reasonCode, 'browser_exec_write_actor_ambiguous')
-    assert.ok(round.counters.includes(UNSEALED))
+    assert.ok(round.counters.includes(UNRECORDED))
   })
 })

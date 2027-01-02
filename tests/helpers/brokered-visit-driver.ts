@@ -55,7 +55,7 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
         method: 'GET',
         headers: { accept: 'text/html' },
         round: { kind: 'no_round', reason: 'test' },
-        ...(req.forkDial ? { forkDial: req.forkDial } : {}),
+        ...(req.universe.kind === 'fork' ? { forkDial: req.universe.dial } : {}),
       },
       signal,
     )

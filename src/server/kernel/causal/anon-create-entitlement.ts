@@ -88,6 +88,7 @@ import {
   type MissingAuthenticationAssessment,
   type ProbeDeniedBy,
 } from '../support/missing-authentication-anon-carriers.ts'
+import { describeSessionMisses } from '../support/missing-authentication-session-miss.ts'
 import { missingAuthLifecycle } from '../support/missing-authentication-lifecycle.ts'
 import {
   binaryUploadMayCarry,
@@ -187,6 +188,7 @@ const isAnonymousHandle = (handle: string | null | undefined): boolean =>
 /** Rules 2-3 (`missing-authentication-lifecycle.ts`) over the shared kernel primitives. */
 const {
   credentialLifecycleReason,
+  inBandCarriers,
   isCredentialFree,
   nonTransport,
   outOfBandCredential,
@@ -606,7 +608,7 @@ export function assessMissingAuthenticationDifferential(
   })
   const oob = isCredentialFree(probe, anon)
     ? outOfBandCredential(probe, input.entries, anon)
-    : 'an actor, session or credential header'
+    : `an actor, session or credential header (${inBandCarriers(probe)})`
   if (oob) {
     return reject('probe_not_anonymous', `the probe carried ${oob}.`, base)
   }
@@ -724,15 +726,13 @@ export function assessMissingAuthenticationDifferential(
   }
   // D4: a sent or re-issued anonymous session must be witnessed still anonymous after the probe, on the guard request.
   // ABN R8: on either cookie plane (the live seam's custody atoms and `minted` transitions included).
-  if (
-    carriesSession(probe) &&
-    !anon.sessionStaysAnonymous(probe, guard, a => authed2xx(anon)(a) && wireAuthed(a))
-  )
+  const misses = carriesSession(probe)
+    ? anon.anonymousSessionMisses(probe, guard, a => authed2xx(anon)(a) && wireAuthed(a))
+    : []
+  if (misses.length > 0)
     return reject(
       'probe_not_anonymous',
-      'no later bare replay of the sibling guard request carrying exactly the post-probe anonymous session was ' +
-        'refused as unauthenticated (with no committed write in between) while a wire-authenticated same-cookie ' +
-        'replay was served.',
+      `the probe's cookie session is not proven to have stayed anonymous: ${describeSessionMisses(misses)}.`,
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
     )
   // WRU-K3: an anonymous served read showing what the create made makes the operation open intake by design; a guard on

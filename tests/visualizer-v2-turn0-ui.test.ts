@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
+import { hideSecrets } from '../src/server/core/redact/hidden-text.ts'
 import { watchRunEvents } from '../tools/run-viewer/ui/run-timeline/feed.ts'
 import {
   barOf,
@@ -57,7 +58,8 @@ function recorder() {
     event: (_run: string, kind: string, _message: string, detail: Record<string, unknown>) =>
       void events.push({ kind, detail: structuredClone(detail) }),
   }
-  const attempt = <S extends StepKey>(step: S) => new StepAttempt(sink, 'run-1', step, clock)
+  const attempt = <S extends StepKey>(step: S) =>
+    new StepAttempt(sink, 'run-1', step, text => hideSecrets(text, []), clock)
   const login = (on: StepAttempt<'persona_auth'>, handle: string, ms: number, error?: Error) => {
     const detail = () => ({
       kind: 'persona_login' as const,
@@ -91,7 +93,7 @@ function recorder() {
       now += ms
       if (error) throw error
     }
-    const call = { atom: { kind: 'persona_login' as const, handle }, run, scrub: String }
+    const call = { atom: { kind: 'persona_login' as const, handle }, run }
     try {
       on.trace({ ...call, succeeded: detail, failed: detail })
     } catch (thrown) {
@@ -104,7 +106,6 @@ function recorder() {
       run: () => new Promise<void>(() => {}),
       succeeded: () => assert.fail('never settles'),
       failed: () => null,
-      scrub: String,
     })
   return { events, attempt, login, hang, advance: (ms: number) => void (now += ms) }
 }
@@ -276,7 +277,6 @@ test('a failed code graph marks its parents while later steps still show', () =>
       },
       succeeded: () => assert.fail('it threw'),
       failed: () => null,
-      scrub: String,
     }),
   )
   const brief = '# Brief\n<app-a> & every line of it'
@@ -285,7 +285,6 @@ test('a failed code graph marks its parents while later steps still show', () =>
     run: () => brief,
     succeeded: text => ({ kind: 'brief_rendered', text }),
     failed: () => null,
-    scrub: String,
   })
   const rows = says(phasesOf(rec.events), ALL)
   assert.ok(rows.includes('1 Turn-0: some steps failed'))
@@ -302,7 +301,7 @@ test('a failed code graph marks its parents while later steps still show', () =>
 test('surface-mapping pages show counts, warnings, early stops and why a step was skipped', () => {
   const rec = recorder()
   const map = rec.attempt('surface_map')
-  const asIs = { run: ignore, failed: () => null, scrub: String }
+  const asIs = { run: ignore, failed: () => null }
   map.trace({
     ...asIs,
     atom: { kind: 'subdomains_found' },
@@ -343,7 +342,6 @@ test('surface-mapping pages show counts, warnings, early stops and why a step wa
       },
       succeeded: unreachable,
       failed: unreachable,
-      scrub: String,
     }),
   )
   assert.ok(stepPage(rec.events, 'find subdomains').includes('Not run: the target is not public.'))

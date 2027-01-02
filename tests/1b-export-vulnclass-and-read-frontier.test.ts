@@ -27,6 +27,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { JudgedAssessmentRecord } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { Store } from '../src/server/store.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
@@ -69,7 +70,8 @@ describe('a judged lead export', () => {
       storage.recordPolicyCorroboratedAssessment(runId, lead, JUDGED, null)
     }
     const by = storedFindingIdOf({ id: 'finding-1' })
-    storage.supersedeVerificationLeadByOperation(runId, A, 'GET /settled', by, () => true)
+    const settled = canonicalLeadOperationKey('GET', '/settled')
+    storage.supersedeVerificationLeadByOperation(runId, A, settled, by, () => true)
     const reviewed = loadRunReviewedLeads(storage, runId, () => true)
     const doc = buildReviewedLeadsDocument(runId, reviewed)
     const context = createActionContext({ store: () => storage })

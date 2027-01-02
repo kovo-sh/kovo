@@ -31,7 +31,7 @@ import type { Socket } from 'node:net'
 import { Transform } from 'node:stream'
 import type { Duplex, TransformCallback } from 'node:stream'
 import { join } from 'node:path'
-import type { LabRunId } from '../../../shared/brands.ts'
+import type { LabForkId, LabRunId } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { labEgressPreambleHeaderLine } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
@@ -157,6 +157,24 @@ export interface LabNetworkPeerAttestor {
 /** The one identity of everything inside a snapshot-fork VM. */
 export type VmForkContainerId = `vm-fork:${string}`
 
+/** A guest VM of a run: one private copy of its lab, or the template the copies are made from, while it is captured. */
+export type LabGuestVm =
+  | { readonly kind: 'copy'; readonly forkId: LabForkId }
+  | { readonly kind: 'template'; readonly templateId: string }
+
+const guestVmIdOf = (vm: LabGuestVm): string => {
+  switch (vm.kind) {
+    case 'copy':
+      return textOf(vm.forkId)
+    case 'template':
+      return vm.templateId
+    default:
+      return assertNever(vm, 'lab guest vm')
+  }
+}
+
+export const vmForkContainerId = (vm: LabGuestVm): VmForkContainerId => `vm-fork:${guestVmIdOf(vm)}`
+
 /** A listener only one clone's relay reaches: whoever connects is that clone. */
 export interface VmCloneListener {
   readonly kind: 'vm_clone_listener'
@@ -176,9 +194,14 @@ export type LabPeerAttributionSource =
     }
   | VmCloneListener
 
-export function vmCloneListener(runId: string, vmId: string): VmCloneListener {
+export function vmCloneListener(of: {
+  readonly runId: string
+  readonly vm: LabGuestVm
+}): VmCloneListener {
+  const { runId, vm } = of
+  const vmId = guestVmIdOf(vm)
   if (!SAFE_LABEL_VALUE.test(vmId)) throw new Error(`Unsafe VM fork id "${vmId}" rejected.`)
-  return { kind: 'vm_clone_listener', runId, vmId, containerId: `vm-fork:${vmId}` }
+  return { kind: 'vm_clone_listener', runId, vmId, containerId: vmForkContainerId(vm) }
 }
 
 /** The attestor of one host stream. */

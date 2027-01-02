@@ -7,12 +7,56 @@ import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import { endpointOn } from './lab-fork-cloned-server.ts'
 import type { ForkIsolation } from './lab-fork-cloned-server.ts'
 import { errDetail } from './lab-fork-lifetime.ts'
+import type { LabForkCoordinatorDeps } from './lab-fork-coordinator.ts'
 import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import type { ForkLifetime } from './lab-fork-pool-types.ts'
+import type { LaunchedCopy } from './lab-launched-copy.ts'
+import { NOTHING_WATCHED } from './lab-runner-sensors.ts'
+import type { LabForkSensorWatch } from './lab-runner-sensors.ts'
 import { removeLabForkTarget, writeLabForkTarget } from './lab-proxy-relay.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+
+type WatchForkSensors = LabForkCoordinatorDeps['watchForkSensors']
+
+/** The one sensor watch of a copy. A restart gives the app a new process, which {@link renew} has watched instead. */
+export class CopyWatch {
+  readonly #open: WatchForkSensors
+  readonly #copy: LaunchedCopy
+  #now: LabForkSensorWatch
+
+  private constructor(open: WatchForkSensors, copy: LaunchedCopy, now: LabForkSensorWatch) {
+    this.#open = open
+    this.#copy = copy
+    this.#now = now
+  }
+
+  static async start(
+    open: WatchForkSensors,
+    copy: LaunchedCopy,
+    signal: AbortSignal,
+  ): Promise<CopyWatch> {
+    return new CopyWatch(open, copy, await open(copy, signal))
+  }
+
+  get kind(): LabForkSensorWatch['kind'] {
+    return this.#now.kind
+  }
+
+  release(): Promise<void> {
+    return this.#now.release()
+  }
+
+  /** End the old watch and start a new one. Until that one says otherwise, nothing is watched. */
+  async renew(signal: AbortSignal): Promise<void> {
+    const old = this.#now
+    this.#now = NOTHING_WATCHED
+    await old.release()
+    signal.throwIfAborted()
+    this.#now = await this.#open(this.#copy, signal)
+  }
+}
 
 interface RestartSite {
   readonly docker: DockerRunner
@@ -78,7 +122,7 @@ function bridgeAddress(site: RestartSite, networks: Record<string, unknown>): st
 /** Restart the existing fork app by engine ID. No name, DB or sibling is used for a lifecycle command. */
 async function coldRestartAppContainer(
   site: RestartSite,
-  refreshSensors: (signal: AbortSignal) => Promise<void>,
+  watch: CopyWatch,
   signal: AbortSignal,
 ): Promise<ForkColdRestartOutcome> {
   const { docker, containerId, forkId, proxyDir, port } = site
@@ -121,7 +165,7 @@ async function coldRestartAppContainer(
     signal.throwIfAborted()
     writeLabForkTarget(proxyDir, forkId, address, port)
     stage = 'sensors'
-    await refreshSensors(signal)
+    await watch.renew(signal)
     stage = 'health'
     await waitForForkHealthOrExit(docker, { ...site.health, containerName: containerId }, signal)
 
@@ -163,19 +207,12 @@ async function coldRestartAppContainer(
 export function bindForkColdRestart(
   site: RestartSite,
   lifetime: ForkLifetime,
-  watchSensors: (signal: AbortSignal) => Promise<() => Promise<void>>,
-  releaseInitialSensors: () => Promise<void>,
+  watch: CopyWatch,
 ): ForkColdRestartPort {
-  let releaseSensors = releaseInitialSensors
   let active: Promise<ForkColdRestartOutcome> | null = null
-  const refreshSensors = async (signal: AbortSignal): Promise<void> => {
-    await releaseSensors()
-    signal.throwIfAborted()
-    releaseSensors = await watchSensors(signal)
-  }
   lifetime.onBeforeTeardown(async () => {
     await active
-    await releaseSensors()
+    await watch.release()
   })
   const joined = site.siblings.filter(({ netnsOwner }) => netnsOwner.kind === 'primary')
   const containers = Object.freeze(joined.map(({ live }) => live.name))
@@ -189,7 +226,7 @@ export function bindForkColdRestart(
         detail: 'fork app restart already in progress',
       })
     const bound = AbortSignal.any([signal, lifetime.signal])
-    active = coldRestartAppContainer(site, refreshSensors, bound)
+    active = coldRestartAppContainer(site, watch, bound)
     try {
       return await active
     } finally {

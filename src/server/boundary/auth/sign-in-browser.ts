@@ -3,6 +3,7 @@
  * page's writes, what was seen on its wire, and the cookies of the lab's faked vendors. Each one starts empty, so a sign-in
  * that needs a clean page (`provider-control.ts` tries each control from one) opens another browser and carries nothing over.
  */
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import { LabVendorSession, type VendorSecret } from '../egress/lab-vendor-route.ts'
@@ -25,7 +26,8 @@ import { allowedHostnames } from './persona-auth-cookies.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { watchPageError } from './sign-in-page-error.ts'
-import { UnansweredChangeError } from './sign-in-proof.ts'
+import type { StopOf } from './sign-in-cause.ts'
+import { UNANSWERED_CHANGE } from './sign-in-proof.ts'
 import { watchSubtleAsks } from './sign-in-secure-context.ts'
 import type { DeclaredSignInHeaders } from './sign-in-write-surface.ts'
 
@@ -39,9 +41,9 @@ export interface SignInBrowser extends AuthBrowserSession {
   readonly subtleAskedAt: () => string | null
   /**
    * The sign-in completed: from here on the page changes nothing new. Each change that it had made at the lab's Firestore by now gets
-   * its answer, for at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
+   * its answer, for at most `timeoutMs`: one may be made late, and a scan would then meet it. Stops the sign-in when one got none.
    */
-  readonly endSignIn: (timeoutMs: number) => Promise<void>
+  readonly endSignIn: (timeoutMs: number) => Promise<Result<void, StopOf<'change_unanswered'>>>
   /** After {@link endSignIn}, on a local lab: the operator's command drives the page, which may write again. */
   readonly beginOperatorStep: () => void
   /** The first error that the page threw and nobody caught, as the page wrote it, or null. */
@@ -162,14 +164,15 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       await relay.close()
     }
     const isApp = policy.isExactAllowlisted
-    const endSignIn = async (timeoutMs: number): Promise<void> => {
+    const endSignIn: SignInBrowser['endSignIn'] = async timeoutMs => {
       const changes = await vendorSession.endChanges(AbortSignal.timeout(timeoutMs))
       signal.throwIfAborted()
-      if (changes !== 'none') throw new UnansweredChangeError()
+      if (changes !== 'none') return err(UNANSWERED_CHANGE)
       writes.markSignedIn()
       void writes.writesEnded().then(end => {
         if (!operated) session.endWrites(end)
       })
+      return ok(undefined)
     }
     let operated = false
     const beginOperatorStep = (): void => {

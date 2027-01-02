@@ -26,6 +26,7 @@ import {
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { own } from '../../interlock/owner.ts'
 import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import { storedOperatorNote } from '../operator-note.ts'
 import { loadPatch, OnPatch, Patch, patch, savePatch } from '../patch-machine.ts'
@@ -231,7 +232,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         this.session.event(
           input.runId,
           'patch.saved',
-          `Patch proposal [${saved.status}] for finding ${saved.findingId} (${saved.callerCompatibility}).`,
+          hiddenText`Patch proposal [${saved.status}] for finding ${hideSecrets(saved.findingId, [])} (${saved.callerCompatibility}).`,
           {
             patchId: saved.id,
             findingId: saved.findingId,
@@ -337,7 +338,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         this.session.event(
           existing.runId,
           'patch.reviewed',
-          `Patch proposal [${updated.status}] reviewed by operator for finding ${updated.findingId}.`,
+          hiddenText`Patch proposal [${updated.status}] reviewed by operator for finding ${hideSecrets(updated.findingId, [])}.`,
           {
             patchId: updated.id,
             findingId: updated.findingId,
@@ -421,10 +422,11 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         )
         const triaged = FindingCodec.fromRow(updatedRaw)
 
+        const title = hideSecrets(existingFinding.title, []) // hidden when the finding was stored
         this.session.event(
           existingRaw.run_id,
           'finding.triaged',
-          `Operator triaged "${existingFinding.title}" (${nextTriage.status}).`,
+          hiddenText`Operator triaged "${title}" (${nextTriage.status}).`,
           {
             findingId: existingRaw.id,
             triageStatus: nextTriage.status,

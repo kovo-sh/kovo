@@ -26,7 +26,7 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     job: Active,
     run: Run,
     permittedAtAdmission: ReadonlySet<string>,
-  ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
+  ) => { grant: Grant; currentSecrets: () => NamedSecret[] }
   readReposMount: (projectId: string) => ReturnType<typeof readReposMount>
   completeWorker: (
     worker: Assignment,

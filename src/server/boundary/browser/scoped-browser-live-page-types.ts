@@ -349,6 +349,26 @@ export interface LiveUnsentHop extends LiveRoundPendingHop {
   readonly preflightSentAtMs: number | null
 }
 
+/** One client frame of a page socket, told to the round before it is forwarded ({@link LiveRoundTap.onExposedSocketFrame}). */
+export interface LiveExposedSocketFrame {
+  /** The sink nonces the script had handed the lease by then: the frame may carry any of them. */
+  readonly nonces: readonly string[]
+  /** The socket's `http(s):` origin and path, its query left out (`null`: the host never saw it open). */
+  readonly url: URL | null
+  /**
+   * `text`: the whole message, as it may be recorded (`text`: the host's secrets cut out) and as it was sent (`wireText`:
+   * only ever searched for a nonce). `binary`: bytes no one reads.
+   */
+  readonly body:
+    | {
+        readonly kind: 'text'
+        readonly text: string
+        readonly wireText: string
+        readonly byteLength: number
+      }
+    | { readonly kind: 'binary' }
+}
+
 /** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
 export type LiveRoundJarAssignment =
   | { readonly kind: 'bound'; readonly assignmentId: string }
@@ -393,8 +413,8 @@ export interface LiveRoundTap {
   readonly onUnsent: (hop: LiveUnsentHop) => void
   /** A passive sub-resource hop, told just before it is sent: only read for a sink nonce (`commit` gets answered dynamic media). */
   readonly onStaticHop: (hop: LiveUncommittedHop) => void
-  /** A page socket sent a client frame after the script had handed the lease `nonces` (frame bytes are never read). */
-  readonly onExposedSocketFrame: (nonces: readonly string[]) => void
+  /** A page socket is about to send a client frame, and the script had already handed the lease a sink nonce. */
+  readonly onExposedSocketFrame: (frame: LiveExposedSocketFrame) => void
   /** Subscribe to the round's jar rotations (the rotated origin); returns the unsubscribe. */
   readonly onJarRotated: (listener: (origin: string) => void) => () => void
 }

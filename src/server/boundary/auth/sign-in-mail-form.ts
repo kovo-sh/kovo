@@ -9,13 +9,12 @@
  * that does not decide either, the names of the fields that the account was added with do, and a refusal names both forms.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
-import { PersonaAuthError } from './persona-auth-types.ts'
+import type { StopOf } from './sign-in-cause.ts'
 import { describeFilledForm, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { liesUnder } from './sign-in-cover.ts'
 import { OTP_INPUT, seeing, type Sought } from './sign-in-fields.ts'
 import type { FormChoice, SeenForm } from './sign-in-seen.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface MailForm {
   readonly field: AuthBrowserLocator
@@ -435,17 +434,6 @@ export class SignInForms {
   }
 }
 
-/** Why no mail could come: the app was never asked for one, so its mail log has nothing to say. */
-export class MailNotRequestedError extends PersonaAuthError {
-  static {
-    brandAcrossModuleCopies(this, 'MailNotRequestedError')
-  }
-
-  constructor(message: string) {
-    super('AUTH_FAILED', message)
-  }
-}
-
 /**
  * What to say when no mail came for `account` (its name): null when the page did send its address in a form that asks for a
  * mail, so that the app has the answer.
@@ -456,16 +444,17 @@ export function mailNotRequested(asked: {
   readonly form: MailForm
   /** The page went elsewhere or sent the address after the press. */
   readonly sent: boolean
-}): MailNotRequestedError | null {
+}): StopOf<'mail_not_requested'> | null {
   const { account, loginUrl, form, sent } = asked
+  const notRequested = (message: string) => ({ kind: 'mail_not_requested', message }) as const
   if (form.asksPassword)
-    return new MailNotRequestedError(
+    return notRequested(
       `Every form with an address field on ${loginUrl} asks for a password too, so Kovo found none that only asks for a mail, ` +
         `and no message to ${account} came. The app may show that form on a page of its own, or after a press.`,
     )
   return sent
     ? null
-    : new MailNotRequestedError(
+    : notRequested(
         `Kovo filled in the form for a mail on ${loginUrl} and submitted it, but saw the page send nothing with the address of ` +
           `${account}, so the app was not asked for a message. The form may want something that Kovo does not fill in, or its ` +
           'script may have failed.',

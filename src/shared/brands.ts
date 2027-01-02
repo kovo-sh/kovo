@@ -11,7 +11,7 @@
  * This module emits ZERO runtime code and imports nothing.
  */
 
-declare const runIdTag: unique symbol
+declare const runFolderTag: unique symbol
 declare const sessionIdTag: unique symbol
 declare const artifactIdTag: unique symbol
 declare const blobRefTag: unique symbol
@@ -54,7 +54,9 @@ declare const s0EpochIdTag: unique symbol
 declare const admittedJobTag: unique symbol
 
 /** Custody identifiers that become filesystem segments: pairwise non-assignable string brands. */
-export type RunId = string & { readonly [runIdTag]: true }
+
+/** A run id that `parseRunId` checked: one plain name that cannot leave a folder, so it may name one. */
+export type RunFolder = string & { readonly [runFolderTag]: true }
 export type SessionId = string & { readonly [sessionIdTag]: true }
 export type ArtifactId = string & { readonly [artifactIdTag]: true }
 /** Content-addressed artifact blob id (`blob-<64 lowercase hex>`). */
