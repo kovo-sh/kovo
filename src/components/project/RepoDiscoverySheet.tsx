@@ -68,13 +68,7 @@ export function RepoDiscoverySheet({
   const overCap = selectedRepos.length > maxSyncBatch
   const banner = (
     <GithubInstallBanner
-      authKind={status.authKind}
-      tokenKind={status.tokenKind}
-      login={status.login}
-      installUrl={status.installUrl}
-      installations={installations}
-      privateRepoCount={status.privateRepoCount}
-      needsAppInstall={status.needsAppInstall}
+      status={status}
       loading={loading}
       onRefresh={onRefresh}
       flush

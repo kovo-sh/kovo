@@ -197,6 +197,7 @@ export function nodeInfo(
     if (n.kind === 'worker') {
       const a = n.a!
       const step = planStepOf(m, a)
+      const hist = L.history.get(a.id)
       const round0State = isRound0ThreatModelWorker(a)
         ? deriveRound0PipelineState({ assignment: a, detail: m.detail, events })
         : null
@@ -211,7 +212,7 @@ export function nodeInfo(
         status: a.status,
         reqs: round0State ? round0State.counts.requests : a.requestsUsed,
         hosts: round0State ? round0State.counts.totalHosts : 1,
-        hist: L.history.get(a.id),
+        ...(hist !== undefined ? { hist } : {}),
         ...(a.status === 'running' && !runDone
           ? { activity: { at: lastRequestAt(m, a.id), since: a.createdAt } }
           : {}),
@@ -294,14 +295,17 @@ export function initialCamera(
     if (head) {
       // pull the folded lanes just before the live column into frame while the zoom stays legible
       let j = Lc.heads.indexOf(head)
-      while (j > 0 && collapsed.has(Lc.heads[j - 1].phase)) {
-        const kk = Math.min(k, availW / (head.x + head.w - Lc.heads[j - 1].x + WF.PAD * 2))
+      let first = head
+      let before = Lc.heads[j - 1]
+      while (before && collapsed.has(before.phase)) {
+        const kk = Math.min(k, availW / (head.x + head.w - before.x + WF.PAD * 2))
         if (kk < LEGIBILITY_FLOOR_K) break
         k = kk
-        j--
+        first = before
+        before = Lc.heads[--j - 1]
       }
       // a folded lane left out of frame must not peek in as a sliver at the left edge
-      fx = Lc.heads[j].x - (j > 0 && collapsed.has(Lc.heads[j - 1].phase) ? 24 : WF.PAD)
+      fx = first.x - (before && collapsed.has(before.phase) ? 24 : WF.PAD)
     }
     return {
       k,

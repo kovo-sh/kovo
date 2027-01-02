@@ -90,7 +90,7 @@ export function numWidthCh(value: number | null | undefined, kind: NumKind, opts
   return Math.max(own, widest, 1)
 }
 
-export function Num({ value, kind = 'count', compact, max, unit, title, className, style }: {
+export function Num({ value, kind = 'count', compact = false, max, unit, title, className, style }: {
   value: number | null | undefined
   kind?: NumKind
   compact?: boolean
@@ -102,7 +102,7 @@ export function Num({ value, kind = 'count', compact, max, unit, title, classNam
   style?: CSSProperties
 }) {
   const f = formatNum(value, kind, { compact })
-  const ch = numWidthCh(value, kind, { compact, max })
+  const ch = numWidthCh(value, kind, { compact, ...(max !== undefined ? { max } : {}) })
   const tip = title ?? (f.compacted ? f.exact : undefined)
   // Inline (not flex) so the unit keeps a real space in text content: "999,999 req" copies and reads correctly.
   return <span className={cn('whitespace-nowrap tabular-nums', className)} title={tip} data-num={kind} style={style}>

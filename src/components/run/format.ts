@@ -113,13 +113,13 @@ export const capF = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 export const plural = (n: number, w: string, p?: string) => fmtN(n) + ' ' + (n === 1 ? w : (p ?? w + 's'))
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
 /** Small numbers as words ("two medium-severity weaknesses"), larger as digits. */
-export const words = (n: number) => n < WORDS.length ? WORDS[n] : fmtN(n)
+export const words = (n: number) => WORDS[n] ?? fmtN(n)
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 export const firstSentence = (input: string | null | undefined) => {
   const s = String(input ?? '').trim()
-  const m = s.match(/^(.{20,150}?[.;:])(\s|$)/)
-  let r = m ? m[1] : s.slice(0, 140)
-  if (r.length >= 140 && !m) r = r.replace(/\s+\S*$/, '') + '…'
+  const sentence = s.match(/^(.{20,150}?[.;:])(\s|$)/)?.[1]
+  let r = sentence ?? s.slice(0, 140)
+  if (r.length >= 140 && sentence === undefined) r = r.replace(/\s+\S*$/, '') + '…'
   return r.replace(/[.;:]$/, '')
 }
 

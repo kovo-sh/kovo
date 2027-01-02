@@ -174,11 +174,12 @@ function firstSentence(s: string | null | undefined): string {
 function findingPropRows(
   f: FindingRow,
   spans: readonly string[],
-  on: { origin: () => void; category?: () => void },
+  on: { origin: () => void; category: (() => void) | null },
 ): [ReactNode, ReactNode, (() => void)?][] {
   const rows: [ReactNode, ReactNode, (() => void)?][] = []
   if (f.origin) rows.push(['Origin', <HostLabel host={host(f.origin)} max={36} className="font-mono text-[12px]" />, on.origin])
-  rows.push(['Category', humanizeCategory(f.category), on.category])
+  const category = humanizeCategory(f.category)
+  rows.push(on.category ? ['Category', category, on.category] : ['Category', category])
   if (f.cwe) rows.push(['Weakness', <span className="font-mono text-[12px]" title={f.cwe}>{f.cwe}</span>])
   if (f.verificationTier) rows.push(['Verified', TIER_L[f.verificationTier] ?? cap(f.verificationTier)])
   if (spans.length > 1) {
@@ -196,7 +197,7 @@ const FIX_TAG_TONE: Record<FindingFixState, string> = {
 
 /** What the provenance line needs (all already in the browser; display-only, never decides a verdict). */
 export interface ProofProvenanceInfo {
-  replay?: Pick<ReplayRow, 'attemptCount' | 'verifiedInline' | 'proofVerdict'>
+  replay: Pick<ReplayRow, 'attemptCount' | 'verifiedInline' | 'proofVerdict'> | null
   replayMode: CompositeDagSummary['replayMode'] | null
   chainConfirmed: boolean | null
   oracle: string | null
@@ -234,7 +235,7 @@ function VerdictCard({ f, st, sev, machineSev, fix, triage, replay, noReceipt, v
   machineSev: string
   fix: FindingFixInfo
   triage: FindingWithTriage['operatorTriage']
-  replay?: ReplayRow
+  replay: ReplayRow | null
   noReceipt: boolean
   view: FindingPresentation
   cv: ProofPairDecision
@@ -246,8 +247,11 @@ function VerdictCard({ f, st, sev, machineSev, fix, triage, replay, noReceipt, v
   const summary = view.summary
   return <section data-slot="verdict-card" aria-label="Verdict" className="mb-4 min-w-0 rounded-[10px] bg-raise p-3 shadow-[0_0_0_1px_var(--line-2),var(--shadow-sm)]">
     <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
-      <Tag tone={st === 'confirmed' ? 'accent' : st === 'static_verified' ? 'solid' : st === 'needs_review' ? 'warn' : undefined} className={BADGE_FADE}><StatusGlyph status={st} />{stLabel(st)}</Tag>
-      <Tag title={sev !== machineSev ? `Operator override · machine severity ${SEV_LABEL[machineSev] ?? machineSev}` : undefined}>
+      <Tag
+        tone={st === 'confirmed' ? 'accent' : st === 'static_verified' ? 'solid' : st === 'needs_review' ? 'warn' : 'default'}
+        className={BADGE_FADE}
+      ><StatusGlyph status={st} />{stLabel(st)}</Tag>
+      <Tag {...(sev !== machineSev ? { title: `Operator override · machine severity ${SEV_LABEL[machineSev] ?? machineSev}` } : {})}>
         <SevGlyph sev={sev} />{sev ? (SEV_LABEL[sev] ?? sev) : 'Unrated'}
       </Tag>
       {fixText && <span data-slot="fix-header-tag" data-fix-state={fix.state} className={cn('inline-flex h-5 min-w-0 items-center gap-1 rounded-[10px] px-[7px] text-[11.5px] font-medium', BADGE_FADE, FIX_TAG_TONE[fix.state])}>
@@ -275,7 +279,7 @@ export interface ProofCards {
   rateLimit: RateLimitProof | null
   mintedAtMs: number | null
   cv: ProofPairDecision
-  reproId?: string
+  reproId: string | null
   reproFallback: ReproTarget | null
 }
 
@@ -283,7 +287,7 @@ export interface ProofCards {
 function ProofBeat({ f, st, replay, dag, exIds, view, cards }: {
   f: FindingRow
   st: string
-  replay?: ReplayRow
+  replay: ReplayRow | null
   dag: CompositeDagSummary | null
   exIds: readonly string[]
   view: FindingPresentation
@@ -417,7 +421,7 @@ export function FindingInspector({ sel }: InspectorProps) {
       {replayInfraFailure && <ReplayFailureCallout reason={replayInfraFailure} />}
       <Props rows={findingPropRows(f, spans, {
         origin: () => links.host(f.origin),
-        category: cat ? () => links.cell(f.origin, cat) : undefined,
+        category: cat ? () => links.cell(f.origin, cat) : null,
       })} />
 
       {view.impact && <Section title="Why it matters"><p><ProseWithCode>{view.impact}</ProseWithCode></p></Section>}

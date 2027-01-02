@@ -247,9 +247,8 @@ export function useListNav({ ids, kind, enabled = true, anim }: { ids: readonly 
   const nav = useNav()
   const index = nav.sel && nav.sel.kind === kind ? ids.indexOf(nav.sel.id) : -1
   const move = (d: number) => {
-    if (!ids.length) return
-    const i = index < 0 ? (d > 0 ? 0 : ids.length - 1) : Math.max(0, Math.min(ids.length - 1, index + d))
-    nav.select({ kind, id: ids[i] }, { anim })
+    const id = ids[index < 0 ? (d > 0 ? 0 : ids.length - 1) : Math.max(0, Math.min(ids.length - 1, index + d))]
+    if (id !== undefined) nav.select({ kind, id }, anim ? { anim } : {})
   }
   useShortcuts([
     { key: ['j', 'ArrowDown'], run: () => move(1) },

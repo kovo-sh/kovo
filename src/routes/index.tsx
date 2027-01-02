@@ -34,7 +34,8 @@ import { cn } from '../lib/cn.ts'
 import { GITHUB_SYNC_REPO_MAX } from '../shared/github-limits.ts'
 import { isCanonicalRunStatus, isTerminalRunStatus } from '../shared/run-status.ts'
 
-type HomeSearch = { new?: string }
+/** `undefined` is a value here: the router keeps a raw `?new=` that is only left out. */
+type HomeSearch = { new?: '1' | undefined }
 
 export const Route = createFileRoute('/')({
   validateSearch: (search: Record<string, unknown>): HomeSearch => ({
@@ -277,7 +278,7 @@ const PROJECT_GRID_COLS =
 
 type WorkspaceProject = Awaited<ReturnType<typeof workspaceData>>['projects'][number]
 
-function ProjectNameLink({ project, disambiguator }: { project: WorkspaceProject; disambiguator?: string }) {
+function ProjectNameLink({ project, disambiguator }: { project: WorkspaceProject; disambiguator: string | null }) {
   const { base, qualifier } = splitProjectNameQualifier(project.name)
   return (
     <Link
@@ -386,7 +387,7 @@ function ProjectRow({ project, now, active, rowIndex, disambiguator, onOpen, onF
   now: number
   active: boolean
   rowIndex: number
-  disambiguator?: string
+  disambiguator: string | null
   onOpen: () => void
   onFocusRow: () => void
 }) {
@@ -702,7 +703,7 @@ function Workspace() {
                   now={now}
                   active={index === rowNav.active}
                   rowIndex={index + 2}
-                  disambiguator={disambiguators.get(project.id)}
+                  disambiguator={disambiguators.get(project.id) ?? null}
                   onOpen={() => openProject(project)}
                   onFocusRow={() => rowNav.setActive(index)}
                 />

@@ -120,7 +120,7 @@ export const projectData = createServerFn({ method: 'GET' })
 export const updateWorkspaceAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     requestId: id,
-    workspaceId: id.optional(),
+    workspaceId: id.exactOptional(),
     name: shortText,
   }))
   .handler(({ data }) => projectsRpc.updateWorkspace(actionContext(), data))
@@ -134,15 +134,15 @@ export const updateProjectAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     requestId: id,
     projectId: id,
-    name: shortText.optional(),
-    seeds: z.array(labAssetOrigin).min(1).max(maxProjectSeeds).optional(),
+    name: shortText.exactOptional(),
+    seeds: z.array(labAssetOrigin).min(1).max(maxProjectSeeds).exactOptional(),
   }))
   .handler(({ data }) => projectsRpc.updateProject(actionContext(), data))
 
 export const removeProject = createServerFn({ method: 'POST' })
   .validator(z.object({
     projectId: id,
-    stopActive: z.boolean().optional(),
+    stopActive: z.boolean().exactOptional(),
   }))
   .handler(({ data }) => projectsRpc.removeProject(actionContext(), data))
 
@@ -154,9 +154,9 @@ export const updateProjectAssetAction = createServerFn({ method: 'POST' })
     requestId: id,
     projectId: id,
     assetId: id,
-    origin: z.string().trim().min(1).max(253).optional(),
-    source: shortText.optional(),
-    thirdParty: z.boolean().optional(),
+    origin: z.string().trim().min(1).max(253).exactOptional(),
+    source: shortText.exactOptional(),
+    thirdParty: z.boolean().exactOptional(),
   }))
   .handler(({ data }) => projectsRpc.updateProjectAsset(actionContext(), data))
 
@@ -181,7 +181,7 @@ export const updateProjectAssetScope = createServerFn({ method: 'POST' })
     requestId: id,
     projectId: id,
     assetId: id,
-    approveInDefaultScope: z.boolean().optional(),
+    approveInDefaultScope: z.boolean().exactOptional(),
   }))
   .handler(({ data }) => projectsRpc.updateProjectAssetScope(actionContext(), data))
 
@@ -190,7 +190,7 @@ export const bulkUpdateProjectAssetScopeAction = createServerFn({ method: 'POST'
     requestId: id,
     projectId: id,
     assetIds: z.array(id).min(1).max(2000),
-    approveInDefaultScope: z.boolean().optional(),
+    approveInDefaultScope: z.boolean().exactOptional(),
   }))
   .handler(({ data }) => projectsRpc.bulkUpdateProjectAssetScope(actionContext(), data))
 
@@ -214,7 +214,7 @@ export const getGithubStatus = createServerFn({ method: 'GET' })
 
 export const startGithubDeviceFlowAction = createServerFn({ method: 'POST' })
   .validator(z.object({
-    clientId: z.string().trim().min(6, 'Enter a valid GitHub App Client ID.').max(128).optional(),
+    clientId: z.string().trim().min(6, 'Enter a valid GitHub App Client ID.').max(128).exactOptional(),
   }).optional())
   .handler(({ data }) => githubRpc.startDeviceFlow(actionContext(), data))
 
@@ -286,11 +286,11 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     projectId: id,
     personaId: id,
-    origin: z.string().trim().min(1).max(253).optional(),
+    origin: z.string().trim().min(1).max(253).exactOptional(),
     path: personaLoginConfigSchema.shape.verifyPath.refine(
       value => value === undefined || (value.length > 0 && !/[\t\r\n\\]/.test(value)),
     ),
-    request: personaVerifyRequestSchema.optional(),
+    request: personaVerifyRequestSchema.exactOptional(),
     fresh: z.boolean().default(false),
   }).refine(v => v.path === undefined || v.request === undefined, 'Name a path or a request to check, not both.'))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
@@ -313,9 +313,9 @@ export const runData = createServerFn({ method: 'GET' })
 export const readRunEventsPage = createServerFn({ method: 'GET' })
   .validator(z.object({
     runId: id,
-    beforeId: z.number().int().positive().optional(),
-    afterId: z.number().int().nonnegative().optional(),
-    limit: z.number().int().min(1).max(1000).optional(),
+    beforeId: z.number().int().positive().exactOptional(),
+    afterId: z.number().int().nonnegative().exactOptional(),
+    limit: z.number().int().min(1).max(1000).exactOptional(),
   }))
   .handler(({ data }) => runProjectionRpc.readRunEventsPage(actionContext(), data))
 
@@ -331,7 +331,7 @@ export const createRun = createServerFn({ method: 'POST' }).validator(newRun)
 export const removeRun = createServerFn({ method: 'POST' })
   .validator(z.object({
     runId: id,
-    stopActive: z.boolean().optional(),
+    stopActive: z.boolean().exactOptional(),
   }))
   .handler(({ data }) => runsRpc.removeRun(actionContext(), data))
 
@@ -348,15 +348,15 @@ const runFsRequest = {
   runId: id,
   root: z.enum(['scratch', 'artifacts']),
   path: z.string().max(4096),
-  offset: z.number().int().min(0).optional(),
+  offset: z.number().int().min(0).exactOptional(),
 }
 
 export const listRunFilesAction = createServerFn({ method: 'GET' })
-  .validator(z.object({ ...runFsRequest, limit: z.number().int().min(1).optional() }))
+  .validator(z.object({ ...runFsRequest, limit: z.number().int().min(1).exactOptional() }))
   .handler(({ data }) => runsRpc.listRunFiles(actionContext(), data))
 
 export const readRunFileSliceAction = createServerFn({ method: 'GET' })
-  .validator(z.object({ ...runFsRequest, limitBytes: z.number().int().min(1).optional() }))
+  .validator(z.object({ ...runFsRequest, limitBytes: z.number().int().min(1).exactOptional() }))
   .handler(({ data }) => runsRpc.readRunFileSlice(actionContext(), data))
 
 export const readExchange = createServerFn({ method: 'GET' })
@@ -367,8 +367,8 @@ export const searchRunExchanges = createServerFn({ method: 'GET' })
   .validator(z.object({
     runId: id,
     query: z.string().max(300),
-    origin: z.string().max(256).optional(),
-    limit: z.number().int().min(1).max(100).optional(),
+    origin: z.string().max(256).exactOptional(),
+    limit: z.number().int().min(1).max(100).exactOptional(),
   }))
   .handler(({ data }) => runsRpc.searchRunExchanges(actionContext(), data))
 
@@ -381,18 +381,18 @@ export const exportReportTextAction = createServerFn({ method: 'GET' })
   .handler(({ data }) => reportsRpc.exportReportText(actionContext(), data))
 
 export const exportSarifAction = createServerFn({ method: 'GET' })
-  .validator(z.object({ runId: id, reportId: id.optional() }))
+  .validator(z.object({ runId: id, reportId: id.exactOptional() }))
   .handler(({ data }) => reportsRpc.exportSarif(actionContext(), data))
 
 export const findingReproductionsAction = createServerFn({ method: 'GET' })
-  .validator(z.object({ runId: id, findingId: id.optional() }))
+  .validator(z.object({ runId: id, findingId: id.exactOptional() }))
   .handler(({ data }) => reportsRpc.findingReproductions(actionContext(), data))
 
 export const generatePatchAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     runId: id,
     findingId: id,
-    repo: z.string().trim().min(1).max(200).optional(),
+    repo: z.string().trim().min(1).max(200).exactOptional(),
   }))
   .handler(({ data }) => reportsRpc.generatePatch(actionContext(), data))
 
