@@ -30,6 +30,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { otherTierNote, tierExcluded } from '../scripts/lib/fast-test-inventory.mts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const RUN_FAST_TESTS_SH = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
@@ -265,6 +266,34 @@ test('t2-ui-tier: runner selects backend by default, tests/ui with --ui-only, bo
       spans[i]!.start >= spans[i - 1]!.end,
       `UI suites overlapped despite KOVO_UI_TEST_JOBS=1: ${JSON.stringify(spans)}`,
     )
+  }
+})
+
+test('t2-ui-tier: a test of another tier runs where the picker says it does', () => {
+  const verify = readFileSync(VERIFY_YML, 'utf8')
+  const jobs = new Map(
+    verify
+      .split(/^  (?=[\w-]+:$)/m)
+      .map(text => [text.slice(0, text.indexOf(':')), text] as const),
+  )
+  const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>
+  }
+  // `npm run x` of a job counts as its command.
+  const commands = (job: string) =>
+    (jobs.get(job) ?? '').replace(/npm run ([\w:-]+)/g, (_, name: string) => scripts[name] ?? '')
+  for (const [file, tier] of tierExcluded(readFileSync(RUN_FAST_TESTS_SH, 'utf8'))) {
+    const note = otherTierNote(file, tier)
+    if (tier === 'docker-live') {
+      assert.match(note, /: runs on GitHub in boundaries or docker-smoke\)$/)
+      assert.ok(`${commands('boundaries')}${commands('docker-smoke')}`.includes(file), file)
+    } else if (tier === 'ui-pinned') {
+      assert.match(note, /: runs on GitHub in e2e-ui\)$/)
+      assert.match(commands('e2e-ui'), /run-fast-tests\.sh --suites-only --ui-only /)
+    } else {
+      assert.equal(tier, 'ui-broken', `say where the tier ${tier} runs`)
+      assert.match(note, /: runs nowhere until it is repaired\)$/)
+    }
   }
 })
 

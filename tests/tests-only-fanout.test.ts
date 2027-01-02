@@ -158,10 +158,7 @@ test('a forced full check tells the machine that picks the tests; an ordinary on
     const sent = join(rig.dir, 'sent.txt')
     const ssh = join(rig.dir, 'ssh-keeps-stdin')
     writeFileSync(sent, '')
-    writeFileSync(
-      ssh,
-      `#!/usr/bin/env bash\ntee -a '${sent}' | '${rig.env.KOVO_SSH_BIN}' "$@"\n`,
-    )
+    writeFileSync(ssh, `#!/usr/bin/env bash\ntee -a '${sent}' | '${rig.env.KOVO_SSH_BIN}' "$@"\n`)
     chmodSync(ssh, 0o755)
     rig.env.KOVO_SSH_BIN = ssh
     rig.env.KOVO_GATE_FULL = forced ? '1' : '0'

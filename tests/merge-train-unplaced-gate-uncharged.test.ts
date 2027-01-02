@@ -63,7 +63,13 @@ interface DrainOpts {
 async function drain(
   t: TestContext,
   probe: string | null,
-  { gate = '', remoteGate = 'auto', customCmd, review = { kind: 'pass' }, forced = false }: DrainOpts = {},
+  {
+    gate = '',
+    remoteGate = 'auto',
+    customCmd,
+    review = { kind: 'pass' },
+    forced = false,
+  }: DrainOpts = {},
 ): Promise<Drain> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-unplaced-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

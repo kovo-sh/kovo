@@ -76,12 +76,13 @@ test('a critical landing of a file that leads to no test takes the normal merge 
     "import { test } from 'node:test'\nconst ROOT = join(import.meta.dirname, '..')\n" +
     "test('no tabs', () => void execFileSync('git', ['ls-files'], { cwd: ROOT }))\n"
   const f = gateLaneFixture(t, { [FILE]: 'int a;\n', 'tests/repo-rule.test.ts': RULE })
-  const NEAR = 'tests/oracle-user.test.ts'
-  for (const files of [
+  const NEAR = 'tests/session-user.test.ts'
+  const landings: readonly Readonly<Record<string, string>>[] = [
     { [FILE]: 'int b;\n' },
     // Also beside a file that has a test.
     { [FILE]: 'int c;\n', [NEAR]: 'export {}\n' },
-  ]) {
+  ]
+  for (const files of landings) {
     const { plan } = criticalLanding(f, files)
     const reason = `no test is near ${FILE}`
     assert.deepEqual(plan, { kind: 'full_sync', reason })

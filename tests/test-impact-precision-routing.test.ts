@@ -179,7 +179,7 @@ describe('the tests near a change', () => {
   })
 
   test('a test that names a program without its path runs for it, however the path is built', t => {
-    const from = (body: string) => T(`const at = (n: string) => '../scripts/' + n\n${body}`)
+    const from = (body: string) => T(`const at = (n: string) => process.argv[2] + n\n${body}`)
     const root = repo(t, {
       'scripts/only.mts': "import './lib/core.mts'\n",
       'scripts/lib/core.mts': 'export const core = 1\n',
