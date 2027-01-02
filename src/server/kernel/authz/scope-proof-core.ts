@@ -7,13 +7,19 @@
  *    canary, and from then on the same refusal bracket holds around a probe that shows the second canary (no stale copy).
  * In both, a credential-free copy of the probe is refused and no unlisted hop ran inside the bracket. Everything else
  * leaves the policy open for Tier 2: a route that never refused, a semantic argument, or no canonical 401 / 403. A 404 is
- * no refusal (a lagging replica or a deleted object answers it too), and a refused write says nothing about reading.
+ * no refusal (a lagging replica or a deleted object answers it too), and a refused write says nothing about reading. A
+ * refusal with `Retry-After`, or (outside a flip) after the prober was served that very request, may be a throttle.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeProtocolResponse, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
-import { foldStatus, isWholeOkStatus, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
+import {
+  foldStatus,
+  isWholeOkStatus,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../../protocol/wire-outcome.ts'
 import { hostDraw } from '../causal/db-row-create-binding.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import { isAsciiDigit, isAsciiLetter } from '../support/ascii-class.ts'
@@ -23,8 +29,9 @@ import { foldUnreservedEscapes } from '../support/request-plane-diffs.ts'
 import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzEffectInput, AuthzEffectResult } from './authz-effect-witness.ts'
-import { evaluateAuthzEffectWitness } from './authz-effect-witness.ts'
+import { evaluateAuthzEffectWitness, requestCarriesCredit } from './authz-effect-witness.ts'
 import type { AuthzVerdict, FramingDeltaKind, ScopeProofMode } from './types.ts'
+import { isAnon, mayBeThrottle } from './wire-rbac-core.ts'
 
 type Hop = SightingExchange
 type Round = AuthzEffectInput['round']
@@ -170,7 +177,7 @@ function reading(round: Round, x: Hop, canaries: readonly string[]) {
   const status = view.read(view.status(x.ref))
   const decoded = decodeProtocolResponse(operation.value, { status, headers, body })
   if (decoded.outcome === 'ok') return 'served'
-  if (decoded.outcome !== 'denied') return 'unproven'
+  if (decoded.outcome !== 'denied' || mayBeThrottle(view, x)) return 'unproven'
   const { denial: d, cleanTypedEnvelope: clean } = decoded
   if (d.basis === 'auth_redirect') return 'login'
   const typed = d.basis === 'structured_code' && d.isTableCode && clean
@@ -205,8 +212,20 @@ function flipPlant(round: Round, s: Flip, plant: Hop, live: Hop, first: Hop): Ho
   // Only the post-flip plant ever sent the canary: no earlier copy, and no echo of the prober's own.
   const soleSender = ledger.every(x => sends(round, x, canary) === (x === planted))
   const ordered = inOrder(round, [plant, live, flip, planted, first])
-  return ownerWrites && soleSender && ordered ? planted : null
+  const sent = soleSender && requestCarriesCredit(planted, canary)
+  return ownerWrites && sent && ordered ? planted : null
 }
+
+/** Veto polarity: the sender of `first` may have been served that very request before it (`2xx`, no typed denial). */
+const servedEarlier = (round: Round, first: Hop): boolean =>
+  round.ledger.some(
+    x =>
+      x.principal === first.principal &&
+      sameRequest(x, first) &&
+      round.view.order(x.ref, first.ref) !== 'after' &&
+      outcomeIsOk(foldStatus(round.view.read(round.view.status(x.ref)))) &&
+      reading(round, x, []) !== 'denied',
+  )
 
 /** Why the scope arms do not prove the refusal (`null`: they do). */
 function scopeMiss({ round, claim }: AuthzEffectInput, s: ScopeProofMode): ScopeProofResult | null {
@@ -245,7 +264,7 @@ function scopeMiss({ round, claim }: AuthzEffectInput, s: ScopeProofMode): Scope
   const sent = wire(probe)
   const copy = isDelta ? sent.replaceAll(claim.writeCanary, claim.anon.canary) : sent
   const plane = view.bind(probe.ref, anon.ref, ['origin', 'requestPlane'], { baseline: null })
-  const isCopy = anon.principal === null && wire(anon) === copy && !('kind' in plane)
+  const isCopy = isAnon(anon) && wire(anon) === copy && !('kind' in plane)
   if (!isCopy || !inOrder(round, [since, anon])) return refuse('anon_variant_unbound')
   const unauthenticated = reading(round, anon, canaries)
   if (unauthenticated !== 'denied' && unauthenticated !== 'login')
@@ -260,6 +279,7 @@ function scopeMiss({ round, claim }: AuthzEffectInput, s: ScopeProofMode): Scope
   if (before === 'served') return open('never_refused')
   if (before === 'denied' && after === 'served') return refuse('refusal_not_stable')
   if (before !== 'denied' || after !== 'denied') return open('missing_canonical_wire_403')
+  if (!flips && servedEarlier(round, first)) return open('never_refused')
 
   // The canonical form itself works for this prober: on the object before the flip, or on its own object.
   const canonical = flips ? sameRequest(live, first) : isFraming(round, s.framingDelta, live, own)

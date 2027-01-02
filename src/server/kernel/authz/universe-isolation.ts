@@ -46,6 +46,7 @@ import type {
   UniverseIsolationRejectCode,
   UniverseIsolationResult,
 } from './types.ts'
+import { isAnon } from './wire-rbac-core.ts'
 
 type Ref = AttestedExchangeRef
 type Swap = readonly [own: string, probed: string]
@@ -195,10 +196,10 @@ const UNNAMED_ORIGIN = 'http://kernel.invalid'
  * back to retry. A link that consumes its token and then lands on the login page shows neither.
  */
 function isLoginBounceHop(view: EvidenceView, hop: SightingExchange, reads: ForkRoundReads) {
-  const { ref, principal, request } = hop
+  const { ref, request } = hop
   const operation = view.decodedOperation(ref)
   const lines = view.wireHeaders(ref, 'response', 'location')
-  if (principal !== null || !operation.ok || 'kind' in lines || lines.length !== 1) return false
+  if (!isAnon(hop) || !operation.ok || 'kind' in lines || lines.length !== 1) return false
   const location = view.read(lines[0]!)
   const status = view.read(view.status(ref))
   if (!outcomeIsRedirect(foldStatus(status)) || !isSingleLocationUri(location)) return false

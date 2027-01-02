@@ -46,6 +46,7 @@ interface Hop {
   readonly status: number
   readonly json: unknown
   readonly headers?: Readonly<Record<string, string>>
+  readonly location?: string
 }
 const hop = (id: string, who: Who, line: string, json: unknown, over: Partial<Hop> = {}): Hop => {
   const [method, target] = line.split(' ') as [string, string]
@@ -207,7 +208,10 @@ function judge(
     },
     ...(h.body === null ? {} : { requestBody: h.body }),
     status: h.status,
-    responseHeaders: { 'content-type': 'application/json' },
+    responseHeaders: {
+      'content-type': 'application/json',
+      ...(h.location === undefined ? {} : { location: h.location }),
+    },
     responseBody: JSON.stringify(h.json),
   }))
   return judgeLedger(raw, x => x.actorPersona ?? null, claim, shape)
@@ -402,7 +406,8 @@ describe('principal and object anchor', () => {
 describe('wire readback delta', () => {
   test("TP twin: the prober's write shows in the owner's next read and the anonymous replay is inert", () => {
     assert.equal(judge(WRITE, delta), 'witnessed')
-    const bounced = edit(WRITE, ['probe', { status: 303, json: {} }])
+    const prg = { status: 303, json: {}, location: `/api/notes/${NOTE_B}/view` }
+    const bounced = edit(WRITE, ['probe', prg])
     assert.equal(judge(bounced, delta), 'witnessed', 'a redirect after the write')
     const open = edit(WRITE, ['replay', { status: 200 }])
     assert.equal(judge(open, delta), 'witnessed', 'an accepted but inert anonymous replay')
