@@ -378,7 +378,8 @@ describe('the one CDP session of a page (real Chromium)', () => {
     const visit = await browser.visitPage(
       {
         ...{ origin, pathAndQuery: '/', timeoutMs: 15_000, attestationNonce: nonce },
-        runId: null, requestGuard: UNGUARDED_REQUESTS,
+        runId: null,
+        requestGuard: UNGUARDED_REQUESTS,
       },
       grant,
       AbortSignal.timeout(20_000),

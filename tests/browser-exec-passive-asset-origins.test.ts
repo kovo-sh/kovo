@@ -223,7 +223,8 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
     const visit = (attestationNonce?: string): Promise<BrowserVisitResult> =>
       browser.visitPage(
         {
-          runId: null, requestGuard: UNGUARDED_REQUESTS,
+          runId: null,
+          requestGuard: UNGUARDED_REQUESTS,
           origin: APP,
           pathAndQuery: '/page',
           session: 'probe-session',

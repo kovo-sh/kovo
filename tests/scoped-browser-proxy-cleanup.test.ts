@@ -156,7 +156,8 @@ describe('scoped browser loopback proxy cleanup on a failed visit', () => {
       runIsolatedVisit(
         host,
         {
-          runId: null, requestGuard: UNGUARDED_REQUESTS,
+          runId: null,
+          requestGuard: UNGUARDED_REQUESTS,
           origin: TARGET,
           pathAndQuery: '/app',
           attestationNonce: 'wedged-teardown-nonce-5c1e8b',

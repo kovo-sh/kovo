@@ -83,7 +83,8 @@ describe('isolated visit bounds the callback settle by its deadline', () => {
     await assert.rejects(
       scoped.visitPage(
         {
-          runId: null, requestGuard: UNGUARDED_REQUESTS,
+          runId: null,
+          requestGuard: UNGUARDED_REQUESTS,
           origin: TARGET,
           pathAndQuery: '/app',
           waitAfterLoadMs: 0,
