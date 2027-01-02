@@ -6,7 +6,8 @@ import { parseSel } from '../components/run/nav.tsx'
 import { RunShell } from '../components/run/shell.tsx'
 
 // `trace` is the previous name of the workflow view; old links still use it.
-type RunSearch = { view?: ViewId | 'trace'; sel?: string }
+// `undefined` is a value here: the router keeps a raw `?view=` or `?sel=` that is only left out.
+type RunSearch = { view?: ViewId | 'trace' | undefined; sel?: string | undefined }
 
 export const Route = createFileRoute('/runs/$runId')({
   validateSearch: (search: Record<string, unknown>): RunSearch => ({

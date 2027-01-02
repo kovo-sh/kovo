@@ -42,7 +42,9 @@ type LeadBucket = 'needs_review' | 'pending' | 'inconclusive'
 type ListBucket = Exclude<FindingTriageBucket, LeadBucket>
 type Tab = 'leads' | ListBucket
 type Density = 'comfortable' | 'compact'
-const GROUPS: [Group, string][] = [['severity', 'Severity'], ['fix', 'Fix status'], ['category', 'Category'], ['origin', 'Origin'], ['status', 'Status'], ['none', 'None']]
+const GROUPS: [[Group, string], ...[Group, string][]] = [
+  ['severity', 'Severity'], ['fix', 'Fix status'], ['category', 'Category'], ['origin', 'Origin'], ['status', 'Status'], ['none', 'None'],
+]
 const SORTS: [Sort, string][] = [['severity', 'Severity'], ['status', 'Status'], ['title', 'Title']]
 const TABS: [Tab, string][] = [['confirmed', 'Confirmed'], ['static_verified', 'Static advisory (older runs)'], ['leads', 'Reviewed leads'], ['dismissed', 'Dismissed'], ['excluded', 'Out of scope'], ['suppressed', 'Suppressed']]
 const LEAD_BUCKETS: ReadonlySet<FindingTriageBucket> = new Set<FindingTriageBucket>(['needs_review', 'pending', 'inconclusive'])
@@ -356,7 +358,7 @@ export function FindingsView() {
   const { index } = useListNav({ ids: flatIds, kind: 'finding' })
   const cycleGroup = () => {
     const i = GROUPS.findIndex(g => g[0] === group)
-    const next = GROUPS[(i + 1) % GROUPS.length]
+    const next = GROUPS[i + 1] ?? GROUPS[0]
     setGroup(next[0])
     toast.show(next[0] === 'none' ? 'Ungrouped' : 'Grouped by ' + next[1].toLowerCase())
   }
@@ -395,9 +397,14 @@ export function FindingsView() {
       const top = el.scrollTop
       const bottom = top + el.clientHeight
       let lo = 0, hi = flatEntries.length
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid + 1] <= top) lo = mid + 1; else hi = mid }
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        const rowEnd = offsets[mid + 1]
+        if (rowEnd !== undefined && rowEnd <= top) lo = mid + 1
+        else hi = mid
+      }
       let end = lo
-      while (end < flatEntries.length && offsets[end] < bottom) end++
+      for (let y = offsets[end]; end < flatEntries.length && y !== undefined && y < bottom; y = offsets[end]) end++
       const a = Math.max(0, lo - 10), b = Math.min(flatEntries.length, end + 10)
       setWin(w => (w[0] === a && w[1] === b ? w : [a, b]))
     }
@@ -415,8 +422,8 @@ export function FindingsView() {
     if (!el) return
     if (virtual) {
       const i = flatEntries.findIndex(e => e.t === 'r' && e.r.finding.id === selId)
-      if (i < 0) return
       const top = offsets[i]
+      if (top === undefined) return
       const head = groups ? HEAD_H : 0
       if (top - head < el.scrollTop) el.scrollTop = top - head
       else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight

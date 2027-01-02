@@ -86,8 +86,9 @@ export function authIssueCopy(ev: { kind: string; message: string; detail?: Reco
  * like `authIssueCopy`; several join their summaries and prefix each technical detail with the persona.
  */
 export function authIssuesCopy(evs: readonly { kind: string; message: string; detail?: Record<string, unknown> | null }[]): { summary: string; detail: string | null } | null {
-  if (evs.length === 0) return null
-  if (evs.length === 1) return authIssueCopy(evs[0])
+  const [first] = evs
+  if (!first) return null
+  if (evs.length === 1) return authIssueCopy(first)
   const parts = evs.map(authIssueCopy)
   const details = parts
     .map(p => (p.detail ? `${p.summary} ${p.detail}` : ''))

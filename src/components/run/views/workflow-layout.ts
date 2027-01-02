@@ -73,8 +73,9 @@ export function buildStacks(assignments: readonly Assignment[]): Stacks {
   const of = new Map<string, string>()
   const groups = new Map<string, StackGroup>()
   for (const [k, list] of byKey) {
-    if (list.length < 8 || list.filter(a => a.title.includes(' · ')).length < list.length * 0.8) continue
-    groups.set(k, { id: k, title: k.split(':').slice(2).join(':'), phase: list[0].phase, members: list.map(a => a.id) })
+    const [first] = list
+    if (!first || list.length < 8 || list.filter(a => a.title.includes(' · ')).length < list.length * 0.8) continue
+    groups.set(k, { id: k, title: k.split(':').slice(2).join(':'), phase: first.phase, members: list.map(a => a.id) })
     for (const a of list) of.set(a.id, k)
   }
   return { of, groups }

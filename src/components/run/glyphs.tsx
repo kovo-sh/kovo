@@ -148,7 +148,7 @@ export function StatusGlyph({ status }: { status: string | null | undefined }) {
 
 /** Activity event dot, coloured by event family. */
 export function EventGlyph({ kind }: { kind: string }) {
-  const fam = kind.split('.')[0]
+  const [fam = kind] = kind.split('.')
   let col = 'var(--fg-4)'
   if (kind === 'broker.denied' || kind === 'worker.failed') col = 'var(--bad)'
   else if (fam === 'finding') col = kind === 'finding.verified' ? 'var(--fg)' : 'var(--fg-2)'
@@ -215,7 +215,7 @@ export function LiveGlyph({ status, pulse, dotClassName }: { status: string; pul
   if (status !== 'running' && !paused) return <StatusGlyph status={status} />
   return <span className="inline-flex items-center justify-center" title={paused ? stLabel(status) : 'Running'}>
     {pulse
-      ? <LiveDot paused={paused} className={dotClassName} />
+      ? <LiveDot paused={paused} className={cn(dotClassName)} />
       : <span className={cn('inline-block size-2 flex-none rounded-full', paused ? 'bg-warn' : 'bg-accent', dotClassName)} aria-hidden="true" />}
   </span>
 }
@@ -225,10 +225,11 @@ export function LiveGlyph({ status, pulse, dotClassName }: { status: string; pul
  * opacity only under reduced motion). Both icons stay stacked in one grid cell so nothing shifts.
  */
 export function CopyMorphIcon({ copied, size }: { copied: boolean; size?: number }) {
+  const sized = size !== undefined ? { size } : {}
   const cls = 'col-start-1 row-start-1 transition-[opacity,scale] duration-150 ease-out motion-reduce:scale-100! motion-reduce:transition-[opacity]'
   return <span className="inline-grid flex-none place-items-center" data-slot="copy-morph" data-copied={copied || undefined} aria-hidden="true">
-    <Icon name="copy" size={size} className={cn(cls, copied ? 'scale-90 opacity-0' : 'scale-100 opacity-100')} />
-    <Icon name="check" size={size} className={cn(cls, 'text-ok', copied ? 'scale-100 opacity-100' : 'scale-90 opacity-0')} />
+    <Icon name="copy" {...sized} className={cn(cls, copied ? 'scale-90 opacity-0' : 'scale-100 opacity-100')} />
+    <Icon name="check" {...sized} className={cn(cls, 'text-ok', copied ? 'scale-100 opacity-100' : 'scale-90 opacity-0')} />
   </span>
 }
 

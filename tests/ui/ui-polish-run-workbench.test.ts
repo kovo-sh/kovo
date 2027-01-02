@@ -77,6 +77,17 @@ function fakeDetail(overrides: Record<string, unknown> = {}, run: Record<string,
 }
 
 describe('run detail is normalised at the data boundary (A-110/A-115)', () => {
+  it('a finding without a severity never breaks the order of the rated ones around it', () => {
+    const finding = (id: string, severity: string | null) =>
+      ({
+        ...{ id, severity, origin: 'https://app-a.example', title: id, category: 'x', status: 'confirmed' },
+        ...{ evidenceIds: [], exchangeIds: [], goalRevision: 1 },
+      })
+    const findings = [finding('low', 'low'), finding('unrated', null), finding('critical', 'critical')]
+    const { surface } = buildRunModel(normalizeRunDetail(fakeDetail({ findings }, { goalRevision: 1 })))
+    assert.deepEqual(surface.findingsByOrigin['https://app-a.example']?.map(f => f.id), ['critical', 'low', 'unrated'])
+  })
+
   it('malformed live rows never crash buildRunModel (class-level guard, <5s)', () => {
     const cpuElapsed = startThreadCpuClock()
     const malformedWorker = { id: 'w-bad', phase: 'investigation', status: 'running', sourceOrigins: null, parentFactIds: null, title: null, stepId: 'step-bad', createdAt: 1_700_000_000_500 }

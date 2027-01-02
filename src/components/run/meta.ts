@@ -29,7 +29,9 @@ export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'informational'
 export const SEV: Severity[] = ['critical', 'high', 'medium', 'low', 'informational']
 export const SEV_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, informational: 4, info: 4 }
 export const SEV_LABEL: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', informational: 'Info', info: 'Info' }
-export const SEV_COL: Record<string, string> = { critical: 'var(--crit)', high: 'var(--high)', medium: 'var(--med)', low: 'var(--fg-2)', informational: 'var(--fg-4)' }
+export const SEV_COL: Record<Severity, string> = {
+  critical: 'var(--crit)', high: 'var(--high)', medium: 'var(--med)', low: 'var(--fg-2)', informational: 'var(--fg-4)',
+}
 
 /**
  * Display status for findings: runtime `confirmed` is strictly separated from `static_verified`

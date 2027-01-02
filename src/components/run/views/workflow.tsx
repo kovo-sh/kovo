@@ -54,7 +54,7 @@ type Filter = 'all' | 'live' | 'complete' | 'findings' | 'failed' | 'canceled'
 type Mode = 'graph' | 'list'
 const isWorkflowMode = (v: string | null): v is Mode => v === 'graph' || v === 'list'
 type Group = 'phase' | 'step' | 'status' | 'none'
-const GROUPS: [Group, string][] = [['phase', 'Phase'], ['step', 'Plan step'], ['status', 'Status'], ['none', 'None']]
+const GROUPS: [[Group, string], ...[Group, string][]] = [['phase', 'Phase'], ['step', 'Plan step'], ['status', 'Status'], ['none', 'None']]
 const ICON_SLOT = 'inline-flex size-3.5 flex-none items-center justify-center'
 const PILL = 'inline-flex h-[17px] flex-none items-center gap-1 rounded-[9px] px-1.5 text-[11px] font-medium tabular-nums shadow-[inset_0_0_0_1px_var(--line-2)]'
 
@@ -345,11 +345,12 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
   const restIds = groups ? groups.flatMap(g => (collapsed[ck(g.key)] ? [] : g.items.map(a => a.id))) : restItems.map(a => a.id)
   const ids = [...laneIds, ...activeView.shown.map(a => a.id), ...restIds]
   const { index } = useListNav({ ids, kind: 'worker' })
-  useShortcuts([{ key: 'G', run: () => setGroup(GROUPS[(GROUPS.findIndex(g => g[0] === group) + 1) % GROUPS.length][0]) }])
+  useShortcuts([{ key: 'G', run: () => setGroup((GROUPS[GROUPS.findIndex(g => g[0] === group) + 1] ?? GROUPS[0])[0]) }])
   const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (index < 0) return
-    listRef.current?.querySelector(`[data-id="${CSS.escape(ids[index])}"]`)?.scrollIntoView({ block: 'nearest' })
+    const id = ids[index]
+    if (id === undefined) return
+    listRef.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index])
   const row = (a: Assignment, lanePin?: 'active' | 'attention') => {

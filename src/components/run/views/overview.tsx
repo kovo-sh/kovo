@@ -425,7 +425,7 @@ function TrafficPanel({ exchanges }: { exchanges: number }) {
     maxRpsPerOrigin: r.maxRpsPerOrigin,
     exchanges: detail.exchangesSummary,
     events,
-    window: live && win === 'full' ? 'full' : undefined,
+    ...(live && win === 'full' ? { window: 'full' } : {}),
   }), [detail, r, events, now, live, win])
   const winBtn = (on: boolean) => cn(runBtn({ variant: on ? 'ghostOn' : 'ghost', size: 'xs' }), 'h-5 px-1.5 text-[11px]')
   return <>

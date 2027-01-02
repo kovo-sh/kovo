@@ -244,7 +244,8 @@ function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunMo
     const k = cellKey(cv.origin, cv.category)
     if (f && !(fCell[k] ?? []).includes(f)) (fCell[k] ??= []).push(f)
   }
-  const fs = (a: FindingRow, b: FindingRow) => (SEV_ORDER[a.severity] - SEV_ORDER[b.severity]) || ((FSTAT_ORDER[a.status] ?? 9) - (FSTAT_ORDER[b.status] ?? 9))
+  const fs = (a: FindingRow, b: FindingRow) =>
+    ((SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9)) || ((FSTAT_ORDER[a.status] ?? 9) - (FSTAT_ORDER[b.status] ?? 9))
   Object.values(fBy).forEach(a => a.sort(fs))
   Object.values(fCell).forEach(a => a.sort(fs))
   const wBy: Record<string, Set<string>> = {}
@@ -405,7 +406,7 @@ const rows = (v: unknown, arrays: readonly string[], strings: Readonly<Record<st
     let next: Loose | null = null
     const set = (k: string, val: unknown) => { (next ??= { ...r })[k] = val }
     for (const k of arrays) if (!Array.isArray(r[k])) set(k, [])
-    for (const k in strings) if (typeof r[k] !== 'string') set(k, str(r[k], strings[k]))
+    for (const [k, fallback] of Object.entries(strings)) if (typeof r[k] !== 'string') set(k, str(r[k], fallback))
     out.push(next ?? r)
   }
   return out

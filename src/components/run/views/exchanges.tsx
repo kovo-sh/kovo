@@ -145,7 +145,7 @@ export function ExchangesView() {
     if (dq.length < 3) { setSearch({ q: '', origin: '', hits: [], busy: false }); return }
     let live = true
     setSearch(s => ({ ...s, busy: true }))
-    searchRunExchanges({ data: { runId: detail.run.id, query: dq, origin: origin || undefined, limit: 100 } })
+    searchRunExchanges({ data: { runId: detail.run.id, query: dq, ...(origin ? { origin } : {}), limit: 100 } })
       .then(hits => { if (live) setSearch({ q: dq, origin, hits, busy: false }) },
         () => { if (live) setSearch({ q: dq, origin, hits: [], busy: false, error: true }) })
     return () => { live = false }

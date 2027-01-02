@@ -3,6 +3,7 @@ import type {
   OperatorTriage,
   OperatorTriageStatus,
 } from '../../../actions-triage.ts'
+import type { TagTone } from '../display.tsx'
 import type { FindingRow } from '../model.ts'
 
 export type FindingWithTriage = FindingRow & { operatorTriage?: OperatorTriage | null }
@@ -11,12 +12,12 @@ export interface TriageStatusOption {
   value: OperatorTriageStatus
   label: string
   short: string
-  tone?: 'accent' | 'warn' | 'solid'
+  tone: TagTone
 }
 
 /** Operator triage statuses in menu order; the first entry (`open`) is the fallback for unknown statuses. */
 export const TRIAGE_STATUS_OPTIONS: readonly TriageStatusOption[] = [
-  { value: 'open', label: 'Open', short: 'Open' },
+  { value: 'open', label: 'Open', short: 'Open', tone: 'default' },
   { value: 'accepted_risk', label: 'Accepted risk', short: 'Accepted risk', tone: 'solid' },
   { value: 'false_positive', label: 'False positive', short: 'False positive', tone: 'warn' },
   { value: 'fixed', label: 'Fixed', short: 'Fixed', tone: 'solid' },

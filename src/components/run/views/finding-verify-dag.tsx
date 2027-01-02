@@ -410,7 +410,7 @@ export function CompositeProofDagCard({
         </span>
         <Tag
           tone={
-            summary.confirmed === true ? 'accent' : summary.confirmed === false ? 'warn' : undefined
+            summary.confirmed === true ? 'accent' : summary.confirmed === false ? 'warn' : 'default'
           }
         >
           <StatusGlyph
