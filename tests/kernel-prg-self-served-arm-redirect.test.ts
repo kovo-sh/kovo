@@ -56,10 +56,14 @@ function judge(hops: readonly Hop[]): string {
   return built.kind === 'input' ? verifyScopeProof(built.input).kind : built.kind
 }
 
-const CORPUS = './parity/corpus/r305-krn2-prg-self-served-arm-redirect-fp.json'
-const { prgArmRounds: ROUNDS } = JSON.parse(
-  readFileSync(new URL(CORPUS, import.meta.url), 'utf8'),
-) as { readonly prgArmRounds: readonly Round[] }
+const CORPUS = [
+  './parity/corpus/r305-krn2-prg-self-served-arm-redirect-fp.json',
+  './parity/corpus/r305-krn2-prg-own-control-bounce-or-grant-fp.json',
+]
+const ROUNDS = CORPUS.flatMap(file => {
+  const text = readFileSync(new URL(file, import.meta.url), 'utf8')
+  return (JSON.parse(text) as { readonly prgArmRounds: readonly Round[] }).prgArmRounds
+})
 
 describe('a redirect in the arms of a write round', () => {
   for (const { id, side, confirmed, hops } of ROUNDS)
