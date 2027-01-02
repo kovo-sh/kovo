@@ -2,7 +2,8 @@
  * Rung-1 (<5s, $0) contract of `prove-auto-fork.ts` `liveSensorOf`: a proof round whose witness only a live-bound sensor
  * can read runs on the live target, never on a fork the sensor is blind to. Real prove host, broker, canary broker, tap
  * statement log and untouched kernel over one loopback server per universe; the lab's fork checkout is the scripted edge.
- *   - callback canary: a lab admits callbacks of its live target containers only, so a fork's genuine one is `host_self`;
+ *   - callback canary: these forks attest no container of their own, so nobody could tell whose callback it was (an
+ *     attested fork answers for itself: `prove-fork-oob-target-scope.test.ts`);
  *   - boolean pair or operands: the lab's `kovo-db-tap` never sees a statement a fork's app sends to its own cloned server.
  * Minted before the first hop, the round checks no fork out; minted after it, the runner replays the round once live.
  */
@@ -219,7 +220,8 @@ describe('a round only a live-bound sensor can witness runs on the live target',
     it(`${sensor}: minted after a forked hop, each round is replayed once live and confirms`, async t => {
       const r = await prove(t, 'vulnerable', 'minted_after_a_hop')
       assert.equal(r.out.confirmed, true, JSON.stringify(r.out))
-      assert.equal(r.count('fork.prove_auto_live_sensor_refused'), 2)
+      const name = sensor === 'callback' ? 'oob_peer' : 'statement_journal'
+      assert.equal(r.count(`fork.prove_auto_live_sensor_refused.${name}`), 2)
       assert.equal(r.count('fork.prove_auto_canonical_replay'), 2)
       assert.equal(r.forks(), 2)
       assert.equal(r.disposed.length, 2)

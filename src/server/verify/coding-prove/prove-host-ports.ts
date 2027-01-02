@@ -458,7 +458,7 @@ export interface ProveForkUniverse {
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
-  /** Whose out-of-band callbacks are THIS fork's own (an explore round's sensors read it). */
+  /** Whose out-of-band callbacks are THIS fork's own (the sensors and the settlement of its round read it). */
   readonly oobPeers: ForkOobPeers
   /** Proof that no round dialed THIS fork: no fork ever serves a second one. */
   readonly heap: AttestedCleanS0Heap

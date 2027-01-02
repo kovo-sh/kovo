@@ -181,7 +181,8 @@ export function dequeueReadyBatch({
     } else if (ready.length) {
       if (solo.line) log(solo.line)
       q.lastLane = sel.lane
-      q.lastClaim = { lane: sel.lane, rider: lane.claimedRider(ready, sel)?.branch ?? null, at } // --status
+      const rider = lane.claimedRider(ready, sel)?.branch ?? null
+      q.lastClaim = { lane: sel.lane, rider, at, isSolo: solo.isSolo } // --status; the turn of an isolated lead
       q.consecutiveNonKernelSweeps = lane.nextNonKernelSweeps(sweeps, sel.picked, ready)
       q.consecutiveFullSweeps = gateHint.nextFullSweeps(fullSweeps, sel.picked, ready)
       if (drumLane.drumStateLine(drum)) log(drumLane.drumStateLine(drum))
@@ -238,7 +239,7 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
   // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
   const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
   const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
-  const solo = size.isolateUnverified(claim.tickets) // at most one ticket without a check verdict is grouped
+  const solo = size.isolateUnverified(claim.tickets, q.lastClaim?.isSolo === true) // at most one ticket without a check verdict is grouped
   const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joined))
   return { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready }
 }

@@ -6,9 +6,7 @@
  *   1. agent-docs leases stay Neon-only (`AGENT_DOCS_NEON_ONLY`);
  *   2. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
  *      inherits the live run's single pair instead.
- *   3. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
- *      (`REPEAT_PATCH_TRIPWIRE_TRIGGERED`, repeat-patch-tripwire.mts).
- *   4. an `implement` job whose lease names a kernel file literally carries a kernel flag (`KERNEL_LEASE_NEEDS_FLAG`,
+ *   3. an `implement` job whose lease names a kernel file literally carries a kernel flag (`KERNEL_LEASE_NEEDS_FLAG`,
  *      kovo-dispatch-kernel-launch.mts): its own, else the run-wide one (an appended job runs under the live run's).
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
@@ -22,10 +20,6 @@ import {
   assertJamSignoffOrigin,
   type LiveSignoffOrigin,
 } from './kovo-dispatch-signoff.mts'
-import {
-  assertRepeatPatchTripwire,
-  type RepeatPatchExemptionFields,
-} from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
 
@@ -33,7 +27,7 @@ const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
 )) as { leaseGlobsOverlap(a: string, b: string): boolean }
 
-export interface ValidatedJob extends RepeatPatchExemptionFields {
+export interface ValidatedJob {
   readonly stream: string
   readonly promptFile: string
   readonly mode: string
@@ -62,11 +56,10 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   nodes: { job?: J | null; lease?: readonly string[] }[],
   o: {
     readonly origin: DispatchJobOrigin
-    /** The checkout whose HEAD history the repeat-patch tripwire reads. */
+    /** The checkout whose kernel manifest the lease check reads. */
     readonly repoDir: string
     /** `repoDir` is another repo than this one: no kernel lane. */
     readonly externalRepo: boolean
-    readonly env: Readonly<Record<string, string | undefined>>
     readonly readFile: (path: string) => string
     readonly UsageError: UsageErrorCtor
     readonly notice: (line: string) => void
@@ -77,7 +70,6 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   const leased = nodes.flatMap(n => (n.job ? [{ job: n.job, ...lease(n) }] : []))
   assertAgentDocsDispatchLeases(leased, leaseGlobsOverlap, UsageError, isGeminiAgentDocsAuthor)
   const jobs = nodes.flatMap(n => (n.job ? [n.job] : []))
-  assertRepeatPatchTripwire(leased, o)
   assertKernelLeaseFlags(leased, { ...o, runFlags: origin.runFlags })
   switch (origin.kind) {
     case 'launch':

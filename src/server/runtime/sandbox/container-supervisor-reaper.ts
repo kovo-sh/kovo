@@ -290,7 +290,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     }
     let retainedBy: string
     try {
-      await this.docker(['inspect', '-f', '{{.Id}}', containerName], AbortSignal.timeout(5_000))
+      await this.docker(['inspect', '-f', '{{.ID}}', containerName], AbortSignal.timeout(5_000))
       // Container still exists in Docker: keep row marked orphaned so recoverAll() can reap it later.
       retainedBy = 'container still present'
     } catch (err) {

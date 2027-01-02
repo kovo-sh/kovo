@@ -89,7 +89,7 @@ export function inspectingWhole(
     if (argv[0] === 'info' && answered === '')
       return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
     if (argv[0] !== 'inspect') return answered
-    if (argv[4]?.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+    if (argv[4]?.startsWith('[{{json .ID}},{{json .NetworkSettings.Ports}}'))
       for (const line of answered.split('\n').filter(text => text.startsWith('[')))
         resolved.add(String((JSON.parse(line) as unknown[])[0]))
     return argv[4] === '{{json .}}' && answered.startsWith('{') ? whole(answered) : answered

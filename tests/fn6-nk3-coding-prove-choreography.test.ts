@@ -92,6 +92,7 @@ describe('render sweep: every distinct viewer until one executes', () => {
           return {
             kind: 'loaded',
             hydration: QUIESCED_HYDRATION,
+            subresources: null,
             documentLoad: { finalUrl: url, status: 200 },
             startedAtMs: ++now,
             endedAtMs: ++now,

@@ -3,9 +3,8 @@
  * Worker-preflight affected-test selector (`scripts/worker-gate.sh --preflight`).
  *
  * Moves the fast behavioural suites that most often bounce on the serial merge lock into the parallel worker
- * preflight. It reuses the reverse-import graph of `scripts/lib/test-impact.ts`, with one difference. The
- * authoritative merge-gate selector fails closed to FULL: on kernel, `scripts/**`, or hub diffs, or when an opaque
- * loader is present. This selector never does. It ranks each affected fast test by its shortest reverse-edge
+ * preflight. It reuses the reverse-import graph of `scripts/lib/test-impact.ts`, with its own
+ * ranking and budget. It ranks each affected fast test by its shortest reverse-edge
  * distance (hops) from a changed file:
  *
  *   hop 0  a changed fast test itself
@@ -21,8 +20,7 @@
  * file through n - 1 intermediates, registered `dataFileRoute` guard suites, and the importers of runtime loaders of
  * a changed data file. An observer edge is a dependency: a direct path observer of a changed file (hop 1 via a
  * `path` edge) is, like hop 0, never budgeted. Coarse test-side directory-literal walkers stay counted in `reason`
- * and left to the merge gate, which always runs the authoritative selection (the pre-enqueue floor matches the
- * guard scan's precise walk roots by containment). Mandatory invariants are pinned at priority 0 (never deferred):
+ * and left to the merge gate, which always runs its own selection (`gate-graph-select.mts`). Mandatory invariants are pinned at priority 0 (never deferred):
  * the kernel parity pin on any confirmation-kernel diff, and the contract canary on contract/engine/verify/CLI diffs.
  *
  * It ranks the closure by (hops, estimated duration, path). It always selects hop-0, direct path observers and
@@ -44,7 +42,6 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { needsBuild } from './production-bundle.mts'
 import { liveTimingsLocation, readLiveTimings } from './fast-test-timings-live.mts'
 import {
   promotableGateFailures,
@@ -55,15 +52,13 @@ import {
   buildImportGraph,
   buildReverseEdges,
   changedFilesSince,
-  computeImpactedTests,
   dataFileRoute,
-  dataReaders,
   importGraphSession,
   isCodeFile,
   listFastTests,
   toPosixRel,
-  type ImpactOptions,
 } from './test-impact.ts'
+import { dataReaders } from './test-impact-links.mts'
 
 export const DEFAULT_PREFLIGHT_TEST_BUDGET_MS = 45_000
 /** Invariant suites pinned at priority 0 whenever a changed file matches their trigger. */
@@ -79,55 +74,6 @@ const MANDATORY_SUITES: ReadonlyArray<{ readonly test: string; readonly trigger:
   },
 ]
 const TIMINGS_SEED_REL = 'scripts/fast-test-timings.json'
-// These composition roots aggregate otherwise independent areas. Their own edits still reach their callers.
-const COMPOSITION_ROOTS = new Set([
-  'scripts/run-static-checks.ts',
-  'scripts/serve.ts',
-  'src/server/app/in-process-execution-seam.ts',
-  'src/server/execution.ts',
-  'src/server/orchestration/run-session.ts',
-  'src/server/orchestration/run-session-turn-sources.ts',
-])
-const BARREL_OR_PORT_RE = /\/(?:index|(?:[^/]+-)?ports?)\.[cm]?[jt]sx?$/
-const BUILD_INPUTS = [
-  /^(?:(?:worker|packages\/[^/]+)\/)?(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|Dockerfile[^/]*|\.dockerignore|\.npmrc)$/,
-  /^(?:vite\.config\.[^/]+|docker-compose\.yml|\.github\/workflows\/release\.yml)$/,
-  /^(?:packages\/cli\/(?:assets|bin|src)|src\/server\/app\/cli)\//,
-  /^scripts\/(?:cli\.ts|serve\.ts|worker-source-hash\.sh)$/,
-  /^scripts\/(?:.*\/)?(?:build|bundle|pack(?:age|aging)?|publish)[./-]/,
-]
-/** True when `changed` touches a build input: every build-artifact consumer in the fast inventory then runs. */
-export const touchesBuildInput = (changed: readonly string[]): boolean =>
-  changed.some(file => BUILD_INPUTS.some(re => re.test(file)))
-
-/** Select suites for the advisory enqueue check: the graph selection, plus every build consumer when a build input changed. */
-export function selectPreEnqueueTests(
-  root: string,
-  changedFiles: readonly string[],
-  env: Readonly<Record<string, string | undefined>> = {},
-  impactOpts: Pick<ImpactOptions, 'maxClosureRatio' | 'graphs'> = {},
-): { tests: string[]; selection: string } {
-  const impact = computeImpactedTests(root, changedFiles, {
-    ...impactOpts,
-    env,
-    preEnqueue: {
-      blocksIndirectImpact: file => COMPOSITION_ROOTS.has(file) || BARREL_OR_PORT_RE.test(file),
-    },
-  })
-  const changed = impact.changedFiles
-  const buildTouched = touchesBuildInput(changed)
-  const candidates =
-    impact.mode === 'full' || buildTouched
-      ? listFastTests(root, changed).universe
-      : impact.selectedTests
-  const impacted = new Set(impact.selectedTests)
-  const tests = candidates.filter(
-    file =>
-      impact.mode === 'full' || impacted.has(file) || (buildTouched && needsBuild(root, file)),
-  )
-  return { tests, selection: `${impact.mode}: ${impact.reason}` }
-}
-
 export interface PreflightTestOptions {
   /** Estimated wall-clock budget for the selected suites (ms). */
   readonly budgetMs: number
@@ -245,7 +191,7 @@ function reachGraph(
 ): { universe: string[]; graph: Graph } {
   const { universe } = listFastTests(root)
   const ghosts = new Set(changed.filter(f => !existsSync(resolve(root, f))))
-  return { universe, graph: buildImportGraph(root, universe, false, ghosts) }
+  return { universe, graph: buildImportGraph(root, universe, ghosts) }
 }
 
 /**
@@ -461,7 +407,7 @@ export function resolveFastTestJobs(
   return isJobs(adaptive) ? Math.min(48, Number(adaptive)) : 8
 }
 
-/** `worker-gate.sh --preflight` / pre-enqueue entry: env-resolved budget, runner job count, runner timing model, and
+/** `worker-gate.sh --preflight` entry: env-resolved budget, runner job count, runner timing model, and
  *  the caller's recorded gate failures (`GateFailureHistory`). */
 export function selectGatePreflightTests(
   root: string,

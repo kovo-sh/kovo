@@ -21,6 +21,7 @@ import {
   type OobTargetScope,
   peerAttestationAdmits,
 } from './oob/custody-snapshot.ts'
+import { roundTargetScopeOf } from './oob/fork-target-scope.ts'
 import { carriedMints } from './oob/trigger-lineage.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
@@ -79,8 +80,6 @@ const liveMintsOf = ({ oob }: HostSensorReadings): readonly ProveOobMint[] =>
 
 /** Whose callbacks count as the target's on one live mint, given the run's own (live) scope. */
 type MintScopeOf = (live: OobTargetScope, mint: ProveOobMint) => OobTargetScope
-
-const LIVE_SCOPE: MintScopeOf = live => live
 
 const carriersOf = (mint: ProveOobMint, facts: HostSensorReadings['oob']['facts']) =>
   facts.filter(f => carriedMints([mint], f).length > 0)
@@ -205,7 +204,9 @@ function sensorReadingsOf(core: ProveHostCore, state: RoundState): HostSensorRea
 
 /** The digest of a round about to settle: its sealed facts carry it to every candidate. */
 export const roundSensorDigestOf = (core: ProveHostCore, state: RoundState): HostSensorDigest =>
-  buildHostSensorDigest(sensorReadingsOf(core, state), LIVE_SCOPE)
+  buildHostSensorDigest(sensorReadingsOf(core, state), live =>
+    roundTargetScopeOf(live, state.fork.universe),
+  )
 
 /** Count what each sensor of a settled round saw (`coding_prove.sensors.<sensor>.<outcome>`). Never reads the verdict. */
 export function countHostSensors(core: ProveHostCore, state: RoundState): void {

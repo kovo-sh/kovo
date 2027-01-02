@@ -55,7 +55,7 @@ import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
-import { bootedLabForks, labForkTemplateOf } from './runtime/lab/lab-fork-adapter-booted.ts'
+import { bootedLabForks, labForkTemplateOf, type BootedLabForks } from './runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkCoordinatorDeps, LabForkPort } from './runtime/lab/lab-fork-coordinator.ts'
 import { hostForkIo } from './runtime/lab/lab-fork-cloned-server.ts'
 import { HOST_FORK_SNAPSHOTS } from './runtime/lab/lab-fork-snapshot-host.ts'
@@ -66,7 +66,7 @@ import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
 import { closeLabEgress, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
-import { type GiveBack, giveAllBack, isUndecided, LabFailure, On, profileIn, type LabBoot, type LabStop } from './runtime/lab/lab-machine.ts'
+import { type GiveBack, giveAllBack, isUndecided, LabFailure, On, type LabBoot, type LabStop } from './runtime/lab/lab-machine.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_DEFAULT,
@@ -146,11 +146,6 @@ export class LabRunner extends LabRunnerBase {
   /** Sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off), by the run that uses them. */
   private readonly adoptedSentinels = new Map<string, LabFsSentinelMount>()
 
-  /** What the run's lab, or its boot, was launched with (FS sentinels + `t=0` boot origins); reused by patch rebuilds. */
-  private profileOf(runId: string): LabLaunchProfile | undefined {
-    return profileIn(this.supervisor.labs.read(runId))
-  }
-
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
     const mount = this.fsSentinelMountFor(runId)
@@ -158,7 +153,7 @@ export class LabRunner extends LabRunnerBase {
   }
   /** The run's minted / adopted sentinel mount (the live session binds it as `seam.v9FsSentinel`). */
   fsSentinelMountFor(runId: string): LabFsSentinelMount | undefined {
-    const profile = this.profileOf(runId)
+    const profile = this.profileOf(this.ownLabOf(runId))
     return profile ? profile.fsSentinelMount : this.adoptedSentinels.get(runId)
   }
   /**
@@ -170,7 +165,7 @@ export class LabRunner extends LabRunnerBase {
   oobPeerTopologyFor(runId: string):
     | { labRunId: string; origins: readonly string[]; targetContainerIds: () => readonly string[]; egressRelay: 'bound' | 'absent' }
     | undefined {
-    const labRunId = this.labLogRunIdFor(runId) ?? runId
+    const labRunId = this.labOf(runId)
     const handle = this.getTarget(labRunId)
     if (!handle) return undefined
     return {
@@ -190,7 +185,7 @@ export class LabRunner extends LabRunnerBase {
     probeTimeoutMs: number = LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
   ): Promise<LabExtResolverMap> {
     // Physical sensors watch the run's own / adopted lab's live target containers, else the attached origin's holder.
-    const labRunId = this.labLogRunIdFor(runId) ?? runId
+    const labRunId = this.labOf(runId)
     const booted = this.supervisor.getActiveRun(labRunId)?.containerIds ?? []
     const engineSignal = AbortSignal.any([signal, AbortSignal.timeout(probeTimeoutMs)])
     const containers = await labSensorContainers(this.forkExec, scope, booted, engineSignal).catch(async (err: unknown) => {
@@ -214,8 +209,7 @@ export class LabRunner extends LabRunnerBase {
    * else of a loopback `attachOrigin`'s compose project; any other origin is `null` (unbound). Caller disposes it.
    */
   targetLogReaderFor(runId: string, opts: targetLogs.TargetLogReaderOptions): targetLogs.TargetLogReaderPort | null {
-    const labRunId = this.labLogRunIdFor(runId)
-    const lab = labRunId === undefined ? undefined : this.getTarget(labRunId)
+    const lab = this.getTarget(this.labOf(runId))
     const target: targetLogs.TargetLogTarget | null = lab
       ? { kind: 'lab', serverContainer: lab.containerName, containers: lab.containerNames }
       : targetLogs.isAttachableOrigin(opts.attachOrigin) ? { kind: 'attach', origin: opts.attachOrigin } : null
@@ -249,7 +243,7 @@ export class LabRunner extends LabRunnerBase {
 
   /** The run's DB tap statement logs (one per SQL dialect a started tap fronts): the M2 statement-probe journals. */
   statementLogsFor(runId: string): readonly LabTapStatementLog[] {
-    return this.wireSensors.statementLogsFor(runId)
+    return this.wireSensors.statementLogsFor(this.labOf(runId))
   }
   /** The run's SQLite statements as the host eBPF sensor saw them prepared (`null`: none witnessed). */
   sqliteStatementLogFor(runId: string): ReturnType<LabRunExtServices['sqliteStatementLogFor']> {
@@ -266,21 +260,22 @@ export class LabRunner extends LabRunnerBase {
   private readonly s0 = new S0Ledger()
   private readonly forkDeps: LabForkCoordinatorDeps = {
     ...hostForkIo({ docker: this.docker, exec: this.forkExec, supervisor: this.supervisor }), s0: this.s0,
-    snapshots: HOST_FORK_SNAPSHOTS({ sinkholeIpFor: id => this.wireSensors.sinkholeIpFor(id), extServices: this.extServices }),
+    snapshots: HOST_FORK_SNAPSHOTS({ sinkholeIpFor: id => this.wireSensors.sinkholeIpFor(this.labOf(id)), extServices: this.extServices }),
     relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
     watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
   }
-  private readonly forks = bootedLabForks({
+  private readonly forks: BootedLabForks = bootedLabForks({
     ...this.forkDeps,
     discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', runId }, signal),
-    templateFor: runId => {
+    templateFor: id => {
+      const runId = this.labOf(id)
       const active = this.supervisor.getActiveRun(runId)
       const healthTimeoutMs = active?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS
       const profile = this.profileOf(runId)
       return labForkTemplateOf({ profile, target: this.getTarget(runId), proxy: active, healthTimeoutMs })
     },
-    dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames),
-    forkResolverFor: id => this.wireSensors.forkResolverFor(id),
+    dbFronts: runId => dbNames => this.wireSensors.frontsOf(this.labOf(runId), dbNames),
+    forkResolverFor: id => this.wireSensors.forkResolverFor(this.labOf(id)),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new AttachLabForks({
@@ -291,9 +286,9 @@ export class LabRunner extends LabRunnerBase {
   /** The run's fork port: its booted / adopted lab's, else (no lab booted) the attached stack's or the installed lab's. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
     if (scope.kind === 'no_lab') return noLabForkPort()
-    const lab = (): LabForkPort => this.forks.portFor(this.labLogRunIdFor(runId) ?? runId)
+    const lab = (): LabForkPort => this.forks.portFor(this.labOf(runId))
     if (scope.kind === 'lab') return lab()
-    const port = (): LabForkPort => (this.labLogRunIdFor(runId) ? lab() : this.attachForks.scopedPortFor(runId, scope))
+    const port = (): LabForkPort => (this.getTarget(this.labOf(runId)) ? lab() : this.attachForks.scopedPortFor(runId, scope))
     return { forkability: s => port().forkability(s), fork: (s, need) => port().fork(s, need), prewarm: s => port().prewarm(s) }
   }
   /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */
@@ -302,7 +297,7 @@ export class LabRunner extends LabRunnerBase {
   attachBridgePeersOf(runId: string): ReadonlySet<string> { return this.attachForks.bridgePeersOf(runId) }
   /** Session close: tear down the run's attach-mode / booted-lab forks + frozen `S_0` (the run id may start again). */
   disposeAttachForks(runId: string): Promise<void> { return this.attachForks.disposeRun(runId) }
-  disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(this.labLogRunIdFor(runId) ?? runId) }
+  disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(this.labOf(runId)) }
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
   private readonly wireSensors = new LabRunWireSensors(async (runId, names) => {
@@ -316,14 +311,15 @@ export class LabRunner extends LabRunnerBase {
 
   /** Takes down all that goes with a lab: its copies first, then its containers, then what listened to them. */
   private takeDown(runId: string, removeContainers: GiveBack): readonly GiveBack[] {
-    const profile = this.profileOf(runId)
+    const lab = this.ownLabOf(runId)
+    const profile = this.profileOf(lab)
     return [
-      () => this.forks.disposeRun(runId),
+      () => this.forks.disposeRun(lab),
       () => this.attachForks.disposeRun(runId),
       removeContainers,
       () => this.forgetAdoptions(runId),
       () => profile && closeLabEgress(profile),
-      () => this.wireSensors.release(runId),
+      () => this.wireSensors.release(lab),
       () => this.adoptedSentinels.delete(runId),
       () => forgetLabProvisioning(runId),
       () => this.extServices.release(runId),
@@ -464,7 +460,7 @@ export class LabRunner extends LabRunnerBase {
       named = true
       await this.docker(runArgs, signal)
       this.supervisor.recordContainerRow(storage, runId, containerName, imageName, 'running')
-      const containerId = (await this.docker(['inspect', '-f', '{{.Id}}', containerName], signal)).trim()
+      const containerId = (await this.docker(['inspect', '-f', '{{.ID}}', containerName], signal)).trim()
       const rawIp = (await this.docker(
         ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', containerName],
         signal,
@@ -547,6 +543,7 @@ export class LabRunner extends LabRunnerBase {
     undo: GiveBack[],
   ): Promise<SupervisedTargetState> {
     const { signal } = params
+    const lab = this.ownLabOf(params.runId)
     const labConfig: LabConfig = params.labConfig ?? {}
     const reapNames: string[] = []
     const containerNames: string[] = []
@@ -561,7 +558,7 @@ export class LabRunner extends LabRunnerBase {
     const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
     const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
     assertLabNamedVolumesUnshared([primaryService, ...sidecarServices])
-    if (this.supervisor.hasActiveRun(params.runId)) {
+    if (this.supervisor.hasActiveRun(lab)) {
       const gone = await giveAllBack(this.takeDown(params.runId, () => this.supervisor.removeReplaced(params.runId)))
       if (isErr(gone)) throw gone.error.error
     }
@@ -569,7 +566,7 @@ export class LabRunner extends LabRunnerBase {
     await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
     undo.push(
       () => closeLabEgress(profile),
-      () => this.wireSensors.release(params.runId),
+      () => this.wireSensors.release(lab),
       () => reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames),
       sweep,
       forgetRun,
@@ -621,7 +618,7 @@ export class LabRunner extends LabRunnerBase {
     )
     // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
     await this.wireSensors.arm(this.docker, {
-      runId: params.runId, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
+      runId: lab, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
       portability: cachedWorkerPortabilityPlan(this.env),
       ownerLabels: this.supervisor.ownerExtraLabels(), signal: params.signal,
       onContainerNamed: name => writeAheadLabContainer(this.supervisor, params.runId, name),
@@ -630,7 +627,7 @@ export class LabRunner extends LabRunnerBase {
 
     for (const sidecar of sidecarServices) {
       const launched = await this.launchServiceContainer({
-        runId: params.runId,
+        runId: lab,
         profile,
         networkName,
         sanitizedRepoDir,
@@ -660,7 +657,7 @@ export class LabRunner extends LabRunnerBase {
     }
 
     const primaryLaunched = await this.launchServiceContainer({
-      runId: params.runId,
+      runId: lab,
       profile,
       networkName,
       sanitizedRepoDir,

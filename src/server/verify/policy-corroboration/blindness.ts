@@ -21,6 +21,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import type {
+  AcceptedWriteWitness,
   CredentialTakeoverWitness,
   MintedCredentialReachWitness,
   MintedReachCarrier,
@@ -223,6 +224,8 @@ export type ReviewerFacts = {
   readonly presentedValueSources: readonly string[]
   /** The access change the host settled from same-fork comparisons. */
   readonly authorityGain: AuthorityGain | 'none'
+  /** The write under review, where the record shows only that it was accepted. */
+  readonly acceptedWrite: AcceptedWriteWitness | 'none'
   /** The stored script the host saw run (`null`: none): its three exchanges alone, never who outranks whom. */
   readonly storedExecution: StoredExecutionRefs | null
   /** What a request without credentials changed for a signed-in reader (`null`: nothing sealed): its exchanges alone. */
@@ -450,9 +453,11 @@ export function reviewerFactsOf(
   {
     authorityGain,
     presentedValueSources,
-  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+    acceptedWrite,
+  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources' | 'acceptedWrite'> = {
     authorityGain: 'none',
     presentedValueSources: [],
+    acceptedWrite: 'none',
   },
   gatedCredential: GatedCredentialRefs | null = null,
 ): ReviewerFacts {
@@ -518,6 +523,7 @@ export function reviewerFactsOf(
     suspectedGrants,
     presentedValueSources,
     authorityGain,
+    acceptedWrite,
     storedExecution,
     anonymousWrite: anonymousWriteRefsOf(snapshot),
     credentialSignIn: signedIn,

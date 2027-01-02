@@ -6,7 +6,14 @@
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../../shared/run-status.ts'
-import { VM_DISK_NODE, VM_MACHINE, VM_NET_ID, VM_RAM_ID, VM_SERIAL } from '../sandbox-rule-vm.ts'
+import {
+  VM_DISK_NODE,
+  VM_LIFETIME,
+  VM_MACHINE,
+  VM_NET_ID,
+  VM_RAM_ID,
+  VM_SERIAL,
+} from '../sandbox-rule-vm.ts'
 import type { VmAccel, VmArch } from '../sandbox-rule-vm.ts'
 
 /** How to run a host executable (on Linux through its bundled musl loader): `argv` ends with the program itself. */
@@ -74,7 +81,6 @@ export interface VmMachineSpec {
   readonly overlayDisk: string
   readonly backingDisk: string
   readonly qmpSocket: string
-  readonly pidfile: string
   /**
    * This VM's own generation id (UUID): the guest kernel reseeds when it changes. An aarch64 argv does not carry it (QEMU
    * has `vmgenid` on x86 boards only): such a guest gets it from its agent (`sendVmGuestGeneration`).
@@ -132,6 +138,18 @@ function directKernelArgv({ kernelPath, initrdPath, kernelAppend }: VmDirectKern
   return ['-kernel', kernelPath, '-initrd', initrdPath, '-append', kernelAppend]
 }
 
+/** QEMU ends with the process that started it: the kernel sees to it on Linux, and no other host starts a VM. */
+function lifetimeArgv(accel: VmAccel): readonly string[] {
+  switch (accel) {
+    case 'kvm':
+      return ['-run-with', VM_LIFETIME]
+    case 'hvf':
+      return []
+    default:
+      return assertNever(accel, 'VM accelerator')
+  }
+}
+
 export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
   const topology = deviceTopology(spec.shape)
   const relay = [...spec.socat.argv, '-'].join(' ')
@@ -162,7 +180,7 @@ export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
       ]),
       ...(spec.directKernel === undefined ? [] : directKernelArgv(spec.directKernel)),
       ...['-qmp', `unix:${spec.qmpSocket},server=on,wait=off`],
-      ...['-display', 'none', '-pidfile', spec.pidfile, '-daemonize'],
+      ...['-display', 'none', ...lifetimeArgv(spec.shape.accel ?? 'kvm')],
       ...(spec.mode === 'restore' ? ['-incoming', 'defer'] : []),
     ],
     topologyDigest: topologyDigestOf(spec.shape),

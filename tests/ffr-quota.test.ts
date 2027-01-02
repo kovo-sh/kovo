@@ -9,6 +9,7 @@ import { describe, it, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { LabForkStandbySized } from '../src/server/runtime/lab/lab-fork-memory.ts'
 import { readAttachForkTemplate } from '../src/server/runtime/lab/lab-attach-fork-template.ts'
+import { engineCpusOf, quotasOnEngine } from '../src/server/runtime/lab/lab-engine-cpus.ts'
 import { mirrorContainerQuotas } from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { ATTACH_RUN, attachedStack, isForkRun } from './helpers/attach-fork-primary-engine.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
@@ -82,17 +83,25 @@ describe('the limits read from the primary', () => {
 })
 
 /** The first fork's `[--memory, --cpus, --pids-limit]`, and the memory its run's standbys were first sized by. */
-async function forkOf(t: TestContext, hostConfig: object) {
+async function forkOf(t: TestContext, hostConfig: object, engineInfo: object = { NCPU: 32 }) {
   const sized: LabForkStandbySized[] = []
   const onSized = (record: unknown): void => void sized.push(record as LabForkStandbySized)
   subscribe('lab.fork.standby_sized', onSized)
   t.after(() => void unsubscribe('lab.fork.standby_sized', onSized))
   const h = await attachedStack(t, {
     user: '1000:1000',
-    around: async (argv, answer) =>
-      argv[0] === 'inspect' && argv[4] === '{{json .}}'
+    around: async (argv, answer) => {
+      if (argv[0] === 'info')
+        return JSON.stringify({ ...(JSON.parse(answer()) as object), ...engineInfo })
+      const ncpu = (engineInfo as { NCPU?: number }).NCPU ?? Infinity
+      // The engine's own verdict on a create that asks for more CPUs than it has.
+      if (argv[0] === 'run' && argv.includes('--cpus'))
+        if (Number(argv[argv.indexOf('--cpus') + 1]) > ncpu)
+          throw new Error(`range of CPUs is from 0.01 to ${ncpu}.00, as only ${ncpu} are available`)
+      return argv[0] === 'inspect' && argv[4] === '{{json .}}'
         ? JSON.stringify({ ...(JSON.parse(answer()) as object), HostConfig: hostConfig })
-        : answer(),
+        : answer()
+    },
   })
   const { signal } = new AbortController()
   const forked = await h.port.fork(signal, FRESH_STATE)
@@ -119,4 +128,28 @@ test('a launched fork of an unlimited primary is not caged at 1 CPU / 128 PIDs /
   const { flags, estimateBytes } = await forkOf(t, { NanoCpus: 0, PidsLimit: null, Memory: 0 })
   assert.deepEqual(flags, ['4096m', '4.0', '512'])
   assert.equal(estimateBytes, 4 * GIB + DB_SERVER_BYTES)
+})
+
+test('a fork never asks for more CPUs than its engine has', async t => {
+  const cpusOn = async (hostConfig: object, ncpu: number) =>
+    (await forkOf(t, hostConfig, { NCPU: ncpu })).flags[1]
+  assert.equal(await cpusOn({ NanoCpus: 0, CpuQuota: 0 }, 2), '2.0', 'unlimited primary')
+  assert.equal(await cpusOn({ CpuQuota: 400_000, CpuPeriod: 100_000 }, 1), '1.0', 'unchecked quota')
+  assert.equal(await cpusOn({ NanoCpus: 1.5e9 }, 2), '1.50', 'a limit that fits is kept')
+})
+
+test('the CPU count is read from Docker and native Podman `info`; one without it is unreported', () => {
+  assert.deepEqual(engineCpusOf('{"NCPU":2}\n'), { kind: 'reported', count: 2 })
+  assert.deepEqual(engineCpusOf('{"host":{"cpus":3}}'), { kind: 'reported', count: 3 })
+  for (const info of ['', '{}', '{"NCPU":0}'])
+    assert.deepEqual(engineCpusOf(info), { kind: 'unreported' }, info)
+})
+
+test('a clone of a sibling or the app holds its limits as far as its engine has CPUs, memory and PIDs untouched', () => {
+  const unlimited = { kind: 'unlimited' } as const
+  const all = { memoryBytes: unlimited, cpus: unlimited, pids: unlimited }
+  const on = { kind: 'reported', count: 2 } as const
+  assert.deepEqual(quotasOnEngine(all, on), { ...all, cpus: { kind: 'limited', amount: 2 } })
+  assert.equal(mirrorContainerQuotas(quotasOnEngine(all, { ...on, count: 64 }), {}).cpus, '4.0')
+  assert.equal(quotasOnEngine(all, { kind: 'unreported' }), all)
 })

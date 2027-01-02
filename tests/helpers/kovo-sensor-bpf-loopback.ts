@@ -64,7 +64,7 @@ function answer(request: SensorRequest, refusal: LoopbackSensorOptions['uprobeEr
 }
 
 export async function loopbackSensorDaemon(
-  t: TestContext,
+  t: Pick<TestContext, 'after'>,
   opts: LoopbackSensorOptions = {},
 ): Promise<LoopbackSensorDaemon> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ksb-'))

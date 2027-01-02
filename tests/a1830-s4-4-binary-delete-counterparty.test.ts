@@ -146,7 +146,7 @@ describe('a binary part of a file that vanishes with the file', () => {
     ],
   ]
   for (const [name, facts] of refused)
-    test(`CLEAN: ${name}`, () => assert.equal(kindOf(facts), 'served_only'))
+    test(`CLEAN: ${name}`, () => assert.equal(kindOf(facts), 'accepted_write'))
 })
 
 describe("a write that brings another principal's data into the prober's own view", () => {
@@ -180,9 +180,12 @@ describe("a write that brings another principal's data into the prober's own vie
     assert.equal(kindOf([before(own), probe(), after(both)]), 'disclosure')
   })
   test('an owner write that named the prober made it the addressee; another one did not', () => {
-    const ofAnchor = (body: unknown): string => thinWireEffectOf(anchored(body), WIRE_ONLY).kind
-    assert.equal(ofAnchor({ name: 'other' }), 'live_effect')
-    assert.equal(ofAnchor({ name: 'other', to: 'bob' }), 'source_only')
+    const ofAnchor = (body: unknown): string => {
+      const settled = thinWireEffectOf(anchored(body), WIRE_ONLY)
+      return settled.kind === 'live_effect' ? settled.effect.kind : settled.kind
+    }
+    assert.equal(ofAnchor({ name: 'other' }), 'disclosure')
+    assert.equal(ofAnchor({ name: 'other', to: 'bob' }), 'accepted_write')
   })
 
   const sentEarlier = (body: unknown) =>
@@ -227,7 +230,7 @@ describe("a write that brings another principal's data into the prober's own vie
     ],
   ]
   for (const [name, facts] of refused)
-    test(`CLEAN: ${name}`, () => assert.equal(kindOf(facts), 'served_only'))
+    test(`CLEAN: ${name}`, () => assert.equal(kindOf(facts), 'accepted_write'))
 
   test('CLEAN: a sensor that saw the write change no row still refutes it', () => {
     const noop: SealedEffectSource = {

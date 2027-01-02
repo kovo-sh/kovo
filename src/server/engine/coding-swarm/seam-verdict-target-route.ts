@@ -12,7 +12,8 @@
  *   read off the sealed CDP log. The fact log never holds
  *   Chromium's own hop, so its exchange id is `null`; the round's recorded exchanges are readbacks and never stand in;
  * - `unattributed`: no recorded exchange exists (preflight refusal, no wire sent) or the run has no fact log: an
- *   explicit gap, never a guessed route. A `browser_csrf` proof that observed no single cross-site request is one too.
+ *   explicit gap, never a guessed route. A `browser_csrf` proof that observed no single cross-site request is one too, and
+ *   so is a proof whose navigated stamp is malformed.
  */
 import type {
   ProofNavigatedTarget,
@@ -28,7 +29,11 @@ import { confirmingRound } from './seam-receipt-identity.ts'
 /** The fact-log surface the route resolver reads. */
 export type TargetRouteFactLog = Pick<HostFactLog, 'getExchange'>
 
-export type TargetRouteGap = 'fact_log_absent' | 'no_recorded_exchange' | 'no_navigated_request'
+export type TargetRouteGap =
+  | 'fact_log_absent'
+  | 'no_recorded_exchange'
+  | 'no_navigated_request'
+  | 'malformed_navigated_request'
 
 export type VerdictTargetRoute =
   | {
@@ -92,13 +97,16 @@ export function navigatedTargetIn(raw: unknown): ProofNavigatedTarget | null {
 
 /** The cross-site request a verdict's settlement stamped: on the confirming round's receipt, else on the rejection. */
 export const navigatedTargetOf = (outcome: ProofScriptOutcome): ProofNavigatedTarget | null =>
-  navigatedTargetIn(
-    outcome.confirmed ? confirmingRound(outcome)?.['navigatedTarget'] : outcome.navigatedTarget,
-  )
+  navigatedTargetIn(navigatedStampOf(outcome))
+
+/** The raw stamp {@link navigatedTargetOf} validates (`undefined`: the settlement stamped none). */
+const navigatedStampOf = (outcome: ProofScriptOutcome): unknown =>
+  outcome.confirmed ? confirmingRound(outcome)?.['navigatedTarget'] : outcome.navigatedTarget
 
 /**
  * The target route of one prove verdict: the navigated request it stamped (`browser_csrf`, or `browser_sso` on a
- * page-minted callback), else its decisive exchange. An unstamped `browser_csrf` one is a gap, never an exchange.
+ * page-minted callback), else its decisive exchange. An unstamped `browser_csrf` one is a gap, never an exchange, and so
+ * is any malformed stamp.
  */
 export function outcomeTargetRouteOf(
   factLog: TargetRouteFactLog | null,
@@ -106,6 +114,8 @@ export function outcomeTargetRouteOf(
   probeExchangeId: string | null,
 ): VerdictTargetRoute {
   const target = navigatedTargetOf(outcome)
+  if (target === null && navigatedStampOf(outcome) !== undefined)
+    return { kind: 'unattributed', gap: 'malformed_navigated_request' }
   if (target === null)
     return resolveOracleRoute(outcome.oracle)?.canonical === BROWSER_CSRF_ROUTE.route[0]
       ? { kind: 'unattributed', gap: 'no_navigated_request' }
@@ -122,7 +132,7 @@ export function outcomeTargetRouteOf(
   }
 }
 
-/** `verdict` with the probe facts its route attests: the probe's origin, and a confirmed navigated request's operation. */
+/** `verdict` with the probe facts its route attests: the probe's origin, and a navigated request's operation. */
 export function withAttestedProbe(
   verdict: ProofScriptOutcome,
   route: VerdictTargetRoute,
@@ -135,10 +145,8 @@ export function withAttestedProbe(
       return probeOrigin === undefined ? verdict : { ...verdict, probeOrigin }
     }
     case 'navigated_request': {
-      const probeOrigin = route.origin
-      return verdict.confirmed
-        ? { ...verdict, probeOrigin, probeMethod: route.method, probeProtocolOp: route.protocolOp }
-        : { ...verdict, probeOrigin }
+      const { origin: probeOrigin, method: probeMethod, protocolOp: probeProtocolOp } = route
+      return { ...verdict, probeOrigin, probeMethod, probeProtocolOp }
     }
     default:
       return assertNever(route, 'VerdictTargetRoute')

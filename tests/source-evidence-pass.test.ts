@@ -430,8 +430,8 @@ function destructiveReject(
   }
 }
 
-/** The same reject with no owner readback: a success status and nothing else. */
-function servedOnlyReject(): KernelInputSnapshotV1 {
+/** The same reject with no owner readback: a success status and nothing else, so an accepted write. */
+function acceptedOnlyReject(): KernelInputSnapshotV1 {
   const base = destructiveReject('without_peer_refusal')
   return {
     ...base,
@@ -442,6 +442,17 @@ function servedOnlyReject(): KernelInputSnapshotV1 {
       transcript: base.claims.transcript?.filter(id => id !== 'after') ?? null,
     },
   } as KernelInputSnapshotV1
+}
+
+/** The same again, answered by a redirect that acknowledges the write and nothing more. */
+function servedOnlyReject(): KernelInputSnapshotV1 {
+  const base = acceptedOnlyReject()
+  const facts = base.facts.map(f =>
+    f.exchangeId === base.claims.probe
+      ? { ...f, status: 303, responseHeaders: { location: `${f.path}/done` } }
+      : f,
+  )
+  return { ...base, facts }
 }
 
 const WEBHOOK_LEAD = [
@@ -722,8 +733,15 @@ describe('intake exclusions and limits', () => {
     const blocked = leadOf('safety_blocked_destructive')
     const one = (...args: Parameters<typeof intakeOf>): string => intakeOf(...args).join()
     // A lead that shows only a status is unwitnessed whatever its class.
-    for (const c of ['safety_blocked_destructive', 'unseedable_custody', 'premise_gap', 'nonsense'])
+    for (const c of [
+      'safety_blocked_destructive',
+      'unseedable_custody',
+      'premise_gap',
+      'nonsense',
+    ]) {
       assert.equal(one([leadOf(c)], [snapshot]), 'unwitnessed_source_only', c)
+      assert.equal(one([leadOf(c)], [acceptedOnlyReject()]), 'review', `${c}: answered 2xx`)
+    }
     // A probe the app refused shows no effect: only a class the wire could never settle is unwitnessed, not refused.
     const refused: KernelInputSnapshotV1 = {
       ...snapshot,

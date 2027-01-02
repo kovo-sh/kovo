@@ -179,7 +179,11 @@ function ProfileMetaLine({
           </span>
         ))}
         {updated && (
-          <span className="tabular-nums" title={formatFullDateTime(profile.updatedAt)}>
+          <span
+            className="tabular-nums"
+            title={formatFullDateTime(profile.updatedAt)}
+            suppressHydrationWarning
+          >
             Updated {updated}
           </span>
         )}

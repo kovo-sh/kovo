@@ -167,7 +167,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
     const [verb] = args
     if (verb === 'ps') return `${PRIMARY.id}\n`
     if (verb !== 'inspect') return ''
-    if (args[4]?.startsWith('[{{json .Id}}'))
+    if (args[4]?.startsWith('[{{json .ID}}'))
       return JSON.stringify([PRIMARY.id, ports('18080'), { 'com.docker.compose.project': 'app-a' }])
     if (args[4] === '{{json .}}')
       return JSON.stringify({

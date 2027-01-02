@@ -79,8 +79,13 @@ import {
   reportPreflightRefusal,
   reportSeamVerdict,
   seamKernelSnapshotPort,
+  seamVerdictPathOf,
 } from './seam-role-witness-port.ts'
-import { outcomeTargetRouteOf, withAttestedProbe } from './seam-verdict-target-route.ts'
+import {
+  navigatedTargetOf,
+  outcomeTargetRouteOf,
+  withAttestedProbe,
+} from './seam-verdict-target-route.ts'
 import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { HostReceiptRefusalCode } from '../../core/ports/reject-reason-codes.ts'
 import {
@@ -449,7 +454,7 @@ export function createSeamKernelPort(
         },
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-          : { kind: 'kernel', probeExchangeId },
+          : seamVerdictPathOf(settled, probeExchangeId, verdicts.kis),
         route,
       )
     for (const c of additional) reportAdditionalClaim(c)
@@ -668,17 +673,28 @@ export function createSeamKernelPort(
     return null
   }
 
+  /**
+   * A confirmation the sink refused, as a rejection that still names the operation it was decided on, so the surface ledger
+   * keeps that operation open. It never carries the receipt or its id: nothing here may read as a finding.
+   */
   function sinkRejected(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
     reasonCode: HostReceiptRefusalCode,
     hint: string,
   ): ProofScriptOutcome {
+    const { pathTemplate, probeMethod, probeDispatch, probeProtocolOp, attestedOwners } = outcome
+    const navigatedTarget = navigatedTargetOf(outcome)
     return {
       confirmed: false,
       oracle: input.oracle,
       round: outcome.round,
-      ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
+      ...(pathTemplate === undefined ? {} : { pathTemplate }),
+      ...(probeMethod === undefined ? {} : { probeMethod }),
+      ...(probeDispatch === undefined ? {} : { probeDispatch }),
+      ...(probeProtocolOp === undefined ? {} : { probeProtocolOp }),
+      ...(attestedOwners === undefined ? {} : { attestedOwners }),
+      ...(navigatedTarget === null ? {} : { navigatedTarget }),
       failedStage: 'finding_sink_settlement',
       reasonCode,
       hint,

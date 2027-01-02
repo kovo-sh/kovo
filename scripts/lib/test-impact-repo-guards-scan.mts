@@ -24,8 +24,6 @@ export const UNRESOLVED_WALK = 'lists an unresolved directory'
  * edge bounds what it reads (unknown reach).
  */
 export const OPAQUE_REPO_SPAWN = 'spawns an opaque program over the repo'
-/** Reason prefixes whose reach no edge bounds: any changed path may change the guard's verdict. */
-const UNBOUNDED_REACH = [UNRESOLVED_WALK, OPAQUE_REPO_SPAWN] as const
 
 /** One test's derivation: why it is always-on (empty: selectable), its edges, and the signatures it read. */
 export interface CacheEntry {
@@ -51,11 +49,6 @@ export interface RepoGuardScan {
   /** Sorted fast tests (the `listFastTests` universe) that read repository files beyond their own fixtures. */
   readonly tests: readonly string[]
   readonly edges: ReadonlyMap<string, CacheEntry['edges']>
-  /**
-   * Sorted guards (a subset of `tests`) whose reach no edge bounds: they walk a directory whose root is unresolved,
-   * or spawn an opaque program over the repository (`UNBOUNDED_REACH`).
-   */
-  readonly unboundedReach: readonly string[]
   /** Everything about the analysed tree this result depends on (the graph cache revalidates it on a hit). */
   readonly inputs: RepoGuardInputs
   /**
@@ -158,10 +151,6 @@ export function assembleRepoGuardScan(
     edges: new Map(all.filter(([, e]) => e.edges.length > 0).map(([t, e]) => [t, e.edges])),
     tests: all
       .filter(([, e]) => guard(e))
-      .map(([t]) => t)
-      .sort(),
-    unboundedReach: all
-      .filter(([, e]) => e.reasons.some(r => UNBOUNDED_REACH.some(p => r.startsWith(p))))
       .map(([t]) => t)
       .sort(),
     inputs: { universe: [...universe], dirEdges, unversioned: [...unversioned].sort() },

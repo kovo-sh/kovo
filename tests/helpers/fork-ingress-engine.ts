@@ -20,6 +20,7 @@ import { LAUNCHED_FORK_FORMAT } from '../../src/server/runtime/lab/lab-fork-laun
 import { FORK_OOB_PEER_FORMAT } from '../../src/server/runtime/lab/lab-fork-oob-peers.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, idOf } from './pg-fork-server-engine.ts'
+import { refuseAsPodman } from './podman-template.ts'
 import { freezableEngine } from './whole-inspect.ts'
 
 /** What answers behind every fork's target address: a canned `200`, or an app listening on a host loopback port. */
@@ -131,6 +132,7 @@ export function withForkIngress(
       })
       .join('')
   const docker: DockerRunner = async (args, signal, scope) => {
+    refuseAsPodman(args)
     if (args[0] === 'inspect' && args[4] === VITALITY_FORMAT) return vitality(args.slice(5))
     if (args[0] === 'inspect' && args[4] === LAUNCHED_FORK_FORMAT) {
       const run = launched.get(args[5] ?? '')

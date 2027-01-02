@@ -9,7 +9,8 @@
  *     the diff touches `src/server/{kernel,proof-kernel}/**`, a package manifest / lockfile, a `tsconfig*.json`, or
  *     the gate runners (`scripts/worker-gate.sh`, `scripts/merge-batch.mjs`, `scripts/run-fast-tests.*`); when the
  *     merge gate's own selector (gate-graph-select.mts) or test-impact's closure lane says FULL or kernel-dependency;
- *     when the closure reaches more than FAST_IMPACT_MAX_CLOSURE_SUITES suites; or on any error.
+ *     when a changed file leads to no test at all; when the closure reaches more than FAST_IMPACT_MAX_CLOSURE_SUITES
+ *     suites; or on any error.
  *   - `fast_impact_p0`: the closure suites + FAST_IMPACT_GUARD_SUITES, run through the gate's own
  *     `--shard 1/1 --shard-files-from <list>` (merge-batch-shard-files.mts; shard 1 keeps every static check, tsc,
  *     strict scope, unwired, prod-deps).
@@ -64,7 +65,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isKernelOrCriticalTestFile } from '../test-tiers.ts'
 import type { FastImpactPorts } from './fast-impact-ports.mts'
-import type { MergeGraphSelection } from './gate-graph-select.mts'
+import type { GateTestSelection } from './gate-graph-select.mts'
 import { SHARD_FILE_RE } from './merge-batch-shard-files.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -152,7 +153,7 @@ export interface FastImpactInput {
   /** test-impact `pre-enqueue-closure` lane (no ratio fallback). */
   readonly impact: (files: readonly string[]) => ImpactResult
   /** The merge gate's own fail-closed selector (kernel manifest, protected tests, test-impact FULL triggers). */
-  readonly select: (files: readonly string[]) => MergeGraphSelection
+  readonly select: (files: readonly string[]) => GateTestSelection
   readonly exists: (file: string) => boolean
 }
 
@@ -190,6 +191,8 @@ export function planFastImpactGate(i: FastImpactInput): FastImpactPlan {
   const impact = i.impact(i.changedFiles)
   if (impact.mode !== 'scoped') return full(`test-impact: ${impact.reason}`)
   if (impact.kernelTouched) return full(`kernel dependency: ${impact.reason}`)
+  const unlinked = impact.unlinkedFiles
+  if (unlinked.length > 0) return full(`no test is near ${unlinked.join(', ')}`)
   const closure = impact.closureTests.length
   if (closure > FAST_IMPACT_MAX_CLOSURE_SUITES)
     return full(`closure ${closure} suites > ${FAST_IMPACT_MAX_CLOSURE_SUITES} (high fan-out)`)
@@ -270,7 +273,7 @@ const strings = (v: unknown): v is string[] =>
 function portsOf(v: unknown, changedFiles: readonly string[]): FastImpactPorts | null {
   const o = (v ?? {}) as Partial<Record<keyof FastImpactPorts, unknown>>
   const impact = (o.impact ?? {}) as Partial<Record<keyof ImpactResult, unknown>>
-  const selection = (o.selection ?? {}) as Partial<Record<keyof MergeGraphSelection, unknown>>
+  const selection = (o.selection ?? {}) as Partial<Record<keyof GateTestSelection, unknown>>
   if (!strings(o.changedFiles) || o.changedFiles.join('\0') !== changedFiles.join('\0')) return null
   if (!strings(o.missingGuards)) return null
   const impactOk =
@@ -278,13 +281,14 @@ function portsOf(v: unknown, changedFiles: readonly string[]): FastImpactPorts |
     typeof impact.reason === 'string' &&
     typeof impact.kernelTouched === 'boolean' &&
     strings(impact.closureTests) &&
+    strings(impact.unlinkedFiles) &&
     Number.isInteger(impact.fastTestCount)
   if (!impactOk || typeof selection.kind !== 'string' || typeof selection.reason !== 'string')
     return null
   return {
     changedFiles: o.changedFiles,
     impact: impact as ImpactResult,
-    selection: selection as MergeGraphSelection,
+    selection: selection as GateTestSelection,
     missingGuards: o.missingGuards,
   }
 }

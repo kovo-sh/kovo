@@ -383,7 +383,7 @@ export async function originPublishers(
   signal: AbortSignal,
 ): Promise<readonly OriginPublisher[]> {
   const format =
-    '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}},{{json .Name}},{{json .HostConfig.NetworkMode}}]'
+    '[{{json .ID}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}},{{json .Name}},{{json .HostConfig.NetworkMode}}]'
   const lines = await inspectEngineContainers(exec, 'running', format, signal)
   const listed = lines.map(line => {
     const [id, ports, labels, name, networkMode] = JSON.parse(line) as unknown[]

@@ -39,7 +39,7 @@
 - Inside a container without the needed user ids: run setup outside it. «Do not run `kovo setup` again inside the container.»
 - What each setup step does. «`preflight`: checks the OS, disk space and virtualization support.» «boots a Colima VM (profile `kovo`)»
 - Linux without KVM falls back to Docker; switch runtimes on purpose. «`kovo setup --runtime native --json`» «`kovo setup --runtime vm --json`»
-- The default model. «`deepseek/deepseek-v4.1-flash-1017`»
+- The default model. «`deepseek/deepseek-v4.1-flash-1214`»
 - `ready` opens no browser. «It opens no browser: setup ends in the chat»
 
 ## Step 3: resume

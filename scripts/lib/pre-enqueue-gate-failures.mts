@@ -11,13 +11,9 @@
  *
  * An empty `recentOnce` is left out, and an absent one reads as empty. A coordinator older than the field sends none: its
  * `recent` holds every recent failure, and all of them stay must-run.
- *
- * `"ownGateFailed":true` is sent when the branch has an open merge-gate failure of its own: the plan then names the affected
- * tests over its budget too (`ShardPlan.extra`, pre-enqueue-extra-tests.mts).
  */
 import { parseShardTestList } from './gate-batch-dispatch.mts'
 import {
-  hasOpenGateFailure,
   promotableGateFailures,
   readGateFailureHistory,
   type GateFailureHistory,
@@ -57,7 +53,6 @@ export function resolveSentGateFailures(
     recent: found.recent.filter(safe),
     recentOnce: found.recentOnce.filter(safe),
     unreadable: found.unreadable + refused.size,
-    ...(hasOpenGateFailure(env, branch) ? { ownGateFailed: true as const } : {}),
   }
 }
 
@@ -69,8 +64,7 @@ export function gateFailureArgs(source: GateFailureSource): string[] {
     case 'sent': {
       const { overlap, recent, recentOnce, unreadable } = source
       const once = recentOnce.length > 0 ? { recentOnce } : {}
-      const own = source.ownGateFailed ? { ownGateFailed: true } : {}
-      return [FLAG, JSON.stringify({ overlap, recent, ...once, unreadable, ...own })]
+      return [FLAG, JSON.stringify({ overlap, recent, ...once, unreadable })]
     }
     default:
       return assertNever(source)
@@ -87,17 +81,14 @@ export const gateFailureShellArgs = (sent: SentGateFailures): string =>
 export function parseSentGateFailures(v: unknown): SentGateFailures | null {
   if (!v || typeof v !== 'object') return null
   // Absent when empty, or from a coordinator older than the field (module doc); a present malformed list is still refused.
-  const fields = v as Record<string, unknown>
-  const { overlap, recent, recentOnce = [], unreadable, ownGateFailed } = fields
+  const { overlap, recent, recentOnce = [], unreadable } = v as Record<string, unknown>
   const names = (list: unknown) =>
     Array.isArray(list) ? parseShardTestList(JSON.stringify(list), true) : null
   const [byOverlap, byRecent, byOnce] = [names(overlap), names(recent), names(recentOnce)]
   if (!byOverlap || !byRecent || !byOnce) return null
   if (typeof unreadable !== 'number' || !Number.isSafeInteger(unreadable) || unreadable < 0)
     return null
-  if (ownGateFailed !== undefined && ownGateFailed !== true) return null
-  const sent = { kind: 'sent', overlap: byOverlap, recent: byRecent, recentOnce: byOnce } as const
-  return { ...sent, unreadable, ...(ownGateFailed ? { ownGateFailed } : {}) }
+  return { kind: 'sent', overlap: byOverlap, recent: byRecent, recentOnce: byOnce, unreadable }
 }
 
 /** Node: the source `argv` names; null when its argument is malformed (the caller's usage error). */

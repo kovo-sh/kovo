@@ -27,7 +27,7 @@ import {
 } from './lib/coord-backlog-drainer.mts'
 import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
 import { claimSettler, startableJobs, unreadReporter } from './lib/coord-backlog-drainer-claims.mts'
-import { planSkipReporter } from './lib/coord-backlog-drainer-brief.mts'
+import { formatSkips } from './lib/coord-backlog-drainer-brief.mts'
 import { refusedTickets } from './lib/coord-backlog-drainer-refused.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
@@ -510,7 +510,6 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
 
   let lastHeld = '[]'
   let lastDrum = ''
-  const reportSkips = planSkipReporter(emit)
   const refusals = refusedTickets(REPO_DIR, env, emit)
   const settleClaims = claimSettler(emit)
   const unchecked = unreadReporter(emit)
@@ -625,7 +624,13 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         const rows = startable.filter(item => kept(item.id))
         return planWave(rows, passFleet, { ...config, waveFeed: { ...waveFeed, ready } })
       })
-      reportSkips(lane, plan)
+      if (plan.status === 'planned' && plan.wave.skippedBriefLint.length) {
+        const { skippedBriefLint } = plan.wave
+        emit(
+          { status: 'skipped-brief-lint', skippedBriefLint },
+          `skipped-brief-lint ${formatSkips(skippedBriefLint)}`,
+        )
+      }
       if (plan.status === 'blocked') {
         const { status: _, reason, ...detail } = plan
         // A priority lane with nothing admissible falls through; a fleet-wide block (red, stall, WIP) ends the tick.
@@ -661,7 +666,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       }
 
       const { wave } = plan
-      const { skippedBriefLint, repeatPatchSkipped } = wave
+      const { skippedBriefLint } = wave
       const ids = wave.items.map(item => item.id)
       const { command, manifestPath, manifest, briefs, launches } = wave
       const lanesById = Object.fromEntries(ids.map((id, i) => [id, wave.lanes[i]]))
@@ -687,7 +692,6 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         lane,
         waveLaunches,
         saturation,
-        repeatPatchSkipped,
       }
       if (lock === null) {
         emit(
