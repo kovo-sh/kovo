@@ -55,7 +55,13 @@ describe('a page that posts itself a message under the sink hook', () => {
       })
       const visit = await scoped.visitPage(
         {
-          ...{ runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
+          ...{
+            runId: null,
+            universe: CANONICAL_LOGIN,
+            requestGuard: UNGUARDED_REQUESTS,
+            origin,
+            pathAndQuery: '/',
+          },
           enableSinkHook: true,
         },
         makeLabGrant(origin, { tier: 3 }) as unknown as Grant,

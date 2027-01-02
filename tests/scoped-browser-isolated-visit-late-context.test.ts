@@ -106,7 +106,13 @@ async function visitAbortedAt(t: TestContext, lateAt: 'context' | 'page'): Promi
   try {
     await assert.rejects(
       scoped.visitPage(
-        { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
+        {
+          runId: null,
+          universe: CANONICAL_LOGIN,
+          requestGuard: UNGUARDED_REQUESTS,
+          origin: TARGET,
+          pathAndQuery: '/app',
+        },
         GRANT(t),
         controller.signal,
       ),

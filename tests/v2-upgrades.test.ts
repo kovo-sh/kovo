@@ -423,7 +423,10 @@ test('a race_burst replay spec never retests as fixed, and the broker burst and 
 
   // An isolated visit (dedicated Chromium + context) renders the sink page.
   const sinkVisit = await browser.visitPage(
-    { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    {
+      ...{ runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
+      ...{ origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    },
     tier2Grant,
     AbortSignal.timeout(20_000),
   )

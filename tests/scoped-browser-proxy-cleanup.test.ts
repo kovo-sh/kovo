@@ -131,7 +131,13 @@ describe('scoped browser loopback proxy cleanup on a failed visit', () => {
     await assert.rejects(
       runIsolatedVisit(
         host,
-        { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
+        {
+          runId: null,
+          universe: CANONICAL_LOGIN,
+          requestGuard: UNGUARDED_REQUESTS,
+          origin: TARGET,
+          pathAndQuery: '/app',
+        },
         makeGrant(t),
         AbortSignal.timeout(4_000),
       ),

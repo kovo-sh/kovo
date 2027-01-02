@@ -201,7 +201,14 @@ describe('ScopedBrowser visits reuse one pooled Chromium with a clean context ea
       })
       const visit = (pathAndQuery: string): Promise<BrowserVisitResult> =>
         browser.visitPage(
-          { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery, timeoutMs: 8_000 },
+          {
+            runId: null,
+            universe: CANONICAL_LOGIN,
+            requestGuard: UNGUARDED_REQUESTS,
+            origin,
+            pathAndQuery,
+            timeoutMs: 8_000,
+          },
           grant,
           AbortSignal.timeout(10_000),
         )
