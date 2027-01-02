@@ -107,7 +107,7 @@ describe('multi-origin liveness: abort only when every approved origin is lost',
       onLost: l => void losses.push(l),
       awaitRecovery: async origin =>
         origin === A
-          ? { kind: 'recovered', status: 200, attempts: 1 }
+          ? { kind: 'recovered', attempts: 1 }
           : { kind: 'unrecovered', lastError: 'refused', attempts: 1 },
       counter: () => {},
     })

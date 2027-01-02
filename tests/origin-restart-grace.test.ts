@@ -222,7 +222,7 @@ describe('origin restart grace', { concurrency: true }, () => {
         )
         await o.up()
         const up = await awaitOriginRecovery(`${o.origin}/`, 1_000)
-        assert.deepEqual(up.kind === 'recovered' && up.status, 404)
+        assert.equal(up.kind, 'recovered', 'the 404 of this origin is an answer')
         await waitForHealthCheck(o.origin, '/health', 1_000, {
           kind: 'target',
           startedAtMs: Date.now(),

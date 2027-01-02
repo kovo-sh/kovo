@@ -68,6 +68,7 @@ import { unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
 import {
   countDroppedTwin,
   countReusedTwin,
+  logFailedVisit,
   type VisitFailureCause,
 } from './prove-browser-sweep-telemetry.ts'
 import {
@@ -383,6 +384,7 @@ export async function visitSafely(
   })
   switch (visit.kind) {
     case 'failed':
+      logFailedVisit(visit)
       return { kind: 'inconclusive', reason: 'visit_failed', cause: visit.cause }
     case 'aborted':
       return wireViolation(visit.event) === null

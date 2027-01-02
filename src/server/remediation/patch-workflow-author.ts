@@ -176,7 +176,6 @@ async function finalizeAuthoredPatch(
     ...(params.onCounter ? { onCounter: params.onCounter } : {}),
   })
   return {
-    repo: params.repo,
     coverageInventory: draft.coverageInventory,
     fixBefore: draft.fixBefore,
     fixAfter: draft.fixAfter,

@@ -194,7 +194,6 @@ async function gate6({ lr, origin }: LabRun) {
     scopeRevision: 1,
   }
   const author: PatchAuthorOutput = {
-    repo: 'app-a',
     coverageInventory: [],
     fixBefore: '',
     fixAfter: '',

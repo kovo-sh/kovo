@@ -91,7 +91,7 @@ describe('transport', () => {
       'the attempt deadline is released; only the pause is armed',
     )
     await runtime.advance(ORIGIN_RECOVERY_PROBE_BUDGETS.pollIntervalMs)
-    assert.deepEqual(await probe, { kind: 'recovered', status: 200, attempts: 2 })
+    assert.deepEqual(await probe, { kind: 'recovered', attempts: 2 })
     assert.equal(runtime.pendingTimers(), 0)
   })
 

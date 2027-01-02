@@ -21,7 +21,7 @@ import { ORIGIN_RECOVERY_PROBE_BUDGETS } from '../../run-safety-budgets.ts'
 import { egressFetchStream } from '../egress/gateway.ts'
 
 export type OriginRecoveryOutcome =
-  | { readonly kind: 'recovered'; readonly status: number; readonly attempts: number }
+  | { readonly kind: 'recovered'; readonly attempts: number }
   | { readonly kind: 'unrecovered'; readonly lastError: string; readonly attempts: number }
   | { readonly kind: 'aborted'; readonly attempts: number }
 
@@ -50,7 +50,7 @@ export async function awaitOriginRecovery(
       const init = { signal: AbortSignal.any([timeout.signal, signal]) }
       const res = await egressFetchStream(url, init, policy)
       await res.body?.cancel().catch(() => undefined)
-      if (res.status < 500) return { kind: 'recovered', status: res.status, attempts }
+      if (res.status < 500) return { kind: 'recovered', attempts }
       lastError = `HTTP ${res.status}`
     } catch (err) {
       // A later attempt cut short by the caller's window observed nothing about the origin: keep the earlier real answer.
