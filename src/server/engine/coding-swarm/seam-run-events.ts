@@ -3,7 +3,11 @@
  * already settled, so a failing store is counted and never thrown into the worker whose round or lead it describes.
  */
 import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
-import type { MadeUpTwinReport } from '../../verify/coding-prove/choreography/round-choreography-state.ts'
+import type {
+  MadeUpTwinReport,
+  UnusableTwinAnswer,
+} from '../../verify/coding-prove/choreography/round-choreography-state.ts'
+import { assertNever } from '../../run-status.ts'
 import type { SeamKernelState } from './seam-kernel-port.ts'
 
 /** Append one run event; a store that refuses it is counted `<kind>_event_unwritten`. */
@@ -17,6 +21,24 @@ export function recordSeamEvent(
     st.seam.storage.event(st.runId, kind, message, detail)
   } catch {
     st.bump(`${kind}_event_unwritten`) // the store itself is down: the counter still reports it
+  }
+}
+
+/** What the visitor got, as the event's message says it and as its detail holds it. */
+function gotOf(answer: UnusableTwinAnswer): readonly [string, Record<string, unknown>] {
+  switch (answer.kind) {
+    case 'http_status':
+      return [`was answered HTTP ${answer.status}`, { status: answer.status }]
+    case 'no_response':
+      return [`got no answer (${answer.reason})`, { noResponse: answer.reason }]
+    case 'token_in_doubt': {
+      const { status, missing } = answer
+      const pages = missing.map(({ url, why }) => `${new URL(url).pathname}: ${why.reasonCode}`)
+      const text = `was refused with HTTP ${status}, maybe for its form token alone (no answer from ${pages.join(', ')})`
+      return [text, { status, missingTokenPages: pages }]
+    }
+    default:
+      return assertNever(answer, 'UnusableTwinAnswer')
   }
 }
 
@@ -37,11 +59,7 @@ export function madeUpTwinRecorder(st: SeamKernelState): (report: MadeUpTwinRepo
       return
     }
     open.add(key)
-    const { answer } = outcome
-    const [got, fact] =
-      answer.kind === 'http_status'
-        ? [`was answered HTTP ${answer.status}`, { status: answer.status }]
-        : [`got no answer (${answer.reason})`, { noResponse: answer.reason }]
+    const [got, fact] = gotOf(outcome.answer)
     const message = `Not judged: ${at}. The host's read of the page as a visitor without an account ${got}.`
     recordSeamEvent(st, 'coding_prove.page_not_judged', message, { ...detail, ...fact })
   }

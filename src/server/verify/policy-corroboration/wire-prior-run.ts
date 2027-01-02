@@ -8,8 +8,8 @@ import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
+import { leadClaimOf, questionOfClaim } from '../leads/lead-claim.ts'
 import {
-  kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisCanary,
   type KisFact,
@@ -21,7 +21,6 @@ import { readsAsIssued } from './issued-capability.ts'
 import { jsonScalarsIn } from './json-scalars.ts'
 import { perFact } from './per-fact-memo.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
-import { settledQuestionOf } from './verdict-facts-shared.ts'
 import {
   responseLeavesOf,
   statusMayHaveLanded,
@@ -42,7 +41,7 @@ function claimsForeignRead(snapshot: KernelInputSnapshotV1): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || !decodedRequestOf(probe).isReadOperation) return false
   if (authzCoreOf(snapshot)?.family === 'authz_effect') return true
-  const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
+  const question = questionOfClaim(leadClaimOf(snapshot))
   return question.kind === 'access_control' && question.actor === 'cross_tenant'
 }
 

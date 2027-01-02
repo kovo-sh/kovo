@@ -135,13 +135,17 @@ describe('a) an owner setup answered by a non-2xx', () => {
   it('every Location-less 3xx or a mixed 3xx / 4xx setup -> setup_rejected_non2xx', () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const setup = ex({ roleTag: 'victimSetup', status, usedHandles: ['h1'] })
-      const out = missingOwnerCanaryDiagnostic(seed, [setup])
+      const out = missingOwnerCanaryDiagnostic(seed, [setup], 'read')
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', String(status))
     }
-    const mixed = missingOwnerCanaryDiagnostic(seed, [
-      ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
-      ex({ exchangeId: 'b', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-    ])
+    const mixed = missingOwnerCanaryDiagnostic(
+      seed,
+      [
+        ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
+        ex({ exchangeId: 'b', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+      ],
+      'read',
+    )
     assert.equal(mixed.reasonCode, 'setup_rejected_non2xx')
     assert.equal(
       mixed.hint,
@@ -161,7 +165,7 @@ describe('a) an owner setup answered by a non-2xx', () => {
   it('a same-origin non-login 302 / 303 create with no readback -> setup_prg_readback_missing', () => {
     for (const status of [302, 303])
       for (const location of ['/n/42', 'http://o/n/42']) {
-        const out = missingOwnerCanaryDiagnostic(seed, [answered(status, location)])
+        const out = missingOwnerCanaryDiagnostic(seed, [answered(status, location)], 'read')
         assert.equal(out.reasonCode, 'setup_prg_readback_missing', `${status} ${location}`)
         assert.ok(
           out.hint.startsWith(`setup_prg_readback_missing: #1 [victimSetup] HTTP ${status}: `),
@@ -175,7 +179,7 @@ describe('a) an owner setup answered by a non-2xx', () => {
     // Beside a refused setup only the redirect create is named.
     const mixed = [answered(422, null, { exchangeId: 'a' }), answered(303, '/n/42', { seq: 2 })]
     assert.match(
-      missingOwnerCanaryDiagnostic(seed, mixed).hint,
+      missingOwnerCanaryDiagnostic(seed, mixed, 'read').hint,
       /^setup_prg_readback_missing: #2 \[victimSetup\] HTTP 303: /,
     )
   })
@@ -193,7 +197,11 @@ describe('a) an owner setup answered by a non-2xx', () => {
       [500, null],
     ]
     for (const [status, location] of rows) {
-      const { reasonCode, hint } = missingOwnerCanaryDiagnostic(seed, [answered(status, location)])
+      const { reasonCode, hint } = missingOwnerCanaryDiagnostic(
+        seed,
+        [answered(status, location)],
+        'read',
+      )
       const code = 'setup_rejected_non2xx'
       assert.deepEqual(
         { reasonCode, hint },
@@ -203,7 +211,10 @@ describe('a) an owner setup answered by a non-2xx', () => {
     }
     // A read operation creates nothing, whatever it redirects to.
     const read = answered(302, '/n/42', { method: 'GET' })
-    assert.equal(missingOwnerCanaryDiagnostic(seed, [read]).reasonCode, 'setup_rejected_non2xx')
+    assert.equal(
+      missingOwnerCanaryDiagnostic(seed, [read], 'read').reasonCode,
+      'setup_rejected_non2xx',
+    )
   })
 
   it('loopback: a 303 form POST setup settles setup_prg_readback_missing (vulnerable + clean twin both reject)', async () => {
@@ -227,7 +238,7 @@ describe('b) no victimCanary is the reason code plus the read-only pivot', () =>
     const getSetup = [ex({ method: 'GET', roleTag: 'victimSetup', status: 200 })]
     for (const mints of [mutationOnly, [], [...seed, ...mutationOnly]]) {
       for (const exchanges of [[ex({ usedHandles: ['h1'] })], getSetup]) {
-        const { reasonCode, hint } = missingOwnerCanaryDiagnostic(mints, exchanges)
+        const { reasonCode, hint } = missingOwnerCanaryDiagnostic(mints, exchanges, 'read')
         const unsent = mints.length === 2 && exchanges === getSetup
         // The app accepted the seed: it is planted, so the hint names its step instead of the read-only pivot.
         const isAccepted = mints.length === 2 && exchanges !== getSetup

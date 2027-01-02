@@ -21,7 +21,11 @@
  */
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
+import {
+  asRawCallerHeaders,
+  type RawCallerHeaders,
+  type SentRequestHeaders,
+} from '../../core/http/header-planes.ts'
 import { REPLAY_REWRITTEN } from '../../core/http/hop-by-hop.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -152,13 +156,13 @@ export function declaredReplayRouting(
  * the routing attestation `attestedAnonReplayHeaders` needs and no secret placeholder.
  */
 export function factRequestHeadersWithDeclaredRouting(
-  sentHeaders: HeaderBag,
-  scrubbedWireHeaders: HeaderBag,
+  callerHeaders: RawCallerHeaders,
+  scrubbedWireHeaders: SentRequestHeaders,
   routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>,
 ): RawCallerHeaders {
   const wire = new Map<string, string>()
   for (const [k, v] of Object.entries(scrubbedWireHeaders ?? {})) wire.set(k.toLowerCase(), v)
-  const out = new Map(Object.entries(sentHeaders ?? {}))
+  const out = new Map(Object.entries(callerHeaders ?? {}))
   for (const [lower, value] of declaredReplayRouting(routingHeaders)) {
     if (wire.get(lower) !== value) continue
     for (const k of [...out.keys()]) if (k.toLowerCase() === lower) out.delete(k)

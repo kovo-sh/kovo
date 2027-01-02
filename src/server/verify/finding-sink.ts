@@ -58,7 +58,7 @@ import {
 import type { SeamTrace } from '../core/ports/run-graph.ts'
 import { confirmedCvssOf, type ConfirmedSeverityInput } from './confirmed-finding-copy.ts'
 import type { CompositeGradeInput } from './composite-grade.ts'
-import { settlesReviewOf } from './policy-corroboration/verdict-facts-shared.ts'
+import { settlesStoredLead } from './leads/stored-lead-claims.ts'
 import { confirmedFindingFingerprint, resolveConfirmedOpId } from './confirmed-finding-identity.ts'
 
 export type ConfirmedOutcomeKind = 'kernel'
@@ -163,6 +163,8 @@ type FindingSinkStorage = Pick<
   | 'upsertEndpoint'
   | 'supersedeVerificationLeadByOperation'
   | 'transaction'
+  | 'client'
+  | 'createKisExchangeReader'
 >
 
 /** Run observers every confirm reports to; all required (no silent skip when a seam forgets one). */
@@ -588,13 +590,13 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       lineage,
     )
     // BH16-04: the repository matches the minted key and its canonical lead form (`:id` params, `#<opId>` kept).
-    // Only a lead asking the question this class settles: any other contract on the operation is still unproved.
+    // Only a lead this class settles: any other contract on the operation, or a script that came in another way, is still unproved.
     storage.supersedeVerificationLeadByOperation(
       run.id,
       outcome.origin,
       operationKey,
       persistedId,
-      leadClass => settlesReviewOf(outcome.vulnClass, leadClass),
+      lead => settlesStoredLead(storage, run.id, outcome.vulnClass, lead),
     )
     return { finding, persistedId, opId }
   }

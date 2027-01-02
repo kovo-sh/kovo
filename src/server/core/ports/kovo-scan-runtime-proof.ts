@@ -233,8 +233,9 @@ export interface ProofScriptOutcome {
   /**
    * A `query_differential` `true_arm_error` rejection only: `refused` when the target served the benign baseline and
    * refused every mutated arm (a `400` / `422` or an access decision); `undecided` for anything else (a `5xx`, a mix).
+   * A `compute_expr` rejection of uploaded code: `inert` when the app kept every file as sent and ran none.
    */
-  readonly mutatedInput?: 'refused' | 'undecided'
+  readonly mutatedInput?: 'refused' | 'inert' | 'undecided'
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass

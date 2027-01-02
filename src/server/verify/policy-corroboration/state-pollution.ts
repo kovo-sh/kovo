@@ -23,11 +23,8 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimScopeOf, leadClaimOf } from '../leads/lead-claim.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { AuthorityFlip, AuthorityFlipReader, AuthorityRecord } from './authority-flips.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { NO_DECLARED_ROUTES, type DeclaredRouteReader } from './declared-route-words.ts'
@@ -46,7 +43,6 @@ import {
 import { grantCandidatesOf, refusalLiftersOf } from './grant-candidates.ts'
 import { withoutUnusedRenewals } from './principal-renewal.ts'
 import { surelyBefore } from './recorded-window.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import { claimReferencedIds, EFFECT_MINT, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
 
 export { authorityFlipReader } from './authority-flips.ts'
@@ -303,7 +299,7 @@ export const rawEventOf = (f: KisFact): string =>
  * another browser) is never polluted by a change of authority, sealed in the capsule or flipped across the run.
  */
 const restsOnAuthorityOf = (snapshot: KernelInputSnapshotV1): boolean =>
-  factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
+  claimScopeOf(leadClaimOf(snapshot)) === 'access_control'
 
 /** Whether a pollution of one attempt may reach the lead's other attempts on a universe they share. */
 export function outlivesItsRound({ scope }: Pick<PollutionFact, 'scope'>): boolean {

@@ -40,6 +40,8 @@ import { hasDuplicateJsonKey } from '../../../core/ports/recorded-exchange.ts'
 import { safeJsonParse } from '../../../core/ports/store-primitives.ts'
 import {
   csrfSurfaceOutcomeOf,
+  holdsGuestToken,
+  missingTokenPagesOf,
   acquireSurfaceCsrfForControl,
   type CsrfSurfaceHop,
 } from './csrf-surface-custody.ts'
@@ -50,6 +52,7 @@ import {
   noteVisitorAnswer,
   SESSION_ENDED,
   visitorAnswerOf,
+  visitorWriteAnswerOf,
   type MadeUpTwinLane,
 } from './made-up-twin-lane.ts'
 import {
@@ -179,7 +182,7 @@ export async function withoutForeignAntiForgery(
   count: (name: string) => void,
 ): Promise<AntiForgeryReplayPlane> {
   const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
-  if (surface?.kind !== 'acquired') {
+  if (surface === null || !holdsGuestToken(surface)) {
     if (presentsForeignAntiForgery(state, plane))
       count('coding_prove.auto_armer.csrf_surface_unarmed.foreign_token_kept')
     return plane
@@ -371,6 +374,11 @@ async function sendIsolatedControl(
   // An unsafe probe's origin the round never warmed pre-window (a `read` round's probe bound outside `kovo.diff`) warms
   // now, before the parity body and the replay plane strip the probe's foreign anti-forgery carriers.
   if (!read) await acquireSurfaceCsrfForControl(core, state, controlWarmHopOf(probe))
+  const surface = read
+    ? null
+    : await csrfSurfaceOutcomeOf(state, probe.origin, activeDialOf(state.fork))
+  const missing = surface === null ? null : missingTokenPagesOf(surface)
+  const answerOf = (e: RecordedRoundExchange): VisitorAnswer => visitorWriteAnswerOf(e, missing)
   // The parity body is the replay's own text body: the probe's, blanked and stripped of its foreign anti-forgery
   // carriers exactly as the host control sends it (a script anon call presenting the prober's token is no control).
   const parityBody =
@@ -401,7 +409,7 @@ async function sendIsolatedControl(
     // A sibling candidate's control answers for this one under its own tag, redirect re-requests included.
     state.choreography.transcript.adoptSent(state, sameOp)
     // A write that crashed was answered for by the visitor's read of the record, when it was sent.
-    const answers = adopted.filter(e => read || e.status !== 500).map(visitorAnswerOf)
+    const answers = adopted.filter(e => read || e.status !== 500).map(answerOf)
     return answers.find(a => a.kind === 'answered') ?? answers[0] ?? { kind: 'not_sent' }
   }
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
@@ -480,7 +488,7 @@ async function sendIsolatedControl(
       ? await sendServerErrorAnchorRead(core, state, probe, send)
       : null
   await closeCredentialFreeRedirect(core, control.value, req, read, send)
-  return anchor ?? visitorAnswerOf(control.value)
+  return anchor ?? answerOf(control.value)
 }
 
 const ABSENT_COUNTER = 'coding_prove.anon_control.absent_object'

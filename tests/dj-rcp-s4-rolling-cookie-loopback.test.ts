@@ -345,7 +345,7 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
         method: step.method,
         path: step.path,
         query: {},
-        requestHeaders: { ...res.reqHeaders },
+        requestHeaders: sentHeaderFields(res.reqHeaders),
         ...(step.json !== undefined ? { requestBody: step.json } : {}),
         status: res.status,
         responseHeaders: { ...res.respHeaders },

@@ -33,6 +33,13 @@ export interface WitnessedWireExchange {
   readonly wireAuthCustody?: WireAuthCustodyPlane
   readonly requestHeaders?: WireHeadersLike | null | undefined
   readonly requestBody?: string | null
+  /**
+   * Host binary custody of a `user.fetch` multipart upload: canonical base64 of the exact bytes the broker sent (the
+   * recorded `requestBody` holds only content digests of its binary parts). Read only through `binaryUploadOf`.
+   */
+  readonly requestBodyBase64?: string
+  /** Required with `requestBodyBase64` (absent flag fails closed): `true` when the bytes were cut or withheld. */
+  readonly requestBodyTruncated?: boolean
   readonly responseHeaders?: WireHeadersLike | null | undefined
   readonly responseBody?: string | null
   /** Host binary custody: canonical base64 of the raw response bytes (primitive; never a `Uint8Array`). */

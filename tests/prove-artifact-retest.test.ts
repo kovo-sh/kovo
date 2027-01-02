@@ -655,7 +655,9 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
     [slug, [ex({ ...owner, usedHandles: [uuid] })]],
     [[], [ex({ ...owner })]],
   ]
-  const codes: string[] = rows.map(([c, e]) => missingOwnerCanaryDiagnostic(c, e).reasonCode)
+  const codes: string[] = rows.map(
+    ([c, e]) => missingOwnerCanaryDiagnostic(c, e, 'read').reasonCode,
+  )
   codes.push(
     settlementTransportRejection(
       new ProveHttpTransportError('reset', 'ECONNRESET'),

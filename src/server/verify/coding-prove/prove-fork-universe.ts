@@ -206,10 +206,14 @@ const forScript = <T>(result: Result<T, CopyDialRefusal>): T => unwrapOrThrow(re
 export const roundHopDialOf = (state: Pick<RoundState, 'fork'>, origin: string): HopDial =>
   forScript(ledgerDialOf(state, origin))
 
-function ledgerDialOf(
+/** What the ledger alone refuses a dial for: every other refusal comes of starting a copy. */
+type LedgerDialRefusal = Extract<CopyDialRefusal, { readonly kind: 'copy_left' | 'other_address' }>
+
+/** {@link roundHopDialOf} for a send of the host's own, which decides itself what a refusal means. */
+export function ledgerDialOf(
   state: Pick<RoundState, 'fork'>,
   origin: string,
-): Result<HopDial, CopyDialRefusal> {
+): Result<HopDial, LedgerDialRefusal> {
   const active = activeDialOf(state.fork)
   if (active.kind === 'canonical' && roundUniverseUseOf(state.fork) === 'fork')
     return err({ kind: 'copy_left' })
@@ -226,7 +230,7 @@ function ledgerDialOf(
 }
 
 /** `dial` for a hop to `origin`: a fork serves only its canonical origin (any other would be the wrong universe). */
-function servedDialOf(dial: HopDial, origin: string): Result<HopDial, CopyDialRefusal> {
+function servedDialOf(dial: HopDial, origin: string): Result<HopDial, LedgerDialRefusal> {
   if (dial.kind === 'canonical' || origin === dial.fork.canonicalOrigin) return ok(dial)
   // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
   // (its persona re-check is the dispatcher's `canonical_only` plane).

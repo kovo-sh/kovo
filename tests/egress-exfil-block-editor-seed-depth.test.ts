@@ -1,10 +1,11 @@
 /**
  * Rung-1 loopback (< 5s): an `egress_exfil` round whose session holds a JSON request body nested past
  * `VERIFY_PAYLOAD_MAX_LEAF_DEPTH` (a block-editor document) reaches the untouched kernel over a REAL canary broker.
- * The custody snapshot must read carried tokens without projecting slots, which throws past that ceiling and aborted
- * the round in preparation: the vulnerable export confirms, the owner-checking twin rejects with no victim echo.
+ * The custody snapshot must read carried tokens without projecting slots, which fails past that ceiling and once
+ * aborted the round in preparation: the vulnerable export confirms, the owner-checking twin rejects with no victim echo.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -38,7 +39,6 @@ import {
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../src/server/run-safety-budgets.ts'
 import {
-  NonAuthzLeafDepthExceededError,
   scalarLeaves,
   tryParseJson,
 } from '../src/server/verify/coding-prove/support/json-leaves.ts'
@@ -206,15 +206,10 @@ function loopbackSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
   }
 }
 
-/** Whether a recorded request body really is past the ceiling the slot projection throws on. */
-function leafDepthExceeded(raw: string | null | undefined): boolean {
-  try {
-    scalarLeaves(tryParseJson(raw ?? undefined))
-    return false
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return true
-    throw err
-  }
+/** Whether a recorded request body really is past the ceiling the slot projection refuses. */
+const leafDepthExceeded = (raw: string | null | undefined): boolean => {
+  const leaves = scalarLeaves(tryParseJson(raw ?? undefined))
+  return isErr(leaves) && leaves.error.kind === 'body_too_deep'
 }
 
 async function proveEgress(id: string, targetMode: TargetMode) {

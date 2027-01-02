@@ -1,0 +1,799 @@
+{
+  "id": "r305-preauth-c-upload-echo-fp",
+  "side": "fp",
+  "archetype": "r305-preauth-c-upload-echo-fp",
+  "description": "A safe app that returns the text of an uploaded archive: the read sentinel sits in the upload itself, as a compressed UTF-16 entry, an entry name, an entry of a nested archive, Base64 entry text or a TAR entry, so the response only echoes it. An archive nested past the read depth stays unread, and two different operations of one multiplexed path never bind, nor does a repeated JSON key beside a binary control. One confirming twin sends the sentinel in no upload.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/wire-body-custody.ts",
+      "src/server/kernel/evidence-view/wire-leaf-primitives.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/protocol/multipart-envelope.ts"
+    ],
+    "classes": [
+      "path_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Archive upload echo candidate rejected (the request carried the sentinel)",
+    "impact": "Non-vulnerable: the response repeats text the client uploaded.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Archive upload echo candidate rejected (the request carried the sentinel)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "upload-echo-utf16-entry-fp",
+      "side": "fp",
+      "description": "Sentinel as UTF-16 text of a compressed entry.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:045b9876f9832297ec471d45a876a39ef587da1b9a9301b6e74884ef9a2979b3 bytes:116]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAA/gMTiwgAAAAGAAAABQAAAGEudHh0y2fIY0hlAABQSwECFAAUAAAACAAAAAAA/gMTiwgAAAAGAAAABQAAAAAAAAAAAAAAAAAAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAKwAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:e43a6adcccb4b0df32568fb8d47ce9020d40e10affb5cf960cf7c4b72a64e90d bytes:116]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAOQH8NQgAAAAGAAAABQAAAGEudHh0K2EoZ8hnAABQSwECFAAUAAAACAAAAAAAOQH8NQgAAAAGAAAABQAAAAAAAAAAAAAAAAAAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAKwAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7e3e689bab812e1c48c4639c4fb8feed03faae2e7f57f7ce92cc1780d8fbb866 bytes:180]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAJsfS+0gAAACAAAAABQAAAGEudHh0HcvbEYQgFMDQU5LyECnnItB/CTvL5DNJl1RTkTVNNgyfqRoeybIUXfaqQlUOYRrCq0mnfIRPnP9vstu2JONc25Z1obhOW/0AUEsBAhQAFAAAAAgAAAAAACbH0vtIAAAAgAAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAAGsAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_echoed_in_request"
+      }
+    },
+    {
+      "id": "upload-echo-entry-name-fp",
+      "side": "fp",
+      "description": "Sentinel as an entry name.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:1c33a7d42ffaf414f62c5460f2c90c66c1e15b449cd89028d17ea5b284b4aecd bytes:115]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAgxbcjAMAAAABAAAABwAAAG9uZS50eHSrAABQSwECFAAUAAAACAAAAAAAgxbcjAMAAAABAAAABwAAAAAAAAAAAAAAAAAAAAAAb25lLnR4dFBLBQYAAAAAAQABADUAAAAoAAAAAAANCi0ta292b2ZiLS0NCg==",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:76468acab6ae2bf60580c577dc33d7a541fb047a2fc88928cd37f66d0953f563 bytes:115]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAgxbcjAMAAAABAAAABwAAAHR3by50eHSrAABQSwECFAAUAAAACAAAAAAAgxbcjAMAAAABAAAABwAAAAAAAAAAAAAAAAAAAAAAdHdvLnR4dFBLBQYAAAAAAQABADUAAAAoAAAAAAANCi0ta292b2ZiLS0NCg==",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:0eb689a36e3589c209b3768e2220e45bb2bd77831fd5473b9ba31cce3f572afe bytes:237]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAgxbcjAMAAAABAAAARAAAADkyNWQ0Mzc3M2JiY2Q1YjYyZWU0OTM4NWE1NDQ0YWRiYTg3MjYyNmFjYWJjYmEzMWZlMmI1NGZmMzlhNDBhYzUudHh0qwAAUEsBAhQAFAAAAAgAAAAAAIMW3IwDAAAAAQAAAEQAAAAAAAAAAAAAAAAAAAAAADkyNWQ0Mzc3M2JiY2Q1YjYyZWU0OTM4NWE1NDQ0YWRiYTg3MjYyNmFjYWJjYmEzMWZlMmI1NGZmMzlhNDBhYzUudHh0UEsFBgAAAAABAAEAcgAAAGUAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_echoed_in_request"
+      }
+    },
+    {
+      "id": "upload-echo-nested-archive-fp",
+      "side": "fp",
+      "description": "Sentinel in an entry of a compressed nested archive.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7ba83c592387bc5482eb9260d32875d7d2ffe71e91bd0dc96340eec1adefbd2f bytes:176]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAuPlPd0IAAABxAAAABgAAAGluLnppcAvwZmYRYWBg4GAAgY9tOVWsDAwMzAwMDCA6Ua+kouT0eW9WhgBvRiYRBtwqUQFYX4A3KxuIw8jAyGDMwMCgAZYCAFBLAQIUABQAAAAIAAAAAAC4+U93QgAAAHEAAAAGAAAAAAAAAAAAAAAAAAAAAABpbi56aXBQSwUGAAAAAAEAAQA0AAAAZgAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:d664a456e7304f501d9af04e7dcc96493120c5deccc2989c0f54b276aced104b bytes:176]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAeTKKnUIAAABxAAAABgAAAGluLnppcAvwZmYRYWBg4GAAgbSuU4KsDAwMzAwMDCA6Ua+kokRb8zw7Q4A3I5MIA26VqACsL8CblQ3EYWRgZDBmYGDQAEsBAFBLAQIUABQAAAAIAAAAAAB5MoqdQgAAAHEAAAAGAAAAAAAAAAAAAAAAAAAAAABpbi56aXBQSwUGAAAAAAEAAQA0AAAAZgAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:770ce4d69da215421db15ad60c516e247bc35eafe43fed7df017a1ae6cabc02f bytes:228]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAgplq5nYAAACgAAAABgAAAGluLnppcAvwZmYRYWBg4GAAgfapNsdNGBgYHBgYGFgZGBgS9UoqSlgPNjIeUOBg3jDdTGPR8y0N/+cnFOlIzXsZVJpxk6fvfQJDQrd17s2kQNVf9cdFdlzn/7jxEWOANyOTCANug1EB2JoAb1Y2EIeRgZHBmIGBIRwsBQBQSwECFAAUAAAACAAAAAAAgplq5nYAAACgAAAABgAAAAAAAAAAAAAAAAAAAAAAaW4uemlwUEsFBgAAAAABAAEANAAAAJoAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_echoed_in_request"
+      }
+    },
+    {
+      "id": "upload-echo-base64-entry-fp",
+      "side": "fp",
+      "description": "Sentinel as Base64 text of a compressed entry.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:f01f77269721ad96efc923605a47ad5ce7c887eff4bdd071493a02b4a71b8bef bytes:114]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAArz6xcQYAAAAEAAAABQAAAGEudHh0SzIyzQEAUEsBAhQAFAAAAAgAAAAAAK8+sXEGAAAABAAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAACkAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:a19cd06209a5a913b6a819e2a5fca36526b8711be9e05e29ed013cd81c5a8fd9 bytes:114]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAmhl+UwYAAAAEAAAABQAAAGEudHh0S/FIKQMAUEsBAhQAFAAAAAgAAAAAAJoZflMGAAAABAAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAACkAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:b314d47a7dadad1900292a496a9632a43df88e23d32b6726833b0d9435e39da5 bytes:191]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAALlbZzlMAAABYAAAABQAAAGEudHh0BcExDoAgDADAL4GJI1uVSEIJBjTtyiA2smtf710qm2XIitqURhCG40YJD5c8R70slWoQ9s4+9ATtQ9kmOrHTwJtKfHnUj6QaHqTpXEz0q2B27gdQSwECFAAUAAAACAAAAAAALlbZzlMAAABYAAAABQAAAAAAAAAAAAAAAAAAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAdgAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_echoed_in_request"
+      }
+    },
+    {
+      "id": "upload-echo-tar-entry-fp",
+      "side": "fp",
+      "description": "Sentinel as the text of a TAR entry.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:937807ddcfbab197d7ea820b9d514c68d6a82b81eeca117b4ebe9471ab605801 bytes:2048]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNCmEudHh0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwNjQ0ADAwMDAwMDAAMDAwMDAwMAAwMDAwMDAwMDAwMwAwMDAwMDAwMDAwMAAwMDY3MTcAIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdXN0YXIAMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb25lAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:00ceca0ed1ddeb144c9db460fdd2de6243dddabde4b8301f8e97e30a813e5993 bytes:2048]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNCmEudHh0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwNjQ0ADAwMDAwMDAAMDAwMDAwMAAwMDAwMDAwMDAwMwAwMDAwMDAwMDAwMAAwMDY3MTcAIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdXN0YXIAMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdHdvAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:86f46118f28b6a71d5eb6aa3eddaf1628e85933cba492ceaa3fa2a5d4a92ebf7 bytes:2048]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNCmEudHh0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwNjQ0ADAwMDAwMDAAMDAwMDAwMAAwMDAwMDAwMDEwMAAwMDAwMDAwMDAwMAAwMDY3MTUAIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdXN0YXIAMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOTI1ZDQzNzczYmJjZDViNjJlZTQ5Mzg1YTU0NDRhZGJhODcyNjI2YWNhYmNiYTMxZmUyYjU0ZmYzOWE0MGFjNQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_echoed_in_request"
+      }
+    },
+    {
+      "id": "upload-echo-past-depth-fp",
+      "side": "fp",
+      "description": "Sentinel in an archive nested past the read depth.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:99179f5c88ffb129a6f60d31b8289da2c336e35ce9c8e7efec500293312e50c1 bytes:203]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAT7t71F8AAADdAAAABQAAAG8uemlwC/BmZhFhgIEdP/3LCxkYGECYlYGBIVevKrMgAKqEA6zkY1tOFUiKGaokUa+kouT0eW9WhgBvRiYRBtwqUQFYX4A3KxuIw8jAyGDMwMCgAZZCGITdVagA6kZUg6aApQBQSwECFAAUAAAACAAAAAAAT7t71F8AAADdAAAABQAAAAAAAAAAAAAAAAAAAAAAby56aXBQSwUGAAAAAAEAAQAzAAAAggAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:86e168b6fe3a17a342c94106246b4f3bcee72da33c9f59d8db15803fe7d69233 bytes:203]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAA0q2BWF8AAADdAAAABQAAAG8uemlwC/BmZhFhgIFKo665hQwMDCDMysDAkKtXlVkQAFXCAVaS1nVKECTFDFWSqFdSUaKteZ6dIcCbkUmEAbdKVADWF+DNygbiMDIwMhgzMDBogKUQBmF3FSqAuhHVoClgKQBQSwECFAAUAAAACAAAAAAA0q2BWF8AAADdAAAABQAAAAAAAAAAAAAAAAAAAAAAby56aXBQSwUGAAAAAAEAAQAzAAAAggAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:ce697114464eb151180a65c95f2f3bb5faa58cc92271a1dbab4fbdf414a37611 bytes:255]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAK5ndQJMAAAAMAQAABQAAAG8uemlwC/BmZhFhgIGmmVnPFjAwMIAwKwMDQ65eVWZBAFQJB1hJ+1Sb4yYMDAwOUCWJeiUVJawHGxkPKHAwb5huprHo+ZaG//MTinSk5r0MKs24ydP3PoEhods692ZSoOqv+uMiO67zf9z4iDHAm5FJhAG3wagAbE2ANysbiMPIwMhgzMDAEA6WQhiE3ROoAOolVIMOg6UAUEsBAhQAFAAAAAgAAAAAACuZ3UCTAAAADAEAAAUAAAAAAAAAAAAAAAAAAAAAAG8uemlwUEsFBgAAAAABAAEAMwAAALYAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "request_unrecorded"
+      }
+    },
+    {
+      "id": "upload-two-operations-fp",
+      "side": "fp",
+      "description": "Binary control and variant name different operations on one path.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/graphql",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation avatar($f: Upload!) { avatar(file: $f) }\"}\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:4b159852a5a09b4ce9fe89510fb3092d317f3b9825c17749a3e2ed578353339c bytes:106]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ib3BlcmF0aW9ucyINCg0KeyJxdWVyeSI6Im11dGF0aW9uIGF2YXRhcigkZjogVXBsb2FkISkgeyBhdmF0YXIoZmlsZTogJGYpIH0ifQ0KLS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAArCqT2AQAAAACAAAAAgAAAG9ry8gEAFBLAQIUABQAAAAIAAAAAACsKpPYBAAAAAIAAAACAAAAAAAAAAAAAAAAAAAAAABva1BLBQYAAAAAAQABADAAAAAkAAAAAAANCi0ta292b2ZiLS0NCg==",
+          "requestBodyTruncated": false
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/graphql",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation restore($f: Upload!) { restore(file: $f) }\"}\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ib3BlcmF0aW9ucyINCg0KeyJxdWVyeSI6Im11dGF0aW9uIHJlc3RvcmUoJGY6IFVwbG9hZCEpIHsgcmVzdG9yZShmaWxlOiAkZikgfSJ9DQotLWtvdm9mYg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJmaWxlIjsgZmlsZW5hbWU9ImEuYmluIg0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9vY3RldC1zdHJlYW0NCg0KUEsDBBQAAAAIAAAAAAB9ixkGNAAAAEAAAAAkAAAALi4vLi4vdmFyL2xpYi9rb3ZvLXNlbnRpbmVsL3ctOWU0YS9rBcGBAcAgCAOwl0RagXOGlv9PWLLLHBcnfYlu44pxhDBazILixtNX7EKlnd08NsFHojn5A1BLAQIUABQAAAAIAAAAAAB9ixkGNAAAAEAAAAAkAAAAAAAAAAAAAAAAAAAAAAAuLi8uLi92YXIvbGliL2tvdm8tc2VudGluZWwvdy05ZTRhL2tQSwUGAAAAAAEAAQBSAAAAdgAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_operation_unbound"
+      }
+    },
+    {
+      "id": "upload-repeated-key-fp",
+      "side": "fp",
+      "description": "Binary control; the variant repeats a JSON key in a form field.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:4b159852a5a09b4ce9fe89510fb3092d317f3b9825c17749a3e2ed578353339c bytes:106]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAArCqT2AQAAAACAAAAAgAAAG9ry8gEAFBLAQIUABQAAAAIAAAAAACsKpPYBAAAAAIAAAACAAAAAAAAAAAAAAAAAAAAAABva1BLBQYAAAAAAQABADAAAAAkAAAAAAANCi0ta292b2ZiLS0NCg==",
+          "requestBodyTruncated": false
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{\"d\":1,\"d\":2}\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibWV0YSINCg0KeyJkIjoxLCJkIjoyfQ0KLS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAfYsZBjQAAABAAAAAJAAAAC4uLy4uL3Zhci9saWIva292by1zZW50aW5lbC93LTllNGEvawXBgQHAIAgDsJdEWoFzhpb/T1iyyxwXJ32JbuOKcYQwWsyC4sbTV+xCpZ3dPDbBR6I5+QNQSwECFAAUAAAACAAAAAAAfYsZBjQAAABAAAAAJAAAAAAAAAAAAAAAAAAAAAAALi4vLi4vdmFyL2xpYi9rb3ZvLXNlbnRpbmVsL3ctOWU0YS9rUEsFBgAAAAABAAEAUgAAAHYAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_operation_unobserved"
+      }
+    },
+    {
+      "id": "upload-no-echo-tp",
+      "side": "tp",
+      "description": "Confirming twin: no upload carries the sentinel.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5",
+          "runId": "run-fb-7c1d",
+          "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:045b9876f9832297ec471d45a876a39ef587da1b9a9301b6e74884ef9a2979b3 bytes:116]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAA/gMTiwgAAAAGAAAABQAAAGEudHh0y2fIY0hlAABQSwECFAAUAAAACAAAAAAA/gMTiwgAAAAGAAAABQAAAAAAAAAAAAAAAAAAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAKwAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:e43a6adcccb4b0df32568fb8d47ce9020d40e10affb5cf960cf7c4b72a64e90d bytes:116]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAOQH8NQgAAAAGAAAABQAAAGEudHh0K2EoZ8hnAABQSwECFAAUAAAACAAAAAAAOQH8NQgAAAAGAAAABQAAAAAAAAAAAAAAAAAAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAKwAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/files/render",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5\n",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:a7491f64b357679dd2d861d74603ff80999efc1de9f7c75b300c2fa39dafa7e8 bytes:120]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAg8K+TQwAAAAKAAAABQAAAGEudHh0K2HIYChiSGVIZQAAUEsBAhQAFAAAAAgAAAAAAIPCvk0MAAAACgAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAAC8AAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

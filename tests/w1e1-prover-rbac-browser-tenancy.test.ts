@@ -317,6 +317,7 @@ describe('3. stored browser execution settles over noisy pages', () => {
           return method === 'GET' ? 'proceed' : 'abort'
         },
       },
+      onCounter: () => undefined,
       signal: undefined,
     })
     const isRefused = await wireGuardRefuses(opened[0]!, { method: 'POST', url: `${target}/api` })

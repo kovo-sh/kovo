@@ -64,13 +64,15 @@ const NEVER_GAINS_CONFIRMATION = defineContract(
   'soundness',
 )
 
-/** Recorded response bytes the capsule holds, over every arm and binary spelling. */
+/** Recorded response and upload bytes the capsule holds, over every arm and binary spelling. */
 function heldBinaryBytes(s: KernelInputSnapshotV1): number {
   let held = 0
   for (const { arm } of kisArmsOf(s)) {
     if ('responseBinary' in arm) held += arm.responseBinary?.bodyBase64.length ?? 0
     if ('responseBodyBase64' in arm && typeof arm.responseBodyBase64 === 'string')
       held += arm.responseBodyBase64.length
+    if ('requestBodyBase64' in arm && typeof arm.requestBodyBase64 === 'string')
+      held += arm.requestBodyBase64.length
   }
   return held
 }
