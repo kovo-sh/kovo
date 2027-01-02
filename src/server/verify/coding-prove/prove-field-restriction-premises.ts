@@ -2,22 +2,18 @@
  * Host field-restriction premise verifier (`layer: verify`). Resolves host evidence into the kernel's
  * `RestrictedFieldPremise` (`authority_twin_mass_assign`) and wraps a resolved restriction plus host-attested writer
  * authority into a {@link SelfGrantAuthorityPremise} (`self_role_grant` / `authority_twin_mass_assign`). Every premise
- * is minted from host facts: a schema document the host read (mounted source repo or a host-recorded target response),
- * source anchors the host re-reads, or a host canary mint. The kernel stays the only verdict authority.
+ * is minted from host facts: a schema document the host read (mounted source repo or a host-recorded target response).
+ * The kernel stays the only verdict authority.
  *
  *   - `schema_read_only`: ONLY a positive declaration on the request schema of the OpenAPI / Swagger operation whose
  *     path template matches the runtime probe path: `readOnly: true` on the field (or an ancestor), or a closed object
  *     (`additionalProperties: false`) that does not list the field. A field merely absent from an open schema proves
  *     nothing and is rejected. `$ref`s resolve inside the document only; `oneOf` / `anyOf` fail closed. The operation
  *     must declare the concrete media type the probe sent, and every media type it declares must restrict the field.
- *   - `whitebox_declared_restriction`: an in-repo `file:line` anchor the host re-reads; the restricted field's leaf
- *     name (of an array element: the array's own name) must occur as a whole identifier token on the anchored line.
- *   - `cross_tenant_reference`: a host mint of a foreign-tenant object id owned by another persona.
  */
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type ts from 'typescript-v6'
-import { isArrayIndexToken } from './prove-secondary-fk-leaves.ts'
 import { compiler } from './ts-compiler.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import {
@@ -25,9 +21,7 @@ import {
   type RestrictedFieldPremise,
   type WriterAuthority,
 } from '../../kernel/oracles/protocol-state-mass-premise.ts'
-import type { HostCanaryMintRecord } from '../../kernel/support/tenancy-types.ts'
-import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
+import { normStr } from '../../kernel/support/tenant-identity.ts'
 import type { ProveSourceRepoPort } from './prove-host-core.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
@@ -54,30 +48,15 @@ export type SchemaDocumentSource =
       readonly text: string
     }
 
-interface SourceSite {
-  readonly file: string
-  readonly line: number
+export interface FieldRestrictionEvidence {
+  readonly kind: 'schema_read_only'
+  readonly schema: SchemaDocumentSource
 }
-
-export type FieldRestrictionEvidence =
-  | { readonly kind: 'schema_read_only'; readonly schema: SchemaDocumentSource }
-  | {
-      readonly kind: 'cross_tenant_reference'
-      readonly mint: HostCanaryMintRecord
-      readonly writer: { readonly principalId: string; readonly tenant: string | null }
-    }
-  | {
-      readonly kind: 'whitebox_declared_restriction'
-      readonly site: SourceSite
-      readonly restriction: string
-    }
 
 export type FieldRestrictionRejectReason =
   | 'field_path_invalid'
   | 'source_unreadable'
   | 'source_outside_repo'
-  | 'line_out_of_range'
-  | 'field_token_absent'
   | 'schema_unparseable'
   | 'schema_operation_unbound'
   | 'schema_operation_ambiguous'
@@ -89,8 +68,6 @@ export type FieldRestrictionRejectReason =
   | 'schema_field_writable'
   | 'schema_field_merely_omitted'
   | 'premise_field_address_undecidable'
-  | 'restriction_undeclared'
-  | 'mint_not_foreign'
 
 export type FieldRestrictionResolution =
   | { readonly kind: 'resolved'; readonly premise: RestrictedFieldPremise }
@@ -115,84 +92,26 @@ export function resolveFieldRestrictionPremise(input: {
   const fieldPath = target.fieldPath
   if (fieldPath.length === 0 || fieldPath.some(s => typeof s !== 'string' || s.length === 0))
     return reject('field_path_invalid', 'restricted field path is empty or has an empty segment')
-  const base = {
-    hostVerified: attestHostVerifiedPremise('restricted_field'),
-    fieldPath: [...fieldPath],
-  }
-  const opTarget = (pathTemplate: string) => ({
-    method: target.method.toUpperCase(),
-    pathTemplate,
-    ...(target.opId !== null ? { opId: target.opId } : {}),
-  })
-  switch (evidence.kind) {
-    case 'schema_read_only': {
-      const doc = readSchemaDocument(evidence.schema, source)
-      if ('reason' in doc) return reject(doc.reason, doc.detail)
-      const hit = schemaRestriction(doc.sf, target)
-      if ('reason' in hit) return reject(hit.reason, hit.detail)
-      return {
-        kind: 'resolved',
-        premise: {
-          ...base,
-          kind: 'schema_read_only',
-          target: opTarget(hit.pathTemplate),
-          declaration: hit.declaration,
-          schemaRef: hit.schemaRef,
-          file: doc.file,
-          line: hit.line,
-        },
-      }
-    }
-    case 'whitebox_declared_restriction': {
-      const restriction = evidence.restriction.trim()
-      if (!restriction) return reject('restriction_undeclared', 'restriction text is empty')
-      const site = readSiteLine(evidence.site, source)
-      if ('reason' in site) return reject(site.reason, site.detail)
-      // Source names the array an element sits in, never the element's position.
-      const leaf = fieldPath.findLast(s => !isArrayIndexToken(s))
-      if (leaf === undefined || !hasIdentifierToken(site.text, leaf))
-        return reject(
-          'field_token_absent',
-          `declared restriction line does not name field '${leaf ?? fieldPath.join('.')}'`,
-        )
-      return {
-        kind: 'resolved',
-        premise: {
-          ...base,
-          kind: 'whitebox_declared_restriction',
-          target: opTarget(target.path),
-          file: site.site.file,
-          line: site.site.line,
-          restriction,
-        },
-      }
-    }
-    case 'cross_tenant_reference': {
-      const { mint, writer } = evidence
-      const [owner, writerTenant] = [normStr(mint.ownerTenant), normStr(writer.tenant)]
-      const foreign =
-        (mint.purpose === 'victim_seed' || mint.purpose === 'victim_baseline_id') &&
-        isValidBaselineObjectId(mint.canary) &&
-        isNamedTenant(owner) &&
-        isNamedTenant(writerTenant) &&
-        owner !== writerTenant &&
-        normStr(mint.ownerPersona).length > 0 &&
-        normStr(mint.ownerPersona) !== normStr(writer.principalId)
-      if (!foreign)
-        return reject(
-          'mint_not_foreign',
-          'host mint is not a foreign-tenant object id of another persona',
-        )
-      return {
-        kind: 'resolved',
-        premise: {
-          ...base,
-          kind: 'cross_tenant_reference',
-          target: opTarget(target.path),
-          mint,
-        },
-      }
-    }
+  const doc = readSchemaDocument(evidence.schema, source)
+  if ('reason' in doc) return reject(doc.reason, doc.detail)
+  const hit = schemaRestriction(doc.sf, target)
+  if ('reason' in hit) return reject(hit.reason, hit.detail)
+  return {
+    kind: 'resolved',
+    premise: {
+      hostVerified: attestHostVerifiedPremise('restricted_field'),
+      fieldPath: [...fieldPath],
+      kind: 'schema_read_only',
+      target: {
+        method: target.method.toUpperCase(),
+        pathTemplate: hit.pathTemplate,
+        ...(target.opId !== null ? { opId: target.opId } : {}),
+      },
+      declaration: hit.declaration,
+      schemaRef: hit.schemaRef,
+      file: doc.file,
+      line: hit.line,
+    },
   }
 }
 
@@ -213,7 +132,6 @@ export type SelfGrantRejectReason =
   | 'writer_unverified'
   | 'writer_elevated'
   | 'subject_not_writer'
-  | 'restriction_not_authority'
 
 export type SelfGrantResolution =
   | { readonly kind: 'resolved'; readonly premise: SelfGrantAuthorityPremise }
@@ -221,8 +139,7 @@ export type SelfGrantResolution =
 
 /**
  * A self grant: the host-attested writer is low-privilege, the written record's subject principal (persona custody)
- * is the writer itself, and the field restriction resolved. A foreign-id reference restricts a REFERENCE, not the
- * writer's authority, so it never backs a self grant.
+ * is the writer itself, and the field restriction resolved.
  */
 export function resolveSelfGrantAuthorityPremise(input: {
   readonly oracle: SelfGrantAuthorityPremise['oracle']
@@ -254,12 +171,6 @@ export function resolveSelfGrantAuthorityPremise(input: {
       kind: 'rejected',
       reason: 'subject_not_writer',
       detail: 'written record belongs to another principal',
-    }
-  if (restriction.premise.kind === 'cross_tenant_reference')
-    return {
-      kind: 'rejected',
-      reason: 'restriction_not_authority',
-      detail: 'a foreign-id reference premise restricts a reference, not writer authority',
     }
   return {
     kind: 'resolved',
@@ -304,33 +215,6 @@ function readRepoFile(
   } catch (err) {
     return { reason: 'source_unreadable', detail: `${rel}: ${(err as Error).message}` }
   }
-}
-
-function readSiteLine(
-  site: SourceSite,
-  source: ProveSourceRepoPort,
-): { site: SourceSite; text: string } | Failure {
-  const read = readRepoFile(site.file, source)
-  if ('reason' in read) return read
-  const lines = read.text.split('\n')
-  if (!Number.isInteger(site.line) || site.line < 1 || site.line > lines.length)
-    return { reason: 'line_out_of_range', detail: `${read.file}:${site.line} is outside the file` }
-  return { site: { file: read.file, line: site.line }, text: lines[site.line - 1]! }
-}
-
-const isIdentChar = (c: string | undefined): boolean =>
-  c !== undefined &&
-  ((c >= 'a' && c <= 'z') ||
-    (c >= 'A' && c <= 'Z') ||
-    (c >= '0' && c <= '9') ||
-    c === '_' ||
-    c === '$')
-
-/** `token` occurs in `line` bounded by non-identifier characters on both sides. */
-function hasIdentifierToken(line: string, token: string): boolean {
-  for (let i = line.indexOf(token); i >= 0; i = line.indexOf(token, i + 1))
-    if (!isIdentChar(line[i - 1]) && !isIdentChar(line[i + token.length])) return true
-  return false
 }
 
 // ---------------------------------------------------------------------------------------------------------------
