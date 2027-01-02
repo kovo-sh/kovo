@@ -3,7 +3,7 @@
  *
  *   TP     the actor's own earlier write is the only suspected grant: the hint keeps the setup and still names the review;
  *   CLEAN  a grant to the actor, alone or beside that write, still reports pollution;
- *   plus   an accepted seed the host could not anchor is worded apart from a seed that was never minted, and a declared chain
+ *   plus   an accepted seed the host could not anchor is worded apart from a seed that was never minted, and a chain
  *          with no carried value is still refused before the kernel.
  */
 import assert from 'node:assert/strict'
@@ -13,13 +13,8 @@ import {
   liveIntakeOf,
 } from '../src/server/verify/coding-prove/projector/authz-core-lane.ts'
 import { settleChainReceipt } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
-import {
-  chainScalarOf,
-  hopIdOf,
-  MAX_CHAIN_HOPS,
-  swapHandles,
-} from '../src/server/verify/coding-prove/prove-chain-types.ts'
-import { declareRoundChain } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { hopIdOf, MAX_CHAIN_HOPS } from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -147,15 +142,12 @@ describe('missing_host_victim_canary tells an unanchored seed from a missing one
 })
 
 describe('shared chain helpers', () => {
-  test('hop ids, scalars and the handle swap read the same everywhere', () => {
+  test('hop ids read the same everywhere', () => {
     assert.equal(MAX_CHAIN_HOPS, 8)
     assert.equal(hopIdOf(0), 'hop0')
-    assert.deepEqual(['a', 7, Number.NaN, null, {}].map(chainScalarOf), ['a', '7', '', '', ''])
-    const swaps = new Map([['x1', 'y1']])
-    assert.equal(swapHandles('/a/x1?b=x1', swaps), '/a/y1?b=y1')
   })
 
-  test('settlement: an undeclared chain is the single-hop result; a declared empty one is refused', () => {
+  test('settlement: a round that shows no chain is the single-hop result; an empty chain is refused', async () => {
     const counted: string[] = []
     const log = new HostFactLog({ runId: 'r', signingKey: 'k' })
     const recording = bindRecordedEvidence(log, () => assert.fail('no request is sent'))
@@ -169,10 +161,11 @@ describe('shared chain helpers', () => {
     const sets = [new Set<never>(), new Map<never, never>()] as const
     const { state } = openRoundSandbox(core, 1, 1, input, ...sets, [], PROOF_ROUND_IO, null)
     const single = { confirmed: false, reasonCode: 'x' } as const
-    assert.equal(settleChainReceipt(core, state, single, 'bfla'), single)
+    assert.equal(await settleRoundChain(core, state, single, 'bfla'), single)
     assert.deepEqual(counted, [])
-    declareRoundChain(state, [], () => {})
-    const empty = settleChainReceipt(core, state, single, 'bfla')
+    const alone = { exchangeId: 'x', actorPersona: 'anonymous', usedHandles: [] } as never
+    const chain = { hops: [alone], edges: [] } as const
+    const empty = settleChainReceipt(core, state, single, 'bfla', chain)
     assert.equal(empty.confirmed, false)
     assert.match(empty.hint ?? '', /chain_edges_empty/)
     assert.deepEqual(counted, ['coding_prove.chain_receipt_refused.chain_edges_empty'])

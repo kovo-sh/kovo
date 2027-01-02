@@ -3,17 +3,13 @@
  *
  * The single-request admission decision runs as an ordered, fail-closed pipeline; each stage either returns
  * the final {@link AdmissionDecision} or hands a widened context to the next stage, in exactly the
- * pre-split check order: grant / kill switch / Tier 0 / origin parsing, passive DNS-TLS-root inspection,
+ * pre-split check order: grant / kill switch / origin parsing, passive DNS-TLS-root inspection,
  * path + origin scope + explicit denylist, caller headers (+ WebSocket), payload screening, mutation
  * classification + budget hooks, ScopePolicy contract, and state-change approval. The facade's clone/cap-pinned
  * primitives reach these stages through `AdmissionEngineCore.host`.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import {
-  hasUnsafeAdmissionPath,
-  isRouteDenylisted,
-  originRoleFor,
-} from '../../core/scope/policy.ts'
+import { hasUnsafeAdmissionPath, isAmbiguousPath, originRoleFor } from '../../core/scope/policy.ts'
 import { computeHostApprovalRiskFloor, detectMultipartRequest } from './approval-judge.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { classifyRequestTarget, targetReadings } from './admitted-request-target.ts'
@@ -35,7 +31,6 @@ import type {
 import {
   admitScopeHop,
   checkExplicitDenylist,
-  effectiveScopePolicyFor,
   evaluateBudgetAndRateHooks,
 } from './request-admission-engine-base.ts'
 import type { AdmissionEngineCore } from './request-admission-engine-base.ts'
@@ -48,7 +43,6 @@ import {
   isLocalLabEnabled,
   isOriginInGrantScope,
   isPortAllowed,
-  resolveGrantApprovalContext,
 } from './request-admission-scope.ts'
 import type {
   AdmissionDecision,
@@ -129,7 +123,7 @@ export function admitRequest(
     : decision
 }
 
-/** Grant, kill switch, Tier 0 offline gate, and origin/URL parsing (steps 0-2). */
+/** Grant, kill switch, and origin/URL parsing (steps 0-2). */
 function admitPrelude(
   core: AdmissionEngineCore,
   request: AdmissionRequest,
@@ -188,19 +182,6 @@ function admitPrelude(
     }
   }
 
-  // 1. Tier 0 offline gate
-  if (capabilityTier === 0) {
-    const offlineReason =
-      kind === 'dns'
-        ? 'Live DNS inspection is disabled in Tier 0 (offline prepared mode).'
-        : kind === 'tls'
-          ? 'Live TLS inspection is disabled in Tier 0 (offline prepared mode).'
-          : kind === 'websocket'
-            ? 'Live WebSocket probing is disabled in Tier 0 (offline prepared mode).'
-            : 'Live HTTP requests are disabled in Tier 0 (offline prepared mode).'
-    return build('deny', 'tier_offline', 'tier:offline', offlineReason)
-  }
-
   const env = core.options.env
   const localLab = isLocalLabEnabled(grant, env)
 
@@ -226,8 +207,7 @@ function admitPrelude(
   }
 
   const normalizedPath = `${url.pathname}${url.search}`
-  const approvalMeta = resolveGrantApprovalContext(grant)
-  const effectiveScopePolicy = effectiveScopePolicyFor(grant, approvalMeta)
+  const effectiveScopePolicy = grant.scopePolicy
 
   return {
     request,
@@ -244,7 +224,6 @@ function admitPrelude(
     initialOrigin,
     url,
     normalizedPath,
-    approvalMeta,
     effectiveScopePolicy,
   }
 }
@@ -504,16 +483,12 @@ function admitTargetUrl(
         parsedUrl: url,
       })
     }
-    if (
-      target.kind === 'ambiguous' &&
-      effectiveScopePolicy &&
-      isRouteDenylisted(effectiveScopePolicy, reading)
-    ) {
+    if (target.kind === 'ambiguous' && effectiveScopePolicy && isAmbiguousPath(reading)) {
       return build(
         'deny',
-        'staging_denylist',
-        'scope_policy:staging_denylist',
-        'A reading of the ambiguous request path is on the staging denylist.',
+        'malformed_path',
+        'path_syntax',
+        'A reading of the ambiguous request path is itself ambiguous.',
         { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
       )
     }

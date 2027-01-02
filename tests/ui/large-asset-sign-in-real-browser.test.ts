@@ -191,6 +191,7 @@ test('the scan browser renders the page and records the script as a cut capture'
   try {
     const visit = await browser.visitPage(
       {
+        runId: null,
         requestGuard: UNGUARDED_REQUESTS,
         origin,
         pathAndQuery: '/',

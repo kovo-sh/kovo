@@ -1,14 +1,9 @@
 /**
- * Runs repository, layer 6 of the class chain behind `RunsRepository` (`./runs.ts`): approval policy, and
- * candidate-host / dynamic-origin admission.
+ * Runs repository, layer 6 of the class chain behind `RunsRepository` (`./runs.ts`): candidate-host and
+ * dynamic-origin admission.
  */
 import { eq } from 'drizzle-orm'
-import {
-  assetOriginForProject,
-  isLabProject,
-  type ApprovalPolicy,
-  type Candidate,
-} from '../../../domain.ts'
+import { assetOriginForProject, isLabProject, type Candidate } from '../../../domain.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -16,35 +11,6 @@ import type { Run } from '../store-session.ts'
 import { RunsSurfaceRepository } from './runs-surface.ts'
 
 export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository {
-  setApprovalPolicy(run: Run, approvalPolicy: ApprovalPolicy) {
-    this.session.transaction(
-      () => {
-        const currentRun = this.run(run.id)
-        if (['complete', 'stopped', 'failed'].includes(currentRun.status)) {
-          throw new Error('Cannot change approval policy after a run has ended.')
-        }
-        const previous = currentRun.approvalPolicy ?? 'auto_review'
-        this.updateRun(currentRun.id, { approvalPolicy })
-        this.session.event(
-          currentRun.id,
-          'approval.policy_changed',
-          `Tier 3 approval policy switched from ${previous} to ${approvalPolicy}.`,
-          {
-            previous,
-            approvalPolicy,
-          },
-        )
-        this.session.message(
-          currentRun.id,
-          currentRun.coordinatorId,
-          'kovo',
-          `Tier 3 approval policy updated to ${approvalPolicy}.`,
-        )
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
   suggestCandidateHost(run: Run, origin: string, source: string, thirdParty = false) {
     return this.session.transaction(
       () => {

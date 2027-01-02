@@ -10,7 +10,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { consentStickySummary, isCustomRunGoal } from '../src/components/run/views/start-model.ts'
-import type { ApprovalPolicy, CapabilityTier } from '../src/domain.ts'
+import type { CapabilityTier } from '../src/domain.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { mountOpenProjectSource } from './helpers/ui-lab-project.ts'
 
@@ -150,9 +150,14 @@ function build27Candidates() {
 describe('Scope Review (consent.tsx) — Sticky Action Bar & Compact Header', { timeout: 90_000 }, () => {
   it('unit: suppresses built-in preset goals, preserves custom goals, and formats live sticky summary', () => {
     assert.equal(
-      isCustomRunGoal('Run safe active checks, auth/access-control probes, and high-impact proofs while pausing for human approval before risky state-changing actions.'),
+      isCustomRunGoal('Run active checks, auth/access-control probes, and high-impact proofs; writes go only to the local lab.'),
       false,
       'Default supervised goal must not be treated as a custom goal',
+    )
+    assert.equal(
+      isCustomRunGoal('Run safe active checks, auth/access-control probes, and high-impact proofs while pausing for human approval before risky state-changing actions.'),
+      false,
+      'The supervised goal of an older run must not be treated as a custom goal',
     )
     assert.equal(
       isCustomRunGoal('Map endpoints, API routes, and client bundles, and verify read-only exposures and cross-account reads without state-changing requests.'),
@@ -162,18 +167,17 @@ describe('Scope Review (consent.tsx) — Sticky Action Bar & Compact Header', { 
     assert.equal(
       isCustomRunGoal('Run all in-scope active probes, mutations, and race bursts automatically with full audit logs and no approval pauses.'),
       false,
-      'Default autonomous goal must not be treated as a custom goal',
+      'The autonomous goal of an older run must not be treated as a custom goal',
     )
     assert.equal(isCustomRunGoal('   '), false)
     assert.equal(isCustomRunGoal('Focus on billing checkout IDOR and tenant isolation'), true)
 
-    const summary = (capabilityTier: CapabilityTier, approvalPolicy: ApprovalPolicy, hostCount = 3) =>
-      consentStickySummary({ discovery: false, hostCount, capabilityTier, approvalPolicy })
-    assert.equal(summary(3, 'auto_review'), '3 hosts · Supervised')
-    assert.equal(summary(1, 'auto_review', 1), '1 host · Passive')
-    assert.equal(summary(3, 'yolo'), '3 hosts · Autonomous')
+    const summary = (capabilityTier: CapabilityTier, hostCount = 3) =>
+      consentStickySummary({ discovery: false, hostCount, capabilityTier })
+    assert.equal(summary(3), '3 hosts · Supervised')
+    assert.equal(summary(1, 1), '1 host · Passive')
     assert.equal(
-      consentStickySummary({ discovery: true, hostCount: 2, capabilityTier: 1, approvalPolicy: 'auto_review' }),
+      consentStickySummary({ discovery: true, hostCount: 2, capabilityTier: 1 }),
       '2 seeds · Discovery',
     )
   })

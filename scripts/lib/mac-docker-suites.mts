@@ -15,6 +15,8 @@ import { spawnSync } from 'node:child_process'
 /** Starts every tag line; the same lines as merge-stream.sh `WARM_FORK_SUITE_TAG` and its two needs tags. */
 const TAG_RE = '^ [*] @landing-'
 const IMAGES = ' * @landing-docker-images '
+/** Where a tagged suite may be, as git pathspecs; the same as merge-stream.sh `WARM_FORK_SUITE_FILES`. */
+const SUITE_FILES = ['tests/*.test.ts', 'tests/*.test.mjs'] as const
 /** What keeps a tagged suite from being plain. */
 type SuiteNeed = 'KVM' | 'Podman' | 'the worker image of its tree'
 const NEEDS: ReadonlyMap<string, SuiteNeed> = new Map([
@@ -39,7 +41,7 @@ export function dockerSuites(
 ): ReadonlyMap<string, DockerSuite> {
   const suites = new Map<string, { images: readonly string[]; needs: Set<SuiteNeed> }>()
   for (const rev of revs) {
-    const args = ['-C', repo, 'grep', '-G', '-e', TAG_RE, rev, '--', 'tests/*.test.ts']
+    const args = ['-C', repo, 'grep', '-G', '-e', TAG_RE, rev, '--', ...SUITE_FILES]
     const r = spawnSync('git', args, { encoding: 'utf8', maxBuffer: Number.POSITIVE_INFINITY })
     if (r.status !== 0 && r.status !== 1)
       throw new Error(`git grep at ${rev}: ${r.stderr || String(r.error ?? r.signal)}`)

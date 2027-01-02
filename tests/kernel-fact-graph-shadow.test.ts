@@ -52,6 +52,8 @@ interface Exchange {
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
   /** QA-08B119959: host transcript seq (mirrors kernel-parity-pin `hostSeq`; equal = concurrent rank). */
   hostSeq?: number
+  /** Run-wide host order of the exchange (`HydratableEntry.runSentOrder`), signed onto the composite entry. */
+  runSentOrder?: number; runDoneOrder?: number
   consumedCapabilities?: string[]; actorCapability?: string; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
   replayAttempt?: HostTranscriptEntry['replayAttempt']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
@@ -269,6 +271,8 @@ function legacyCompositeConfirmed(c: CorpusCase): boolean {
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
       ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...clock,
+      ...(ex.runSentOrder !== undefined ? { runSentOrder: ex.runSentOrder } : {}),
+      ...(ex.runDoneOrder !== undefined ? { runDoneOrder: ex.runDoneOrder } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })

@@ -1,71 +1,25 @@
 /**
  * `ExecVerifier` replay layer (split from `exec-verify.ts`): replay-runner parameters, canary
- * listener arming, confirmed-replay persistence and the zero-LLM dynamic retest job. `ExecVerifier`
- * (the most-derived class) keeps the replay-spec and baseline verification jobs.
+ * listener arming and the zero-LLM dynamic retest job. `ExecVerifier` (the most-derived class) keeps the
+ * baseline verification jobs.
  */
-import type { Finding } from '../../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { redact } from '../../redact.ts'
 import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab-exclusive-lease.ts'
-import { findings } from '../../storage/schema.ts'
-import type { Assignment, ReplaySpecRow, Run } from '../../store.ts'
+import type { ReplaySpecRow, Run } from '../../store.ts'
 import { retestReplaySpec } from '../replay/replay-verifier.ts'
 import type { ExecVerifyHost } from './exec-verify.ts'
 import {
   ExecServiceModule,
   createExchangeRecorder,
   findFindingRow,
-  recordReportedFindingCoverage,
   type ExecAdmittedJob,
 } from './exec-verify-exchange.ts'
 
 type Active = ExecAdmittedJob
 
-/** Carry the prior finding's immutable identity onto `updated`; a field absent on the prior stays absent. */
-function withPriorIdentity(updated: Finding, prior: Finding): Finding {
-  const { cwe: _cwe, category: _category, fingerprintHash: _fingerprint, ...rest } = updated
-  return {
-    ...rest,
-    ...(prior.cwe !== undefined ? { cwe: prior.cwe } : {}),
-    origin: prior.origin,
-    title: prior.title,
-    ...(prior.category !== undefined ? { category: prior.category } : {}),
-    ...(prior.fingerprintHash !== undefined ? { fingerprintHash: prior.fingerprintHash } : {}),
-  }
-}
-
 export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHost> {
-  protected persistReplayConfirmation(
-    run: Run,
-    assignment: Assignment,
-    findingRow: Pick<typeof findings.$inferSelect, 'id' | 'assetId' | 'finding'>,
-    spec: DeclarativeReplaySpec,
-    specRowId: string,
-    origins: string[],
-    updatedFinding: Finding,
-    finalStatus: Finding['status'],
-  ): void {
-    // H-18: If the finding is already runtime_confirmed, preserve its immutable core identity
-    // (CWE, origin, title, category, fingerprintHash); otherwise `updatedFinding` already carries the
-    // identity `buildReplayFindingPatch` bound to the confirming spec & receipt.
-    const alreadyRuntimeConfirmed = findingRow.finding.status === 'confirmed'
-    const boundFinding = alreadyRuntimeConfirmed
-      ? withPriorIdentity(updatedFinding, findingRow.finding)
-      : updatedFinding
-    this.storage.upsertChainFinding(run, findingRow.assetId, boundFinding, specRowId, origins)
-    recordReportedFindingCoverage(
-      this.storage,
-      run,
-      assignment.id,
-      boundFinding.origin,
-      boundFinding.category ?? spec.category,
-      `${finalStatus === 'static_verified' ? 'Static verified' : 'Confirmed'}: ${boundFinding.title}`,
-      findingRow.id,
-      (r, o) => this.host.permitted(r, o),
-    )
-  }
-
   protected async ensureCanaryListenerForSpec(spec: DeclarativeReplaySpec): Promise<void> {
     if (
       (spec.kind === 'rce_proof' && spec.proofMode === 'oob_canary') ||
@@ -128,7 +82,7 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     if (!findingRow?.replaySpecId) throw new Error('Finding has no Declarative Replay Spec.')
     const specRow: ReplaySpecRow = this.storage.getReplaySpec(run.id, findingRow.replaySpecId)
     const permittedAtAdmission = this.host.approvedOriginsSet(run)
-    const { grant, secrets, currentSecrets } = this.host.buildGrant(job, run, permittedAtAdmission)
+    const { grant, currentSecrets } = this.host.buildGrant(job, run, permittedAtAdmission)
 
     await this.ensureCanaryListenerForSpec(specRow.spec)
 

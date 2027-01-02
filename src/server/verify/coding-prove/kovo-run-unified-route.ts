@@ -4,10 +4,11 @@
  *
  *   - `premise`: `--premise '<METHOD> <path>'` (the zero-send RBAC premise query);
  *   - `prove_oracle`: a named oracle (`--oracle <o>`, or the legacy `--prove <o>` alias) settles two isolated rounds;
- *   - `prove_inline`: a bare `--prove`, or a script that calls a proof primitive (`kovo.probe`, `kovo.control`,
- *     `kovo.crossSite` or `kovo.chain`), settles through the universal witness-gated set settlement (no CLI mode switch
+ *   - `prove_inline`: a bare `--prove`, or a script that calls a proof primitive (`kovo.probe`, `kovo.control`
+ *     or `kovo.forgeSession`), settles through the universal witness-gated set settlement (no CLI mode switch
  *     needed: the script's own proof mark selects it);
- *   - `explore`: everything else runs one zero-custody recon round that never settles.
+ *   - `explore`: everything else runs one zero-custody recon round that never settles, a cross-site page
+ *     (`kovo.crossSite`) outside a proof block included.
  *
  * `scriptCallsKovoProve` reads the TypeScript AST (`typescript-v6`, the parser every script preflight shares), so a
  * proof mark inside a comment, a string or a template literal never routes a script into a proof round.
@@ -29,9 +30,9 @@ interface KovoRunRouteArgs {
 }
 
 const KOVO_GLOBAL = 'kovo'
-/** The `kovo` members only a proof round settles. `kovo.setup` alone claims nothing. */
+/** The `kovo` members only a proof round settles. `kovo.setup` or `kovo.crossSite` alone claims nothing. */
 const isProofMember = (name: string): boolean =>
-  name === 'probe' || name === 'control' || name === 'crossSite' || name === 'chain'
+  name === 'probe' || name === 'control' || name === 'forgeSession'
 
 /** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names a `kovo` proof member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {

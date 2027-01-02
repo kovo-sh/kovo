@@ -51,6 +51,7 @@ import {
   scrubMintedSecretsFromBody,
 } from './prove-round-state.ts'
 import { recordNonceRelease, type NonceRecipient } from './prove-handle-subst.ts'
+import { noncePlantingHopsOf } from './prove-chain-browser-pivot.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import {
   carriesNonceOf,
@@ -539,7 +540,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
 }
 
 /**
- * Record the live pages of a round that declared a `kovo.chain()` for its browser pivot (`chainBrowserPivotOf`). Runs once
+ * Record the live pages of a round whose write stored a browser nonce, for its chain's pivot (`chainBrowserPivotOf`). Runs once
  * the single-hop settlement ended: that one selects its own live witness, behind the self-taint gate a recorded `probe`
  * navigation would skip.
  */
@@ -548,7 +549,7 @@ export async function recordChainNavigations(
   custody: Pick<ProveBrowserCustody, 'recordNavigation'>,
   emitCounter: (name: string) => void,
 ): Promise<void> {
-  if (state.chain.kind !== 'declared') return
+  if (noncePlantingHopsOf(state).length === 0) return
   const prewrite = prewriteTwinsOf(state)
   await recordLiveNavigations(state, {
     recordNavigation: custody.recordNavigation,

@@ -391,6 +391,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
+    isBlindExecHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -435,8 +436,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: '2ae6ae34b13f4e899700c5a327b82b851dbae921bcad876993e7e9dfe55850aa',
-    root_solo: '4f252d478f8c6407a96a30d02a3dad5281ad7ca83de2be174d78041a5fa94bdd',
-    child_prover: 'efd716ba079cae9865ccbbcaf2ba856c9eaafed0ea1e753a8d6241d7a0ee6a0d',
+    root_solo: 'b223b57d164958bbf9323cd087ef2fac4ef296c95c78fb525f5c743427b20762',
+    child_prover: 'ad084f8673a911490767bad8a339fc596da8e50230fa00d7281729b521d423bc',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2228,7 +2229,7 @@ test('Check 31: the phase blocks are ONE contract across the member table, kovo.
 /** The closed-world `kovo.*` surface (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'crossSite', 'jar'],
-  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'forgeSession', 'hop'],
+  ...['args', 'delivery', 'fetchPageBundles', 'forgeSession'],
   ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
   ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)

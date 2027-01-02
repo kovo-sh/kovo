@@ -68,7 +68,13 @@ import { type ScriptRunMark, scriptRunMarkOf, signInsAddedBy } from './prove-rac
 import { withRateLimitControlSlot, withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
-import { CONTROL_KEYS, PROBE_KEYS } from './prove-sdk-misuse-hints.ts'
+import {
+  AFTER_PROBE,
+  CONTROL_KEYS,
+  ONE_CONTROL,
+  ONE_PROBE,
+  PROBE_KEYS,
+} from './prove-sdk-misuse-hints.ts'
 import type { ProveCallRecord } from './prove-sealed-round-facts.ts'
 import {
   raceMisuse,
@@ -462,12 +468,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     }
     if (p.running !== null) throw misuse(block, `kovo.${p.running} is still running: await it`)
     if (order === 'phase' && p.last === 'probe')
-      throw misuse(
-        block,
-        block === 'probe'
-          ? 'a script proves one probe: call kovo.probe once'
-          : 'ran after kovo.probe: the order is setup, control, probe',
-      )
+      throw misuse(block, block === 'probe' ? ONE_PROBE : AFTER_PROBE)
     const { last, registered, isRace } = p
     const setups = p.setups.length
     const refusalNow = watchWire()
@@ -632,8 +633,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         const { observe } = blockOptionsOf('control', rawOpts, CONTROL_KEYS)
         const read = observe === undefined ? null : (observe as ScriptCallback)
         // A repeated named slot adds its own exchange (`bindSlotArms`); THE control stays one arm.
-        if (slot === null && p.controls.has(name))
-          throw misuse('control', 'the unnamed control already ran: a script has one')
+        if (slot === null && p.controls.has(name)) throw misuse('control', ONE_CONTROL)
         if (p.isRace) throw misuse('control', BESIDE_RACE)
         countPrimitiveCall(prove.diff, 'control')
         const ran = await withoutSinkNonce('control', () => runControl(slot, fn, read))

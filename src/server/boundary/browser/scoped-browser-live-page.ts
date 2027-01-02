@@ -60,11 +60,7 @@ import {
   validateSafeSelector,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
-import {
-  assertBrowserTierEnabled,
-  resolveVisitTimeoutMs,
-  validateVisitTarget,
-} from './scoped-browser-visit-validation.ts'
+import { resolveVisitTimeoutMs, validateVisitTarget } from './scoped-browser-visit-validation.ts'
 import {
   browserWsPrincipalOf,
   BrowserWsVisitLedger,
@@ -240,7 +236,7 @@ export async function openIsolatedLivePage(
 ): Promise<LivePageSession> {
   const { universe } = req
   const grant = universe.kind === 'fork' ? forkConfinedGrant(pageGrant, universe.dial) : pageGrant
-  const tier = assertBrowserTierEnabled(grant)
+  const tier = grant.tier ?? 1
   signal.throwIfAborted()
   const round = req.jar.jar === 'round' ? req.jar.tap : null
   // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar);

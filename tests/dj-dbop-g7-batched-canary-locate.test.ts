@@ -27,11 +27,7 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
-import type {
-  CanaryCellPolicy,
-  CanaryLocation,
-  DbSnapshotPort,
-} from '../src/server/runtime/lab/db-row-snapshot.ts'
+import type { CanaryLocation, DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   filterCanariesInResponse,
@@ -125,17 +121,12 @@ const ownership = {
   ],
 }
 
-const locate = (
-  plants: readonly Spied[],
-  canaries: readonly string[],
-  cells: CanaryCellPolicy = 'one',
-) =>
+const locate = (plants: readonly Spied[], canaries: readonly string[]) =>
   locateDbCanaries(
     plants.map(p => p.plant),
     canaries.map(plaintext => ({ owner: 'bob', plaintext })),
     ownership,
     new AbortController().signal,
-    cells,
   )
 
 describe('G7: locateDbCanaries scans each database once for every token', () => {
@@ -193,29 +184,42 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
     assert.equal(sibling.calls.get('lookupContainingKeys'), 1)
   })
 
-  it('a row holding one canary in two cells stays row_ambiguous (exactly one cell)', async () => {
+  it('a row holding one canary in two cells is named, in the database it sits in', async () => {
     const c = marker()
     const app = spiedPlant(
       dbFile(`${USERS}
         CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES users(id), title TEXT, body TEXT);
         INSERT INTO notes (id, owner_id, title, body) VALUES (1, 102, '${c}', 'see ${c}');`),
     )
-    assert.deepEqual(await locate([app], [c]), [
-      { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' },
-    ])
-    // A write bracket's policy names that ONE row, in the database it sits in.
-    assert.deepEqual(await locate([spiedPlant(siblingDb()), app], [c], 'any_in_one_row'), [
+    assert.deepEqual(await locate([spiedPlant(siblingDb()), app], [c]), [
       { kind: 'row', table: 'notes', pk: '1', plantIndex: 1 },
     ])
   })
 
-  it('any_in_one_row admits several cells of one row, never several rows or databases', async () => {
+  it('a matched row whose cells read no token back refuses as token_unread', async () => {
+    const c = marker()
+    const { plant } = spiedPlant(appDb([c]))
+    // The database moved the cells between the engine's match and the row read: nothing shows the row holds the canary.
+    const blank = (port: DbPlant): DbPlant => ({
+      ...port,
+      readSnapshot: (signal, body) => port.readSnapshot(signal, view => body(blank(view))),
+      selectRows: async (...asked) =>
+        (await port.selectRows(...asked)).map(o =>
+          o.kind === 'refused' ? o : { ...o, rows: o.rows.map(cells => cells.map(() => null)) },
+        ),
+    })
+    assert.deepEqual(await locate([{ plant: blank(plant), calls: new Map() }], [c]), [
+      { kind: 'refused', reason: 'row_ambiguous', cause: 'token_unread' },
+    ])
+  })
+
+  it('several rows or databases holding one canary never name a row', async () => {
     const [inFeed, inSibling] = [marker(), marker()]
     const app = spiedPlant(
       appDb([inFeed, inSibling], `INSERT INTO activity_feed VALUES (1, '${inFeed}');`),
     )
     const sibling = spiedPlant(siblingDb(`INSERT INTO settings VALUES (2, '${inSibling}');`))
-    const locs = await locate([app, sibling], [inFeed, inSibling], 'any_in_one_row')
+    const locs = await locate([app, sibling], [inFeed, inSibling])
     assert.deepEqual(
       locs.map(l => l.kind === 'refused' && l.reason === 'row_ambiguous' && l.cause),
       ['owned_plus_no_fk_copy', 'multiple_databases'],

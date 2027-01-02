@@ -10,26 +10,38 @@
  *    anonymous principal's own pair (else a token refusal would read as an anonymous denial);
  *  - a state-changing probe is replayed only with its single mutation-canary leaf swappable, so the control never lands
  *    the probe's own value.
+ *
+ * A witness replay refused to a guest that holds its own pair is also sent without any cookie ({@link sendCookieFreeTwin}).
  */
 import { unwrapOrThrow } from '../../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
-import { presentsForeignAntiForgery, writeCanaryToSwap } from '../choreography/anon-control.ts'
+import {
+  type AntiForgeryReplayPlane,
+  presentsForeignAntiForgery,
+  withoutForeignAntiForgery,
+  writeCanaryToSwap,
+} from '../choreography/anon-control.ts'
 import type { AnonControlCall } from '../choreography/arm-plan.ts'
 import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
-import { acquireSurfaceCsrfForControl } from '../choreography/csrf-surface-custody.ts'
+import {
+  acquireSurfaceCsrfForControl,
+  csrfSurfaceOutcomeOf,
+} from '../choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { AnonControlPlan } from '../choreography/control-arm-builders.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
+import { activeDialOf } from '../prove-fork-round-ledger.ts'
 import { ROUND_DIAL } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { hostPreProbeArmDispatch } from '../prove-host-dispatch.ts'
+import { hostPreProbeArmDispatch, sendAnonControl } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
 import { isAnsweredExchange } from '../prove-stream-controls.ts'
 import { noAnswerError } from '../prove-transport-error.ts'
 import { blankSecretsExcept, type RoundState } from '../prove-round-state.ts'
+import { wireAuthDenialOf } from './wire-reading.ts'
 
 /** Why no anonymous control was sent (closed). */
 export type AnonControlRefusal =
@@ -112,6 +124,7 @@ export async function sendWitnessReplay(
     return { kind: 'refused', reason: 'anti_forgery_unarmed' }
   const url = `${source.origin}${source.pathAndQuery}`
   const body = blankSecretsExcept(source.requestBody, state, [])
+  const headers = scriptAnonReplayHeaders(core, source.actorPersona, source.requestHeaders)
   const sent = await hostPreProbeArmDispatch(
     core,
     state,
@@ -125,13 +138,48 @@ export async function sendWitnessReplay(
     request: {
       method: source.method,
       url,
-      headers: scriptAnonReplayHeaders(core, source.actorPersona, source.requestHeaders),
+      headers,
       ...(body === undefined ? {} : { body }),
     },
     demandKey: `${persona}\0${source.method}\0${url}`,
   })
   // No answer ends the broker's whole step list (`dischargers.ts` `hostSends`).
-  return { kind: 'sent', exchange: unwrapOrThrow(sent, noAnswerError) }
+  const exchange = unwrapOrThrow(sent, noAnswerError)
+  if (persona === ANONYMOUS_PERSONA && refusesGuest(exchange))
+    await sendCookieFreeTwin(core, state, source, { headers, body })
+  return { kind: 'sent', exchange }
+}
+
+/** A refusal of the guest itself: a `401` or a login redirect. A `403` may still be a token refusal. */
+function refusesGuest(ex: RecordedProveExchange): boolean {
+  const denial = wireAuthDenialOf(ex)
+  return denial.kind === 'denied' && denial.outcome.kind !== 'forbidden'
+}
+
+/**
+ * A write refused to a guest that holds its own anti-forgery pair needs a sign-in, whatever its token. The kernel credits
+ * only a request without any cookie as anonymous, and that pair may ride one, so the same write is sent once more on a
+ * jar no page ever touched. Without the guest's refusal before it, a token refusal would pass for a guarded route.
+ */
+async function sendCookieFreeTwin(
+  core: ProveHostCore,
+  state: RoundState,
+  source: WitnessReplay,
+  plane: AntiForgeryReplayPlane,
+): Promise<void> {
+  const dial = activeDialOf(state.fork)
+  const surface = await csrfSurfaceOutcomeOf(state, source.origin, dial)
+  if (surface?.kind !== 'acquired') return
+  const count = (name: string) => core.onCounter?.(name)
+  const bare = await withoutForeignAntiForgery(state, source.origin, dial, plane, count)
+  const request = {
+    method: source.method,
+    url: `${source.origin}${source.pathAndQuery}`,
+    headers: bare.headers,
+    ...(bare.body === undefined ? {} : { body: bare.body }),
+  }
+  unwrapOrThrow(await sendAnonControl(core, state, request, 'absent'), noAnswerError)
+  count('coding_prove.anon_control.cookie_free_twin_sent')
 }
 
 /** Send the anonymous control of the round's `probe` after it for `call`, under the custody above. */

@@ -4904,7 +4904,9 @@
           "pathAndQuery": "/profile/bio",
           "status": 200,
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://other.example.net",
+            "sec-fetch-site": "cross-site"
           },
           "responseHeaders": {
             "content-type": "application/json"

@@ -13,13 +13,8 @@ import { describe, it } from 'node:test'
 import type { SessionCustody } from '../src/server/core/ports/session-custody-port.ts'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  appendChainHop,
-  bindChainValueFromHop,
-  declareRoundChain,
-} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
-import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import { settleChainReceipt } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
+import type { ChainEdge } from '../src/server/verify/coding-prove/prove-chain-types.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { UNREAD_FORK_SESSION } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
@@ -31,6 +26,7 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   attestedPersonas,
@@ -39,6 +35,7 @@ import {
   proveHostTestPorts,
   testCredentialFingerprint,
 } from './helpers/prove-host-test-ports.ts'
+import { chainOf, consume, handed } from './helpers/wire-chain.ts'
 
 const ORIGIN = 'http://127.0.0.1:4321'
 /** The persona `user.loginAs` registers: here a second sign-in to alice's own account. */
@@ -189,30 +186,35 @@ function harness(refusal: 401 | 403 = 403, home: EgressUniverse = LIVE) {
     PROOF_ROUND_IO,
     null,
   )
-  declareRoundChain(state, [], () => {})
   return {
     ...{ core, state, counters, composites, side },
+    ...{ hops: [] as RecordedProveExchange[], edges: [] as ChainEdge[] },
     onDecoy: (run: () => void) => void (afterDecoy = run),
   }
 }
 type Harness = ReturnType<typeof harness>
 type Hop = readonly [persona: string, method: 'GET' | 'POST', url: string, carrier?: 'x-api-key']
 
-/** One chain hop; `token` (a bound handle) rides its query, or the named header. */
-async function hop(h: Harness, [persona, method, url, carrier]: Hop, token?: string) {
-  const ex = await dispatchExchange(h.core, h.state, persona, {
-    url: token === undefined || carrier ? url : `${url}?token=${token}`,
-    method,
-    ...(token !== undefined && carrier ? { headers: { [carrier]: token } } : {}),
-  })
-  appendChainHop(h.state, ex)
-  return ex
+/** One chain hop; the token `from` answered rides its query, or the named header, after its own decoy. */
+async function hop(
+  h: Harness,
+  [persona, method, url, carrier]: Hop,
+  from?: RecordedProveExchange,
+): Promise<RecordedProveExchange> {
+  if (from === undefined) {
+    const ex = await dispatchExchange(h.core, h.state, persona, { url, method })
+    h.hops.push(ex)
+    return ex
+  }
+  const { consumer, edges } = await consume(h, persona, [handed(from)], token =>
+    carrier
+      ? { url, method, headers: { [carrier]: token! } }
+      : { url: `${url}?token=${token}`, method },
+  )
+  h.hops.push(consumer)
+  h.edges.push(...edges)
+  return consumer
 }
-const bind = (h: Harness, from: Awaited<ReturnType<typeof hop>>): string =>
-  bindChainValueFromHop(h.state, from, '/token', undefined, {
-    maskMinted: t => t,
-    plane: chainPlaneBindPortsOf(h.core, h.state),
-  })
 
 /** The chain `hops`, each one carrying the token the hop before it answered; `between` runs after the first hop. */
 async function chain(h: Harness, hops: readonly Hop[], between: () => void = () => {}) {
@@ -221,13 +223,14 @@ async function chain(h: Harness, hops: readonly Hop[], between: () => void = () 
   ids.push(prev.exchangeId)
   between()
   for (const next of hops.slice(1)) {
-    prev = await hop(h, next, bind(h, prev))
+    prev = await hop(h, next, prev)
     ids.push(prev.exchangeId)
   }
   return ids
 }
 
-const settle = (h: Harness) => settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+const settle = (h: Harness) =>
+  settleChainReceipt(h.core, h.state, REJECTED, 'bfla', chainOf(h.hops, h.edges))
 const custodyOf = (h: Harness, id: string | undefined) => h.composites[0]?.sessionCustodyOf(id!)
 const intervening = (...by: [string, ...string[]]): SessionCustody => ({
   kind: 'poisoned',
@@ -318,10 +321,13 @@ describe('FP-5..FP-7: a write that may have entitled the reader poisons the cons
     const grant = h.side(GRANT)
     const written = await hop(h, ALICE_WRITES)
     // The reader's own write is the first edge: alone it reads `own_commit`, and the grant predates its window.
-    const own = bind(h, written)
-    const url = `/use?token=${own}&ref=${bind(h, issued)}`
-    const used = await dispatchExchange(h.core, h.state, 'alice', { url, method: 'GET' })
-    appendChainHop(h.state, used)
+    const both = [handed(written), handed(issued)]
+    const { consumer: used, edges } = await consume(h, 'alice', both, (own, ref) => ({
+      url: `/use?token=${own}&ref=${ref}`,
+      method: 'GET',
+    }))
+    h.hops.push(used)
+    h.edges.push(...edges)
     assertRejected(h, 'replay_mode', `"${written.exchangeId}" marked cleanSession=false`)
     assert.deepEqual(custodyOf(h, used.exchangeId), intervening(grant, written.exchangeId))
   })

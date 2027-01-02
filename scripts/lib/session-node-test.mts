@@ -5,7 +5,8 @@
  * The place: an alias `node` in the shells that Claude Code starts for the session, from the file it sources before each
  * command (`CLAUDE_ENV_FILE`). No other program meets an alias: what a script, a hook, `timeout`, `xargs` or a test starts
  * finds the real node on PATH. The alias names a small sh script, which becomes the real node (`exec`, same pid) for
- * every command but the plain one below.
+ * every command but the plain one below. With `.test.mjs` files it gets the merge gate's preload, so that no run forces
+ * each small file onto the disk (`noForcedWrites`).
  *
  * Plain: `--test`, perhaps `--test-concurrency=<n>`, then test files of the session's worktree, from its top folder, none
  * of which needs Docker or KVM, in the environment the shell started with. A machine does not get a variable set for one
@@ -16,7 +17,7 @@
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runSessionTests } from './session-tests-run.mts'
+import { noForcedWrites, runSessionTests } from './session-tests-run.mts'
 import { shellQuote } from './shell-quote.mts'
 import { POOL_ONLY_RE } from './tests-only-failures.mts'
 
@@ -81,7 +82,8 @@ function plainRun(
 if (import.meta.main) {
   const [worktree = '', ...args] = process.argv.slice(2)
   const run = plainRun(args, worktree)
-  if (run === null) process.execve?.(process.execPath, ['node', ...args], process.env)
+  const node = ['node', ...noForcedWrites(worktree, args), ...args]
+  if (run === null) process.execve?.(process.execPath, node, process.env)
   else
     process.exitCode = await runSessionTests(run.files, {
       cwd: worktree,
