@@ -19,8 +19,8 @@
  * callback capture verifies; a peer cannot mint it, and a forged or duplicated one is recorded `unattested`.
  *
  * Snapshot-fork clones all wake with the same frozen container IPs, and their containers are unknown to the host engine,
- * so an IP attributes nothing there. Each clone gets its own listener ({@link bindVmCloneEgressSink}) and every peer on it
- * is that clone ({@link LabPeerAttributionSource}); the preamble's IP is only reported.
+ * so an IP attributes nothing there. A host stream that serves clones gives each its own listener, and every peer on it
+ * is that clone ({@link LabPeerAttributionSource}). This sink serves none: a run with a canary relay never clones.
  */
 import { randomUUID } from 'node:crypto'
 import { chmodSync } from 'node:fs'
@@ -428,7 +428,7 @@ async function labProxyNetworks(
  * non-`CONNECT` request or unparsable preamble is not the trusted proxy and is dropped.
  */
 async function startLabProxyEgressSink(input: {
-  attribution: LabPeerAttributionSource
+  attribution: Extract<LabPeerAttributionSource, { readonly kind: 'docker_network_ip' }>
   socketPath: string
   upstream: { kind: 'unix_socket'; path: string }
   onEvent: (event: LabEgressSinkEvent) => void
@@ -519,13 +519,18 @@ export type LabProxyEgressSinkBinding =
 
 type LabEgressEmit = (kind: string, message: string, detail: Record<string, unknown>) => void
 
-/** Bind one attributed egress sink; every outcome is reported through `emit` as a `lab.egress_sink.*` run event. */
-async function bindEgressSink(input: {
-  attribution: LabPeerAttributionSource
-  socketPath: string
+/**
+ * Bind the run's egress sink in its proxy handshake dir when a canary relay socket is configured; every outcome is
+ * reported through `emit` as a `lab.egress_sink.*` run event.
+ */
+export async function bindLabProxyEgressSink(input: {
+  runId: string
+  /** The trusted lab proxy container whose `kovo-egress` listener dials this sink. */
+  proxyContainer: string
+  proxyDir: string
   env: ConfigEnv
+  docker: DockerRunner
   emit: LabEgressEmit
-  onEvent: (event: LabEgressSinkEvent) => void
 }): Promise<LabProxyEgressSinkBinding> {
   const upstream = resolveLabEgressSinkUpstream(input.env)
   if (upstream.kind === 'absent') {
@@ -535,36 +540,6 @@ async function bindEgressSink(input: {
     return upstream
   }
   const sink = await startLabProxyEgressSink({
-    attribution: input.attribution,
-    socketPath: input.socketPath,
-    upstream,
-    onEvent: event => {
-      input.emit(
-        `lab.egress_sink.${event.kind}`,
-        `Egress peer ${event.peerIp ?? '<none>'} ${event.kind}`,
-        { ...event },
-      )
-      input.onEvent(event)
-    },
-  })
-  input.emit('lab.egress_sink.bound', 'Egress sink bound', {
-    internalBaseUrl: `http://${LAB_EGRESS_SINK_ALIAS}:${LAB_EGRESS_SINK_PORT}`,
-    upstream: upstream.path,
-  })
-  return { kind: 'bound', sink }
-}
-
-/** Bind the run's egress sink in its proxy handshake dir when a canary relay socket is configured. */
-export function bindLabProxyEgressSink(input: {
-  runId: string
-  /** The trusted lab proxy container whose `kovo-egress` listener dials this sink. */
-  proxyContainer: string
-  proxyDir: string
-  env: ConfigEnv
-  docker: DockerRunner
-  emit: LabEgressEmit
-}): Promise<LabProxyEgressSinkBinding> {
-  return bindEgressSink({
     attribution: {
       kind: 'docker_network_ip',
       docker: input.docker,
@@ -572,30 +547,18 @@ export function bindLabProxyEgressSink(input: {
       networks: { kind: 'proxy_attached', proxyContainer: input.proxyContainer },
     },
     socketPath: join(input.proxyDir, LAB_EGRESS_SINK_SOCKET_FILE),
-    env: input.env,
-    emit: input.emit,
-    onEvent: () => {},
-  })
-}
-
-/** Bind one clone's own egress sink; each connection it attributes also counts `lab.egress.vm_clone_attributed`. */
-export function bindVmCloneEgressSink(input: {
-  clone: VmCloneListener
-  socketPath: string
-  env: ConfigEnv
-  emit: LabEgressEmit
-}): Promise<LabProxyEgressSinkBinding> {
-  const { clone, emit } = input
-  return bindEgressSink({
-    attribution: clone,
-    socketPath: input.socketPath,
-    env: input.env,
-    emit,
+    upstream,
     onEvent: event => {
-      if (event.kind !== 'attributed') return
-      const { containerId, connId } = event
-      const message = `Egress attributed to ${containerId}`
-      emit('lab.egress.vm_clone_attributed', message, { by: 1, containerId, connId })
+      input.emit(
+        `lab.egress_sink.${event.kind}`,
+        `Egress peer ${event.peerIp ?? '<none>'} ${event.kind}`,
+        { ...event },
+      )
     },
   })
+  input.emit('lab.egress_sink.bound', 'Egress sink bound', {
+    internalBaseUrl: `http://${LAB_EGRESS_SINK_ALIAS}:${LAB_EGRESS_SINK_PORT}`,
+    upstream: upstream.path,
+  })
+  return { kind: 'bound', sink }
 }
