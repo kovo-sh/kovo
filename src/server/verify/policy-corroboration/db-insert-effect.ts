@@ -10,8 +10,9 @@
  * Fail closed (`null`: no fact, so the recorded wire stands alone): a bracket of another probe, reads that are unsigned,
  * cut, out of order or of two scopes, an origin not quiesced, a signed-in create or an owner read that is missing or was
  * not served, a table that also moved outside the two creates, a row an anonymous caller is shown or may have been shown
- * in an answer that cannot be read, and a probe that left no row in some table the signed-in create wrote (its side row
- * alone is not the resource).
+ * in an answer that cannot be read, and a probe that did not leave a row in every table the signed-in create inserted into
+ * (its side row alone is not the resource). Tables that create only updated, such as a session or `last_seen` row touched
+ * by signed-in middleware, are ignored on purpose.
  * Pure over the sealed facts.
  */
 import { createHash } from 'node:crypto'
@@ -137,10 +138,11 @@ function insertedBetween(x: IndexedSnapshot, y: IndexedSnapshot): readonly DbMut
 }
 
 /**
- * The durable rows of the probe alone, in a table the signed-in create wrote and nothing else moved. The probe must have
- * left a new durable row in every table the signed-in create inserted into: a refused sibling write shows only what a
- * refused request leaves, never what an accepted but held one does. A table every request writes counts there as well:
- * it is never the row returned, but a create that skipped it is not the same create.
+ * The durable rows of the probe alone, in a table the signed-in create inserted into and nothing else moved. The probe
+ * must have left a new durable row in every table the signed-in create inserted into: a refused sibling write shows only
+ * what a refused request leaves, never what an accepted but held one does. A table every request inserts into counts there
+ * as well: it is never the row returned, but a create that skipped it is not the same create. Tables the signed-in create
+ * only updated, such as a session or `last_seen` row touched by signed-in middleware, are ignored on purpose.
  */
 function probeRowsOf({ warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads): readonly DbMutatedRow[] {
   const quiet = [
