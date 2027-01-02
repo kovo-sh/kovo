@@ -65,6 +65,8 @@ const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
 export interface AnsweredDial {
   /** Time from its slot to its answer. */
   readonly wireMs: number
+  /** It was on its way together with other requests of the holder of the site (`isInHolderBurst`). */
+  readonly ownBurst: boolean
 }
 
 /** Admission, load-shaping, and circuit-breaker layer of `RequestBroker`. */
@@ -173,8 +175,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const retryAfter = declared.resetSec
       const configured = Math.max(1, meta.configuredRps ?? defaultMaxRpsPerOrigin)
       const routeTemplate = meta.routeTemplate
-      const scope = this.recordRouteThrottle(lane, routeTemplate, retryAfter, now, windowMs)
-      // Self-induced (exclusive burst holder) 429s never pace the shared origin; they only answer an in-flight slot.
+      const scope = this.recordRouteThrottle(
+        lane,
+        routeTemplate,
+        retryAfter,
+        now,
+        windowMs,
+        dial?.ownBurst === true,
+      )
+      // Self-induced (our own burst) 429s never pace the shared origin; they only answer an in-flight slot.
       // A rate-limit probe's own 429 is its evidence: like a self-induced one it never paces the origin.
       const unpaced = scope === 'self_induced' || meta.rawRateLimitProbe === true
       const step = unpaced
@@ -199,7 +208,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const where =
         scope === 'origin' || routeTemplate === undefined
           ? `Target ${origin}`
-          : `Route ${routeScopeLabel(routeTemplate)} on ${origin}${scope === 'self_induced' ? ' (exclusive burst holder)' : ''}`
+          : `Route ${routeScopeLabel(routeTemplate)} on ${origin}${scope === 'self_induced' ? ' (our own burst)' : ''}`
       const rpsNote = `${
         scope === 'origin'
           ? `adaptiveRps=${state.adaptiveRps}/${configured}`
@@ -334,8 +343,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   }
 
   /**
-   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (declared reset, else the doubling circuit backoff; an
-   * exclusive burst holder honors Retry-After only) and decide the blast radius via `resolveThrottleScope`.
+   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (declared reset, else the doubling circuit backoff; our own
+   * burst honors Retry-After only) and decide the blast radius via `resolveThrottleScope`.
    */
   private recordRouteThrottle(
     origin: string,
@@ -343,12 +352,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     retryAfterSec: number | null,
     now: number,
     windowMs: number,
+    ownBurst: boolean,
   ): ThrottleScope {
     this.pruneRouteThrottles(now, windowMs)
-    const exclusiveHolder = this.isOriginExclusivelyHeld(origin)
     if (route === undefined) {
       return resolveThrottleScope({
-        exclusiveHolder,
+        exclusiveHolder: ownBurst,
         routeKnown: false,
         distinctThrottledTemplates: 0,
       })
@@ -362,11 +371,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       consecutive: 0,
     }
     entry.consecutive += 1
-    if (!exclusiveHolder) entry.lastAmbient429At = now
+    if (!ownBurst) entry.lastAmbient429At = now
     const cooldownMs =
       retryAfterSec !== null
         ? retryAfterSec * 1000
-        : exclusiveHolder
+        : ownBurst
           ? 0
           : this.cooldownMs(entry.consecutive)
     // A positive declared reset is authoritative (never extended by an earlier, longer backoff deadline).
@@ -388,7 +397,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         templates.add(t.template)
     }
     const scope = resolveThrottleScope({
-      exclusiveHolder,
+      exclusiveHolder: ownBurst,
       routeKnown: true,
       distinctThrottledTemplates: templates.size,
     })

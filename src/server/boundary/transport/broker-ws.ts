@@ -615,8 +615,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           this.enterOriginQuiesce({
             runKey: wsScopeRunKey,
             origins: [lane],
-            mode: 'EXPLORE_MUTATION',
-            mutating: true,
             leaseToken,
             workerId: hold ? hold.workerId : 'broker:ws',
             signal,
@@ -735,7 +733,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             runId: wsTelemetryRunId,
             storage: grant.storage,
             lane: admissionLane,
-            dial: { wireMs: this.runtime.monotonicNow() - wireStartedAt },
+            dial: { wireMs: this.runtime.monotonicNow() - wireStartedAt, ownBurst: false },
           })
         }
       },

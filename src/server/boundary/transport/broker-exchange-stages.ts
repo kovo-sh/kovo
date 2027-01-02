@@ -2,8 +2,6 @@
  * Request-broker exchange-stage layer: the mutable per-exchange hop state and the stage steps the
  * HTTP exchange hooks use (slot lease, response observation, session refresh, session-end tripwire).
  * Jar + CSRF capture and the redacted result projection live in `./broker-exchange-projection.ts`.
- *
- * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { HostExchangeKind } from '../../core/ids/host-exchange-kind.ts'
@@ -186,10 +184,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         s.hopRouteTemplate,
         scopeRunKey,
         {
-          storage: grant.storage,
-          admissionBudgetMs: s.timeoutMs,
+          ...{ storage: grant.storage, admissionBudgetMs: s.timeoutMs, lane: admissionLane },
           rawRateLimitProbe: req.rawRateLimitProbe === true,
-          lane: admissionLane,
         },
       )
     const slot = await this.admitWithinBudget(
@@ -207,7 +203,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       return slot
     }
     req.slotTurn?.taken()
-    ctx.hop.release = () => (slot.value(), quiesce.release())
+    ctx.hop.release = () => {
+      s.ownBurst = this.isInHolderBurst(quiesce.stamp, scopeRunKey, admissionLane)
+      slot.value()
+      quiesce.release()
+    }
     this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal
     s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // wire clock starts after admission
@@ -458,15 +458,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       runId: s.telemetryRunId,
       storage: grant.storage,
       lane: s.admissionLane,
-      dial: { wireMs: s.wireDeadline.elapsedMs() },
+      dial: { wireMs: s.wireDeadline.elapsedMs(), ownBurst: s.ownBurst },
     })
-    const requestOriginHeader = s.cleanHeaders.origin
     s.obs = observed(
       s.initialOrigin,
       s.url,
       s.response,
       this.options.source ?? 'public response',
-      requestOriginHeader,
+      s.cleanHeaders.origin,
     )
   }
 
