@@ -101,7 +101,7 @@ function run(ledger = new RunSurfaceLedger()) {
     },
     /** The `unsentParams=`, `explored_only=` and `testedBy=` cells of a row. */
     cells: (op: string) =>
-      renderFrontierItem(item(op), 'open')
+      renderFrontierItem(item(op), { kind: 'open' })
         .split('\t')
         .filter(c => /^(unsentParams|explored_only|testedBy)=/.test(c)),
     row: (op: string) => item(op).row,

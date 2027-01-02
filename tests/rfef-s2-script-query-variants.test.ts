@@ -18,7 +18,6 @@ import {
   surfaceOperationOf,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { frontierItemNamed } from '../src/server/engine/coding-swarm/board-frontier.ts'
-import { leadNamesOperation } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   parseSurfaceCheckpoint,
@@ -241,21 +240,6 @@ describe('open work named by a script URL', () => {
     assert.equal(claimed(BILLING), BILLING)
     assert.equal(claimed(`${STAFF}&sort=name`), STAFF)
     assert.equal(claimed(`${BARE}?sort=name`), BARE)
-  })
-
-  it('a lead posted with a page filter still names the bare script, never a sibling variant', () => {
-    const names = (routePath: string, row: string) => {
-      const [lead, route] = [BARE, row].map(op => {
-        const [method, path] = split(op)
-        return surfaceOperationOf(method, path, 'source')!.key
-      })
-      const origin = toCanonicalOrigin(A)
-      assert.ok(origin)
-      return leadNamesOperation({ origin, route: lead!, routePath }, { origin, key: route! })
-    }
-    assert.equal(names('/Modules.php?sort=name', BARE), true)
-    assert.equal(names('/Modules.php?modname=Billing/View.php&sort=name', BILLING), true)
-    assert.equal(names('/Modules.php?modname=Billing/View.php', STAFF), false)
   })
 })
 

@@ -80,7 +80,9 @@ function surface() {
         .flatMap(i => (i.kind === 'operation' && i.tracedSinks.length > 0 ? [i.op.route] : [])),
     line: (op: string) => {
       const found = frontierItemNamed(adapter.frontier(), op)
-      return found.kind === 'found' ? renderFrontierItem(found.item, 'open') : found.reason
+      return found.kind === 'found'
+        ? renderFrontierItem(found.item, { kind: 'open' })
+        : found.reason
     },
     root: () => rootFrontierOf(adapter.tally()),
   }

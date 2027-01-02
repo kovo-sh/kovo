@@ -78,7 +78,7 @@ function surface() {
     cells(op: string): string[] {
       const found = frontierItemNamed(adapter.frontier(), op)
       assert.ok(found.kind === 'found', op)
-      return renderFrontierItem(found.item, 'open')
+      return renderFrontierItem(found.item, { kind: 'open' })
         .split('\t')
         .filter(c => /^(params|unsentParams|unreadRequests|explored_only|testedBy)=/.test(c))
     },
