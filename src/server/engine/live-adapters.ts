@@ -406,13 +406,7 @@ export function buildV9LiveSeam(
       turnsUsed: turns,
       partialReport: Boolean(failedError) || reason !== 'completed',
       runStatus: !markComplete ? 'failed' : isPaused ? 'budget_paused' : 'complete',
-      threatModel: result
-        ? {
-            confirmedOrigins: new Set(
-              result.confirmedFindings.map(f => f.terminal.origin.toLowerCase()),
-            ),
-          }
-        : null,
+      threatModel: result ? 'rank_hosts' : null,
       sweep: {
         exchanges: recordedExchanges,
         completed: !failedError && reason === 'completed',
