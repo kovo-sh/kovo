@@ -10,7 +10,12 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { pinnedNote, updateCommand, updateKovo } from '../packages/cli/src/install-behind.mjs'
+import {
+  earlierKovo,
+  pinnedNote,
+  updateCommand,
+  updateKovo,
+} from '../packages/cli/src/install-behind.mjs'
 import { installUpdate } from '../packages/cli/src/install-update.mjs'
 import { diagnoseSupabaseStart } from '../packages/cli/src/lab-supabase.mjs'
 import { diagnoseFailedUp } from '../packages/cli/src/lab-up-failure.mjs'
@@ -95,6 +100,26 @@ test('a release from npm is updated by npm, and one npx runs by npx', () => {
         // PowerShell's default settings run npm.cmd and npx.cmd, and not npm.ps1 and npx.ps1.
         command: platform === 'win32' ? command.replace(/^np[mx]/, '$&.cmd') : command,
       })
+})
+
+test('a release from before the installer script comes back by npx, or by npm where that takes the place of this Kovo', () => {
+  const global = { installDir: '/usr/lib/node_modules/@kovo-sh/cli/' }
+  const npx = { kind: 'runs_beside', command: 'npx @kovo-sh/cli@0.0.6 up' }
+  const npm = { kind: 'installs', command: 'npm install -g @kovo-sh/cli@0.0.6' }
+  for (const platform of SYSTEMS)
+    for (const [source, extra, { kind, command }] of [
+      [RELEASE, {}, npx],
+      [git('main'), {}, npx],
+      [git(COMMIT), {}, npx],
+      [RELEASE, global, npm],
+    ]) {
+      const line = platform === 'win32' ? command.replace(/^np[mx]/, '$&.cmd') : command
+      const earlier = earlierKovo(install(source, platform, extra), {
+        kind: 'release',
+        tag: 'v0.0.6',
+      })
+      assert.deepEqual(earlier, { kind, name: 'Kovo v0.0.6', command: line })
+    }
 })
 
 test('an install of one commit or one release has no update, on any system, and the text says so', () => {
