@@ -107,7 +107,7 @@ export function failbackFaultKind(
 
 /** Drop (and report) a demotion whose post-expiry recovery held fault-free for one full escalated cooldown. */
 function settle(
-  providerId: string,
+  profileId: string,
   state: FailbackDemotionState,
   now: number,
   events: ProviderFailbackEvent[],
@@ -117,7 +117,7 @@ function settle(
   state.demotion = null
   events.push({
     kind: 'recovered',
-    profileId: providerId,
+    profileId,
     priorConsecutiveFaults: d.consecutiveFaults,
   })
   return null
@@ -130,7 +130,7 @@ function settle(
  */
 export function noteFailbackFaultEpisode(
   policy: ProviderFailbackPolicy | null,
-  providerId: string,
+  profileId: string,
   state: FailbackDemotionState,
   kind: ProviderCircuitFailureKind,
   now: number,
@@ -139,7 +139,7 @@ export function noteFailbackFaultEpisode(
   const fault = failbackFaultKind(kind)
   if (policy === null || fault === null) return []
   const events: ProviderFailbackEvent[] = []
-  const prior = settle(providerId, state, now, events)
+  const prior = settle(profileId, state, now, events)
   const consecutiveFaults = (prior?.consecutiveFaults ?? 0) + 1
   const sticky = consecutiveFaults >= policy.stickyConsecutiveStalls
   const cooldownMs = sticky
@@ -157,7 +157,7 @@ export function noteFailbackFaultEpisode(
   }
   events.push({
     kind: 'demoted',
-    profileId: providerId,
+    profileId,
     fault,
     consecutiveFaults,
     cooldownMs,
@@ -170,14 +170,14 @@ export function noteFailbackFaultEpisode(
 /** Note a served turn: only an attempt sent after the demotion expired is a recovery probe (the reset waits for it). */
 export function noteFailbackSuccess(
   policy: ProviderFailbackPolicy | null,
-  providerId: string,
+  profileId: string,
   state: FailbackDemotionState,
   startedAtMs: number,
   now: number,
 ): ProviderFailbackEvent[] {
   if (policy === null) return []
   const events: ProviderFailbackEvent[] = []
-  const d = settle(providerId, state, now, events)
+  const d = settle(profileId, state, now, events)
   if (d !== null && d.recoveredAtMs === null && startedAtMs >= d.lastFaultAtMs + d.cooldownMs)
     state.demotion = { ...d, recoveredAtMs: now }
   return events

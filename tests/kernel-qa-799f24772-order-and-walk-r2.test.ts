@@ -321,10 +321,10 @@ const ctrl = entry('ex_ctrl', {
   arm: 'control',
   method: 'GET',
   pathAndQuery: PROBE_PATH,
-  status: 401,
+  status: 403,
   timestampMs: 1500,
-  actorPersona: null,
-  json: { error: 'unauthorized' },
+  actorPersona: 'user_b',
+  json: { error: 'forbidden' },
 })
 const probe = entry('ex_probe', {
   arm: 'probe',

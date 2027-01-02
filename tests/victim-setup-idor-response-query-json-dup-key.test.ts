@@ -115,10 +115,10 @@ function run(o: { priorQuery?: string; termQuery?: string }) {
       arm: 'control',
       method: 'GET',
       pq: termPq,
-      status: 401,
+      status: 403,
       ts: 1500,
-      actor: null,
-      json: { error: 'unauthorized' },
+      actor: 'user_b',
+      json: { error: 'forbidden' },
     }),
     ex('ex_probe', {
       arm: 'probe',

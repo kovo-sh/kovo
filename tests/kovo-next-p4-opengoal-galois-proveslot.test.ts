@@ -72,7 +72,11 @@ const rejected = (obligationUnsat?: Unsat): RoundExecutionResult => ({
   reasonCode: 'kernel_reject',
   ...(obligationUnsat ? { obligationUnsat } : {}),
 })
-const confirmed: RoundExecutionResult = { confirmed: true, reasonCode: 'confirmed' }
+const confirmed: RoundExecutionResult = {
+  confirmed: true,
+  reasonCode: 'confirmed',
+  receipt: { decidingExchangeId: 'x1' },
+}
 
 function brokerTable(sends: DischargerTactic[], only: DischargerTactic): DischargerTable {
   const entries = HOST_TACTICS.map(t => [

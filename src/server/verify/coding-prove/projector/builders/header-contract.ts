@@ -225,12 +225,12 @@ export const settle: ProjectorSettle<HeaderContractEvidence> = ctx => {
     const browserExecWitness = witness.kind === 'cors_read' ? witness.witness : null
     const verdict = judge(core, { ...arms.sealed, mode: arms.mode, browserExecWitness })
     const ids = [variant.exchangeId, control.exchangeId]
-    return relayHeaderContract(verdict, variant.path, arms.mode, ids, witnessGap)
+    return relayHeaderContract(verdict, variant, arms.mode, ids, witnessGap)
   }
   const browserNavWitness = witness.kind === 'live_nav' ? witness.witness : null
   const verdict = judge(core, { ...arms.sealed, mode: arms.mode, browserNavWitness })
   const ids = [control.exchangeId, variant.exchangeId]
-  return relayHeaderContract(verdict, variant.path, arms.mode, ids, witnessGap)
+  return relayHeaderContract(verdict, variant, arms.mode, ids, witnessGap)
 }
 
 /** The kernel's verdict on `input`, captured through the family's KIS codec. */
@@ -311,7 +311,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
     adjudicateRoundProbe(state, { exchangeId: variantPage }, state.exchanges)
     return relayHeaderContract(
       judge(core, pages.input),
-      pages.variantPath,
+      { path: pages.variantPath, exchangeId: variantPage },
       mode,
       pages.exchangeIds,
       '',
@@ -342,14 +342,14 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
 
 function relayHeaderContract(
   v: ReturnType<typeof evaluateHeaderContract>,
-  /** The variant's request path (the settlement's path template source). */
-  variantPath: string,
+  /** The variant: the request a confirmation names. */
+  variant: Pick<RecordedProveExchange, 'path' | 'exchangeId'>,
   vulnClass: HeaderContractMode,
   exchangeIds: readonly string[],
   /** Host diagnostics (a missing browser witness, a submit-nav cue; `''` when none), appended to the rejection hint. */
   witnessGap: string,
 ): RoundExecutionResult {
-  const pathTemplate = normalizePathTemplate(variantPath)
+  const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
     const rejected = rejectedSettlement(
       pathTemplate,
@@ -364,6 +364,7 @@ function relayHeaderContract(
     mode: v.subRule,
     vulnClass,
     evidence: v.evidence,
+    decidingExchangeId: variant.exchangeId,
     exchangeIds: [...exchangeIds],
   })
 }

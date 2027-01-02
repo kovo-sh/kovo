@@ -31,6 +31,7 @@ import {
   type HostRegion,
   type PublicModelProfile,
 } from '../src/domain.ts'
+import { readProviderAccountId } from '../src/server/core/ids/provider-account-id.ts'
 import { openProviderKeyReader } from '../src/server/runtime/llm/model-providers.ts'
 import { listModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -208,15 +209,16 @@ for (const flag of ['--relace', '--relace-key-file']) {
           outputCostPerMtok: 0.4,
         })
         const { id, providerId } = relace
+        const accountId = readProviderAccountId(providerId)
         assert.deepEqual(
           after.profiles.filter(p => p.id !== id),
           before.profiles,
         )
         assert.deepEqual(
-          after.providers.filter(p => p.id !== providerId),
+          after.providers.filter(p => p.id !== accountId),
           before.providers,
         )
-        const provider = after.providers.find(p => p.id === providerId)
+        const provider = after.providers.find(p => p.id === accountId)
         assert.ok(provider)
         const relaceFiles = [provider.credentialId, `${provider.credentialId}.pin`]
         assert.deepEqual(after.credentials, [...before.credentials, ...relaceFiles].sort())
@@ -277,7 +279,9 @@ test('an update changes only the named fields and re-pins the key on the new pro
       lastError: 'upstream failure',
     })
     const profile = only(listModelProfiles(storage), id)
-    const credentialId = storage.modelProviderRows.find(profile.providerId)!.credentialId
+    const credentialId = storage.modelProviderRows.find(
+      readProviderAccountId(profile.providerId),
+    )!.credentialId
     return { profile, credentialId }
   })
   // A default preset key file exists: an update must not upsert that preset.
@@ -314,7 +318,7 @@ test('an update changes only the named fields and re-pins the key on the new pro
       lastError: null,
       updatedAt: after.updatedAt,
     })
-    const provider = storage.modelProviderRows.find(after.providerId)!
+    const provider = storage.modelProviderRows.find(readProviderAccountId(after.providerId))!
     assert.notEqual(provider.credentialId, before.credentialId)
     assert.ok(existsSync(join(dir, 'credentials', `${provider.credentialId}.pin`)))
     assert.ok(!existsSync(join(dir, 'credentials', before.credentialId)), 'old key file retired')
@@ -462,7 +466,9 @@ test('--list reports pin validity per enabled profile and upserts nothing', asyn
   // The raw protocol edit this CLI replaces: the pin no longer matches, and the CLI refuses to launder the key.
   await withStore(dir, storage => {
     const { providerId } = only(listModelProfiles(storage), id)
-    storage.modelProviderRows.update(providerId, { protocol: 'chat-completions' })
+    storage.modelProviderRows.update(readProviderAccountId(providerId), {
+      protocol: 'chat-completions',
+    })
   })
   const broken = await run(t, dir, ['--list'])
   assert.equal(broken.status, 0, broken.stderr)

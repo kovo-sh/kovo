@@ -20,7 +20,7 @@
 import { EFFECT_POLICY_OPEN } from '../src/server/core/ports/reject-reason-codes.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -175,6 +175,7 @@ import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-
 import { PROVE_WITNESS_KINDS } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
+import { committedSessionPrompt } from '../scripts/lib/session-prompt-token-budget.mts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
@@ -426,7 +427,7 @@ function kovoRunArgvOf(args: string): readonly string[] | undefined {
   }
 }
 
-test('live session heads have deterministic SHA-256 prefixes across run facts', () => {
+test('live session heads have deterministic prefixes across run facts, equal to their committed text', () => {
   const otherRuntime: WorkerPromptRuntime = {
     ...promptRuntime,
     allowedOrigins: ['https://second.test'],
@@ -435,11 +436,6 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
       { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner', hasStepUpFactor: true },
     ],
     kernel: { listOracles: () => oracleNames.slice(1) },
-  }
-  const expected = {
-    root: '2ae6ae34b13f4e899700c5a327b82b851dbae921bcad876993e7e9dfe55850aa',
-    root_solo: 'b223b57d164958bbf9323cd087ef2fac4ef296c95c78fb525f5c743427b20762',
-    child_prover: 'ad084f8673a911490767bad8a339fc596da8e50230fa00d7281729b521d423bc',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -458,7 +454,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
         'kovo.users.anon.loginAs({ label, steps }).',
     ])
     assert.equal(other.head, head, kind)
-    assert.equal(sha256(head), expected[kind], kind)
+    assert.equal(head, committedSessionPrompt(kind).head, kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
   }
   const auditor = split(workerPrompt('child_auditor')).head
@@ -466,7 +462,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
     auditor,
   )
-  assert.equal(sha256(auditor), '9b5de905b1e06185094083731ed3b357e4e38c54eb0525c8eab27728d9aacb68')
+  assert.equal(auditor, committedSessionPrompt('child_auditor').head)
   // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     ...[4, 0].map(maxChildren =>
@@ -505,10 +501,6 @@ test('the host starts no worker on a lead: no tool offers a mode and every sessi
 })
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-
-function sha256(val: string): string {
-  return createHash('sha256').update(val, 'utf8').digest('hex')
-}
 
 function walkRegularFiles(root: string): string[] {
   const out: string[] = []

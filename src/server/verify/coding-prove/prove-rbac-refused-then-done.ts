@@ -26,6 +26,7 @@ import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { authzRoundFacts, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import type { ConfirmedRoundReceipt } from './settlement-result.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
 /** The settlement deps a refused-then-done verdict needs (the RBAC settlement deps satisfy it structurally). */
@@ -71,7 +72,7 @@ export type RbacRefusedThenDone =
       /** The judged refusal's own route (the kernel evidence's operation), never the probe that routed here. */
       readonly pathTemplate: string
       readonly reasonCode: string
-      readonly receipt: Readonly<Record<string, unknown>>
+      readonly receipt: ConfirmedRoundReceipt
     }
 
 const NO_CHOREOGRAPHY: RbacRefusedThenDone = Object.freeze({ kind: 'no_choreography' })
@@ -287,6 +288,7 @@ export function settleRefusedThenDone(
               effect.siblingAfterReadId,
             ]
           : [d.exchangeId, replay.exchangeId, end.exchangeId],
+      decidingExchangeId: d.exchangeId,
       exchangeIds: exchanges.map(e => e.exchangeId),
     },
   }

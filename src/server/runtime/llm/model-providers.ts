@@ -24,6 +24,12 @@ import {
   readCredentialKey,
 } from '../../core/fs/credential-file.ts'
 import { writeFileDurable } from '../../core/fs/durable-file.ts'
+import {
+  newProviderAccountId,
+  providerAccountIdText,
+  readProviderAccountId,
+  type ProviderAccountId,
+} from '../../core/ids/provider-account-id.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
 import { redact } from '../../redact.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
@@ -212,7 +218,11 @@ function providerNameForEndpoint(endpoint: string): string {
   }
 }
 
-function uniqueProviderName(storage: Store, requested: string, excludeId: string | null): string {
+function uniqueProviderName(
+  storage: Store,
+  requested: string,
+  excludeId: ProviderAccountId | null,
+): string {
   const base = requested.trim().slice(0, 150)
   const taken = new Set(
     storage.modelProviderRows
@@ -232,7 +242,7 @@ function uniqueProviderName(storage: Store, requested: string, excludeId: string
  */
 function replaceProviderKey(
   storage: Store,
-  providerId: string,
+  accountId: ProviderAccountId,
   nextOf: (current: ModelProviderRow) => {
     name: string
     endpoint: string
@@ -241,16 +251,16 @@ function replaceProviderKey(
   },
   writeAlso: () => void = () => {},
 ): void {
-  const planned = nextOf(requireProvider(storage, providerId))
+  const planned = nextOf(requireProvider(storage, accountId))
   const minted = mintProviderCredential(storage, planned.key, planned.endpoint, planned.protocol)
   const replaced = commitWithCredential(storage, minted, () => {
     // Re-read inside the transaction: the row this commit replaces, not a snapshot taken before an `await`.
-    const current = requireProvider(storage, providerId)
+    const current = requireProvider(storage, accountId)
     const next = nextOf(current)
     // The minted key file is pinned to the planned endpoint + protocol: never bind it to another host.
     if (next.endpoint !== planned.endpoint || next.protocol !== planned.protocol)
       throw new Error('That model provider changed while saving. Reload settings and try again.')
-    storage.modelProviderRows.update(providerId, {
+    storage.modelProviderRows.update(accountId, {
       name: next.name,
       endpoint: next.endpoint,
       protocol: next.protocol,
@@ -260,7 +270,7 @@ function replaceProviderKey(
       keyHealthAt: null,
       updatedAt: Date.now(),
     })
-    storage.modelProfileRows.resetHealthForProvider(providerId)
+    storage.modelProfileRows.resetHealthForProvider(accountId)
     writeAlso()
     return current.credentialId
   })
@@ -282,8 +292,8 @@ export type ProviderResolution =
  * shape (which reuses the provider holding that exact key or creates one; it never replaces a stored key).
  */
 export type ModelProviderRef =
-  | { readonly kind: 'provider'; readonly providerId: string }
-  | { readonly kind: 'rotate'; readonly providerId: string; readonly key: string }
+  | { readonly kind: 'provider'; readonly providerId: ProviderAccountId }
+  | { readonly kind: 'rotate'; readonly providerId: ProviderAccountId; readonly key: string }
   | {
       readonly kind: 'endpoint'
       readonly endpoint: string
@@ -360,7 +370,7 @@ export function planModelProvider(
 export function commitModelWithProvider(
   storage: Store,
   plan: ProviderPlan,
-  writeProfile: (providerId: string) => void,
+  writeProfile: (accountId: ProviderAccountId) => void,
 ): ProviderResolution {
   switch (plan.kind) {
     case 'use': {
@@ -375,7 +385,7 @@ export function commitModelWithProvider(
           provider.protocol,
         )
       commitWithCredential(storage, null, () => writeProfile(provider.id))
-      return { kind: plan.resolution, providerId: provider.id }
+      return { kind: plan.resolution, providerId: providerAccountIdText(provider.id) }
     }
     case 'rotate': {
       const { provider } = plan
@@ -385,22 +395,22 @@ export function commitModelWithProvider(
         current => ({ ...current, key: plan.key }),
         () => writeProfile(provider.id),
       )
-      return { kind: 'rotated', providerId: provider.id }
+      return { kind: 'rotated', providerId: providerAccountIdText(provider.id) }
     }
     case 'create': {
-      const providerId = randomUUID()
+      const accountId = newProviderAccountId()
       const minted = mintProviderCredential(storage, plan.key, plan.endpoint, plan.protocol)
       commitWithCredential(storage, minted, () => {
-        storage.modelProviderRows.insert(providerId, {
+        storage.modelProviderRows.insert(accountId, {
           name: uniqueProviderName(storage, providerNameForEndpoint(plan.endpoint), null),
           endpoint: plan.endpoint,
           protocol: plan.protocol,
           credentialId: minted.credentialId,
           updatedAt: Date.now(),
         })
-        writeProfile(providerId)
+        writeProfile(accountId)
       })
-      return { kind: 'created', providerId }
+      return { kind: 'created', providerId: providerAccountIdText(accountId) }
     }
     default:
       return assertNeverPlan(plan)
@@ -422,11 +432,11 @@ function keyHealthOf(storage: Store, row: ModelProviderRow): ProviderKeyHealth {
 
 function setProviderKeyHealth(
   storage: Store,
-  providerId: string,
+  accountId: ProviderAccountId,
   health: { state: 'ok' } | { state: 'rejected' | 'no_credit'; error: string },
 ): void {
   storage.modelProviderRows.setKeyHealth(
-    providerId,
+    accountId,
     health.state === 'ok'
       ? { keyHealth: 'ok', keyError: null, keyHealthAt: Date.now() }
       : {
@@ -454,13 +464,13 @@ export function recordProviderKeyFailure(
 /** `recordProviderKeyFailure` for a provider whose stored key failed (the model sheet's connection test). */
 export function recordProviderKeyFailureOn(
   storage: Store,
-  providerId: string,
+  accountId: ProviderAccountId,
   kind: ProviderFailureCode | null,
   message: string,
 ): void {
   const state = kind === 'auth' ? 'rejected' : kind === 'quota' ? 'no_credit' : null
-  if (state === null || !storage.modelProviderRows.find(providerId)) return
-  setProviderKeyHealth(storage, providerId, { state, error: message })
+  if (state === null || !storage.modelProviderRows.find(accountId)) return
+  setProviderKeyHealth(storage, accountId, { state, error: message })
 }
 
 /** A successful call through the model proves the provider key works again. */
@@ -478,34 +488,34 @@ export function recordProviderKeySuccess(storage: Store, profileId: string): voi
  */
 export function recordProviderKeyCheck(
   storage: Store,
-  providerId: string,
+  accountId: ProviderAccountId,
   credentialId: string,
   check: ProviderKeyCheck,
 ): void {
-  const provider = storage.modelProviderRows.find(providerId)
+  const provider = storage.modelProviderRows.find(accountId)
   if (!provider || provider.credentialId !== credentialId) return
   switch (check.kind) {
     case 'unchecked':
       return
     case 'ok':
-      return setProviderKeyHealth(storage, providerId, { state: 'ok' })
+      return setProviderKeyHealth(storage, accountId, { state: 'ok' })
     case 'rejected':
     case 'no_credit':
-      return setProviderKeyHealth(storage, providerId, { state: check.kind, error: check.error })
+      return setProviderKeyHealth(storage, accountId, { state: check.kind, error: check.error })
   }
 }
 
 // --- Provider RPCs ----------------------------------------------------------------------------------------------
 
 export function listModelProviders(storage: Store = defaultStore()): PublicModelProvider[] {
-  const modelsByProvider = new Map<string, Array<{ id: string; name: string }>>()
+  const modelsByProvider = new Map<ProviderAccountId, Array<{ id: string; name: string }>>()
   for (const profile of storage.modelProfileRows.list()) {
     const models = modelsByProvider.get(profile.providerId) ?? []
     models.push({ id: profile.id, name: profile.name })
     modelsByProvider.set(profile.providerId, models)
   }
   return storage.modelProviderRows.list().map(row => ({
-    id: row.id,
+    id: providerAccountIdText(row.id),
     name: row.name,
     endpoint: row.endpoint,
     protocol: row.protocol,
@@ -520,8 +530,8 @@ export type ProviderSaveResult =
   | { readonly kind: 'renamed'; readonly providerId: string }
   | { readonly kind: 'rotated'; readonly providerId: string; readonly models: number }
 
-function requireProvider(storage: Store, providerId: string): ModelProviderRow {
-  const provider = storage.modelProviderRows.find(providerId)
+function requireProvider(storage: Store, accountId: ProviderAccountId): ModelProviderRow {
+  const provider = storage.modelProviderRows.find(accountId)
   if (!provider)
     throw new Error('That model provider no longer exists. Reload settings and try again.')
   return provider
@@ -537,10 +547,10 @@ export function saveModelProvider(
 ): ProviderSaveResult {
   const data = providerSaveInput.parse(input)
   if (!data.id) {
-    const providerId = randomUUID()
+    const accountId = newProviderAccountId()
     const minted = mintProviderCredential(storage, data.key, data.endpoint, data.protocol)
     commitWithCredential(storage, minted, () =>
-      storage.modelProviderRows.insert(providerId, {
+      storage.modelProviderRows.insert(accountId, {
         name: uniqueProviderName(storage, data.name, null),
         endpoint: data.endpoint,
         protocol: data.protocol,
@@ -548,15 +558,15 @@ export function saveModelProvider(
         updatedAt: Date.now(),
       }),
     )
-    return { kind: 'created', providerId }
+    return { kind: 'created', providerId: providerAccountIdText(accountId) }
   }
-  const provider = requireProvider(storage, data.id)
+  const provider = requireProvider(storage, readProviderAccountId(data.id))
   const name = uniqueProviderName(storage, data.name, provider.id)
   if (!data.key) {
     if (!sameEndpoint(provider, data.endpoint, data.protocol))
       throw new Error('Changing a provider endpoint or protocol requires re-entering the API key.')
     storage.modelProviderRows.update(provider.id, { name, updatedAt: Date.now() })
-    return { kind: 'renamed', providerId: provider.id }
+    return { kind: 'renamed', providerId: providerAccountIdText(provider.id) }
   }
   replaceProviderKey(storage, provider.id, () => ({
     name,
@@ -566,7 +576,7 @@ export function saveModelProvider(
   }))
   return {
     kind: 'rotated',
-    providerId: provider.id,
+    providerId: providerAccountIdText(provider.id),
     models: storage.modelProfileRows.listByProvider(provider.id).length,
   }
 }
@@ -577,11 +587,11 @@ export function rotateModelProviderKey(
   storage: Store = defaultStore(),
 ): Extract<ProviderSaveResult, { kind: 'rotated' }> {
   const data = providerRotateKeyInput.parse(input)
-  const provider = requireProvider(storage, data.providerId)
+  const provider = requireProvider(storage, readProviderAccountId(data.providerId))
   replaceProviderKey(storage, provider.id, current => ({ ...current, key: data.key }))
   return {
     kind: 'rotated',
-    providerId: provider.id,
+    providerId: providerAccountIdText(provider.id),
     models: storage.modelProfileRows.listByProvider(provider.id).length,
   }
 }
@@ -601,12 +611,12 @@ export function removeModelProvider(
   storage: Store = defaultStore(),
 ): ProviderRemoveResult {
   const data = providerRemoveInput.parse(input)
-  const provider = requireProvider(storage, data.providerId)
+  const provider = requireProvider(storage, readProviderAccountId(data.providerId))
   const models = storage.modelProfileRows.listByProvider(provider.id).map(model => model.name)
   if (models.length > 0) {
     return {
       kind: 'in_use',
-      providerId: provider.id,
+      providerId: providerAccountIdText(provider.id),
       models,
       message:
         `Provider "${provider.name}" is still used by ${models.length} model${models.length === 1 ? '' : 's'} ` +
@@ -617,5 +627,5 @@ export function removeModelProvider(
   const credentialId = assertSafeCredentialId(provider.credentialId)
   storage.modelProviderRows.delete(provider.id)
   retireCredential(storage, credentialId)
-  return { kind: 'removed', providerId: provider.id }
+  return { kind: 'removed', providerId: providerAccountIdText(provider.id) }
 }

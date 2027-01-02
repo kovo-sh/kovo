@@ -40,6 +40,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { withHintLine } from './settlement-result.ts'
 import type { IdentityBindingInput } from '../../kernel/index.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 
@@ -165,7 +166,7 @@ export function settleIdentityBindingCall(
   core.onCounter?.('coding_prove.identity_binding.credential_free_rerouted')
   const steps = unsigned.map(ex => stepOf(state.exchanges, ex!)).join(', ')
   const reroute = `${steps} sent no credential: ${CREDENTIAL_FREE_REROUTE}`
-  return { ...result, hint: result.hint ? `${result.hint}\n${reroute}` : reroute }
+  return withHintLine(result, reroute)
 }
 
 /** Neither a signed-in persona nor a credential header the script set itself. */
@@ -253,6 +254,7 @@ function settleIdentityBindingArms(
     mechanism: verdict.mechanism,
     vulnClass: 'auth_bypass',
     evidence: verdict.evidence,
+    decidingExchangeId: probe.exchangeId,
     exchangeIds: [premise.mint.mintExchangeId, probe.exchangeId, afterRead.exchangeId],
   })
 }

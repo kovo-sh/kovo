@@ -68,8 +68,7 @@ async function settleAnonymousRead(
     input: { ...input, mode: MISSING_AUTH_READ_MODE },
   })
   if (!settled.confirmed) return settled
-  return buffer.relay(settled, r => ({
-    ...r,
-    receipt: { ...r.receipt, vulnClass: 'missing_authentication' },
-  }))
+  return buffer.relay(settled, r =>
+    r.confirmed ? { ...r, receipt: { ...r.receipt, vulnClass: 'missing_authentication' } } : r,
+  )
 }

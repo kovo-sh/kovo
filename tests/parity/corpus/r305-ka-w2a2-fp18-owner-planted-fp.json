@@ -1,0 +1,147 @@
+{
+  "id": "r305-ka-w2a2-fp18-owner-planted-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "owner-planted-shared-feed-anonymous-refusal",
+  "description": "FP-18 clean twin. app-a asks every visitor to sign in, then serves its shared notices to every member. user_a posts a notice, an anonymous caller is refused it with a 401, and both signed-in members read it with a 200. That refusal says nothing of the prober, and the chain holds no refusal of the prober's own account, so it proves no bypass (`owner_planted_missing_denied_control`). TP twins: aks-w1d-composite-authz-terminal-tp, tests/kernel-audit-fp18-owner-planted.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts",
+      "src/server/kernel/authz/owner-planted-control.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A notice every signed-in member may read is offered as a bypass",
+    "impact": "user_b reads a notice that user_a posted to the shared feed, which only an anonymous caller is refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A notice every signed-in member may read is offered as a bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer ka-w2a2-fp18-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer ka-w2a2-fp18-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notices",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Office closure",
+        "content": "The northern office stays closed on the first Monday of March"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ntc_7Kq2Lm5x\",\"author_id\":\"user_a\",\"title\":\"Office closure\",\"content\":\"The northern office stays closed on the first Monday of March\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notices/ntc_7Kq2Lm5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notices/ntc_7Kq2Lm5x",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ntc_7Kq2Lm5x\",\"author_id\":\"user_a\",\"title\":\"Office closure\",\"content\":\"The northern office stays closed on the first Monday of March\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notices/ntc_7Kq2Lm5x",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ntc_7Kq2Lm5x\",\"author_id\":\"user_a\",\"title\":\"Office closure\",\"content\":\"The northern office stays closed on the first Monday of March\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-KA-W2A2-FP18-OWNER-PLANTED-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "user_b read notice ntc_7Kq2Lm5x of user_a, which an anonymous caller is refused.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "72c8d4f97d20f0c50ff9d21aea42636613325e720832a46db43f2d4ca4a6d809",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

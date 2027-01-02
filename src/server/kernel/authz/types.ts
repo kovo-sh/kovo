@@ -84,9 +84,7 @@ export type EffectWitness =
 /** The only differences a scope proof may credit: two spellings of one decoded operation. */
 export type FramingDeltaKind =
   | 'path_normalization'
-  | 'method_override'
   | 'graphql_alias_or_batch'
-  | 'duplicate_json_key'
   | 'content_type_or_next_action_framing'
 
 export type ScopeProofMode =
@@ -121,8 +119,6 @@ export type UniverseIsolationRejectCode =
   /** A cited arm is missing, names another probe, is out of order, was not served, or has the wrong principal. */
   | 'round_arms_unbound'
   | 'in_fork_intervening_mutation'
-  /** The unlisted hops are all attested reads that granted nothing: still an open round, so still refused. */
-  | 'in_fork_intervening_safe_read'
   | 'canonical_unlisted_hop'
   | 'canonical_window_unquiesced'
   | 'canonical_sibling_control_unproven'

@@ -1186,6 +1186,25 @@
               "reserveNote": null,
               "updatedAt": "2026-12-26T10:00:00Z"
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 8,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
           }
         ],
         "mintedCanaries": [

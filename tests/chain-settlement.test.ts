@@ -55,7 +55,7 @@ const REJECTED: RoundExecutionResult = Object.freeze({
 const CONFIRMED: RoundExecutionResult = Object.freeze({
   confirmed: true,
   reasonCode: 'kernel_confirmed',
-  receipt: Object.freeze({ exchangeIds: ['single-hop:x1'] }),
+  receipt: Object.freeze({ decidingExchangeId: 'single-hop:x1', exchangeIds: ['single-hop:x1'] }),
 })
 
 const ORACLE = 'bfla'

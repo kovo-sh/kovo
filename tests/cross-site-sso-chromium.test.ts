@@ -529,6 +529,9 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
     // The broker saw the token in an answer of this run: no callback artifact was presented as a bearer.
     assert.equal(out.admitted, 0)
     assert.ok(out.counters.includes('coding_prove.browser_sso.derived_credential_confirmed'))
+    // The finding names the redemption (`POST /oauth/exchange`), never the profile read it unlocked.
+    assert.equal(out.result.probeMethod, 'POST')
+    assert.equal(out.result.pathTemplate, '/oauth/exchange')
   })
 
   test('3A clean twin: a registered callback origin never hands the token cross-site (0 FP)', async t => {

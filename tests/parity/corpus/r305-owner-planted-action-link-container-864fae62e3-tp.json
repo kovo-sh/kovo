@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "independent_review",
   "archetype": "owner-planted-action-link-container",
-  "description": "Noisy twin of the action-link container bypass. The create answers an action link of the invoice itself (`/api/invoices/<id>/shares`), the owner shares another invoice (`POST /api/shares`), and a member of another tenant reads this one, which nobody shared.",
+  "description": "Noisy twin of the action-link container bypass. The create answers an action link of the invoice itself (`/api/invoices/<id>/shares`), the owner shares another invoice (`POST /api/shares`), and a member of another tenant reads this one, which nobody shared. FP-18: the chain holds no refusal of the prober's own account, only an anonymous 401, which a feed every signed-in member may read answers too. So the kernel leaves it unproven (`owner_planted_missing_denied_control`).",
   "covers": {
     "files": [
       "src/server/kernel/authz/owner-planted-control.ts"
@@ -35,7 +35,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

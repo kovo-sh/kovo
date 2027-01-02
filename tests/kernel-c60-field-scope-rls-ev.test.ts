@@ -129,7 +129,7 @@ test('a cut public response is unobserved (never confirms, never an observed ano
   const base = tpInput(UNSTAMPED_TP)
   const anon: RawFactExchangeInput = {
     exchangeId: 'anon_cut',
-    seq: 7,
+    seq: 8,
     origin: 'http://127.0.0.1:4410',
     method: 'GET',
     pathAndQuery: '/api/employees/emp-42',

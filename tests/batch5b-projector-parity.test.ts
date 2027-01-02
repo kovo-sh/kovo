@@ -217,7 +217,11 @@ describe('sealed round guards', () => {
     const unbacked = /soundness contract violated: verify\.prove\.pre_kernel_never_confirmed/
     assert.throws(() => buffer.seal(result(true, 'kernel_confirmed')), unbacked)
     const refuted = buffer.settle(() => result(false, 'kernel_verdict'))
-    const upgraded = buffer.relay(refuted, r => ({ ...r, confirmed: true }))
+    const upgraded = buffer.relay(refuted, r => ({
+      ...r,
+      confirmed: true,
+      receipt: { decidingExchangeId: 'x1' },
+    }))
     assert.throws(() => buffer.seal(upgraded), unbacked)
   })
 })
