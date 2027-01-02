@@ -8,9 +8,9 @@
 import assert from 'node:assert/strict'
 import { before, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
 import { ACCOUNT, FORM, signInAt } from '../helpers/form-login-driver.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 
 // A missing browser fails here, by name, and not as a sign-in that did not work.
 before(async () => {
@@ -104,8 +104,8 @@ test('an app that refuses the token of an accepted password is told as that, not
     if (!me.ok) return void localStorage.clear()`
   const { app, gateway } = await supabaseApp(t, ANON, { access, then })
   const refused = await signInAt(app, { gateway, timeoutMs: 1_500 })
-  assert.ok(refused instanceof PersonaAuthError, String(refused))
-  assert.equal(refused.code, 'AUTH_FAILED', refused.message)
+  assert.ok(refused instanceof SignInFailed, String(refused))
+  assert.equal(refused.kind, 'not_completed', refused.message)
   const { host } = new URL(gateway.origin)
   assert.ok(refused.message.startsWith(`${host} accepted the password, and the app did not finish`))
   assert.match(refused.message, /To GET http:\S+\/api\/me, .* the app answered HTTP 403\./)
@@ -120,7 +120,7 @@ test('an app that refuses the token of an accepted password is told as that, not
 test('a page built with the service_role key does not sign in', async t => {
   const { app, gateway, seen } = await supabaseApp(t, SERVICE_ROLE)
   const refused = await signInAt(app, { gateway, timeoutMs: 1_500 })
-  assert.ok(refused instanceof PersonaAuthError, String(refused))
+  assert.ok(refused instanceof SignInFailed, String(refused))
   assert.match(refused.message, /^Kovo blocked a request .*\/auth\/v1\/token \(it was signed with/)
   assert.deepEqual(seen, [])
 })
@@ -128,8 +128,8 @@ test('a page built with the service_role key does not sign in', async t => {
 test('an account without the gateway among its origins is told so, and never that its password is wrong', async t => {
   const { app, gateway, seen } = await supabaseApp(t, ANON)
   const refused = await signInAt(app, { timeoutMs: 1_500 })
-  assert.ok(refused instanceof PersonaAuthError, String(refused))
-  assert.equal(refused.code, 'AUTH_FAILED')
+  assert.ok(refused instanceof SignInFailed, String(refused))
+  assert.equal(refused.kind, 'not_completed')
   assert.match(refused.message, /^Kovo did not let the sign-in page send the credentials to http/)
   assert.doesNotMatch(refused.message, /rejected|CAPTCHA|Kovo problem/)
   const [blocked] = refused.observation?.blockedRequests ?? []

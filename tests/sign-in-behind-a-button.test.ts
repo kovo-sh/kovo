@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 /** The limit of a real sign-in step: the whole search for the control ends within it. */
@@ -67,9 +67,9 @@ async function signIn(
 }
 
 /** The sign-in failed as something Kovo could not do, not as an account the app refused. */
-function failure(ended: Awaited<ReturnType<typeof signIn>>['ended']): PersonaAuthError {
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+function failure(ended: Awaited<ReturnType<typeof signIn>>['ended']): SignInFailed {
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   return ended
 }
 

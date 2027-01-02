@@ -20,6 +20,7 @@ import type { PlaywrightStorageState } from '../src/server/boundary/auth/browser
 import { createBrowserSessionPersona } from '../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'https://app.refresher-owner.example'
 
@@ -33,7 +34,7 @@ class HeldLoginManager extends PersonaAuthManager {
     _projectId: string,
     personaId: string,
     signal?: AbortSignal,
-  ): Promise<AuthenticateResult> {
+  ): ReturnType<PersonaAuthManager['authenticatePersona']> {
     return new Promise<AuthenticateResult>((resolve, reject) => {
       this.logins.push({
         signal,
@@ -50,7 +51,7 @@ class HeldLoginManager extends PersonaAuthManager {
           }),
         reject: () => reject(new Error('persona login endpoint returned 401')),
       })
-    })
+    }).then(ok)
   }
 }
 

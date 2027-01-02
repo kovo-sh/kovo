@@ -27,6 +27,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -682,7 +683,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
       await Promise.race([allExpiredSeen, new Promise<void>(r => setTimeout(r, 120))])
       await new Promise<void>(r => setTimeout(r, 25))
       commitPersonaSessionSnapshot(resolvedA.sessionPath!, rotatedSession)
-      return rotatedSession
+      return ok(rotatedSession)
     },
   })
   execution.personaAuth.registerSession('stable_runb', {

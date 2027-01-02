@@ -40,6 +40,8 @@ const FORMLESS_BUTTON = LOGIN_AFFORDANCES.formlessSubmitControls.at(-1)
 export interface PageScript {
   readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
   readonly cookies: Cookies | (() => Cookies)
+  /** What the browser's first opening of the sign-in page is answered with; without it the page just opens. */
+  readonly opened?: () => Answer | null
   readonly oneTimeCode?: true | 'segmented'
   readonly formless?: true
   /** The page signs in at the lab's Firebase first, through Kovo's own router (`scripted-firebase-service.ts`). */
@@ -199,7 +201,13 @@ export function scriptedSignInBrowser(
     let atErrorPage = false
     const page: AuthBrowserPage = {
       goto: async url => {
-        if (!signedIn || !script.staysOpen) return null
+        if (!signedIn) {
+          const first = script.opened?.() ?? null
+          if (first === null) return null
+          const { status, headers = {} } = first
+          return { url: () => url, status: () => status, headers: () => headers }
+        }
+        if (!script.staysOpen) return null
         const answer = script.staysOpen.openedAgain()
         atErrorPage = 'unanswered' in answer
         if (!('unanswered' in answer)) return void tell(url, answer, true)

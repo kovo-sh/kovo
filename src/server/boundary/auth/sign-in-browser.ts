@@ -194,3 +194,11 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
     throw error
   }
 }
+
+/**
+ * The one browser of the sign-in now: the search for a provider's control opens a fresh one for each control it follows. A closed
+ * one stays here until the next one is open: a failure is described by it. `wroteBefore`: a write left in one before it.
+ */
+export type Browsing =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'opened'; readonly browser: SignInBrowser; readonly wroteBefore: boolean }

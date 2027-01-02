@@ -33,6 +33,7 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -305,7 +306,7 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
   t.after(() => manager.stopAll())
 
   // Authenticate triggers rotation #2 -> mintedJwts[1] & mintedCookies[1]
-  const authRes = await manager.authenticatePersona(store, project.id, created.id)
+  const authRes = succeeded(await manager.authenticatePersona(store, project.id, created.id))
   assert.equal(authRes.adapterUsed, 'browser_session')
   assert.equal(authRes.headerType, 'bearer')
   assert.ok(typeof authRes.refresh === 'function')

@@ -10,11 +10,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mock, test, type TestContext } from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
-import {
-  PersonaAuthError,
-  PersonaRateLimitedError,
-  PersonaUnreachableError,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { PersonaSessionRenewer } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { FailedRenewal } from '../src/server/boundary/auth/sign-in-failure.ts'
 import { BrowserRefreshAbortedError } from '../src/server/boundary/auth/refresh-abort.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -23,6 +21,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 import { ScriptedSignInManager, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const PROVIDER = 'https://idp.example.test'
 const START = 1_800_000_000_000
@@ -105,19 +104,22 @@ async function openPage(t: TestContext) {
   const afterSignIn = {
     ...{ kind: 'keep_open' as const, until: stop.signal, changedByRun: () => false },
   }
-  const { refresh } = await manager.authenticatePersona(
-    ...([store, projectId, personaId, undefined, undefined] as const),
-    { afterSignIn },
+  const { refresh } = succeeded(
+    await manager.authenticatePersona(
+      ...([store, projectId, personaId, undefined, undefined] as const),
+      { afterSignIn },
+    ),
   )
   signedIn = true
   const [tell, lose] = await told.promise
   const settled = async (): Promise<void> => {
     for (let quiet = 0; quiet < 12; quiet += 1) await turn()
   }
-  const renew = refresh ?? assert.fail('the page did not stay open')
+  const renewer = refresh ?? assert.fail('the page did not stay open')
+  const renew = (...args: Parameters<PersonaSessionRenewer>) => renewer(...args).then(succeeded)
   /** When the timer would ask next, in seconds after the sign-in. */
   const dueAt = (): number =>
-    ((renew.nextRenewalAtMs?.(() => void (page.looks += 1)) ?? NaN) - START) / SECOND
+    ((renewer.nextRenewalAtMs?.(() => void (page.looks += 1)) ?? NaN) - START) / SECOND
   dueAt()
   // The provider answered the page before: only then is it missed later.
   tell(`${PROVIDER}/tokens`, { status: 200 })
@@ -135,13 +137,14 @@ async function openPage(t: TestContext) {
 const REFRESH_POINT = 45
 const END = LIFE / SECOND
 
-const failed = (kind: new (...args: never[]) => Error, words: RegExp) => (error: unknown) => {
-  // The other two kinds are kinds of it.
-  assert.equal((error as Error).constructor, kind)
+/** `threw`: the page brought nothing, and no failure with a name says why. */
+const failed = (kind: FailedRenewal['kind'] | 'threw', words: RegExp) => (error: unknown) => {
+  if (kind === 'threw') assert.equal((error as Error).constructor, PersonaAuthError)
+  else assert.equal(error instanceof SignInFailed && error.kind, kind)
   assert.match((error as Error).message, words)
   return true
 }
-const NOTHING_NEWER = failed(PersonaAuthError, /brought no newer one, also when Kovo opened/)
+const NOTHING_NEWER = failed('threw', /brought no newer one, also when Kovo opened/)
 
 test('news while the timer looks: Kovo looks once more, and takes what came', async t => {
   const { page, renew, dueAt, news, mint, at } = await openPage(t)
@@ -151,7 +154,7 @@ test('news while the timer looks: Kovo looks once more, and takes what came', as
     page.token = mint()
     news()
   }
-  assert.equal(await renew(undefined, PERIODIC), undefined)
+  assert.equal(await renew(undefined, PERIODIC), 'renewed')
   assert.deepEqual([page.reads, page.openings, page.looks], [2, 0, 0])
   assert.equal(dueAt(), REFRESH_POINT + REFRESH_POINT, 'the refresh point of the new token')
 })
@@ -209,7 +212,7 @@ test('a wait that the provider named outlives a look, holds off the opening, and
 test('a throttling answer while Kovo looks holds off the opening of the same renewal', async t => {
   const { page, renew, throttle } = await openPage(t)
   page.whileRead = nth => void (nth === 1 && throttle(30))
-  await assert.rejects(renew(undefined, REFUSED), failed(PersonaRateLimitedError, /wait 30 s/))
+  await assert.rejects(renew(undefined, REFUSED), failed('rate_limited', /wait 30 s/))
   assert.equal(page.openings, 0)
 })
 
@@ -218,7 +221,7 @@ test('a newer token ends the wait, although it was named for longer', async t =>
   throttle(3_600)
   at(REFRESH_POINT)
   page.token = mint()
-  assert.equal(await renew(undefined, PERIODIC), undefined)
+  assert.equal(await renew(undefined, PERIODIC), 'renewed')
   await assert.rejects(renew(undefined, REFUSED), NOTHING_NEWER)
   assert.equal(page.openings, 1)
 })
@@ -228,22 +231,22 @@ test('the app throttles the page and the provider is lost: the wait counts first
   page.answer = { status: 429, headers: { 'retry-after': '10' } }
   page.whileOpened = () => lose(`${PROVIDER}/script.js`, 'net::ERR_TUNNEL_CONNECTION_FAILED')
   for (const openings of [1, 1]) {
-    await assert.rejects(renew(undefined, REFUSED), failed(PersonaRateLimitedError, /wait 10 s/))
+    await assert.rejects(renew(undefined, REFUSED), failed('rate_limited', /wait 10 s/))
     assert.equal(page.openings, openings)
   }
   at(10)
   page.answer = { status: 200 }
-  await assert.rejects(renew(undefined, REFUSED), failed(PersonaUnreachableError, /not be reached/))
+  await assert.rejects(renew(undefined, REFUSED), failed('unreachable', /not be reached/))
   assert.equal(page.openings, 2)
 })
 
 test('throttled after an opening that reached nobody: when the wait is over, Kovo opens the same address', async t => {
   const { page, renew, throttle, dueAt, at } = await openPage(t)
   page.answer = { unanswered: `${PROVIDER}/handshake` }
-  await assert.rejects(renew(undefined, REFUSED), failed(PersonaUnreachableError, /not be reached/))
+  await assert.rejects(renew(undefined, REFUSED), failed('unreachable', /not be reached/))
   // The page stands at the browser's error page now.
   throttle(10)
-  await assert.rejects(renew(undefined, REFUSED), failed(PersonaRateLimitedError, /wait 10 s/))
+  await assert.rejects(renew(undefined, REFUSED), failed('rate_limited', /wait 10 s/))
   assert.equal(page.openings, 1)
   at(10)
   page.answer = { status: 200 }
@@ -254,13 +257,13 @@ test('throttled after an opening that reached nobody: when the wait is over, Kov
 test('a newer token also ends the memory of where the page stood', async t => {
   const { page, renew, mint, at } = await openPage(t)
   page.answer = { unanswered: `${PROVIDER}/handshake` }
-  await assert.rejects(renew(undefined, REFUSED), failed(PersonaUnreachableError, /not be reached/))
+  await assert.rejects(renew(undefined, REFUSED), failed('unreachable', /not be reached/))
   at(REFRESH_POINT)
   page.token = mint()
-  assert.equal(await renew(undefined, PERIODIC), undefined)
+  assert.equal(await renew(undefined, PERIODIC), 'renewed')
   await assert.rejects(
     renew(undefined, REFUSED),
-    failed(PersonaAuthError, /does not stand at the app any more/),
+    failed('threw', /does not stand at the app any more/),
   )
   assert.equal(page.openings, 1)
 })
@@ -272,7 +275,7 @@ test('an address that was lost before the opening is not missed in it', async t 
   page.whileRead = lost
   await assert.rejects(renew(undefined, REFUSED), NOTHING_NEWER)
   page.whileOpened = lost
-  await assert.rejects(renew(undefined, REFUSED), failed(PersonaUnreachableError, /not be reached/))
+  await assert.rejects(renew(undefined, REFUSED), failed('unreachable', /not be reached/))
   assert.equal(page.openings, 2)
 })
 

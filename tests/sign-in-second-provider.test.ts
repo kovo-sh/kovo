@@ -16,7 +16,6 @@ import type { LabVendorRoutes } from '../src/domain.ts'
 import { LAB_OIDC_ISSUER } from '../src/domain/lab-vendor-routes.ts'
 import type { AuthBrowserLocator } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   otherWayIn,
   reachSignInProvider,
@@ -44,6 +43,7 @@ import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const load = async (rel: string): Promise<any> =>
@@ -189,7 +189,7 @@ describe('a page that posts for its settings before it shows two providers, in C
     if (missing !== null) return t.skip(missing)
     const app = await twoProviderApp(t, ['guest', 'google'])
     const failed = await app.signIn('google')
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     assert.match(failed.message, /No control on .*\/login leads to .*; Kovo followed 1\.$/)
     assert.deepEqual(app.loads, ['signed out', 'guest'])
     assert.equal(app.writes.filter(write => write === 'POST /api/guest').length, 1)
@@ -205,7 +205,7 @@ describe('a page that posts for its settings before it shows two providers, in C
     const origin = `http://shop-0123abcd-web:${new URL(app.origin).port}`
     const via = provider === null ? {} : { provider }
     const failed = await signInAt(origin, { vendorRoutes, timeoutMs: 3_000, ...via })
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(failed.observation)))
     const [fix] = cli.signInObservationFix(seen, ['ada'], 'project-1', null)
     return { message: failed.message, kind: failed.observation?.cause.kind, fix }

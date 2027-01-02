@@ -23,6 +23,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const RUN = 'run-displaced-question'
 const COOKIE = 'sid=Sd4mWq8Zt1Lk6Vb3Np'
@@ -85,7 +86,7 @@ async function queryRoutedApp(t: TestContext) {
     ...{ timeoutMs: 2_000, killSwitch: new GlobalKillSwitch() },
     resolveHost: async () => ['127.0.0.1'],
   })
-  await manager.authenticatePersona(storage, projectId, personaId)
+  succeeded(await manager.authenticatePersona(storage, projectId, personaId))
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
   const personas = resolveRunPersonas(storage, projectId, [personaId])

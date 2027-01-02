@@ -12,6 +12,7 @@ import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/aut
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { Store } from '../src/server/store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = requireCanonicalOrigin('https://app-a.example')
 
@@ -51,7 +52,7 @@ async function login(t: TestContext, anonymous: (visit: number) => string, signe
       return new Response(null, { status: 302, headers: { location } })
     },
   })
-  return manager.authenticatePersona(storage, projectId, persona.id)
+  return manager.authenticatePersona(storage, projectId, persona.id).then(succeeded)
 }
 
 for (const [name, anonymous, signedIn] of [

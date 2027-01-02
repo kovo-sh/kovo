@@ -25,6 +25,7 @@ import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ADA, BEA, issuedHeaderLab } from './helpers/issued-header-lab.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const targetOrigin = requireCanonicalOrigin('https://app.northstar.example')
 const secondaryOrigin = requireCanonicalOrigin('https://docs.northstar.example')
@@ -139,7 +140,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   const authManager = new PersonaAuthManager({ fetchImpl: mockFetch, resolveHost: async () => [labAddr.address] })
   t.after(() => authManager.stopAll())
 
-  const authRes = await authManager.authenticatePersona(storage, projectId, created.id)
+  const authRes = succeeded(await authManager.authenticatePersona(storage, projectId, created.id))
   assert.equal(authRes.adapterUsed, 'json')
   assert.equal(authRes.headerType, 'bearer')
   assert.equal(authRes.refreshIntervalSec, 35)
@@ -199,7 +200,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   assert.ok(!serialized1.includes(jwt1), 'Initial JWT leaked!')
 
   // Trigger refresh_token rotation -> jwt2
-  await authRes.refresh!()
+  succeeded(await authRes.refresh!())
   assert.equal(refreshCount, 1)
   assert.deepEqual(buildPersonaHeader(personaBefore, targetOrigin), { Authorization: `Bearer ${jwt2}` })
 
@@ -291,8 +292,8 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
     }), { status: 400, headers: { 'content-type': 'application/json' } }),
   })
   await assert.rejects(
-    captchaManager.authenticatePersona(storage, projectId, created.id),
-    err => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED' && /CAPTCHA|Turnstile/i.test(err.message),
+    captchaManager.authenticatePersona(storage, projectId, created.id).then(succeeded),
+    err => err instanceof SignInFailed && err.by === 'captcha' && /CAPTCHA|Turnstile/i.test(err.message),
   )
 
   // 2. MFA / needs_second_factor rejection
@@ -303,8 +304,8 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
     }), { status: 200, headers: { 'content-type': 'application/json' } }),
   })
   await assert.rejects(
-    mfaManager.authenticatePersona(storage, projectId, created.id),
-    err => err instanceof PersonaAuthError && err.code === 'MFA_REQUIRED' && /MFA|second factor/i.test(err.message),
+    mfaManager.authenticatePersona(storage, projectId, created.id).then(succeeded),
+    err => err instanceof SignInFailed && err.by === 'second_factor' && /MFA|second factor/i.test(err.message),
   )
 
   // No .session file should exist
@@ -358,7 +359,7 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
     },
   })
 
-  const resCookie = await jsonCookieManager.authenticatePersona(storage, projectId, pCookie.id)
+  const resCookie = succeeded(await jsonCookieManager.authenticatePersona(storage, projectId, pCookie.id))
   assert.equal(resCookie.adapterUsed, 'json')
   assert.equal(resCookie.headerType, 'cookie')
   const resolvedCookie = resolveRunPersonas(storage, projectId, [pCookie.id])
@@ -401,7 +402,7 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
     },
   })
 
-  const resBearer = await jsonBearerManager.authenticatePersona(storage, projectId, pBearer.id)
+  const resBearer = succeeded(await jsonBearerManager.authenticatePersona(storage, projectId, pBearer.id))
   assert.equal(resBearer.adapterUsed, 'json')
   assert.equal(resBearer.headerType, 'bearer')
   const resolvedBearer = resolveRunPersonas(storage, projectId, [pBearer.id])
@@ -490,7 +491,7 @@ test('browser_session login succeeds on clean login forms', async t => {
   })
 
   const cleanManager = new PersonaAuthManager({ launchBrowser: async () => cleanBrowser, resolveHost })
-  const res = await cleanManager.authenticatePersona(storage, projectId, pForm.id)
+  const res = succeeded(await cleanManager.authenticatePersona(storage, projectId, pForm.id))
   assert.equal(res.adapterUsed, 'browser_session')
   assert.equal(res.headerType, 'cookie')
   assert.deepEqual(filledValues, ['identifier:form@northstar.example', 'password:FormPassword!9'])
@@ -561,10 +562,10 @@ test('browser_session login fails closed when the login page renders no credenti
 
   const manager = new PersonaAuthManager({ launchBrowser: async () => emptyBrowser, resolveHost: async () => [publicAddr.address] })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, persona.id),
+    manager.authenticatePersona(storage, projectId, persona.id).then(succeeded),
     err =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
       /Could not locate an email\/username or password input/.test(err.message),
   )
   assert.deepEqual(visited, [`${targetOrigin}/`])
@@ -642,7 +643,7 @@ async function declaredFieldLogin(
   })
   const fake = declaredFieldBrowser(rendered)
   const manager = new PersonaAuthManager({ launchBrowser: async () => fake.browser, resolveHost: async () => [publicAddr.address] })
-  return { ...fake, dir, run: () => manager.authenticatePersona(storage, projectId, persona.id) }
+  return { ...fake, dir, run: () => manager.authenticatePersona(storage, projectId, persona.id).then(succeeded) }
 }
 
 const AFFORDANCE_IDENTIFIER =
@@ -691,8 +692,8 @@ test('browser_session login fails closed when a declared emailField or passwordF
     await assert.rejects(
       login.run(),
       err =>
-        err instanceof PersonaAuthError &&
-        err.code === 'AUTH_FAILED' &&
+        err instanceof SignInFailed &&
+        err.kind === 'not_completed' &&
         err.message.includes(`Declared login ${label} "${name}" was not found`),
     )
     // The declared field never falls back to the catalog: no password is filled and nothing is submitted.

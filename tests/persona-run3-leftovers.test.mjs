@@ -19,10 +19,7 @@ import { personaCoverage, personaView } from '../packages/cli/src/persona-scan.m
 import { createContext } from '../packages/cli/src/util.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import {
-  PersonaAuthError,
-  PersonaRateLimitedError,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -225,16 +222,14 @@ test('a failed sign-in reports the check page as never opened, not with the sign
     ...{ step: 'completion', url: `${origin}/login`, httpStatus: 200, inputs: null },
     ...{ errorResponses: [], blockedRequests: [], providerControl: null },
   }
-  for (const [outcome, error] of [
-    ['rejected', new PersonaAuthError('INVALID_CREDENTIALS', 'refused', observation)],
-    ['rate_limited', new PersonaRateLimitedError('throttled', 60, observation)],
-    ['blocked', new PersonaAuthError('MFA_REQUIRED', 'code', observation)],
-    ['failed', new PersonaAuthError('AUTH_FAILED', 'stopped', observation)],
+  for (const [outcome, failure] of [
+    ['rejected', { kind: 'credentials_refused', message: 'refused' }],
+    ['rate_limited', { kind: 'rate_limited', message: 'throttled', retryAfterSec: 60 }],
+    ['blocked', { kind: 'blocked', by: 'second_factor', message: 'code' }],
+    ['failed', { kind: 'not_completed', message: 'stopped' }],
   ]) {
     const manager = new PersonaAuthManager()
-    manager.authenticatePersona = async () => {
-      throw error
-    }
+    manager.authenticatePersona = async () => err({ ...failure, observation })
     const result = await check(manager)
     assert.deepEqual([result.outcome, result.path, result.status], [outcome, path, null])
     assert.deepEqual([result.signIn.url, result.signIn.httpStatus], [`${origin}/login`, 200])

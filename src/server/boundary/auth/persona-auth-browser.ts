@@ -43,7 +43,7 @@ import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-servic
 import { waitsForNews } from '../egress/lab-firestore-service.ts'
 import { answerLabVendorHop } from '../egress/lab-vendor-hop.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
-import { isErr } from '../../core/fx/result.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
 import {
   asRawCallerHeaders,
   singleHeaderValue,
@@ -598,6 +598,7 @@ export async function browserSessionLoginStrategy(
     refresh: Object.assign(
       async (refreshSignal?: AbortSignal) => {
         await runRefreshOnce(refreshSignal)
+        return ok('renewed' as const)
       },
       { recovery: 'none' as const },
     ),

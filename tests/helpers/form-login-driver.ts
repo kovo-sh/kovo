@@ -20,6 +20,7 @@ import type {
   MintedPersonaSession,
   ResolvedPersona,
 } from '../../src/server/boundary/custody/vault.ts'
+import { succeeded } from './sign-in-result.ts'
 
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
@@ -111,37 +112,43 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
     ...{ resolveHost, timeoutMs },
     ...(launchBrowser ? { launchBrowser } : {}),
   })
-  return await runSignInPair(
-    manager.deps(timers, options.upstreams ?? new Map()),
-    {
-      ...{ kind: 'credential', persona, email, password: ACCOUNT.password },
-      config: {
-        ...{ adapter: 'browser_session', email, loginUrl: `${origin}/login` },
-        ...(options.totpSeed ? { totpSeed: options.totpSeed } : {}),
-        ...(verifyPath ? { verifyPath } : {}),
-        ...(options.emailField ? { emailField: options.emailField } : {}),
-        ...(options.passwordField ? { passwordField: options.passwordField } : {}),
-        ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
-        ...(provider ? { signInVia: provider } : {}),
+  return succeeded(
+    await runSignInPair(
+      manager.deps(timers, options.upstreams ?? new Map()),
+      {
+        ...{ kind: 'credential', persona, email, password: ACCOUNT.password },
+        config: {
+          ...{ adapter: 'browser_session', email, loginUrl: `${origin}/login` },
+          ...(options.totpSeed ? { totpSeed: options.totpSeed } : {}),
+          ...(verifyPath ? { verifyPath } : {}),
+          ...(options.emailField ? { emailField: options.emailField } : {}),
+          ...(options.passwordField ? { passwordField: options.passwordField } : {}),
+          ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
+          ...(provider ? { signInVia: provider } : {}),
+        },
+        ...{ targetOrigin: origin, plaintext },
+        afterSignIn: keeps?.afterSignIn ?? CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signIn: {
+          ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
+          listedOrigins: options.listedOrigins ?? [],
+          publicHeaders: labPublicHeadersOf(labGateway),
+          gateway: labGateway,
+          emailCode:
+            mail ??
+            (options.code === 'none'
+              ? { kind: 'none' }
+              : { kind: 'vendor_test_code', code: '424242' }),
+        },
+        ...{
+          tenantId: null,
+          persist: keeps !== undefined,
+          peerCredentials: () => new Set<string>(),
+        },
       },
-      ...{ targetOrigin: origin, plaintext },
-      afterSignIn: keeps?.afterSignIn ?? CLOSE_AFTER_SIGN_IN,
-      changeTurns: OUTSIDE_SCAN,
-      signIn: {
-        ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
-        listedOrigins: options.listedOrigins ?? [],
-        publicHeaders: labPublicHeadersOf(labGateway),
-        gateway: labGateway,
-        emailCode:
-          mail ??
-          (options.code === 'none'
-            ? { kind: 'none' }
-            : { kind: 'vendor_test_code', code: '424242' }),
-      },
-      ...{ tenantId: null, persist: keeps !== undefined, peerCredentials: () => new Set<string>() },
-    },
-    { kind: 'no_run' },
-    () => {},
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
 }
 

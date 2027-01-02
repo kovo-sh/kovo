@@ -1,6 +1,7 @@
 /**
  * What a failed browser sign-in (`persona-auth-login.ts`) reports: it reads the record and the page into the facts, has the
- * one cause chosen (`sign-in-cause.ts`), and gives the error the caller sees the words for that cause.
+ * one cause chosen (`sign-in-cause.ts`), and gives the caller that cause as one of the failures every sign-in may end with
+ * (`SignInFailure`), with the words for it.
  */
 import { isDeepStrictEqual } from 'node:util'
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
@@ -25,7 +26,7 @@ import {
 import { isLabIdpAddress, signInProviderOrigin } from './lab-idp-sign-in.ts'
 import { SET_SECURE_ADDRESS } from './lab-secure-cookie.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
-import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
+import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, pathOf, type ProviderSearch } from './provider-control.ts'
 import { loginInterstitialOf } from './session-liveness.ts'
 import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
@@ -50,6 +51,7 @@ import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-
 import {
   labAppNotRunning,
   labAppNotRunningMessage,
+  notReached,
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
 import { CoveredFormError, coverMessage, type ClickCover } from './sign-in-cover.ts'
@@ -79,9 +81,49 @@ import type {
 } from './sign-in-seen.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
+/** What is said of a failure, and what the sign-in browser saw; null where no browser signed in. */
+interface Said {
+  readonly message: string
+  readonly observation: SignInObservation | null
+}
+interface SaidOfPage extends Said {
+  readonly observation: SignInObservation
+}
+
+/** Why an account got no session, or a renewal no new one, when the reason is outside Kovo's code. */
+export type SignInFailure =
+  /** Nothing was learned about the credentials. `retryAfterSec`: null when the server named no wait. */
+  | ({ readonly kind: 'rate_limited'; readonly retryAfterSec: number | null } & Said)
+  /** The app or its provider could not be reached, so nobody judged the account. */
+  | ({ readonly kind: 'unreachable' } & Said)
+  /** The time of the sign-in passed before its turn came: nobody asked the provider or the app about it. */
+  | { readonly kind: 'no_turn'; readonly message: string }
+  | ({ readonly kind: 'credentials_refused' } & Said)
+  /** The app asks for something Kovo does not have, or never gets past. */
+  | ({ readonly kind: 'blocked'; readonly by: 'second_factor' | 'captcha' } & Said)
+  /** Kovo's own policy kept the credentials from an address. */
+  | ({ readonly kind: 'origin_refused' } & SaidOfPage)
+  /** The sign-in completed, and nothing proved its headers to be a session. */
+  | ({ readonly kind: 'headers_unproven' } & SaidOfPage)
+  /** The browser's sign-in stopped on its way: `observation.cause` says why. */
+  | ({ readonly kind: 'not_completed' } & SaidOfPage)
+
+type FailureOf<K extends SignInFailure['kind']> = Extract<SignInFailure, { kind: K }>
+export type Throttled = FailureOf<'rate_limited'>
+export type NoTurn = FailureOf<'no_turn'>
+/** What a sign-in that has its turn may end with. */
+export type FailedAttempt = Exclude<SignInFailure, NoTurn>
+/** What a sign-in that failed on an open page of its browser ends with. */
+export type FailedOnPage = FailedAttempt & { readonly observation: SignInObservation }
+/** What a renewal may end with that is no new sign-in. */
+export type FailedRenewal = FailureOf<'rate_limited' | 'unreachable' | 'credentials_refused'>
+
+/** What stopped a browser sign-in: a throttled answer of the app or its provider, or what a step of it threw. */
+export type StoppedBy = Throttled | { readonly kind: 'threw'; readonly error: unknown }
+
 /** The sign-in as it stood when it failed. */
 interface FailedSignIn {
-  readonly error: unknown
+  readonly stopped: StoppedBy
   readonly page: AuthBrowserPage
   readonly step: SignInStep
   readonly policy: AuthOriginPolicy
@@ -242,8 +284,9 @@ const subtleNote = (said: string, origin: string | null): string =>
 const pageErrorNote = (thrown: string | null): string =>
   thrown === null ? '' : ` The page itself threw an error: "${thrown}".`
 
-function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
-  if (error instanceof PersonaRateLimitedError) return { kind: 'rate_limited', limit: error }
+function stopOf(stopped: StoppedBy, hidden: readonly string[]): SignInStop {
+  if (stopped.kind === 'rate_limited') return { kind: 'rate_limited', limit: stopped }
+  const { error } = stopped
   if (error instanceof UnprovenSessionHeadersError)
     return { kind: 'headers_unproven', message: error.message }
   if (error instanceof MailNotRequestedError)
@@ -524,8 +567,41 @@ async function providerRefusal(
   return { answer: { ...answer, ...appWords(JSON.stringify({ message: text }), hidden) }, returnTo }
 }
 
-/** The error to throw for a sign-in that failed on an open page. */
-export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
+/** The failure that `cause` is to the readers of a sign-in; `code`: what the sign-in itself said it was. */
+function failureOf(
+  code: PersonaAuthErrorCode,
+  message: string,
+  observation: SignInObservation,
+  opening: SignInFacts['opening'],
+): FailedOnPage {
+  const { cause } = observation
+  const said = { message, observation }
+  const unanswered = opening.kind === 'unanswered' && notReached(opening.navigation.observed)
+  if (cause.kind === 'rate_limited')
+    return { kind: 'rate_limited', retryAfterSec: cause.retryAfterSec, ...said }
+  if (cause.kind === 'app_not_running' || (cause.kind === 'page_unanswered' && unanswered))
+    return { kind: 'unreachable', ...said }
+  if (cause.kind === 'headers_unproven') return { kind: 'headers_unproven', ...said }
+  switch (code) {
+    case 'INVALID_CREDENTIALS':
+      return { kind: 'credentials_refused', ...said }
+    case 'MFA_REQUIRED':
+      return { kind: 'blocked', by: 'second_factor', ...said }
+    case 'CAPTCHA_DETECTED':
+      return { kind: 'blocked', by: 'captcha', ...said }
+    case 'ORIGIN_REFUSED':
+      return { kind: 'origin_refused', ...said }
+    case 'AUTH_FAILED':
+    case 'UNSUPPORTED_ADAPTER':
+    case 'RATE_LIMITED':
+      return { kind: 'not_completed', ...said }
+    default:
+      return assertNever(code)
+  }
+}
+
+/** What a sign-in that failed on an open page ended with. */
+export async function describeSignInFailure(failed: FailedSignIn): Promise<FailedOnPage> {
   const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl, cover, codeTyped, mailed } = failed
   const { networkChanged, typedInto } = failed
@@ -555,9 +631,12 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     },
     everywhere,
   )
-  const stop = stopOf(failed.error, everywhere)
+  const { stopped } = failed
+  const stop = stopOf(stopped, everywhere)
   const endedWithoutSession =
-    failed.error instanceof NoSessionError || failed.error instanceof UnprovenSessionHeadersError
+    stopped.kind === 'threw' &&
+    (stopped.error instanceof NoSessionError ||
+      stopped.error instanceof UnprovenSessionHeadersError)
   const accepted = endedWithoutSession
     ? await acceptedSecret({
         ...{ exchanges, account: failed.account, secrets: failed.typedSecrets, typed },
@@ -645,9 +724,5 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     blockedRequests: neededByPage(facts.blockedRequests, seen),
     ...{ providerControl: facts.otherWayIn, notRunning, forms, cause },
   }
-  if (cause.kind === 'rate_limited')
-    return new PersonaRateLimitedError(message, cause.retryAfterSec, observation)
-  if (cause.kind === 'headers_unproven')
-    return new UnprovenSessionHeadersError(message, observation)
-  return new PersonaAuthError(code, message, observation)
+  return failureOf(code, message, observation, opening)
 }

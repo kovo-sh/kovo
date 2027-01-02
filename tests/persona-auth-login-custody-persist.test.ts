@@ -20,10 +20,10 @@ import type {
   PlaywrightStorageState,
 } from '../src/server/boundary/custody/vault-types.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { type PageScript, scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const manifest: ObservedCustodyManifest = {
   v: 1,
@@ -213,8 +213,8 @@ for (const oneTimeCode of [true, 'segmented'] as const) {
     const app = await codeApp(t, '999999')
     const launchBrowser = scriptedSignInBrowser(app.origin, { ...landed, oneTimeCode })
     const refused = await signInAt(app.origin, { launchBrowser, timeoutMs: 1_000 })
-    assert.ok(refused instanceof PersonaAuthError)
-    assert.equal(refused.code, 'MFA_REQUIRED')
+    assert.ok(refused instanceof SignInFailed)
+    assert.deepEqual([refused.kind, refused.by], ['blocked', 'second_factor'])
     assert.deepEqual(app.codes, ['424242'])
   })
 }

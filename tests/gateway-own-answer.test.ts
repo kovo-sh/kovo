@@ -18,6 +18,7 @@ import { OWN_ANSWER_HEADER } from '../src/server/boundary/egress/gateway-headers
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import { withCause } from './helpers/sign-in-cause.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const cli = await import(
   pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src/persona-sign-in-observed.mjs'))
@@ -94,7 +95,10 @@ async function failedSignIn(exchange: CapturedExchange, over: Partial<FailedSign
   const field = { kind: 'default', selector: 'input' }
   const sinceTyped = { exchanges: [exchange], whole: true }
   const failed = {
-    error: new PersonaAuthError('INVALID_CREDENTIALS', 'The app refused the credentials.'),
+    stopped: {
+      kind: 'threw',
+      error: new PersonaAuthError('INVALID_CREDENTIALS', 'The app refused the credentials.'),
+    },
     ...{ page, step: 'completion', codeTyped: false, mailed: false, cover: null },
     pageError: null,
     policy: {},
@@ -185,7 +189,7 @@ describe('an answer the proxy made itself', () => {
         },
       ])
       const seen = await failedSignIn(exchange)
-      assert.equal(seen.error.code, 'AUTH_FAILED', 'no one refused the credentials')
+      assert.equal(seen.error.kind, 'not_completed', 'no one refused the credentials')
       assert.match(seen.error.message, server)
       assert.match(seen.said, said)
       assert.doesNotMatch(seen.said, /HTTP 502/)
@@ -263,8 +267,8 @@ describe('an answer to the password after the page lost a request it made before
     test(`${what} does not say that the password was refused`, async () => {
       const { error } = await failedSignIn(exchange, lost)
       assert.deepEqual(
-        [error.code, error.observation?.cause.kind],
-        ['AUTH_FAILED', 'network_changed'],
+        [error.kind, error.observation?.cause.kind],
+        ['not_completed', 'network_changed'],
       )
     })
 
@@ -282,13 +286,13 @@ describe('an answer to the password after the page lost a request it made before
     test(`${what} says that the account was refused`, async () => {
       const { error } = await failedSignIn(exchange, lost)
       assert.deepEqual(
-        [error.code, error.observation?.cause.kind],
-        ['INVALID_CREDENTIALS', 'error_answer'],
+        [error.kind, error.observation?.cause.kind],
+        ['credentials_refused', 'error_answer'],
       )
     })
 
   test('without such a loss every answer to the password judges it, as before', async () => {
     const { error } = await failedSignIn(answer(403, ''), { ...lost, droppedBeforeSecret: false })
-    assert.equal(error.code, 'INVALID_CREDENTIALS')
+    assert.equal(error.kind, 'credentials_refused')
   })
 })
