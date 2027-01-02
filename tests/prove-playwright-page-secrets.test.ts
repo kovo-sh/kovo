@@ -164,7 +164,6 @@ function runtime(fake: Fake): ScopedBrowserRuntime {
   }
   return {
     visitPage: unused,
-    runSession: unused,
     openLivePage: async () => {
       const actions: string[] = []
       fake.transcripts.push(actions)

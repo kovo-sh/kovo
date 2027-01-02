@@ -110,7 +110,12 @@ test('a ticket whose last attempt exhausted the infra budget still force-lands a
   assert.deepEqual(c.kind === 'eligible' && c.attribution, [{ test: '-', kind: 'no_verdict' }])
   // The same ticket, had the container suites of its check given way: no pass, so it stands in for no gate.
   const result = containersLeftResult('docker suites: a landing goes first', 1, undefined)
-  recordPreEnqueueVerdict(s.queueDir, { branch: BRANCH, sha, result })
+  recordPreEnqueueVerdict(s.queueDir, {
+    branch: BRANCH,
+    sha,
+    result,
+    askedAt: new Date().toISOString(),
+  })
   const left = checkForceLand(env, BRANCH)
   assert.equal(left.kind === 'refused' && left.code, 'no_passing_receipt', JSON.stringify(left))
 })

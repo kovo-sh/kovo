@@ -11,6 +11,17 @@ export interface OobSensorHit {
   readonly tier: 'external_blind' | 'broker_custody'
 }
 
+/** Why a write bracket the round opened says nothing about its probe. */
+export type DbDiffUnavailableReason =
+  /** The bracket opened, and no row delta was sealed for the probe. */
+  | 'unsealed'
+  /** A read of the bracket was not whole. */
+  | 'capture_incomplete'
+  /** Every row that changed is in a table that also changed before the probe. */
+  | 'ambient_only'
+  /** Nothing the bracket read changed, and it could not read every table its claims span. */
+  | 'tables_omitted'
+
 export interface HostSensorDigest {
   readonly oob:
     | { readonly kind: 'none' }
@@ -20,14 +31,26 @@ export interface HostSensorDigest {
     | { readonly kind: 'landed_unattributed' }
   readonly browserExec:
     | { readonly kind: 'none' }
+    /** A nonce was minted, and the host read no page armed with it: that says nothing about the target. */
+    | { readonly kind: 'unobserved' }
     | { readonly kind: 'minted_silent' }
     | { readonly kind: 'fired'; readonly navigationIds: NonEmpty<string> }
   readonly fsSentinel:
     | { readonly kind: 'none' }
-    | { readonly kind: 'planted'; readonly hasSnapshots: boolean }
+    | { readonly kind: 'planted' }
+    /** A listing of the drop directory shows entries that carry the write nonce. */
+    | { readonly kind: 'landed'; readonly entries: number }
+    /** A listing shows entries, and none of them carries the write nonce nor may still come to. */
+    | { readonly kind: 'unexpected_entry'; readonly entries: number }
     | { readonly kind: 'disclosed'; readonly exchangeIds: NonEmpty<string> }
   readonly dbDiff:
-    | { readonly kind: 'unavailable' | 'no_mutation' }
+    /** The round bracketed no write. */
+    | { readonly kind: 'none' }
+    | { readonly kind: 'unavailable'; readonly reason: DbDiffUnavailableReason }
+    /** No row the bracket read changed. It reads the probed row and the rows linked to it, never the other tables. */
+    | { readonly kind: 'bracket_unchanged' }
+    /** Every table of every lab database is as it was before the probe. */
+    | { readonly kind: 'no_mutation' }
     | { readonly kind: 'mutated'; readonly foreignActorExchangeIds: NonEmpty<string> }
     /** Rows changed, and the host attests none of them as another principal's. */
     | { readonly kind: 'mutated_unattributed' }

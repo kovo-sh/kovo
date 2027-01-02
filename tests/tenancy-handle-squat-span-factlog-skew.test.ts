@@ -4,8 +4,8 @@
  * oracle's host-order comparator, whose legacy base (the sealed fact-log view, `host-window.ts` `precedes`) must keep
  * holding on top of the host spans. Strictly ordered spans that contradict fact-log completion custody (a skewed or
  * cross-round span: `Rb` or `Ra` recorded as completing before `Wa`) never order the chain. A span-only comparator would
- * confirm; the oracle must fail closed. Loads the corpus pin `r305-review-d3b9-squat-span-factlog-skew-fp`; the twin
- * whose fact-log agrees with the same spans keeps confirming.
+ * stay open; the oracle must fail closed. Loads the corpus pin `r305-review-d3b9-squat-span-factlog-skew-fp`; the twin
+ * whose fact-log agrees with the same spans keeps leaving the policy open.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -140,9 +140,9 @@ describe('tenancy_handle_squat pre_registration: host spans never override fact-
     assert.ok(o.wa![1] < o.ra![0])
   })
 
-  it('clean twin: the same spans with agreeing fact-log stamps confirm', () => {
+  it('clean twin: the same spans with agreeing fact-log stamps stay open', () => {
     const v = verdict(hs.consistentFactLog)
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('Rb recorded completing before Wa (span claims after) rejects with order_violation', () => {

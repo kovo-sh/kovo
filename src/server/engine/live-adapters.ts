@@ -538,10 +538,7 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
-      mountedRepos: phase0MountedRepos(
-        projectReposDir(host.storage.directory, run.projectId),
-        undefined,
-      ),
+      mountedRepos: phase0MountedRepos(projectReposDir(host.storage.directory, run.projectId)),
     },
     principals,
     signal: host.signal,

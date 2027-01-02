@@ -36,7 +36,7 @@ const until: Field<number> = {
   },
 }
 
-export const Worker = states({
+export const Worker = states('storage.assignment.Worker', {
   Queued: { job },
   Running: { job, lease, until },
   Paused: { job },
@@ -48,7 +48,7 @@ export const Worker = states({
 })
 export type Worker = AnyOf<typeof Worker>
 
-export const OnWorker = events({
+export const OnWorker = events('storage.assignment.OnWorker', {
   Start: { lease, until },
   /** It could not begin, or is to try once more. */
   PutBack: {},

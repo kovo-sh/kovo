@@ -86,7 +86,7 @@ const session: Field<WorkerSessionFacts> = {
   },
 }
 
-export const Session = states({
+export const Session = states('scripts.kovo-dispatch-session.Session', {
   /** No dispatcher ever recorded this stream. */
   Free: {},
   /** Dispatched; no worker has reported yet. */
@@ -101,7 +101,7 @@ export const Session = states({
 })
 export type Session = AnyOf<typeof Session>
 
-export const OnSession = events({
+export const OnSession = events('scripts.kovo-dispatch-session.OnSession', {
   /** A fresh worker is about to start. */
   Dispatch: { job },
   /** A repair turn of the same dispatcher is about to start on the kept session. */

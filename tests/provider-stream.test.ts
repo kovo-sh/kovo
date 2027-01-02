@@ -390,6 +390,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
   const turn = agentTurn({
     spend: unlimitedSpend(),
     directory,
+    secrets: [],
     sessionId: 'failover-session',
     requestId: 'failover-1',
     prompt: 'Analyze target.',

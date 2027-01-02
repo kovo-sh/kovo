@@ -160,18 +160,13 @@ const OK_ROUTES = ['fulfilled:document', 'fulfilled:fetch']
 
 describe('scoped-browser unauthenticated persona reaches the broker as no persona', () => {
   for (const alias of ['anonymous', 'anon', 'unauthenticated']) {
-    test(`browser visit, session and live page as '${alias}' attach zero credentials and load`, async t => {
+    test(`browser visit and live page as '${alias}' attach zero credentials and load`, async t => {
       const { trace, app, runtime } = await harness(t)
       const opts = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
       assert.equal((await runtime.visitPage(alias, `${app}/home`, opts)).title, 'Public')
-      await runtime.runSession(alias, `${app}/home`, [{ kind: 'click', selector: '#go' }], opts)
-      assert.deepEqual(trace.visit, ['-', '-'], 'the visit request carries no persona')
-      assert.deepEqual(
-        trace.broker,
-        ['-', '-', '-', '-'],
-        'no request on the wire carries a credential',
-      )
-      assert.deepEqual(trace.routes, [...OK_ROUTES, ...OK_ROUTES], 'nothing is aborted')
+      assert.deepEqual(trace.visit, ['-'], 'the visit request carries no persona')
+      assert.deepEqual(trace.broker, ['-', '-'], 'no request on the wire carries a credential')
+      assert.deepEqual(trace.routes, OK_ROUTES, 'nothing is aborted')
       await visitLivePage(runtime, alias, `${app}/home`, { kind: 'none' })
       await visitLivePage(runtime, 'owner', `${app}/home`, { kind: 'none' })
       assert.deepEqual(trace.live, [null, 'owner'], 'nor does a live page of the alias')

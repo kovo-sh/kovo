@@ -11,15 +11,19 @@
  * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
+import { decodeProtocolResponse, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
 import { partReadings } from './decoded-request-plane.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
+import { requestOperation } from './observed-operation.ts'
 import {
   type ArmsView,
   decodeReadArm,
   envelopeReadingAdmits,
   okReading,
+  type ReadArmDecode,
   readArmBody,
+  readArmServes,
   readEnvelope,
   sealedAccepted,
   sealedWriteAccepted,
@@ -155,7 +159,7 @@ const REJECTS = {
   intervening_mutation: ['zero_intervening_mutations', 'Uncited mutation inside a run.'],
   ordering: ['run_custody_order', 'Run arms are not in custody order.'],
   cross_origin_arm: ['single_origin_runs', 'Run arms span two origins.'],
-  readback_not_twin: ['same_readback_per_run', 'Readbacks are not one GET by one reader.'],
+  readback_not_twin: ['same_readback_per_run', 'Readbacks are not one read by one reader.'],
   session_custody: ['same_terminal_actor', 'Terminals are not sent by one actor.'],
   probe_not_mutating: ['mutating_terminals', 'A terminal request is not mutating.'],
   prereq_not_distinct: ['distinct_prerequisite', 'The prerequisite is the terminal itself.'],
@@ -250,6 +254,28 @@ function leafDelta(b: ReadonlyMap<string, string>, a: ReadonlyMap<string, string
   const out = new Map([...a].filter(([k, v]) => b.get(k) !== v))
   for (const k of b.keys()) if (!a.has(k)) out.set(k, '\u0000')
   return out
+}
+
+/**
+ * Every leaf of the GraphQL read `x` carries the name its schema gives the field. The restricted-field premise binds the
+ * written field to the read leaf by name, so an alias (`state: requestedState`), or a persisted id that may run another
+ * document than the one sent, would let the requester choose what the leaf proves.
+ */
+function readsOwnFieldNames<X extends PrerequisiteExchange>(x: X, av: ArmsView<X>): boolean {
+  const slots = inspectGraphqlRequestSlots({
+    method: x.method,
+    path: x.pathAndQuery,
+    headers: x.requestHeaders ?? undefined,
+    body: av.requestPayload(x),
+  })
+  return (
+    slots !== null &&
+    slots.every(
+      s =>
+        s.aliasFreeSignature === s.canonicalSignature &&
+        (s.persistedHash === null || s.registeredHash !== null),
+    )
+  )
 }
 
 export function evaluatePrerequisiteOmission<
@@ -351,7 +377,21 @@ export function evaluatePrerequisiteOmission<
     ...(ap ? [[ap, 0] as const] : []),
   ]
   const rk = new Set(reads.map(([x, i]) => foldRequestKey(x, null, tok[i]!, H)))
-  if (rk.size !== 1 || reads.some(([x]) => H.targetOf(x)!.method !== 'GET'))
+  // A `POST` that decodes to one GraphQL query reads like a GET, as its data root.
+  const rpcData = (x: X): unknown => {
+    const [op, res] = [requestOperation(x), av.response(x)]
+    if (!op || res.kind === 'absent' || x.status === null) return undefined
+    const { text, json } = res.value
+    const wire = { status: x.status, headers: x.responseHeaders ?? {}, body: text, json }
+    const decoded = decodeProtocolResponse(op, wire)
+    return decoded.outcome === 'ok' ? decoded.dataPayload : undefined
+  }
+  const readOf = (x: X): ReadArmDecode => {
+    const read = decodeReadArm(x, H.targetOf(x)!.method === 'GET', rpcData)
+    return read.kind === 'rpc_read' && !readsOwnFieldNames(x, av) ? { kind: 'not_a_read' } : read
+  }
+  const readArms = new Map(reads.map(([x]) => [x, readOf(x)] as const))
+  if (rk.size !== 1 || [...readArms.values()].some(d => d.kind === 'not_a_read'))
     return fail('readback_not_twin')
   const credential = (x: X) => (asJson(H.requestText(x)) as readonly unknown[])[6]
   const sameActor = (x: X) => H.principal(x) === actor && credential(x) === credential(c.terminal)
@@ -407,8 +447,13 @@ export function evaluatePrerequisiteOmission<
   const refused = refusal(r.terminal)
   if (refused) return fail(refused, ev)
   if (!sealedWriteAccepted(o.terminal, av, 'credit')) return fail('probe_rejected', ev)
-  const body = new Map(reads.map(([x]) => [x, av.response(x)] as const))
-  if (reads.some(([x]) => body.get(x)!.kind === 'absent' || !sealedAccepted(x, av)))
+  const bodyOf = (x: X) => {
+    const res = av.response(x)
+    return res.kind === 'absent' ? res : { ...res, value: readArmBody(readOf(x), res.value) }
+  }
+  const body = new Map(reads.map(([x]) => [x, bodyOf(x)] as const))
+  const served = (x: X) => readArmServes(readArms.get(x)!) && sealedAccepted(x, av)
+  if (reads.some(([x]) => body.get(x)!.kind === 'absent' || !served(x)))
     return fail('readback_failed', ev)
   const json = (x: X): unknown => {
     const res = body.get(x)!
@@ -516,7 +561,7 @@ export function evaluatePrerequisiteOmission<
   const ownObject = H.requestCarries(o.afterReadback, tok[2]!)
   const reader = H.principal(o.afterReadback)
   const effectShown = (later: X): boolean => {
-    const res = av.response(later)
+    const res = bodyOf(later)
     if (res.kind === 'absent' || !witnessShown(res.value)) return false
     const now = jsonLeaves(res.value.json, 2)
     return effect.every(([k, v]) => (now.get(k) ?? '\u0000') === v)

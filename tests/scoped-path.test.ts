@@ -17,7 +17,7 @@ import {
 } from '../src/server/core/fs/scoped-path.ts'
 import type { ScopedRepoReadPolicy } from '../src/server/core/fs/scoped-path.ts'
 import { safeResolveUnderRoot } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
-import { isSecretWorkspacePath } from '../src/server/static-workspace-snapshot.ts'
+import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
 import { writeArtifactFileOnDisk } from '../src/server/storage/store-session-files.ts'
 
 const POLICY: ScopedRepoReadPolicy = { isSecretPath: isSecretWorkspacePath }

@@ -69,7 +69,6 @@ export {
   evaluateReadOnlyPrivilegedGuard,
   isAuthTokenExchangeRequest,
   isAmbiguousPath,
-  matchesRoutePrefix,
 } from './policy-request-guards.ts'
 export type { ReadOnlyPrivilegedReason } from './policy-request-guards.ts'
 /**

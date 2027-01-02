@@ -162,7 +162,6 @@ export interface BuildStats {
   readonly headerRefs: number
   readonly callEdges: number
   readonly walkTruncated: boolean
-  readonly oversizeSkipped: number
   /** Skipped paths per reason (absent reason = none). */
   readonly skipped: Readonly<Partial<Record<SkipReason, number>>>
   /** Source files path custody kept out, per cause (counts only). */

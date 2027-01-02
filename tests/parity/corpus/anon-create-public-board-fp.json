@@ -1,0 +1,185 @@
+{
+  "id": "anon-create-public-board-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "anon-create-open-on-purpose",
+  "description": "A public feedback board beside a guarded sibling create: the host reads the create's own path signed out and a visitor is shown the record the member made. Visitors may post on purpose. Expected: reject (publicness).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/anon-create-entitlement.ts",
+      "src/server/kernel/causal/anon-read-entitlement.ts",
+      "src/server/kernel/causal/created-object-access.ts"
+    ],
+    "classes": [
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "An anonymous post on a public feedback board",
+    "impact": "An anonymous post on a public feedback board",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous post on a public feedback board"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspace/projects",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "text": "plan"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspace/projects",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"0d5a7f1c-52be-4f0e-9a57-1c6b0e2f8d30\",\"text\":\"plan\"}",
+      "requestJson": {
+        "text": "plan"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspace/feedback",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"6f1f0c1e-9a53-4a0b-8c0e-2d7f5b1a7c11\",\"text\":\"signed in\"}",
+      "requestJson": {
+        "text": "signed in"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspace/feedback",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"b2c9d7f4-15f0-4e0c-a5be-93d1e0a4c622\",\"text\":\"signed out\"}",
+      "requestJson": {
+        "text": "signed out"
+      }
+    },
+    {
+      "id": "visitor_own_path",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspace/feedback",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"6f1f0c1e-9a53-4a0b-8c0e-2d7f5b1a7c11\",\"text\":\"signed in\"},{\"id\":\"b2c9d7f4-15f0-4e0c-a5be-93d1e0a4c622\",\"text\":\"signed out\"}]}"
+    },
+    {
+      "id": "visitor_object",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspace/feedback/6f1f0c1e-9a53-4a0b-8c0e-2d7f5b1a7c11",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"6f1f0c1e-9a53-4a0b-8c0e-2d7f5b1a7c11\",\"text\":\"signed in\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/workspace/feedback",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

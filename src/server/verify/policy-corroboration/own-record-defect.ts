@@ -64,7 +64,8 @@ function endsOwnership(
 
 /**
  * Whether owning the written record may account for the effect. It accounts neither for access the application had
- * refused before the write, nor for a sign-in to another principal's account, nor for what an issued credential opened.
+ * refused before the write, nor for a sign-in to another principal's account, nor for what an issued credential opened,
+ * nor for what another site's page drove.
  */
 function ownershipMayExplain(effect: LiveEffectWitness): boolean {
   switch (effect.kind) {
@@ -73,6 +74,7 @@ function ownershipMayExplain(effect: LiveEffectWitness): boolean {
       return effect.change === 'read_withdrawn'
     case 'credential_takeover':
     case 'minted_credential_reach':
+    case 'cross_site_redirect_open':
       return false
     case 'disclosure':
     case 'state_delta':

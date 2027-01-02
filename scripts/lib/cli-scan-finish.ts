@@ -3,7 +3,7 @@
  * that hangs, or is killed for hanging, then loses no finding. Whatever the teardown still changed (a stopped run's last
  * records, what its last model calls cost, the seed restore) is written once it is over.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { autoCertifyAdvisoriesForRun } from '../../src/server/app/cli/advisory-cli.ts'
 import { loadExportRedactionPolicy } from '../../src/server/app/export/export-redaction-policy.ts'
@@ -86,8 +86,11 @@ export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict
   const settled = new Map<string, string>()
   const { verdict, summary } = exportFiles(scan, recordingInto(settled, null), facts)
   // All four again, never some: they describe one state of the run.
-  if ([...settled].some(([path, content]) => early.get(path) !== content))
+  if ([...settled].some(([path, content]) => early.get(path) !== content)) {
     exportFiles(scan, files, facts)
+    // A later report has a file name of its own. The early one goes only once the new files are there.
+    for (const path of early.keys()) if (!settled.has(path)) rmSync(path, { force: true })
+  }
   if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
   console.log(JSON.stringify(summary))
   return verdict.exitCode

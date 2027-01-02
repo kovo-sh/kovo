@@ -39,6 +39,9 @@ const vetoes = (label: string, v: Verdict): void => {
 }
 const confirms = (label: string, v: Verdict): void =>
   assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+/** The handle squat never confirms (FP-07): past every veto, the round leaves the policy open. */
+const staysOpen = (label: string, v: Verdict): void =>
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 
 test('clean twin Family CB: every variant vetoes, and confirms once the write names no membership route', () => {
   assert.equal(POINTS.length, 3)
@@ -127,7 +130,7 @@ test('the reported rounds: a membership write under an own handle vetoes the han
   vetoes('tenant is the route noun', squat(slug, slug, 'PATCH', '/api/workspace-members/7'))
   vetoes('action verb in a read', squat(role, role, 'GET', '/api/project_member/add/9'))
   vetoes('self-join', squat(OWNER, PROBER, 'PUT', `${ORDER}/member_a/status`))
-  confirms('plain owner write', squat(role, role, 'PATCH', '/api/drafts/7'))
+  staysOpen('plain owner write', squat(role, role, 'PATCH', '/api/drafts/7'))
 })
 
 test('R3-05 review: a link read under a handle that is a membership noun vetoes the handle squat', () => {
@@ -139,10 +142,10 @@ test('R3-05 review: a link read under a handle that is a membership noun vetoes 
   }
 })
 
-test('TP twin: a safe read under an own handle still confirms the handle squat', () => {
+test('TP twin: a safe read under an own handle never vetoes the handle squat', () => {
   const owner = { ...OWNER, persona: 'member_b' }
-  confirms('owner', squat(owner, owner, 'GET', '/api/member_b/items'))
-  confirms('prober', squat(OWNER, PROBER, 'GET', '/api/member_a/items'))
+  staysOpen('owner', squat(owner, owner, 'GET', '/api/member_b/items'))
+  staysOpen('prober', squat(OWNER, PROBER, 'GET', '/api/member_a/items'))
   const read = hop('read', 1, PROBER, { path: '/api/member_a/items' })
   const fact = buildOracleFactGraph([read]).exchangesById.get(oracleFactId(read))!
   assert.equal(isGrantRouteWord(fact, fact.pathAndQuery), false)

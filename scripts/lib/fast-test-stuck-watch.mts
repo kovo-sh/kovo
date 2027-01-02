@@ -32,9 +32,19 @@ export interface FileLimits {
 export interface FileStop {
   readonly limitMs: number
   readonly text: string
+  /**
+   * The file's CPU time on its clock; null: not known (the outer wall stop, or no readable waits). Against the `cpuMs` of
+   * a file that ended (fast-test-cpu.mts) it lacks what came before the first poll (at most a second) and the time of a
+   * process that left the file's tree, and it has that of processes nobody has waited for yet.
+   */
+  readonly cpuMs: number | null
 }
 
-const wallStop = (limitMs: number): FileStop => ({ limitMs, text: `${limitMs / 1000}s wall cap` })
+const wallStop = (limitMs: number): FileStop => ({
+  limitMs,
+  text: `${limitMs / 1000}s wall cap`,
+  cpuMs: null,
+})
 
 let unknownSaid = false
 /** Null: the waits are not known, and `why` was said once. */
@@ -123,7 +133,7 @@ export function watchStuckFile(
     if (next === null) return onStuck(wallStop(stuckMs))
     const threads = threadsClause(next.ticks.keys(), cpuTicks, procRoot)
     const text = `${stuckMs / 1000}s limit that leaves out waits for a core${threads}`
-    onStuck({ limitMs: stuckMs, text })
+    onStuck({ limitMs: stuckMs, text, cpuMs: (cpuTicks * 1000) / TICKS_PER_SEC })
   }, pollMs)
   return () => {
     clearInterval(timer)

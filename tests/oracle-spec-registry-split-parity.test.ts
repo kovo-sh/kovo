@@ -149,6 +149,8 @@
  * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
  * The host-minted mutation value a cross-site write must carry (note, and the state_mutation example) re-pinned
  * browser_csrf and browser_cswsh.
+ * The one-call transports (`kovo.crossSite.submitForm` / `.ws` instead of hand-written HTML) in the notes and examples
+ * re-pinned browser_csrf and browser_cswsh; no role, mint or param contract changed.
  * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
  * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
  */
@@ -202,10 +204,10 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_bypass', 'dcfa93445975cf4f'],
   ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
-  ['route:browser_csrf', 'e720e1f04a077147'],
+  ['route:browser_csrf', '5bb3024c96021afb'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
-  ['route:browser_cswsh', '8eace95df7dbf64c'],
+  ['route:browser_cswsh', '51bc6df9f86bd4ee'],
   ['route:xss_stored', '0e0dca519b08f93c'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
@@ -214,7 +216,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '85c6cbe1bd82115cd60824840a398f20eb17152ac24723cea4faa39b366a5786'
+const PRE_SPLIT_REGISTRY_SHA256 = 'e7d41e326998e204343139fae617808c269cd6a2da41eef27bca99ac181f2d7a'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

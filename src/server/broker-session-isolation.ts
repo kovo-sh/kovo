@@ -523,7 +523,7 @@ export interface ResolvedBrokerPersonaHeaders {
 
 /**
  * Persona-header resolution of one exchange. `isolated_mint_failed`: an isolated (control / fresh / named) session was
- * requested and its login threw or cannot exist (an imported session), so the exchange has no clean credential; the
+ * requested and its login threw or cannot exist (an account of one shared session), so the exchange has no clean credential; the
  * shared session is never substituted.
  */
 export type EffectiveBrokerPersonaHeaders =
@@ -616,9 +616,9 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   switch (outcome.kind) {
     case 'unisolatable':
       if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.kind)
-      // A session that asked for its own live login may end it: an imported one is the only session the persona has.
-      if (outcome.why === 'imported_session' && universe.kind === 'canonical' && req.sessionGroupRole !== 'control') {
-        const error = 'imported_session: an imported credential has no login of its own, and its one session is shared'
+      // A request that asked for its own live login may end it.
+      if (hasOneSharedSession(outcome.why) && universe.kind === 'canonical' && req.sessionGroupRole !== 'control') {
+        const error = `${outcome.why}: the account has no sign-in of its own, and its one session is shared`
         return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error }
       }
       return shared
@@ -640,6 +640,19 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
     }
     default:
       return assertNeverMintOutcome(outcome)
+  }
+}
+
+/** Whether the account's only session is the shared one, so that ending it signs out the rest of the scan. */
+function hasOneSharedSession(why: UnisolatableReason): boolean {
+  switch (why) {
+    case 'static_credential':
+      return false
+    case 'imported_session':
+    case 'captured_session':
+      return true
+    default:
+      return assertNever(why, 'UnisolatableReason')
   }
 }
 

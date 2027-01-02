@@ -1,15 +1,12 @@
 /**
- * Origin scope-hop admission and budget hooks of `RequestAdmissionEngine` (`request-admission.ts`).
+ * Origin scope-hop admission of `RequestAdmissionEngine` (`request-admission.ts`).
  * Plain functions over {@link AdmissionEngineCore}: the engine class is the only owner of state.
  */
-import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { CapabilityTier } from '../../../domain.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   canonicalPathAndQuery,
   evaluateScopeRequest,
   isAmbiguousPath,
-  matchesRoutePrefix,
-  normalizeScopeOrigin,
   originRoleFor,
 } from '../../core/scope/policy.ts'
 import {
@@ -21,18 +18,13 @@ import {
   isSafeAdmissionUrl,
 } from './request-admission-scope.ts'
 import type {
-  AdmissionBudgetContext,
   AdmissionDecision,
   AdmissionReasonCode,
-  AdmissionRequest,
-  AdmissionRequestKind,
-  AdmissionTier,
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
-import { EXPLICIT_DENYLIST_PATH_RULE } from './request-admission-types.ts'
 import { targetReadings, type AdmittedRequestTarget } from './admitted-request-target.ts'
 import type { AdmissionGrant } from './request-admission.ts'
-import type { AdmitInternalOptions, RequestAdmitHost } from './request-admission-admit-stages.ts'
+import type { RequestAdmitHost } from './request-admission-admit-stages.ts'
 import { scopeDenialReasonCode } from './request-admission-admit-stages.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 
@@ -48,34 +40,6 @@ export interface ScopeHopOptions {
   redirectHop?: boolean
   /** The hop's classified target when it is the exchange's first; a redirect target is always classified afresh. */
   target?: AdmittedRequestTarget | undefined
-}
-
-export function checkExplicitDenylist(
-  options: RequestAdmissionEngineOptions,
-  origin: CanonicalOrigin,
-  pathAndQuery: string,
-): { matchedRule: string; reason: string } | null {
-  const denylist = options.explicitDenylist
-  if (!denylist) return null
-  if (denylist.origins?.length) {
-    const normalizedTarget = normalizeScopeOrigin(origin) ?? origin
-    for (const denied of denylist.origins) {
-      const normDenied = normalizeScopeOrigin(denied) ?? denied
-      if (normDenied === normalizedTarget) {
-        return {
-          matchedRule: `explicit_denylist:origin:${normDenied}`,
-          reason: `Origin ${normalizedTarget} is explicitly denylisted.`,
-        }
-      }
-    }
-  }
-  if (denylist.pathPrefixes?.length && matchesRoutePrefix(denylist.pathPrefixes, pathAndQuery)) {
-    return {
-      matchedRule: EXPLICIT_DENYLIST_PATH_RULE,
-      reason: `Route ${pathAndQuery} is explicitly denylisted.`,
-    }
-  }
-  return null
 }
 
 /**
@@ -158,14 +122,6 @@ export function admitScopeHop(
       'Destination is outside the current assignment scope.',
     )
   }
-  if (readings.some(reading => checkExplicitDenylist(core.options, origin, reading))) {
-    return fail(
-      'explicit_denylist',
-      'explicit_denylist',
-      'Redirect destination matches an explicit denylist.',
-    )
-  }
-
   if (options.redirectHop && localLab && !isLocalLabRedirectTargetOrigin(origin)) {
     return fail(
       'local_lab_redirect_escape',
@@ -245,70 +201,4 @@ export function admitScopeHop(
     parsedUrl: url,
     normalizedHeaders: {},
   }
-}
-
-export function evaluateBudgetAndRateHooks(
-  options: RequestAdmissionEngineOptions,
-  request: AdmissionRequest,
-  grant: AdmissionGrant,
-  normalizedOrigin: string,
-  normalizedMethod: string,
-  pathAndQuery: string,
-  effectiveTier: AdmissionTier,
-  capabilityTier: CapabilityTier,
-  kind: AdmissionRequestKind,
-  weight: number,
-): AdmissionDecision | null {
-  const budgetCtx: AdmissionBudgetContext = {
-    origin: normalizedOrigin,
-    method: normalizedMethod,
-    pathAndQuery,
-    effectiveTier,
-    capabilityTier,
-    kind,
-    weight,
-    ...(request.runId ? { runId: request.runId } : {}),
-    ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
-  }
-  if (options.budgetCheck) {
-    const res = options.budgetCheck(budgetCtx)
-    if (!res.allowed) {
-      return {
-        outcome: 'deny',
-        allowed: false,
-        reason: res.reason,
-        reasonCode: res.reasonCode ?? 'budget_exhausted',
-        matchedRule: 'hook:budget',
-        effectiveTier,
-        capabilityTier,
-        normalizedMethod,
-        normalizedOrigin,
-        normalizedPath: pathAndQuery,
-        ...(res.retryAfterMs !== undefined ? { retryAfterMs: res.retryAfterMs } : {}),
-      }
-    }
-  }
-  if (options.rateLimitCheck) {
-    const maxRps = grant.getMaxRpsPerOrigin ? grant.getMaxRpsPerOrigin() : grant.maxRpsPerOrigin
-    const res = options.rateLimitCheck({
-      ...budgetCtx,
-      ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
-    })
-    if (!res.allowed) {
-      return {
-        outcome: 'deny',
-        allowed: false,
-        reason: res.reason,
-        reasonCode: res.reasonCode ?? 'rate_limited',
-        matchedRule: 'hook:rate_limit',
-        effectiveTier,
-        capabilityTier,
-        normalizedMethod,
-        normalizedOrigin,
-        normalizedPath: pathAndQuery,
-        ...(res.retryAfterMs !== undefined ? { retryAfterMs: res.retryAfterMs } : {}),
-      }
-    }
-  }
-  return null
 }

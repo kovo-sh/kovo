@@ -155,7 +155,6 @@ async function explore(script: string) {
   const unused = async (): Promise<never> => assert.fail('one-shot visits are not used here')
   const runtime: ScopedBrowserRuntime = {
     visitPage: unused,
-    runSession: unused,
     openLivePage: async () =>
       Object.assign(livePage(log), {
         navCustody: {

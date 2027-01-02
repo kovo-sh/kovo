@@ -18,9 +18,9 @@ import type { MigrationContext } from './store-session.ts'
 
 // Store schema helpers moved verbatim from `src/server/store.ts` (facade re-wires them).
 
-/** Columns that step v22 dropped. Only a database that an older Kovo left, opened read-only, still has them. */
-const COLUMNS_BEFORE_V22: Readonly<Record<string, Readonly<Record<string, true>>>> = {
-  projects: { environment: true },
+/** Columns that steps v22 and v24 dropped. Only a database that an older Kovo left, opened read-only, still has them. */
+const DROPPED_COLUMNS: Readonly<Record<string, Readonly<Record<string, true>>>> = {
+  projects: { environment: true, sandbox_write_allowlist: true },
   project_assets: { include_subdomains: true, prepared: true, dns_source: true },
   runs: {
     source_mode: true,
@@ -167,7 +167,7 @@ function tolerateExtraColumn(open: StoreSchemaOpen, table: string, column: strin
     case 'migrated':
       return false
     case 'read_only_snapshot':
-      return allowed(COLUMNS_BEFORE_V22)
+      return allowed(DROPPED_COLUMNS)
     default:
       return assertNever(open, 'StoreSchemaOpen')
   }

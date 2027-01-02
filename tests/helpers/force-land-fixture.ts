@@ -98,7 +98,12 @@ export function forceLandFixture(t: TestContext) {
   ])
   /** A passed pre-enqueue verdict for `sha`. */
   const receipt = (branch: string, sha: string) =>
-    recordPreEnqueueVerdict(queueDir, { branch, sha, result: PASSED })
+    recordPreEnqueueVerdict(queueDir, {
+      branch,
+      sha,
+      result: PASSED,
+      askedAt: new Date().toISOString(),
+    })
   /** Branch `name` off main changing `files`, with a passed pre-enqueue verdict for its head. */
   const head = (name: string, files: Record<string, string>): string => {
     git(repo, 'checkout', '-q', '-b', name, 'main')

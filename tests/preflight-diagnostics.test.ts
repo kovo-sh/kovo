@@ -218,15 +218,19 @@ describe('3. every repair hint teaches code that compiles', () => {
   })
 })
 
-describe('4. kovo.crossSite proves only inside a proof block', () => {
+describe('4. kovo.crossSite() proves; its one-call transports prove only inside a proof block', () => {
   const SUBMIT = `kovo.crossSite.submitForm(kovo.users.owner, { action: '/x', fields: {} })`
+  const WS = `kovo.crossSite.ws(kovo.users.owner, '/live')`
 
-  it('alone it explores', () => {
-    for (const script of [`await ${SUBMIT}`, `const xs = await kovo.crossSite()`])
+  it('a transport alone explores', () => {
+    for (const script of [`await ${SUBMIT}`, `await ${WS}`])
       assert.equal(classifyUnifiedKovoRun({}, script), 'explore', script)
   })
 
-  it('inside kovo.probe it proves', () =>
+  it('a direct kovo.crossSite() call proves', () =>
+    assert.equal(classifyUnifiedKovoRun({}, `const xs = await kovo.crossSite()`), 'prove_inline'))
+
+  it('a transport inside kovo.probe proves', () =>
     assert.equal(classifyUnifiedKovoRun({}, `await kovo.probe(() => ${SUBMIT})`), 'prove_inline'))
 })
 

@@ -2,7 +2,7 @@
  * Context types and the `this`-free stages of `RequestAdmissionEngine.admit` (split from the
  * `request-admission.ts` facade; orchestrated by `RequestAdmissionAdmitBase` in `request-admission-admit.ts`):
  * destructive/multipart/auth-mutation payload screening (steps 5-6), the ScopePolicy + tier + approval policy +
- * lease + sandbox allowlist contract (step 9), and the Tier 3 state-change approval gate.
+ * contract (step 9), and the Tier 3 state-change approval gate.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
@@ -25,7 +25,6 @@ import {
   isSyntheticAuthMutation,
   resolveSyntheticApiKeyHeaderName,
 } from './request-admission-headers.ts'
-import { matchesSandboxWriteAllowlist } from './request-admission-scope.ts'
 import type {
   AdmissionDecision,
   AdmissionOutcome,
@@ -57,10 +56,9 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
   }
 }
 
-/** Internal `admit` options (static pre-flight runs static checks without consuming hooks). */
+/** Internal `admit` options: a static pre-flight (`evaluateConsumingHooks: false`) uses up no approval. */
 export interface AdmitInternalOptions {
   evaluateConsumingHooks?: boolean
-  budgetWeight?: number
 }
 
 export type AdmissionDecisionBuilder = (
@@ -90,7 +88,7 @@ export interface AdmitTargetContext {
   readonly effectiveScopePolicy: ScopePolicy | undefined
 }
 
-/** Adds the canonical path & query once path, origin scope, and explicit denylist checks pass (step 4). */
+/** Adds the canonical path & query once path and origin scope checks pass (step 4). */
 export interface AdmitUrlContext extends AdmitTargetContext {
   readonly canonical: string
   readonly target: AdmittedRequestTarget
@@ -407,21 +405,13 @@ export function admitStateChange(
     (!classification.isReadOnly && !classification.isVerifiedGraphqlRead) ||
     classification.hasMultipart
   ) {
-    const sandboxPostAllowed =
+    const labPostAllowed =
       !classification.hasMultipart &&
       !classification.hasCompressedBody &&
       !classification.hasOverrideRisk &&
       normalizedMethod === 'POST' &&
       capabilityTier === 2 &&
-      (grant.sandboxWriteAllowlist !== undefined
-        ? ctx.target.kind === 'canonical' &&
-          matchesSandboxWriteAllowlist(
-            initialOrigin,
-            url.pathname,
-            canonical,
-            grant.sandboxWriteAllowlist,
-          )
-        : localLab)
+      localLab
 
     const approvalContext: StateChangeApprovalContext = {
       personaHandle: request.personaHandle ?? null,
@@ -448,22 +438,18 @@ export function admitStateChange(
       approvalContext,
     }
 
-    if (sandboxPostAllowed) {
-      // An operator's allowlist names the route; the local-lab default names none, so the hop's custody decides.
-      const decision =
-        grant.sandboxWriteAllowlist === undefined
-          ? localLabDefaultDecision(initialOrigin, normalizedMethod, canonical, approvalContext)
-          : STATE_CHANGE_APPROVED
+    if (labPostAllowed) {
+      // The local-lab default names no route, so the hop's custody decides.
+      const decision = localLabDefaultDecision(
+        initialOrigin,
+        normalizedMethod,
+        canonical,
+        approvalContext,
+      )
       if (decision.kind === 'denied')
         return build('deny', decision.reason, decision.reason, decision.message, denialFacts)
-      approvedReasonCode =
-        grant.sandboxWriteAllowlist !== undefined
-          ? 'allowed_sandbox_allowlist'
-          : 'allowed_local_lab'
-      approvedRule =
-        grant.sandboxWriteAllowlist !== undefined
-          ? 'sandbox_write_allowlist'
-          : 'local_lab:tier2_post'
+      approvedReasonCode = 'allowed_local_lab'
+      approvedRule = 'local_lab:tier2_post'
     } else {
       if (capabilityTier < 3) {
         return build(

@@ -128,6 +128,9 @@ before(async () => {
           notes.set(id, { owner: persona, body: String(body['body'] ?? '') })
           return void res.end(JSON.stringify({ id }))
         }
+        // The host asks whether the sender may read the note itself: only its owner may, in every mode.
+        const read = req.method === 'GET' && notes.get(String(req.url).replace('/api/notes/', ''))
+        if (read && read.owner === persona) return void res.end(JSON.stringify({ body: read.body }))
         const note = notes.get(String(body['noteId']))
         if (!note || (mode === 'owner_checked' && note.owner !== persona)) {
           res.statusCode = 403

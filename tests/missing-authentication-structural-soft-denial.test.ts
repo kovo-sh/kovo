@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'https://app.example.invalid'
@@ -72,7 +73,7 @@ function verdict(exchanges: Ex[]) {
   const built = buildAgentScriptReceipt({
     origin: ORIGIN,
     title: 'Unauthenticated document upload (CWE-306)',
-    exchanges,
+    exchanges: withRefusedVisitorReads(exchanges),
     claims: [
       {
         kind: 'boundary',

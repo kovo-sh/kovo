@@ -3,8 +3,8 @@
  * returned, rethrows what it threw, and reads facts the call already computed.
  */
 import type { StepAttempt } from '../../../observability/run-timeline-tracer.ts'
-import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import { assertNever } from '../../../run-status.ts'
+import { mountsOf, type Phase0RepositoryRead } from './repository-read.ts'
 import type { Phase0OriginProbeOutcome } from './root-probe.ts'
 
 /** One surface-mapping attempt, with the scrubber that removes the run's known secrets from free text. */
@@ -48,37 +48,42 @@ export function recordSkippedSurfaceMap(timeline: SurfaceMapTimeline, reason: Sk
   for (const kind of SKIPPABLE_STEPS) recordSkippedStep(timeline, kind, reason)
 }
 
-/** What a repository walk left out, in words. */
-function walkWarnings({ walkStats }: StaticWorkspaceSnapshot): string[] {
-  if (walkStats.kind === 'no_root') return ['the repository folder could not be opened']
-  const { filesObserved, filesScanned, enumerationCapped, oversizeSkipped } = walkStats
-  const causes = (counts: Readonly<Record<string, number>>, what: string) =>
-    Object.entries(counts).flatMap(([cause, n]) => (n > 0 ? [`${n} ${what}: ${cause}`] : []))
-  return [
-    ...(filesObserved > filesScanned
-      ? [`file limit reached: read ${filesScanned} of ${filesObserved} files`]
-      : []),
-    ...(enumerationCapped ? ['file listing stopped at its limit'] : []),
-    ...(oversizeSkipped > 0 ? [`${oversizeSkipped} files skipped: too large`] : []),
-    ...causes(walkStats.unreadable, 'paths could not be read'),
-    ...causes(walkStats.retainedUncached, 'source files not kept'),
-  ]
+/** What a repository read left out, in words. */
+function readWarnings(read: Phase0RepositoryRead): string[] {
+  switch (read.kind) {
+    case 'no_root':
+      return ['the repository folder could not be opened']
+    case 'root_unreadable':
+      return unreadableWarnings(read.unreadable)
+    case 'walked':
+      return [
+        ...(read.truncated > 0
+          ? [`${read.truncated} paths left out: over a walk limit or unreadable`]
+          : []),
+        ...unreadableWarnings(read.unreadable),
+      ]
+    default:
+      return assertNever(read, 'Phase0RepositoryRead.kind')
+  }
 }
+
+const unreadableWarnings = (causes: Readonly<Record<string, number>>): string[] =>
+  Object.entries(causes).map(([cause, n]) => `${n} paths could not be read: ${cause}`)
 
 export function traceRepositoryRead(
   { attempt, scrub }: SurfaceMapTimeline,
-  read: () => StaticWorkspaceSnapshot,
-): StaticWorkspaceSnapshot {
+  read: () => Phase0RepositoryRead,
+): Phase0RepositoryRead {
   return attempt.trace({
     atom: { kind: 'mounted_repos_read' },
     run: read,
-    succeeded: snapshot => ({
+    succeeded: repository => ({
       kind: 'mounted_repos_read',
       result: {
         kind: 'ran',
-        repoCount: snapshot.mountedRepos.length,
-        fileCount: snapshot.walkStats.filesScanned,
-        warnings: walkWarnings(snapshot),
+        repoCount: mountsOf(repository).length,
+        fileCount: repository.kind === 'walked' ? repository.files : 0,
+        warnings: readWarnings(repository),
       },
     }),
     failed: () => null,
