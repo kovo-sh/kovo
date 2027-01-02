@@ -193,9 +193,7 @@ function thrownTimeoutFiles(text: string): ReadonlySet<string> {
  * no cause. The one answer for the cross-host retry (what it clears) and the host health ledger (what it blames). Pure.
  */
 export const typedTimeoutFiles = (text: string): ReadonlySet<string> | null =>
-  namesFailCauses(text)
-    ? new Set([...timeoutCausedFiles(text), ...thrownTimeoutFiles(text)])
-    : null
+  namesFailCauses(text) ? new Set([...timeoutCausedFiles(text), ...thrownTimeoutFiles(text)]) : null
 /** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG`, never a timeout (see module doc). */
 function fileEvidence(text: string): FileEvidence {
   const flaky = new Set<string>()
