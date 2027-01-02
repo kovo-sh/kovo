@@ -30,7 +30,9 @@ import type {
   ObligationUnsat,
 } from '../../primitives/obligation-types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
+import { headerCI } from '../../../core/http/header-read.ts'
 import { collectJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
+import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 import {
   exchangeIsPostRedirectGet,
   foldSealedOutcome,
@@ -57,6 +59,7 @@ import {
   requestPlanesSealed,
 } from '../evaluator.ts'
 import { percentDecodedOnce } from '../entity-slot-codec.ts'
+import { probeBodyCodecOf } from '../form-request-body.ts'
 import type { BoundaryDimension, Claim, NegControl, SingleDimension } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 
@@ -226,18 +229,16 @@ function valueIsOnHost(value: string, host: string): boolean {
   return authorityCloses(value, at + host.length, true)
 }
 
-/** The string leaves of a JSON text, JSON nested in a string included; any other text (or a walk cut short) is itself. */
+/**
+ * The string leaves of a JSON object or array text, JSON nested in a string included; any other text is its own value.
+ * A repeated key has no one reading and a walk cut short has no whole one: neither yields a value.
+ */
 function jsonValuesOf(text: string): readonly string[] {
-  let root: unknown
-  try {
-    root = JSON.parse(text)
-  } catch (err) {
-    if (err instanceof SyntaxError) return [text]
-    throw err
-  }
-  if (typeof root !== 'string' && (typeof root !== 'object' || root === null)) return [text]
+  const root = asJson(text)
+  if (root === undefined) return [text]
+  if (repeatsJsonKey(text)) return []
   const leaves = collectJsonLeavesBounded(root)
-  if (leaves.kind === 'exhausted') return [text]
+  if (leaves.kind === 'exhausted') return []
   return leaves.value.flatMap(l => (typeof l.value === 'string' ? jsonValuesOf(l.value) : []))
 }
 
@@ -261,8 +262,8 @@ function namesInertHost(p: FactEvidenceProjection, arm: CustodyArm, token: strin
   const body = 'kind' in raw ? '' : p.view.read(raw)
   const target = arm.fact.pathAndQuery
   const headers = Object.values(arm.fact.requestHeaders)
-  const type = arm.fact.requestHeaders['content-type'] ?? ''
-  const isForm = type.toLowerCase().startsWith('application/x-www-form-urlencoded')
+  const isForm =
+    probeBodyCodecOf(headerCI(arm.fact.requestHeaders, 'content-type'))?.kind === 'form_urlencoded'
   if ([target, body, ...headers].some(t => textNamesHost(t, host))) return true
   const q = target.indexOf('?')
   const [path, query] = q < 0 ? [target, ''] : [target.slice(0, q), target.slice(q + 1)]

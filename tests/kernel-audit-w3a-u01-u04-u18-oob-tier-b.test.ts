@@ -214,6 +214,13 @@ describe('U-01: an inert control twin is recognised however its plane encodes th
       for (const url of routable) assert.equal(inertRound(carrier, url), UNSERVED, `${name} ${url}`)
   })
 
+  test('FP: a JSON body repeating the URL key has no one reading', () => {
+    const twice: Carrier = url => ({
+      requestBody: `{"url":"${LISTENER}/live","url":${JSON.stringify(url)}}`,
+    })
+    assert.equal(inertRound(twice, INERT), UNSERVED)
+  })
+
   test('FP: a plain-text body whose query wraps the inert URL names the outer host', () => {
     const text: Carrier = url => ({
       requestHeaders: { 'content-type': 'text/plain', cookie: 'sid=member-a' },
