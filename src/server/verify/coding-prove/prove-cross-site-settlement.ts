@@ -668,7 +668,7 @@ function settleCsrfRound(
       capture: ({ kind, verdict: standing }) =>
         captureRecordedRound(core, state, {
           oracle: STAGE,
-          mode: input.mode,
+          input,
           probeId,
           stands: kind === 'standing',
           ...callOf(standing),

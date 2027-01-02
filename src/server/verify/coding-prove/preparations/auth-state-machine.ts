@@ -5,12 +5,10 @@
  * follows. The terminal receipt rule settles it, unless it sent a host canary, a witness no receipt carries.
  */
 import type { ArmPrepare } from '../oracle-module-contract.ts'
-import {
-  type AuthRoundEvidence,
-  isMultiStepAuthRound,
-} from '../projector/builders/auth-state-machine.ts'
+import type { AuthRoundEvidence } from '../projector/builders/auth-state-machine.ts'
 import { ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
 import { roundMintedCanaries } from '../prove-fact-exchange-views.ts'
+import { isMultiStepAuthRound } from '../prove-round-claim.ts'
 
 export const prepare: ArmPrepare<AuthRoundEvidence> = async ctx => {
   if (isMultiStepAuthRound(ctx)) return { kind: 'ready', evidence: { kind: 'transcript' } }

@@ -5,6 +5,7 @@
  *   - builders: the real `auth_state_machine` and `terminal` builders hand their round to the capsule tap, never to the
  *     codec-less one, confirmed and rejected (`protocol_state` and `browser_csrf` rounds run over a live target in
  *     `coding-prove/kis-direct-seal.test.ts` and `cross-site-plumbing.test.ts`);
+ *   - a live single-hop state-machine round is sealed under the claim it makes, beside the token its probe was issued;
  *   - codec: one recorded corpus input per oracle and reject code of `protocol_state` and `browser_csrf`;
  *   - a capsule redaction would change the verdict of is filed by id alone, and counted;
  *   - a capsule missing any recorded arm is refused.
@@ -37,6 +38,7 @@ import {
   inlineKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisKernelResult,
+  readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
@@ -51,6 +53,13 @@ import {
 import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
+import { startJsonFixture } from './helpers/universal-prove-loopback.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:4183'
 const SESSION = 'member-strong-session-token-3a91f0c2'
@@ -203,6 +212,44 @@ describe('a custody builder seals the kernel call it made', () => {
       })
 })
 
+describe('a directly judged round keeps what its review reads', () => {
+  it('a single-hop state-machine round claims auth_bypass and keeps the token its probe was issued', async t => {
+    const token = 'issued-7c41e09ab35d2f68c0'
+    const target = await startJsonFixture(t, [], ({ url, headers }) => {
+      if (url.pathname === '/exchange')
+        return headers['x-forwarded-user'] === 'qa-reviewer' ? [200, { token }] : [401, {}]
+      return headers.authorization === `Bearer ${token}` ? [200, { entries: 3 }] : [401, {}]
+    })
+    const host = await createSeamScanSharedHost()
+    const rt = await createSeamScanRuntimeOnHost({ kind: 'shared', host }, { target, personas: {} })
+    t.after(() => rt.dispose().finally(() => host.dispose()))
+    const script = `
+      const { anon } = kovo.users
+      const jar = kovo.jar({ bearer: '/token' })
+      await kovo.control(() => anon.fetch('/exchange', { method: 'POST' }))
+      await kovo.probe(() => jar.fetch('/exchange',
+        { method: 'POST', headers: { 'x-forwarded-user': 'qa-reviewer' } }))
+      await jar.fetch('/entries')`
+    const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    const reader = host.storage.createKisExchangeReader(rt.cell.run.id)
+    const sealed = host.storage.listKernelInputSnapshots(rt.cell.run.id).flatMap(row => {
+      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+      assert.ok(read.ok, 'the stored capsule reads back')
+      return read.snapshot.scenario?.family === 'terminal' ? [read.snapshot] : []
+    })
+    reader.dispose()
+    assert.ok(sealed.length > 0, 'the round left a replayable capsule')
+    for (const s of sealed) {
+      assert.equal(s.oracle, 'auth_bypass')
+      assert.equal(evaluateSnapshot(s)?.confirmed, false)
+      const mints = (s.runGrantCustody?.mintedBearers ?? []).map(b => b.provenance.mintExchangeId)
+      assert.deepEqual(mints, [s.claims.probe])
+      assert.equal(JSON.stringify(s).includes(token), false, 'the token itself is never persisted')
+    }
+  })
+})
+
 // ---- corpus ----
 
 interface Pin {
@@ -282,7 +329,8 @@ for (const f of readdirSync(CORPUS).sort()) {
 function captureOf(pin: Pin) {
   const round = recordedRound(elevation(false))
   const capture = captureRecordedRound(round.core, round.state, {
-    ...{ oracle: pin.call.family, mode: undefined, probeId: 'ex-3', stands: true },
+    ...{ oracle: pin.call.family, input: { oracle: pin.call.family, script: '' } },
+    ...{ probeId: 'ex-3', stands: true },
     ...{ call: () => pin.call, result: pin.live },
   })
   const sealed: KernelInputSnapshotV1[] = []

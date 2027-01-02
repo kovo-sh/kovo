@@ -102,7 +102,7 @@ function settleFallback(
       capture: ({ kind, verdict }) =>
         captureRecordedRound(core, state, {
           oracle: input.oracle,
-          mode: input.mode,
+          input,
           probeId: probe?.exchangeId,
           stands: kind === 'standing',
           call: () => terminalCallOf(call),

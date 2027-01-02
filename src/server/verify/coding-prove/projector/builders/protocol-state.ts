@@ -190,7 +190,7 @@ export function settleProtocolState(
     capture: ({ kind, verdict }) =>
       captureRecordedRound(core, state, {
         oracle,
-        mode: input.mode,
+        input,
         probeId: probe?.exchangeId,
         stands: kind === 'standing' && !isDefaultedTierRefusal(verdict),
         call: () => protocolStateCallOf(request),

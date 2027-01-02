@@ -9,11 +9,7 @@
  * whether the round already has a kernel capsule is decided where capsules are linked (`seam-role-witness-port.ts`).
  */
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  kisCanariesOfLedger,
-  kisFactOf,
-  type OracleExchange,
-} from '../replay/kernel-input-snapshot.ts'
+import { kisCanariesOfLedger, kisFactOf } from '../replay/kernel-input-snapshot.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -34,14 +30,10 @@ import {
   shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
-import { roundAuthJarIdOf, roundJarBearerMintOf } from './prove-auth-jar-transition.ts'
-import { jarAccountPersonaOf } from './persona-aliases.ts'
-import { evidenceFactLog } from './prove-host-ports.ts'
 import { withoutCandidateReasons } from './choreography/universal-set.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
-import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
-import { probeHeaderMintOf, type ProbeMint } from './prove-probe-header-mint.ts'
+import { NON_AUTHZ_PIVOT } from './prove-oracle-routing.ts'
 import { type ClaimIntake, rejectionCustodyOf } from './prove-rejection-fold.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
@@ -84,11 +76,9 @@ import {
   type GapWire,
 } from './prove-recorded-wire.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
-import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
-import {
-  roundCapsuleCustodyOf,
-  type RoundCapsuleCustody,
-} from './projector/round-capsule-custody.ts'
+import { roundClaimOf } from './prove-round-claim.ts'
+import { withProbeMint } from './prove-probe-mint-custody.ts'
+import { roundCapsuleCustodyOf } from './projector/round-capsule-custody.ts'
 
 /** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface ClosedRound {
@@ -160,19 +150,6 @@ function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | n
 }
 
 /**
- * The oracle the round's claim is sealed under when `called` rejected it. A single-hop round of a route that declares
- * `singleHopSealedAs` claims that oracle; any other route claims the identity its own kernel capsules carry: a gap under the route name would open a lead whose operation that kernel already refuted.
- */
-function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string): string {
-  const route = resolveOracleRoute(called)
-  if (route === null) return called
-  const { singleHopSealedAs } = route.spec
-  if (singleHopSealedAs !== undefined && !isMultiStepAuthRound({ state, input }))
-    return singleHopSealedAs
-  return route.spec.sealedAs
-}
-
-/**
  * The candidates whose policy the wire left open. The round showed each one's effect and no kernel judged its policy, so
  * every such claim is sealed for the source review, whatever another candidate settled, unless the round's own wire
  * already answers it on that claim's effect plane, or it contradicts the boundary the probe crossed
@@ -220,55 +197,6 @@ function sealedRejectOf(
   return by === undefined
     ? own
     : { called: by.oracle, reasonCode: by.reasonCode, reason: `${kind}: ${by.reasonCode}` }
-}
-
-/**
- * The token the probe's own `kovo.jar({ bearer })` was served, when the jar still holds it and no other exchange of the run
- * shows it; or, for a probe on no such jar, the one a later request sent in a credential header (`prove-probe-header-mint.ts`).
- */
-function probeMintOf(core: ProveHostCore, state: RoundState, probeId: string): ProbeMint | null {
-  const factLog = evidenceFactLog(core.evidence)
-  if (factLog === undefined) return null
-  const mint = roundJarBearerMintOf(state, probeId, factLog.orderedExchanges())
-  const jarId = roundAuthJarIdOf(state, probeId)
-  if (mint === null || jarId === null) return probeHeaderMintOf(state, probeId, factLog)
-  if (!mint.freshAcrossRun) return null
-  const riderPersona = jarAccountPersonaOf(`${state.session}:auth-jar:${jarId}`)
-  return { tokenHmac: mint.valueHmac, riderPersona }
-}
-
-/**
- * `custody` beside the token the probe's own answer issued ({@link probeMintOf}). The jar keeps every settled mint by its
- * exchange; its adoption lock is never touched. Only the probe's own mint is named: no request can ride a token before its
- * answer, so it never reads as the probe's credential.
- */
-function withProbeMint(
-  core: ProveHostCore,
-  state: RoundState,
-  custody: RoundCapsuleCustody,
-  probe: Pick<OracleExchange, 'exchangeId' | 'actorPersona'>,
-): RoundCapsuleCustody {
-  const mint = probeMintOf(core, state, probe.exchangeId)
-  if (mint === null) return custody
-  core.onCounter?.('coding_prove.host_gap.probe_mint_sealed')
-  return {
-    ...custody,
-    mintedBearers: new Map([
-      ...custody.mintedBearers,
-      [
-        mint.riderPersona,
-        {
-          kind: 'minted_bearer',
-          mintExchangeId: probe.exchangeId,
-          mintActorPersona: isUnauthenticatedPersonaId(probe.actorPersona)
-            ? null
-            : probe.actorPersona,
-          tokenHmac: mint.tokenHmac,
-          sanitizedJwtClaims: null,
-        },
-      ],
-    ]),
-  }
 }
 
 /** How many candidates of a universal round were judged on `claim` (a declared round: one). */
