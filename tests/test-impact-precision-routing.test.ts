@@ -405,6 +405,11 @@ describe('what runs every test', () => {
         assert.equal(reachedTests(root, [file], graphs).mode, 'full', file)
     })
 
+  test('the root config takes nothing from another file, which would then run only the tests near it', () => {
+    const config = readFileSync(join(import.meta.dirname, '../tsconfig.json'), 'utf8')
+    assert.doesNotMatch(config, /"(?:extends|references)"/)
+  })
+
   test('no other file does: each of these ran every test before', t => {
     const files = [
       'docs/guide/data/generated.json',
