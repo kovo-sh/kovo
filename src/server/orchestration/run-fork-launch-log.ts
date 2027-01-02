@@ -5,7 +5,8 @@
  *
  * The freeze of the run's `S_0` adds one event with the live siblings it copied, and each clone of one that serves its fork
  * another. The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
- * run falls back to cold Docker boots, each under its channel's own name.
+ * run falls back to cold Docker boots, each under its channel's own name. An
+ * image layer the run found unusable adds one, and so does the end of a background build of one.
  *
  * Each freeze of an installed lab adds one event when the lab begins to stand still and one with how long it did, also when no copy
  * comes of it, and one with what was copied.
@@ -27,12 +28,15 @@ import {
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
 import type { CloneRestoreStepMs } from '../runtime/lab/vm/vm-clone-materializer.ts'
-import type { ImageStage } from '../runtime/lab/vm/vm-image-stage.ts'
+import type { ImageLayerBuild, LayerRefusal } from '../runtime/lab/vm/vm-image-layer.ts'
+import type { ImageSource, ImageStage } from '../runtime/lab/vm/vm-image-stage.ts'
 import type { TemplateCaptureStepMs } from '../runtime/lab/vm/vm-template-builder.ts'
 
 const OPAQUE_S0_FROZEN = 'lab.fork.opaque_s0_frozen'
 const OPAQUE_SIBLING_READY = 'lab.fork.opaque_sibling_ready'
 const VM_TEMPLATE_CAPTURED = 'lab.fork.vm_template_captured'
+const VM_IMAGE_LAYER_REFUSED = 'lab.fork.vm_image_layer_refused'
+const VM_IMAGE_LAYER_BUILD = 'lab.fork.vm_image_layer_build'
 const VM_CLONE_SERVED = 'lab.fork.vm_clone_served'
 const VM_CLONE_FAILED = 'lab.fork.vm_clone_failed'
 const SNAPSHOT_COLD_DOCKER_ONLY = 'lab.fork.snapshot_cold_docker_only'
@@ -58,9 +62,12 @@ type VmTemplateCaptured = {
   readonly ramBytes: number
   readonly captureMs: number
   readonly stepMs: TemplateCaptureStepMs
-  /** One entry per image staged into the guest, in order. */
+  readonly imageSource: ImageSource
+  /** One entry per image staged into the guest, in order; none when it started on a layer that has them. */
   readonly imageStages: readonly ImageStage[]
 }
+type VmImageLayerRefused = { readonly runId: string; readonly reason: LayerRefusal }
+type VmImageLayerBuild = { readonly runId: string } & ImageLayerBuild
 type VmCloneServed = {
   readonly runId: string
   readonly forkId: string
@@ -181,9 +188,22 @@ export function recordRunForkLaunches(
       VM_TEMPLATE_CAPTURED,
       VM_TEMPLATE_CAPTURED,
       'VM template captured.',
-      ({ templateId, storage, digest, ramBytes, captureMs, stepMs, imageStages }) => ({
-        ...{ templateId, storage, digest, ramBytes, captureMs, stepMs, imageStages },
+      ({ templateId, storage, digest, ramBytes, captureMs, stepMs, ...images }) => ({
+        ...{ templateId, storage, digest, ramBytes, captureMs, stepMs },
+        ...{ imageSource: images.imageSource, imageStages: images.imageStages },
       }),
+    ),
+    record<VmImageLayerRefused>(
+      VM_IMAGE_LAYER_REFUSED,
+      VM_IMAGE_LAYER_REFUSED,
+      'VM image layer unusable; the images are loaded instead.',
+      ({ reason }) => ({ reason }),
+    ),
+    record<VmImageLayerBuild>(
+      VM_IMAGE_LAYER_BUILD,
+      VM_IMAGE_LAYER_BUILD,
+      'Background build of a VM image layer ended.',
+      ({ outcome, buildMs }) => ({ outcome, buildMs }),
     ),
     record<VmCloneServed>(
       VM_CLONE_SERVED,

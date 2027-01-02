@@ -33,6 +33,7 @@ import {
   vmNameIn,
 } from '../../sandbox/container-supervisor-reaper.ts'
 import type { ContainerSupervisor } from '../../sandbox/container-supervisor.ts'
+import { ownedDirPrefix } from '../../sandbox/owned-shm-dir.ts'
 import { runEngineArgv } from '../container-engine-runner.ts'
 import type { DbPlantExecutor } from '../db-plant.ts'
 import { createLabDbExecutor } from '../db-plant-read-session.ts'
@@ -45,8 +46,10 @@ import type { VmCloneRelays } from './vm-clone-relays.ts'
 import type { VmGuestBoot } from './vm-guest-image.ts'
 import {
   forwardVmGuestDockerSocket,
+  readVmGuestClock,
   routeVmGuestApp,
   routeVmGuestPeer,
+  sendVmGuestGeneration,
   vmGuestDockerRunner,
 } from './vm-guest-agent.ts'
 import type { VmGuestAgentTarget, VmGuestAppRoute, VmGuestPeerRoute } from './vm-guest-agent.ts'
@@ -222,6 +225,27 @@ export function claimVm(
   return vm
 }
 
+/**
+ * Claim a directory of the run's template under `base` and create it; `scope` removes it, then drops the claim. Its name
+ * records this process as owner, so the sweep of dead `/dev/shm` dirs removes it once a killed process left it behind.
+ */
+export function claimTemplateDir(
+  scope: TeardownHost,
+  ports: Pick<VmHostPorts, 'runId' | 'custody'>,
+  base: string,
+): string {
+  const owned = ownedDirPrefix(`${randomBytes(16).toString('hex')}-`)
+  const templateDir = labVmDir(base, `${owned}${randomBytes(3).toString('hex')}`)
+  const claim = { kind: 'vm_template', templateDir, scope: 'base' } as const
+  ports.custody.claimArtifact(ports.runId, claim)
+  scope.defer(() => {
+    rmSync(templateDir, { recursive: true, force: true })
+    ports.custody.releaseArtifact(ports.runId, claim, 'removed')
+  })
+  mkdirSync(templateDir, { mode: 0o700 })
+  return templateDir
+}
+
 // ---- Process ----
 
 /** Loopback ports handed to a QEMU of this process that has not bound them yet, or ended. */
@@ -365,6 +389,38 @@ export async function launchVm(
   scope.defer(() => opened.session.close())
   const agent = { hostPort: agentHostPort, key: guest.agentKey }
   return { pid, qmp: opened.session, agent, appHostPort, topologyDigest }
+}
+
+/** Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. */
+async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): Promise<void> {
+  let last = 'no attempt ended'
+  for (;;) {
+    if (signal.aborted) throw new Error(`the guest agent never answered: ${last}`)
+    try {
+      const attempt = AbortSignal.any([signal, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
+      return void (await readVmGuestClock(agent, attempt))
+    } catch (err) {
+      if (!signal.aborted) last = errorText(err)
+    }
+    await delay(AGENT_RETRY_PAUSE_MS)
+  }
+}
+/** Pause between two dials of a booting guest. */
+const AGENT_RETRY_PAUSE_MS = 100
+
+/**
+ * Launch a VM that boots from its disk, and wait until its agent answers and has its generation id. Each step that waits on
+ * the guest gets a signal of its own from `step`.
+ */
+export async function bootGuest(
+  scope: TeardownHost,
+  input: Omit<Parameters<typeof launchVm>[1], 'signal'> & { readonly step: () => AbortSignal },
+): Promise<LaunchedVm> {
+  const { step, guest, machine } = input
+  const launched = await launchVm(scope, { ...input, signal: step() })
+  await awaitGuestAgent(launched.agent, step())
+  await sendVmGuestGeneration(launched.agent, guest.shape, machine.generationId, step())
+  return launched
 }
 
 /** The value of a QMP step that has to succeed. */
