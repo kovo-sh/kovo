@@ -78,6 +78,7 @@ import { git } from './lib/merge-batch-git.mts'
 import { findUnlandedUpstreams } from './lib/unlanded-upstream-guard.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, runLandingChecks }
   from './lib/merge-batch-landing.mts'
+import { createAskBase, suiteInChild, withKnownRed } from './lib/merge-batch-known-red-container.mts'
 import { createTipChecks, passedRanges, withSpecChecks } from './lib/merge-batch-spec-checks.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { plannedShardedGate } from './lib/merge-tip-plan.mts'
@@ -114,6 +115,11 @@ export { HEADLESS_RESCUE_MIN_RATIO, REMOTE_UNREACHABLE, defaultBisectHosts, defa
 // Every sharded gate's lane + start placement feed the speculative overlap guard (no speculation beside a full-lane
 // pool gate, or beside any gate still placing its shard nodes). Its default gates share one tip plan per (base, tip).
 const planned = plannedShardedGate() // one sharded gate + the tip plans it selects from, shared by every default gate
+
+// Is a container suite red on the base itself? Asked once per base and suite in this process.
+const trainAskBase = createAskBase(suiteInChild)
+const landingChecksOf = (deps, say) => withKnownRed(deps.landingChecks || runLandingChecks,
+  deps.runSuiteOnBase ? createAskBase(deps.runSuiteOnBase) : trainAskBase, say)
 
 const revParse = (repo, ref) => {
   const r = git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowFail: true })
@@ -165,6 +171,8 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
  *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger, one re-gate lands on a pass; default: a
  *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
+ *   landingChecks(req, settled) => LandingCheckResult (the lanes of one tip without the container suites of `settled`)
+ *   runSuiteOnBase({ repo, sha, suite }, stop) => BaseAnswer (default: a child on two pool workers; lib/merge-batch-known-red-container.mts)
  *   rerunChecksAtCommits({ repo, baseSha, commits, phases }) (static attribution; default: one pool placement)
  *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)
  *   wrapGate(gate) => gate (speculative train / critical lane: reuse an exact base+tree stacked verdict, observe the head tip)
@@ -239,7 +247,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     rerun: deps.rerunChecksAtCommits || rerunChecksAtCommits })
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
-  const landingChecks = deps.landingChecks || runLandingChecks
+  const landingChecks = landingChecksOf(deps, say)
   const idEnv = identityEnv(repo, process.env), warn = (m) => say(`merge-batch: warning: ${m}`)
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
     stateDir: opts.stateDir, timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
@@ -269,11 +277,12 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
 
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   state.base = startBase
-  const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
+  const batchId = `${short(startBase)}-${t0}`
+  const ledger = createBatchDecisionLedger({ ...opts, batchId, now, base: () => state.base })
   const { test, shortRun, postGateChecks, regateOf, stopChecks } = createGroupGate({ repo, opts, rawOpts, state, gate, health,
     timing, landingChecks, kernelReview, passed, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }),
     now, say, set, fault })
-  const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault,
+  const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, batchId, timing, publisher, buildCache, now, say, set, fault,
     beginPublish, endPublish,
     landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse, moveBase: fastForward,
     tipRefused: deps.tipRefused || (() => {}),
@@ -326,7 +335,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     releaseClaims: landedAwareRelease({ ...settle, releaseClaims, isAncestor: (a, b) => ancestry(repo, a, b), landingOf: (sha, ref) =>
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }
   const runPass = (po, pd) => runMergeBatch(po, { ...pd, claimedAt })
-  const checks = createTipChecks({ repo, integration: !!o.integration, stateDir, landingChecks: deps.landingChecks || runLandingChecks,
+  const checks = createTipChecks({ repo, integration: !!o.integration, stateDir, landingChecks: landingChecksOf(deps, settle.log),
     kernelReview: deps.kernelReview || defaultKernelReview, passed: passedRanges() }) // no preflight: every candidate is reviewed
   const isKernelTest = (f) => isKernelOrCriticalTestFileWithTags(f, repo)
   // A candidate's tip checks start beside its gate and end with its use.
