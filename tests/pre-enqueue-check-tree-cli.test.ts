@@ -83,6 +83,7 @@ function runTree(wt: string, argv: string[]) {
   return {
     status: r.status,
     stdout: r.stdout,
+    stderr: r.stderr,
     receipt: line ? line.slice(RESULT_MARKER.length) : null,
   }
 }
@@ -158,9 +159,9 @@ test('a branch that edits tests of another tier, and breaks nothing, passes: the
   roots.push(wt)
   git(wt, 'init', '-q', '-b', 'main')
   cpSync(join(ROOT, 'scripts'), join(wt, 'scripts'), { recursive: true })
-  cpSync(join(ROOT, 'mise.toml'), join(wt, 'mise.toml'))
-  for (const link of ['node_modules', 'src', 'package.json'])
-    symlinkSync(join(ROOT, link), join(wt, link))
+  // The check reads package.json from git too, where a link is no more than its target's path.
+  for (const file of ['mise.toml', 'package.json']) cpSync(join(ROOT, file), join(wt, file))
+  for (const link of ['node_modules', 'src']) symlinkSync(join(ROOT, link), join(wt, link))
   mkdirSync(join(wt, 'tests'))
   for (const [file, text] of [
     ['.gitignore', '/node_modules\n/src\n/.kovo/\n'],
@@ -197,6 +198,6 @@ test('a branch that edits tests of another tier, and breaks nothing, passes: the
   const files = JSON.stringify(tests)
   const r = runTree(wt, ['tree', '--main', main, '--tip', tip, '--files', files, '--test-only'])
   const result = parseTreeResult(r.receipt ?? '')
-  assert.ok(result, r.stdout)
+  assert.ok(result, r.stdout + r.stderr)
   assert.ok(result.ok, result.ok ? '' : `${result.reason}: ${result.firstError}\n${result.detail}`)
 })
