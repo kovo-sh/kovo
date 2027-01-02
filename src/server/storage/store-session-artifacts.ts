@@ -19,7 +19,6 @@ import { FilesToForce } from './files-to-force.ts'
 import { StoreSessionCore } from './store-session-core.ts'
 import {
   artifactShardFile,
-  cleanupRunFilesOnDisk,
   isSafePathSegment,
   placeForArtifact,
   readArtifactFileOnDisk,
@@ -52,10 +51,8 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     id: string,
     content: string,
     group?: string,
-    durable = true,
   ): void {
-    writeArtifactFileOnDisk(this.directory, runId, id, content, group, durable)
-    this.noteWritten(runId, artifactShardFile(this.directory, runId, id, group))
+    writeArtifactFileOnDisk(this.directory, runId, id, content, group)
   }
 
   readArtifactFile(runId: string, id: string, group?: string): string | null {
@@ -427,19 +424,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     return out
   }
 
-  cleanupRunFilesOnDisk(
-    runId: string,
-    sessionIds: readonly string[],
-    flatArtifactIds: readonly string[],
-    tenantBlobFiles: readonly string[] = [],
-  ): string[] {
+  forgetFilesToForce(runId: string): void {
     this.runFiles.delete(runId)
-    return cleanupRunFilesOnDisk(
-      this.directory,
-      runId,
-      sessionIds,
-      flatArtifactIds,
-      tenantBlobFiles,
-    )
   }
 }

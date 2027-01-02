@@ -12,6 +12,7 @@ import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { DbContext, type DbWriteOptions } from './db-context.ts'
+import { FilesToRemove } from './files-to-remove.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
 import type {
@@ -46,6 +47,7 @@ export abstract class StoreSessionCore {
   readonly ftsAvailable: boolean
   readonly ftsTableExists: boolean
   readonly dbContext: DbContext
+  readonly filesToRemove: FilesToRemove
   /** Authoritative run-event persistence + post-commit `RunEventDto` fan-out (unscoped; never handed to tenant sessions). */
   readonly runEvents: RunEventSink
   private readonly listPersonasFn: (projectId: string) => PublicPersona[]
@@ -79,6 +81,7 @@ export abstract class StoreSessionCore {
       beforeOuterBegin: () => this.flushPendingWrites(),
       busyDeadlineMs: config.busyDeadlineMs,
     })
+    this.filesToRemove = new FilesToRemove(this.dbContext, this.directory)
     this.runEvents = new RunEventSink({
       db: this.db,
       workspaceId: this.workspace.id,

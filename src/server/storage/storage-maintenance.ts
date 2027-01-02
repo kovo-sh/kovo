@@ -17,6 +17,7 @@
  *    JSON) the whole GC aborts with zero rows/files deleted
  *    and the report carries the `StageResult` fault plus a `RunCompletenessReport`. A GC walk that hits
  *    its registered entry ceiling (`walkTruncated`) degrades the completeness verdict (`gc.walk`).
+ *  - Files of deleted rows (`files-to-remove.ts`): the delete listed them, so they need no liveness snapshot.
  */
 import { resolve } from 'node:path'
 import { buildRunCompletenessReport, stageFault, toStageFailure, unwrapStage, attempt } from '../core/result/stage-result.ts'
@@ -474,6 +475,9 @@ export class StorageMaintenanceController {
       this.recordError(label, result.failure)
       return undefined
     }
+
+    // Before the rest, and also when it is aborted: these are on the list by name, and the disk logs what it refuses.
+    recordStage(attempt('gc.files_to_remove', () => this.store.session.filesToRemove.remove()), 'files_to_remove')
 
     // 0. Fail-closed liveness snapshot: every destructive stage below depends on it.
     const liveness = recordStage(this.collectLiveness({ now }), 'liveness')

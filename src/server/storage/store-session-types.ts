@@ -12,6 +12,7 @@ import type { FindingProvenance, FindingVerificationClass } from '../../report-s
 import type { RunEventDto } from '../../shared/run-events.ts'
 import type { Result } from '../core/fx/result.ts'
 import type { NamedSecret } from '../redact.ts'
+import type { FilesToRemove } from './files-to-remove.ts'
 import type { DbContext, DbWriteOptions } from './db-context.ts'
 import type { ReplayProofReceiptRow } from './schema.ts'
 import type * as tables from './schema.ts'
@@ -413,6 +414,7 @@ export interface DbSession {
   readonly txDepth: number
   /** Authoritative transaction context (BEGIN/SAVEPOINT/COMMIT + post-commit hooks). */
   readonly dbContext: DbContext
+  readonly filesToRemove: FilesToRemove
   /** Optional tenant boundary enforced on every project/run/blob read and write when set. */
   readonly tenantId?: string
   transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T
@@ -475,7 +477,6 @@ export interface DbSession {
     id: string,
     content: string,
     group?: string,
-    durable?: boolean,
   ): void
   readArtifactFile(runId: string, id: string, group?: string): string | null
   writeBlob(
@@ -508,12 +509,8 @@ export interface DbSession {
     flatArtifactIds: string[]
     tenantBlobFiles: string[]
   }
-  cleanupRunFilesOnDisk(
-    runId: string,
-    sessionIds: readonly string[],
-    flatArtifactIds: readonly string[],
-    tenantBlobFiles?: readonly string[],
-  ): string[]
+  /** The run was deleted: its files need not last any more. */
+  forgetFilesToForce(runId: string): void
 }
 
 export interface StoreSessionConfig {

@@ -1,6 +1,6 @@
 /**
  * On-disk artifact layout: run-sharded artifact files, tenant-partitioned content-addressed
- * blobs, and post-commit run file cleanup.
+ * blobs, and which files a run has.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -14,9 +14,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { writeFileDurable } from '../core/fs/durable-file.ts'
+import { forceTreeSync, writeFileDurable } from '../core/fs/durable-file.ts'
 import { mintScopedArtifactPath } from '../core/fs/scoped-path.ts'
 import { parseArtifactId, parseRunId } from '../core/ids/custody-ids.ts'
+import type { FileToRemove } from '../core/ports/files-to-remove.ts'
 import { normalizeTenantId } from './store-session-tenant.ts'
 
 /** Best-effort file size (0 when absent). */
@@ -149,15 +150,17 @@ export function placeForArtifact(
   return file
 }
 
+/** The artifact is on the disk when this returns, with the folders that name it: its row is stored next. */
 export function writeArtifactFileOnDisk(
   directory: string,
   runId: string,
   id: string,
   content: string | Uint8Array,
   group?: string,
-  durable = true,
 ): void {
-  createOnce(placeForArtifact(directory, runId, id, group), content, durable)
+  const file = placeForArtifact(directory, runId, id, group)
+  createOnce(file, content, false)
+  forceTreeSync([file], directory)
 }
 
 /** Whether `path` exists. A folder on the way that cannot be read throws: that is no answer. */
@@ -194,8 +197,7 @@ export function readArtifactFileOnDisk(
 }
 
 /**
- * Remove each file or folder and return those that are still on disk. One failure never stops the rest: the rows that
- * name these paths are gone by now, so nobody asks for them again.
+ * Remove each file or folder and return those that are still on disk. One failure never stops the rest.
  */
 export function removeFromDisk(paths: readonly string[]): string[] {
   return paths.filter(path => {
@@ -211,14 +213,13 @@ export function removeFromDisk(paths: readonly string[]): string[] {
   })
 }
 
-/** Remove the files of a deleted run and return the paths that are still on disk. */
-export function cleanupRunFilesOnDisk(
+/** All files of a run but its stored answers, which other runs may share ({@link removeBlobFiles}). */
+export function filesOfRun(
   directory: string,
   runId: string,
   sessionIds: readonly string[],
   flatArtifactIds: readonly string[],
-  tenantBlobFiles: readonly string[] = [],
-): string[] {
+): FileToRemove[] {
   const paths: string[] = []
   if (isSafePathSegment(runId)) {
     const safeVaultRunId = /^[A-Za-z0-9._-]{1,128}$/.test(runId)
@@ -239,7 +240,12 @@ export function cleanupRunFilesOnDisk(
   }
   for (const artifactId of flatArtifactIds.filter(isSafePathSegment))
     paths.push(join(directory, 'artifacts', `${artifactId}.txt`))
-  const leftOnDisk = removeFromDisk([...paths, ...tenantBlobFiles])
+  return paths.map(path => ({ kind: 'path', path }))
+}
+
+/** Remove stored answers that no row names any more, and return those still on disk: the orphan sweep tries them again. */
+export function removeBlobFiles(tenantBlobFiles: readonly string[]): string[] {
+  const leftOnDisk = removeFromDisk(tenantBlobFiles)
   for (const bucket of new Set(tenantBlobFiles.map(file => dirname(file)))) {
     try {
       rmdirSync(bucket)

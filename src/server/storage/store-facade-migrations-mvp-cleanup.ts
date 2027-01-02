@@ -3,17 +3,17 @@
  * retired features (public environments, prepared runs, subdomain and DNS imports, approval leases, scheduled scans).
  *
  * The step only changes SQLite. It lists the files of the deleted projects in `store_settings` inside the same transaction, and
- * {@link sweepPublicProjectFiles} removes them after the commit: a change that is rolled back loses no file.
+ * {@link listPublicProjectFiles} has them removed after the commit: a change that is rolled back loses no file.
  */
 import { join } from 'node:path'
 import { z } from 'zod'
 import { isLabProject } from '../../domain/project-inputs.ts'
-import { deletePersonaCredentialFiles } from '../core/ports/storage-upward.ts'
+import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
 import { CITING_COLUMNS } from '../evidence-citations.ts'
-import { isSafePathSegment, removeFromDisk } from './store-session-files.ts'
+import { filesOfRun, isSafePathSegment, removeBlobFiles } from './store-session-files.ts'
 import type { DbSession, MigrationContext, MigrationStep } from './store-session.ts'
 
-/** `store_settings` key with the files of the deleted projects, until all of them are off the disk. */
+/** `store_settings` key with the files of the deleted projects, until the next start has them on its list. */
 const PUBLIC_PROJECT_FILES_SETTING = 'public_project_files_retired'
 
 const strings = z.array(z.string())
@@ -189,10 +189,10 @@ export const MVP_CLEANUP_MIGRATION: MigrationStep = {
 }
 
 /**
- * Post-commit half of v22: removes the files of the deleted projects, without those that a surviving row still names. The note goes only
- * when all of them are gone, so the next start tries again after a crash or a file that the disk refused to remove.
+ * Post-commit half of v22: puts the files of the deleted projects on the list of files to remove, without those that a surviving row
+ * still names. The note goes in the same transaction, and the start works the list off.
  */
-export function sweepPublicProjectFiles(session: DbSession): void {
+export function listPublicProjectFiles(session: DbSession): void {
   const { client, directory } = session
   const row = client
     .prepare('SELECT value FROM store_settings WHERE key = ?')
@@ -207,24 +207,24 @@ export function sweepPublicProjectFiles(session: DbSession): void {
       .all()
       .map(({ id }) => String(id)),
   )
-  const leftOnDisk = [
-    ...files.runs.flatMap(({ runId, tenantId, sessionIds, artifactIds }) => {
-      const artifacts = new Set(artifactIds)
-      return session.cleanupRunFilesOnDisk(
-        runId,
-        sessionIds,
-        session.filterUnreferencedFlatArtifacts(artifacts),
-        session.filterUnreferencedTenantBlobs(tenantId, artifacts),
-      )
-    }),
-    ...deletePersonaCredentialFiles(
-      directory,
-      files.credentialIds.filter(id => !inUse.has(id)),
-    ),
-    ...removeFromDisk(
-      files.projectIds.filter(isSafePathSegment).map(id => join(directory, 'repos', id)),
-    ),
-  ]
-  if (leftOnDisk.length === 0)
+  session.transaction(() => {
+    session.filesToRemove.add([
+      ...files.runs.flatMap(({ runId, sessionIds, artifactIds }) => {
+        const flat = session.filterUnreferencedFlatArtifacts(new Set(artifactIds))
+        return filesOfRun(directory, runId, sessionIds, flat)
+      }),
+      ...files.credentialIds
+        .filter(id => isSafePathSegment(id) && !inUse.has(id))
+        .map(id => ({ kind: 'credential' as const, path: join(kovoCredentialsDir(directory), id) })),
+      ...files.projectIds
+        .filter(isSafePathSegment)
+        .map(id => ({ kind: 'path' as const, path: join(directory, 'repos', id) })),
+    ])
     client.prepare('DELETE FROM store_settings WHERE key = ?').run(PUBLIC_PROJECT_FILES_SETTING)
+  })
+  removeBlobFiles(
+    files.runs.flatMap(({ tenantId, artifactIds }) =>
+      session.filterUnreferencedTenantBlobs(tenantId, new Set(artifactIds)),
+    ),
+  )
 }
