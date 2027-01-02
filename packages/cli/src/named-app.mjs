@@ -14,8 +14,6 @@ function appFlags(app) {
       return { 'app-folder': app.path }
     case 'github':
       return { 'app-github': app.url }
-    case 'running_url':
-      return { 'app-url': app.url }
     default:
       throw new CliError('Unexpected app option.')
   }

@@ -193,7 +193,8 @@ When setup reaches the `app` step, it stops with `needs_human` and asks which ap
 1. If your working directory is inside a git repo, offer that repo first: "Should Kovo test this repo,
    `<repo name>`?"
 2. If there is no git repo, or the user says no, ask for a folder on this computer or a GitHub URL (Kovo clones it into
-   `~/.kovo/apps/`). Kovo needs the app's code and runs it in a lab: it does not scan a staging or production address.
+   `~/.kovo/apps/`). Kovo needs the app's code and runs it in a lab: it does not scan an app that runs already,
+   on this computer or anywhere else.
 3. Always confirm the final choice with the user before you boot it ("Kovo will test `<app>`. OK?"). Never pick an
    app and boot it without that yes.
 

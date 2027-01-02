@@ -19,6 +19,7 @@ import {
   advance,
   agentDriven,
   applyOutcome,
+  HAD_ADDRESS,
   initialSetupState,
   isPassed,
   loadSetupState,
@@ -536,10 +537,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     if (change.kind === 'changed') {
       state = change.state
       say(change.note)
-      if (change.app.kind !== 'url') {
-        addNews(say => withCrlfWarning(say, ctx, change.app.path, change.crlfScripts))
-        tell(await deps.appDriveNote(local, change.app.path))
-      }
+      addNews(say => withCrlfWarning(say, ctx, change.app.path, change.crlfScripts))
+      tell(await deps.appDriveNote(local, change.app.path))
     }
   }
   const runtime = deps.runtime(ctx, interactive)
@@ -792,8 +791,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     const answered =
       // It shows itself once it knows where the key comes from.
       step === 'model_key' ||
-      (step === 'app' && (state.app !== null || state.namedApp !== undefined)) ||
-      (step === 'lab_boot' && state.app?.kind === 'url')
+      (step === 'app' && (state.app !== null || state.namedApp !== undefined))
     show(step, !answered)
     const stepStarted = ctx.now()
     jobsMs = null
@@ -854,33 +852,27 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         break
       }
       case 'app': {
+        // The menu in a terminal comes before the answer.
+        if (state.hadAddress && interactive) ctx.err(HAD_ADDRESS)
         const result = state.app
           ? { kind: 'selected', app: state.app, crlfScripts: [] }
           : await pickNamedApp(local, state, flags, deps, interactive)
-        if (result.kind === 'selected' && result.app.kind !== 'url')
+        if (result.kind === 'selected')
           addNews(say => withCrlfWarning(say, ctx, result.app.path, result.crlfScripts))
         // Once: a later call finds the app chosen.
-        if (state.app === null && result.kind === 'selected' && result.app.kind !== 'url')
+        if (state.app === null && result.kind === 'selected')
           tell(await deps.appDriveNote(local, result.app.path))
         outcome =
           result.kind === 'selected'
             ? { kind: 'done', app: result.app }
             : {
-                ...needsHuman(result.reason, 'Choose the app to test.'),
+                ...needsHuman(state.hadAddress ? `${HAD_ADDRESS} ${result.reason}` : result.reason, 'Choose the app to test.'),
                 data: { candidates: result.candidates },
                 fixes: result.fixes,
               }
         break
       }
       case 'lab_boot': {
-        if (state.app.kind === 'url') {
-          const project = await deps.registerRunningApp(ctx, localConnection(local, home), state.app.url)
-          outcome =
-            project.kind === 'registered'
-              ? completed({ kind: 'skipped', url: state.app.url, projectId: project.projectId })
-              : failed(project.reason, [remediation('Retry registering the app', STEP_COMMAND_RESUME)])
-          break
-        }
         const repo = state.app.path
         const left = await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
         let task = await setupLabTask(local, home, state, repo, deps, left)
@@ -995,7 +987,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   const readyFor = readyReader(surface, state)
   const report = readyReport(ctx, { dashboardUrl }, readyFor)
   // A person whose agent drives setup gets the question about committing `.kovo/` from it, in the chat.
-  const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
+  const appRepo = state.app?.path ?? null
   const commit = readyFor === 'person_with_agent' ? '' : commitOfferText(ctx, home, await labCommitOffer(ctx, home, appRepo))
   // From the record: the lab can be from an earlier call, or from `kovo lab boot`.
   const booted = state.steps.lab_boot
@@ -1033,7 +1025,7 @@ function emitRecovering(emit, state, worker, way) {
 function emitRefusedApp(emit, state, { reason, hint }) {
   const next = { kind: 'needs_human', step: 'app', reason, action: hint, command: STEP_COMMANDS.app }
   return emit('needs_human', `${reason} ${hint}`, stoppedData(state, next), [
-    remediation('Or test another app: name it with --app-folder, --app-github or --app-url', null),
+    remediation('Or test another app: name it with --app-folder or --app-github', null),
   ])
 }
 

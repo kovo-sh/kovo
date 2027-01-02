@@ -3,10 +3,11 @@
  * - an engine switch never reports ready before the lab is probed again after the new server started;
  * - the ready envelope carries a fresh sign-in link when the browser did not open; over SSH it opens nothing and
  *   points at the first scan, keeping the port forward in data.forwardCommand;
+ * - an app is never an address: `--app-url` is refused, and a setup that has one from an older Kovo asks for the app again;
  * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/key-prompt route and never a localhost link;
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -119,57 +120,48 @@ test('over SSH a still-waiting localhost sign-in link is never offered unless --
   assert.equal(recovery.liveSignInUrl(ctx({}), home, {}), url)
 })
 
-test('--app-url that does not answer from this computer is not recorded', async t => {
+test('--app-url is refused at once, whatever it names, and the answer names the two ways', async t => {
   const h = harness(t)
-  Object.assign(h.setup, {
-    probeRunningApp: async () => ({
-      kind: 'unreachable',
-      reason: 'connect ECONNREFUSED 127.0.0.1:4000',
-    }),
-    registerRunningApp: async () => assert.fail('an unreachable app is not registered'),
-  })
-  const result = await h.cli([
-    'setup',
-    '--json',
-    '--skip-model-key',
-    '--app-url',
-    'http://127.0.0.1:4000',
-  ])
-  assert.equal(result.envelope?.status, 'needs_human')
-  assert.match(result.data.message, /could not reach http:\/\/127\.0\.0\.1:4000/)
-  assert.match(result.data.message, /ECONNREFUSED/)
+  for (const url of ['http://localhost:3000', 'https://staging.app-a.test', 'no url']) {
+    const told = await h.cli(['setup', '--json', '--skip-model-key', '--app-url', url])
+    assert.equal(told.envelope?.status, 'usage', told.stdout)
+    assert.match(told.data.message, /^Kovo tests only apps that it runs itself/)
+    assert.deepEqual(
+      told.envelope?.remediation.map(fix => fix.command),
+      ['kovo setup --json --app-folder <path>', 'kovo setup --json --app-github <url>'],
+    )
+  }
+  assert.deepEqual(h.calls, [], 'no step of setup ran')
+  assert.equal(existsSync(join(h.home, 'setup-state.json')), false, 'nothing is saved')
 })
 
-test('--app-url registers a project, and a different --app-url after setup changes the app', async t => {
+test('a setup that an older Kovo finished with an address asks for the app again and says why', async t => {
+  const why = /^Kovo tests only apps that it runs itself, and this setup had the address of a running app/
   const h = harness(t)
-  const registered: string[] = []
-  Object.assign(h.setup, {
-    probeRunningApp: async () => ({ kind: 'reachable', status: 200 }),
-    registerRunningApp: async (_ctx: unknown, _conn: unknown, origin: string) => {
-      registered.push(origin)
-      return { kind: 'registered', projectId: 'project-url' }
-    },
-  })
-  const done = await h.cli([
-    'setup',
-    '--json',
-    '--full',
-    '--skip-model-key',
-    '--app-url',
-    'http://127.0.0.1:4000',
-  ])
-  assert.equal(done.code, 0, JSON.stringify(done.data))
-  assert.deepEqual(registered, ['http://127.0.0.1:4000'])
-  const labBoot = done.data.steps.find((s: { step: string }) => s.step === 'lab_boot')
-  assert.equal(labBoot.details.projectId, 'project-url')
-
-  const same = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:4000'])
-  assert.equal(same.code, 0, JSON.stringify(same.data))
-  const other = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:5000'])
-  assert.equal(other.code, 0, JSON.stringify(other.data))
-  assert.match(
-    other.data.message,
-    /now tests http:\/\/127\.0\.0\.1:5000 instead of http:\/\/127\.0\.0\.1:4000/,
-  )
-  assert.deepEqual(registered, ['http://127.0.0.1:4000', 'http://127.0.0.1:5000'])
+  assert.equal((await h.cli(['setup', '--json', '--app-current'])).data.complete, true)
+  const file = join(h.home, 'setup-state.json')
+  const finished = JSON.parse(readFileSync(file, 'utf8'))
+  const key = finished.steps.model_key
+  assert.equal(key.status, 'done')
+  for (const url of ['http://localhost:3000', 'https://staging.app-a.test']) {
+    const details = { kind: 'skipped', url, projectId: 'project-url' }
+    const steps = { ...finished.steps, lab_boot: { ...finished.steps.lab_boot, details } }
+    const old = { ...finished, app: { kind: 'url', url }, steps }
+    for (const first of ['status', 'setup']) {
+      writeFileSync(file, JSON.stringify(old), { mode: 0o600 })
+      for (const command of [first, 'setup', 'status']) {
+        const told = await h.cli([command, '--json'])
+        assert.match(told.data.message, why, `${command} ${url}`)
+        assert.equal(told.data.complete, false)
+        assert.equal(told.data.next.step, 'app')
+      }
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps.model_key, key, 'the key stays')
+    }
+  }
+  const person = await h.cli(['setup'], { setup: { ask: async () => '' } })
+  assert.match(person.stderr, /this setup had the address of a running app/)
+  const chosen = await h.cli(['setup', '--json', '--app-current'])
+  assert.equal(chosen.data.complete, true, chosen.stdout)
+  assert.doesNotMatch(chosen.data.message, /address of a running app/)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).hadAddress, undefined)
 })

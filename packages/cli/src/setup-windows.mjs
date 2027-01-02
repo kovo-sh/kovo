@@ -177,7 +177,7 @@ function leaveWayBack(ctx, deps, home, running) {
   if (chat === undefined || state.restartPending) return null
   const path = Object.keys(ctx.env).find(name => name.toUpperCase() === 'PATH')
   const way = wayBack(chat, {
-    appFolder: state.app === null || state.app.kind === 'url' ? null : state.app.path,
+    appFolder: state.app?.path ?? null,
     profile: ctx.homedir,
     path: path === undefined ? '' : ctx.env[path],
     running,

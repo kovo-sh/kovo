@@ -158,8 +158,6 @@ async function setUp(t, world) {
     ensureRunning: () => (world.up ? h.readyRuntime : runtimeFor(ctx, false).ensureRunning()),
   })
   h.setup.checkHealth = async () => ({ ok: world.up, status: world.up ? 200 : 0 })
-  // No app in a lab: only the sandbox matters here.
-  h.setup.registerRunningApp = async () => ({ kind: 'registered', projectId: 'p' })
   const run = (args, extra = {}) =>
     h.cli(args, {
       runner: world.runner,
@@ -167,10 +165,7 @@ async function setUp(t, world) {
       ...extra,
     })
   const plain = args => readPlain(args, world, homedir)
-  const first = await run([
-    ...['setup', '--json', '--runtime', 'native', '--skip-model-key'],
-    ...['--app-url', 'http://127.0.0.1:3000'],
-  ])
+  const first = await run(['setup', '--json', '--runtime', 'native', '--skip-model-key', '--app-current'])
   assert.equal(first.data.complete, true, first.stdout)
   return { ...h, homedir, run, plain, first }
 }
