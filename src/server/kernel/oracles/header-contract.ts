@@ -170,25 +170,19 @@ const isBrowserSimpleReadHeader = (lower: string): boolean =>
   lower.startsWith('sec-fetch-') ||
   lower.startsWith('sec-ch-') ||
   isVolatileTransportHeader(lower)
-/** Names a browser adds itself to any top-level navigation, an HTML form POST included: hop-by-hop fields, `Alt-Used`
- * (RFC 7838), `Save-Data` and the unprefixed client hints. */
-// @syntactic-regex: rfc RFC 9110, RFC 7838, RFC 8942 — browser-set request field names
-const BROWSER_FORM_POST_HDRS: ReadonlySet<string> = new Set([
+/** Names a GET navigation may carry beyond the simple-read names: hop-by-hop fields, `Alt-Used` (RFC 7838), `Save-Data`, the
+ * unprefixed client hints, cache revalidation, preload / prefetch, TLS early data, the h2c upgrade and compression
+ * dictionaries. Never read for a form POST: some (`Width`, validators) no form sends. `If-Match` is on no navigation. */
+// @syntactic-regex: rfc RFC 9110, RFC 7838, RFC 8942, RFC 8470, RFC 9842 — request field names of a GET navigation
+const BROWSER_GET_ONLY_NAVIGATION_HDRS: ReadonlySet<string> = new Set([
   ...['te', 'keep-alive', 'proxy-connection', 'alt-used', 'save-data'],
   ...['device-memory', 'dpr', 'width', 'viewport-width', 'downlink', 'ect', 'rtt'],
-])
-/** Names a browser adds only to a GET navigation: cache revalidation, preload / prefetch, TLS early data, the h2c upgrade
- * and compression dictionaries. `If-Match` / `If-Unmodified-Since` are in neither set: no navigation sends them. */
-// @syntactic-regex: rfc RFC 9110, RFC 8470, RFC 9842 — request field names of a GET navigation
-const BROWSER_GET_ONLY_NAVIGATION_HDRS: ReadonlySet<string> = new Set([
   ...['if-none-match', 'if-modified-since', 'if-range', 'service-worker-navigation-preload'],
   ...['purpose', 'sec-purpose', 'early-data', 'upgrade', 'http2-settings'],
   ...['available-dictionary', 'dictionary-id'],
 ])
-const isBrowserFormNavigationHeader = (lower: string): boolean =>
-  isBrowserSimpleReadHeader(lower) || BROWSER_FORM_POST_HDRS.has(lower)
 const isBrowserGetNavigationHeader = (lower: string): boolean =>
-  isBrowserFormNavigationHeader(lower) || BROWSER_GET_ONLY_NAVIGATION_HDRS.has(lower)
+  isBrowserSimpleReadHeader(lower) || BROWSER_GET_ONLY_NAVIGATION_HDRS.has(lower)
 /** One HTTP-auth credential the browser itself replays (Basic / Digest / Negotiate / NTLM), never a script-set token. */
 const isAmbientCredential = (auth: string): boolean =>
   AMBIENT_TOKEN68_RE.test(auth) || AMBIENT_DIGEST_RE.test(auth)
@@ -1011,8 +1005,8 @@ function browserNavigationHeaders(ex: WitnessedWireExchange): boolean {
 /**
  * A redirect harms a victim only when a cross-site page steers the victim's top-level navigation into it: a link (GET
  * with no body and only headers a browser sends on one) or an auto-submitted HTML `<form method=post>`, which carries
- * fewer browser-added headers than a GET (no cache revalidation, prefetch or upgrade field). `HEAD` is never a
- * top-level navigation. An unsafe-method variant that carried an anti-forgery header, or any session (cookie /
+ * only the simple-read browser headers (no cache revalidation, prefetch, upgrade or unprefixed client-hint field).
+ * `HEAD` is never a top-level navigation. An unsafe-method variant that carried an anti-forgery header, or any session (cookie /
  * credential header / persona) able to bind a body anti-forgery token the attacker cannot forge (and that `SameSite`
  * may drop cross-site), is a self-redirect until resent credential-free. Any other method, a non-form body (JSON needs
  * a preflight) or a header a form never sets is not form-deliverable at all.
@@ -1040,7 +1034,7 @@ function unsafeMethodDeliveryError(
   if (canonicalMethod(v.method) !== 'POST' || !formBody)
     return 'redirect_unsafe_method_not_form_deliverable'
   for (const [h, vs] of values)
-    if (h !== 'content-type' && !isBrowserFormNavigationHeader(h) && vs.some(x => x.trim()))
+    if (h !== 'content-type' && !isBrowserSimpleReadHeader(h) && vs.some(x => x.trim()))
       return 'redirect_unsafe_method_not_form_deliverable'
   return crossSiteProvenance(v, values) ? null : 'redirect_unsafe_method_not_form_deliverable'
 }

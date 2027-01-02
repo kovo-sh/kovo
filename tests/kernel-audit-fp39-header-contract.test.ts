@@ -70,13 +70,12 @@ const GET_ONLY: Record<string, string> = {
   'available-dictionary': ':pZGm1Av0IEBKARczz7exkNYsZb8LzaMrV7J32a2fFG4=:',
   'dictionary-id': '"d1"',
 }
-const ANY_NAVIGATION: Record<string, string> = {
+const GET_TRANSPORT_AND_HINTS: Record<string, string> = {
   te: 'trailers',
   'keep-alive': 'timeout=5',
   'proxy-connection': 'keep-alive',
   'alt-used': 'app.target.test',
   'save-data': 'on',
-  'sec-gpc': '1',
   'device-memory': '8',
   dpr: '2',
   width: '1280',
@@ -102,7 +101,12 @@ describe('FP-39 open_redirect GET link navigation headers', () => {
   })
 
   it('TP twin (GET): confirms with every header a browser adds itself, cookies or one ambient HTTP-auth credential', () => {
-    for (const [h, v] of Object.entries({ ...ANY_NAVIGATION, ...GET_ONLY, cookie: 'sid=s-1' }))
+    for (const [h, v] of Object.entries({
+      ...GET_TRANSPORT_AND_HINTS,
+      ...GET_ONLY,
+      'sec-gpc': '1',
+      cookie: 'sid=s-1',
+    }))
       confirms(run('GET', { [h]: v }), h)
     const digest = 'Digest username="qa", realm="r", nonce="n", uri="/go", response="0a"'
     for (const authorization of ['Basic cWE6cWE=', digest, 'Negotiate YIIB', 'NTLM TlRMTVNT'])
@@ -116,14 +120,23 @@ describe('FP-39 open_redirect GET link navigation headers', () => {
 })
 
 describe('FP-39 open_redirect form POST headers', () => {
-  it('rejects a header only a GET navigation or no navigation carries', () => {
-    for (const [h, v] of Object.entries({ ...GET_ONLY, ...NO_NAVIGATION }))
+  it('rejects a header accepted only on a GET navigation or on none', () => {
+    for (const [h, v] of Object.entries({
+      ...GET_TRANSPORT_AND_HINTS,
+      ...GET_ONLY,
+      ...NO_NAVIGATION,
+    }))
       rejects(form({ ...CROSS, [h]: v }), NOT_FORM, h)
   })
 
   it('TP twin (form POST): confirms with the headers a browser adds to any navigation', () => {
     confirms(form(CROSS), 'bare form')
-    for (const [h, v] of Object.entries(ANY_NAVIGATION)) confirms(form({ ...CROSS, [h]: v }), h)
+    for (const [h, v] of Object.entries({
+      'sec-gpc': '1',
+      dnt: '1',
+      'upgrade-insecure-requests': '1',
+    }))
+      confirms(form({ ...CROSS, [h]: v }), h)
   })
 
   it('requires Sec-Fetch-Site: cross-site wherever browsers send Fetch Metadata', () => {
