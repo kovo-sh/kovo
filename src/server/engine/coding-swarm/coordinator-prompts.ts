@@ -95,7 +95,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
       (solo
         ? 'With max_children=0 you own the full loop yourself: read source, explore the ' +
           'live target with kovo-run, and prove each differential with a kovo.probe script.'
-        : 'If live max_children falls to 0, settle what is left yourself; /kovo-sdk/kovo.d.ts has the script API.'),
+        : 'When every slot is full or live max_children tightens, steer a warm worker with message_worker or reply with ' +
+          'brief text only to park until a worker finishes — never run solo proof scripts while workers can run.'),
     `Source: a read-only mount under /repos, beside the live target ${f.target}.`,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus the ` +
       'running ones; the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +

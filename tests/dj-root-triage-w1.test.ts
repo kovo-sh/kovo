@@ -35,8 +35,10 @@ import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const TARGET = 'http://app-a.test'
 const BUDGET_USD = 50
-const SDK_FALLBACK =
-  'If live max_children falls to 0, settle what is left yourself; /kovo-sdk/kovo.d.ts has the script API.'
+const STEER_OR_PARK =
+  'When every slot is full or live max_children tightens, steer a warm worker with message_worker or reply with ' +
+  'brief text only to park until a worker finishes — never run solo proof scripts while workers can run.'
+const SDK_TYPES = '/kovo-sdk/kovo.d.ts'
 const OTP = 'Step-up OTP: '
 const UNAVAILABLE = 'Unavailable this run (kernel): '
 
@@ -137,15 +139,22 @@ describe('the boot topology picks the Root prompt', () => {
 })
 
 describe('the Root brief follows the same topology', () => {
-  it('with sub-workers: no solo step, and one line for a run whose slots fall to 0', () => {
+  it('with sub-workers: no solo step or script API pointer, and one steer-or-park rule', () => {
     const brief = briefOf(4)
-    for (const solo of ['kovo-run', 'kovo.probe', '--oracle', '--dry-run', 'max_children=0'])
+    for (const solo of [
+      'kovo-run',
+      SDK_TYPES,
+      'kovo.probe',
+      '--oracle',
+      '--dry-run',
+      'max_children=0',
+    ])
       assert.equal(brief.includes(solo), false, solo)
-    assert.equal(brief.split(SDK_FALLBACK).length, 2)
+    assert.equal(brief.split(STEER_OR_PARK).length, 2)
     assert.match(brief, /spawn your initial workers on Turn 0 while any lab copy is still booting/)
   })
 
-  it('with none: the solo steps, and no fallback line', () => {
+  it('with none: the solo steps, and no steer-or-park rule', () => {
     const brief = briefOf(0)
     for (const kept of [
       'With max_children=0 you own the full loop yourself: ',
@@ -154,7 +163,7 @@ describe('the Root brief follows the same topology', () => {
       'With max_children=0, claim a row yourself before you work on it.',
     ])
       assert.ok(brief.includes(kept), kept)
-    assert.equal(brief.includes(SDK_FALLBACK), false)
+    assert.equal(brief.includes(STEER_OR_PARK), false)
   })
 })
 
@@ -205,7 +214,7 @@ describe('a production run', () => {
     const [first, , last] = seen as [SwarmLlmRequest, SwarmLlmRequest, SwarmLlmRequest]
     assert.ok(first.messages[0]!.content!.startsWith(SESSION_STATIC_HEAD.root))
     assert.equal(textOf(first).includes(CODING_SWARM_PROOF_API_PREAMBLE), false)
-    assert.ok(textOf(first).includes(SDK_FALLBACK))
+    assert.ok(textOf(first).includes(STEER_OR_PARK))
     assert.match(textOf(seen[1]!), /\[host progress\].* max_children=4 /)
     assert.match(last.messages.at(-1)!.content ?? '', / max_children=0 /)
     for (const [i, req] of seen.slice(1).entries()) {
@@ -220,6 +229,6 @@ describe('a production run', () => {
     assert.ok(first!.messages[0]!.content!.startsWith(SESSION_STATIC_HEAD.root_solo))
     const text = textOf(first!)
     assert.ok(text.includes('With max_children=0 you own the full loop yourself: '))
-    assert.equal(text.includes(SDK_FALLBACK), false)
+    assert.equal(text.includes(STEER_OR_PARK), false)
   })
 })
