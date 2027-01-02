@@ -18,7 +18,6 @@ import { channel } from 'node:diagnostics_channel'
 import { posix } from 'node:path'
 import { isErr, ok } from '../../core/fx/result.ts'
 import type { Result } from '../../core/fx/result.ts'
-import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 import { appImageOf } from './lab-attach-fork-launch.ts'
 import { stopForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
@@ -130,7 +129,7 @@ function frozenFileOf(
   }
 }
 
-/** What the engine answers a command in a container; the runner rejects one that failed. */
+/** What the engine answers a command in a container. The runner rejects one that failed, with what the command or the engine said. */
 const execIn = (docker: DockerRunner) => ({
   exec: async (
     container: string,
@@ -139,12 +138,7 @@ const execIn = (docker: DockerRunner) => ({
   ) => {
     const argv = ['exec', ...env.flatMap(entry => ['--env', entry]), container, ...cmd]
     assertSandboxRuleArgv(argv, 'lab')
-    try {
-      return { exitCode: 0, stdout: await docker(argv, signal), stderr: '' }
-    } catch (err) {
-      if (!(err instanceof EngineArgvExitError) || err.exitCode === null) throw err
-      return { exitCode: err.exitCode, stdout: '', stderr: err.stderr }
-    }
+    return { exitCode: 0, stdout: await docker(argv, signal), stderr: '' }
   },
 })
 

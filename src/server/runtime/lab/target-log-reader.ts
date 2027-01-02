@@ -378,7 +378,7 @@ interface OriginPublisher {
  * (`lab-netns-owner.ts`); an engine fault rejects.
  */
 export async function originPublishers(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   origin: string,
   signal: AbortSignal,
 ): Promise<readonly OriginPublisher[]> {

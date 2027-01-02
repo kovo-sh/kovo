@@ -36,6 +36,7 @@ import {
 } from './auth-origin-policy.ts'
 import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { createAuthWireObserver, mergeRefreshObservedHeaders } from './auth-wire-observer.ts'
 import type {
   RefreshBrowserSessionOptions,
@@ -426,6 +427,15 @@ export async function refreshBrowserSession(
     // Merge newly observed headers over prior headers (fresh wins), per origin and flat.
     // Prior bearers already expired at `nowMs` and un-re-observed CSRF headers never shadow fresh storage tokens.
     const nowMs = Date.now()
+    const priorByOrigin = options.priorObservedHeadersByOrigin ?? {}
+    const priorAtTarget =
+      Object.keys(priorByOrigin).length > 0
+        ? priorByOrigin[targetOrigin]
+        : options.priorObservedHeaders
+    // A session of proven headers that had no bearer gains none from storage: the app never sent that token.
+    const isProvenWithoutBearer =
+      Object.values(options.headerCustody?.minted ?? {}).some(names => names.length > 0) &&
+      headerCI(priorAtTarget, 'authorization') === ''
     const { observedHeaders: mergedHeaders, observedHeadersByOrigin: mergedByOrigin } =
       mergeRefreshObservedHeaders({
         targetOrigin,
@@ -434,14 +444,16 @@ export async function refreshBrowserSession(
         priorObservedHeadersByOrigin: options.priorObservedHeadersByOrigin,
         freshByOrigin: observed.headersByOrigin,
         storageJwt: priorTargetHeaders =>
-          wireTruthStorageBearer({
-            targetOrigin,
-            origins: egressPolicy.personaOrigins,
-            freshStorage: freshStorageState,
-            priorStorage: filteredInputStorageState,
-            freshHeaders: observed.headersByOrigin.get(targetOrigin),
-            priorHeaders: priorTargetHeaders,
-          }),
+          isProvenWithoutBearer
+            ? null
+            : wireTruthStorageBearer({
+                targetOrigin,
+                origins: egressPolicy.personaOrigins,
+                freshStorage: freshStorageState,
+                priorStorage: filteredInputStorageState,
+                freshHeaders: observed.headersByOrigin.get(targetOrigin),
+                priorHeaders: priorTargetHeaders,
+              }),
       })
 
     // The capture-time minter allowlist carries forward; the `exp` refresh point follows the rotated credential,

@@ -32,24 +32,20 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import {
-  createServer as createHttpServer,
-  type Server as HttpServer,
-  type ServerResponse,
-} from 'node:http'
-import {
-  createServer as createNetServer,
-  type AddressInfo,
-  type Server as NetServer,
-  type Socket,
-} from 'node:net'
+import type { RequestListener, ServerResponse } from 'node:http'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser } from '@playwright/test'
 import { getAppRuntime } from '../../src/server/app-runtime.ts'
+import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import { Execution } from '../../src/server/execution.ts'
+import {
+  listenDisposable,
+  listenDisposableStream,
+} from '../../src/server/runtime/disposable-handles.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../../src/server/store.ts'
 import { readWorkerSession } from '../../src/server/worker-session-reader.ts'
@@ -96,17 +92,6 @@ function applyEnv(vars: Readonly<Record<string, string | undefined>>): () => voi
   }
 }
 
-async function listen(server: HttpServer | NetServer): Promise<string> {
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-}
-
-const closeHttp = (server: HttpServer): Promise<void> =>
-  new Promise(resolve => {
-    server.closeAllConnections()
-    server.close(() => resolve())
-  })
-
 // ---------------------------------------------------------------------------------------------
 // Hostile origins
 // ---------------------------------------------------------------------------------------------
@@ -146,7 +131,7 @@ async function startHostileOrigins(): Promise<Origins> {
   })
   assert.ok(Buffer.byteLength(exportBody) > 64 * 1024, 'export fixture must exceed 64 KB')
 
-  const app = createHttpServer((req, res) => {
+  const app: RequestListener = (req, res) => {
     const path = (req.url ?? '/').split('?')[0]!
     hits.app.push(`${req.method} ${path}`)
     hits.appAt.push(Date.now())
@@ -199,9 +184,9 @@ async function startHostileOrigins(): Promise<Origins> {
       )
     if (path === '/api/v1/export') return send(res, 200, 'application/json', exportBody)
     return send(res, 404, 'application/json', '{"error":"not_found"}')
-  })
+  }
 
-  const waf = createHttpServer((req, res) => {
+  const waf: RequestListener = (req, res) => {
     const path = (req.url ?? '/').split('?')[0]!
     hits.waf.push(`${req.method} ${path}`)
     req.resume()
@@ -215,18 +200,15 @@ async function startHostileOrigins(): Promise<Origins> {
         : '<?xml version="1.0"?><Error><Code>NoSuchKey</Code></Error>',
       { server: 'cloudflare', 'cf-ray': '8d1e0000aaaa0000-SJC' },
     )
-  })
+  }
 
-  const tarpitSockets = new Set<Socket>()
-  const tarpit = createNetServer(socket => {
+  const tarpit = (socket: Socket): void => {
     hits.tarpit += 1
-    tarpitSockets.add(socket)
     socket.on('error', () => undefined)
-    socket.on('close', () => tarpitSockets.delete(socket))
     socket.resume() // read and discard; never reply
-  })
+  }
 
-  const api = createHttpServer((req, res) => {
+  const api: RequestListener = (req, res) => {
     const path = (req.url ?? '/').split('?')[0]!
     hits.api.push(`${req.method} ${path}`)
     req.resume()
@@ -235,28 +217,25 @@ async function startHostileOrigins(): Promise<Origins> {
     if (path === '/' || path === '/api/v1/health')
       return send(res, 200, 'application/json', '{"service":"acme-api","status":"ok"}')
     return send(res, 404, 'application/json', '{"error":"not_found"}')
-  })
+  }
 
-  const [appOrigin, wafOrigin, tarpitOrigin, apiOrigin] = await Promise.all([
-    listen(app),
-    listen(waf),
-    listen(tarpit),
-    listen(api),
+  const teardown: Array<() => void | Promise<void>> = []
+  const host: TeardownHost = { defer: fn => void teardown.push(fn) }
+  const [appListener, wafListener, tarpitListener, apiListener] = await Promise.all([
+    listenDisposable(host, app),
+    listenDisposable(host, waf),
+    listenDisposableStream(host, tarpit, { port: 0 }),
+    listenDisposable(host, api),
   ])
+  assert.ok(tarpitListener.kind === 'tcp')
   return {
-    app: appOrigin!,
-    waf: wafOrigin!,
-    tarpit: tarpitOrigin!,
-    api: apiOrigin!,
+    app: appListener.origin,
+    waf: wafListener.origin,
+    tarpit: `http://127.0.0.1:${tarpitListener.port}`,
+    api: apiListener.origin,
     hits,
     async close() {
-      for (const s of tarpitSockets) s.destroy()
-      await Promise.all([
-        closeHttp(app),
-        closeHttp(waf),
-        closeHttp(api),
-        new Promise<void>(resolve => tarpit.close(() => resolve())),
-      ])
+      await Promise.all(teardown.map(fn => fn()))
     },
   }
 }
@@ -273,7 +252,7 @@ interface MockTurn {
 
 /** The coding swarm's only model-facing tool (`CODING_SWARM_TOOLS`): every probe is a `bash` -> `kovo-run` builtin. */
 const SHELL_TOOL = 'bash'
-/** Black-box run: 0 personas, so every request rides the unauthenticated persona. */
+/** Bare local lab: 0 personas, so every request rides the unauthenticated persona. */
 const ANON = 'anonymous'
 /** One `kovo-run` explore script (zero custody, never settles) sending exactly one brokered request. */
 const kovoRun = (method: string, url: string, init: Json = {}): MockTurn['calls'][number] => ({
@@ -283,7 +262,7 @@ const kovoRun = (method: string, url: string, init: Json = {}): MockTurn['calls'
     stdin: `await kovo.user('${ANON}').fetch(${JSON.stringify({ method, url, ...init })})\n`,
   },
 })
-/** One `kovo-run --prove` kernel round: black-box has no tenant witness, so the kernel must refuse it. */
+/** One `kovo-run --prove` kernel round: the bare lab has no tenant witness, so the kernel must refuse it. */
 const PROVE_ORACLE = 'cross_tenant_read'
 const kovoRunProve = (url: string): MockTurn['calls'][number] => ({
   name: SHELL_TOOL,
@@ -310,7 +289,7 @@ async function startMockModel(script: (step: number) => MockTurn): Promise<MockM
   )
   const server = await createSynthLlmServer({
     policy,
-    seed: 'l1-blackbox',
+    seed: 'l1-local-lab',
     usage: { input: 200, output: 60 },
   })
   const baseUrl = server.baseUrlFor(DEFAULT_SYNTH_SESSION)
@@ -370,11 +349,11 @@ async function launchChromium(): Promise<Browser | null> {
 // ---------------------------------------------------------------------------------------------
 
 test(
-  'Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Workflow UI',
+  'Layer 1: hostile multi-origin local-lab v9 run -> durable transcript -> Workflow UI',
   { timeout: 90_000 },
   async t => {
     const wallStart = Date.now()
-    const dataDir = mkdtempSync(join(tmpdir(), 'kovo-l1-blackbox-'))
+    const dataDir = mkdtempSync(join(tmpdir(), 'kovo-l1-local-lab-'))
     const restoreEnv = applyEnv({
       KOVO_DATA_DIR: dataDir,
       KOVO_ALLOW_LOCAL_LAB: '1',
@@ -397,7 +376,7 @@ test(
       if (step === 0) {
         return {
           reasoning:
-            'Black-box start: baseline the catalog listing, the edge-protected host, the slow host, and the admin API before any variant.',
+            'Lab start: baseline the catalog listing, the edge-protected host, the slow host, and the admin API before any variant.',
           text: 'Sending control probes across all four approved origins.',
           calls: [
             kovoRun('GET', `${app}/api/v1/items`),
@@ -489,16 +468,16 @@ test(
     const before = storage.run(runId)
     assert.equal(before.approvalPolicy, 'auto_review')
     assert.equal(before.capabilityTier, 2)
-    assert.equal(before.approvedPersonaIds.length, 0, 'black-box: 0 personas')
+    assert.equal(before.approvedPersonaIds.length, 0, 'bare lab: 0 personas')
     assert.equal(
       storage.listProjectSpecsFull(before.projectId).length,
       0,
-      'black-box: 0 OpenAPI specs',
+      'bare lab: 0 OpenAPI specs',
     )
     assert.equal(
       storage.listEndpoints(runId, { limit: 5 }).length,
       0,
-      'black-box: no seeded endpoints',
+      'bare lab: no seeded endpoints',
     )
     assert.equal(
       new Set(approvedOrigins.map(o => new URL(o).origin)).size,
@@ -540,7 +519,7 @@ test(
     // harvested before the agent runs.
     assert.ok(
       finalRun.phase0CompletedAt != null,
-      'phase0CompletedAt must be set on a black-box scan',
+      'phase0CompletedAt must be set on a bare-lab scan',
     )
     const phase0Discovery = events.find(e => e.kind === 'phase0.discovery')?.detail
     assert.ok(phase0Discovery, 'Phase-0 must emit its discovery counts')
@@ -549,12 +528,12 @@ test(
     assert.equal(
       (phase0Discovery.declaredSurface as Json | undefined)?.specs,
       0,
-      'black-box: Phase-0 ingests 0 declared specs',
+      'bare lab: Phase-0 ingests 0 declared specs',
     )
     assert.equal(
       phase0Discovery.endpointsDiscovered,
       0,
-      'spec-less black-box: Phase-0 inventories no endpoints (no HTML/JS crawler)',
+      'spec-less lab: Phase-0 inventories no endpoints (no HTML/JS crawler)',
     )
     const probedOrigins = new Set(
       events
@@ -676,7 +655,7 @@ test(
     assert.ok(v9LegMs < 6_000, `v9 must never stall on the tarpit (v9 leg took ${v9LegMs}ms)`)
     checkPerfBudget({
       file: import.meta.filename,
-      name: 'layer-1-hostile-multi-origin-black',
+      name: 'layer-1-hostile-multi-origin-local-lab',
       ms: runMs,
       budgetMs: 35_000,
     })
@@ -771,7 +750,7 @@ test(
     assert.equal(
       proveRow.status,
       confirmedFindings > 0 ? 'finding' : 'error',
-      'kovo-run --prove renders as a finding exactly when the kernel confirmed (black-box: no tenant witness => refused)',
+      'kovo-run --prove renders as a finding exactly when the kernel confirmed (bare lab: no tenant witness => refused)',
     )
     // `/feed` and `/status` exist only in the tarpit probes: they must fail fast as errors, never hang.
     const tarpitSends = [controlTools[4], retryTools[0]].filter(

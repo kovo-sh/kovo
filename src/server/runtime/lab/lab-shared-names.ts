@@ -8,10 +8,12 @@ import { existsSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { basename, dirname } from 'node:path'
 import { z } from 'zod'
+import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
-import { runEngineArgv } from './container-engine-runner.ts'
-import { EngineArgvExitError } from './engine-argv-exit-error.ts'
+import { askEngineArgv } from './container-engine-runner.ts'
+import type { EngineArgvFailure } from './engine-argv-exit-error.ts'
 import { labExtDir } from './lab-ext-lease.ts'
 
 /**
@@ -24,13 +26,16 @@ export type ServerPlace =
       readonly kind: 'container'
       /** The container's host name, which Docker sets to its short id. */
       readonly id: string
-      readonly docker: (argv: readonly string[], signal: AbortSignal) => Promise<string>
+      readonly docker: (
+        argv: readonly string[],
+        signal: AbortSignal,
+      ) => Promise<Result<string, EngineArgvFailure>>
     }
 
 export function ownServerPlace(env: NodeJS.ProcessEnv): ServerPlace {
   if (!existsSync('/.dockerenv')) return { kind: 'computer' }
   const docker = (argv: readonly string[], signal: AbortSignal) =>
-    runEngineArgv(argv, signal, 'worker', env)
+    askEngineArgv(argv, signal, 'worker', env)
   return { kind: 'container', id: hostname(), docker }
 }
 
@@ -76,12 +81,25 @@ function folderOf(lab: string, workingDir: string | undefined): string | null {
 }
 
 /** Docker's answer to a question about containers of which nothing is wrong but that some of `ids` no longer exist. */
-function onlyGone(error: unknown, ids: readonly string[]): boolean {
-  if (!(error instanceof EngineArgvExitError)) return false
-  const lines = error.stderr.split('\n').filter(line => line.trim() !== '')
-  const isGone = (line: string) =>
-    ids.some(id => line.trimEnd().endsWith(`No such container: ${id}`))
-  return lines.length > 0 && lines.every(isGone)
+function onlyGone(failure: EngineArgvFailure, ids: readonly string[]): boolean {
+  switch (failure.kind) {
+    case 'killed': // It had not said all it had to say.
+      return false
+    case 'exited': {
+      const lines = failure.stderr.split('\n').filter(line => line.trim() !== '')
+      const isGone = (line: string) =>
+        ids.some(id => line.trimEnd().endsWith(`No such container: ${id}`))
+      return lines.length > 0 && lines.every(isGone)
+    }
+    default:
+      return assertNever(failure)
+  }
+}
+
+interface LabContainer {
+  readonly lab: string
+  readonly folder: string | null
+  readonly names: readonly string[]
 }
 
 /**
@@ -91,34 +109,31 @@ function onlyGone(error: unknown, ids: readonly string[]): boolean {
 async function visibleLabContainers(
   place: Extract<ServerPlace, { kind: 'container' }>,
   signal: AbortSignal,
-): Promise<{ readonly lab: string; readonly folder: string | null; readonly names: string[] }[]> {
+): Promise<Result<LabContainer[], EngineArgvFailure>> {
   const rowFormat = `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`
   const listing = ['ps', '--filter', `label=${PROJECT_LABEL}`, '--format', rowFormat]
-  const listIds = async () =>
-    (await place.docker(listing, signal))
+  let ids: readonly string[]
+  let described: Result<string, EngineArgvFailure>
+  do {
+    signal.throwIfAborted()
+    const listed = await place.docker(listing, signal)
+    if (isErr(listed)) return listed
+    ids = listed.value
       .split('\n')
       .map(line => line.trim().split(' '))
       .flatMap(([id, project]) => (id && project?.startsWith(LAB_PROJECT_PREFIX) ? [id] : []))
-  let ids = await listIds()
-  let described: string | null = null
-  while (described === null) {
-    if (ids.length === 0) return []
+    if (ids.length === 0) return ok([])
     const asked = ['container', 'inspect', '--format', FORMAT, place.id, ...ids]
-    try {
-      described = await place.docker(asked, signal)
-    } catch (error) {
-      if (!onlyGone(error, ids)) throw error
-      signal.throwIfAborted()
-      ids = await listIds()
-    }
-  }
-  const [self, ...theirs] = described
+    described = await place.docker(asked, signal)
+  } while (isErr(described) && onlyGone(described.error, ids))
+  if (isErr(described)) return described
+  const [self, ...theirs] = described.value
     .trim()
     .split('\n')
     .map((line): Container => containerSchema.parse(JSON.parse(line)))
   if (self?.hostname !== place.id || theirs.length !== ids.length)
     throw new Error("Docker did not describe Kovo's own container and every lab container")
-  return theirs.map(({ labels, networks }) => {
+  const labs = theirs.map(({ labels, networks }) => {
     const lab = labels?.[PROJECT_LABEL] ?? ''
     const names = Object.entries(networks)
       .filter(([network]) => Object.hasOwn(self.networks, network))
@@ -126,6 +141,7 @@ async function visibleLabContainers(
       .map(name => name.toLowerCase())
     return { lab, folder: folderOf(lab, labels?.[WORKING_DIR_LABEL]), names }
   })
+  return ok(labs)
 }
 
 /**
@@ -150,9 +166,13 @@ export async function checkAddresses(
     if (plain.length === 0) return { kind: 'own' }
     const timeout = AbortSignal.timeout(LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS)
     const containers = await visibleLabContainers(place, AbortSignal.any([signal, timeout]))
+    if (isErr(containers)) {
+      signal.throwIfAborted()
+      return { kind: 'unreadable', origin: first, reason: containers.error.message }
+    }
     for (const origin of plain) {
       const host = hostOf(origin)
-      const other = containers.find(
+      const other = containers.value.find(
         ({ lab, names }) =>
           names.includes(host) && lab !== ownLab && !host.startsWith(ownNamesOf(lab)),
       )

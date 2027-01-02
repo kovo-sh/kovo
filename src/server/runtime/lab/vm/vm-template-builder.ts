@@ -10,12 +10,13 @@
  * `healthTimeoutMs`, and a QMP reply its own timeout. Staging images is the host's work and says nothing about the
  * target's health: like everything else it ends with the caller's signal.
  */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { mkdirSync, rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
 import { RunScope } from '../../../core/fx/run-scope.ts'
+import { ownedDirPrefix } from '../../sandbox/owned-shm-dir.ts'
 import { vmFileMigrationUri } from '../sandbox-rule-vm.ts'
 import { readVmGuestClock, sendVmGuestGeneration } from './vm-guest-agent.ts'
 import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
@@ -97,9 +98,13 @@ async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): 
 /** Pause between two dials of a booting guest. */
 const AGENT_RETRY_PAUSE_MS = 100
 
-/** Claim a directory of the run's template under `base` and create it; `scope` removes it, then drops the claim. */
+/**
+ * Claim a directory of the run's template under `base` and create it; `scope` removes it, then drops the claim. Its name
+ * records this process as owner, so the sweep of dead `/dev/shm` dirs removes it once a killed process left it behind.
+ */
 function claimTemplateDir(scope: RunScope, ports: VmHostPorts, base: string): string {
-  const templateDir = labVmDir(base, randomUUID())
+  const owned = ownedDirPrefix(`${randomBytes(16).toString('hex')}-`)
+  const templateDir = labVmDir(base, `${owned}${randomBytes(3).toString('hex')}`)
   const claim = { kind: 'vm_template', templateDir, scope: 'base' } as const
   ports.custody.claimArtifact(ports.runId, claim)
   scope.defer(() => {

@@ -6,7 +6,21 @@
  */
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { buildPersonaHeader } from '../custody/vault.ts'
+import type { ResolvedPersona } from '../custody/vault-types.ts'
+import type { SiblingMintEscrow } from './persona-auth-custody-types.ts'
 import type { AdoptablePersonaCarrier } from './persona-credential-carrier.ts'
+
+/** Escrow of one isolated login of `persona` on `origin` (its first or a later one), beside the shared headers there. */
+export function siblingMintEscrow(
+  persona: ResolvedPersona | undefined,
+  origin: CanonicalOrigin,
+  mintedHeaders: HeaderBag,
+): SiblingMintEscrow {
+  const shared = persona ? buildPersonaHeader(persona, origin) : null
+  return { mintedHeaders, sharedHeaders: shared ? { ...shared } : null }
+}
 
 /**
  * The credential the sibling login minted on the shared persona's carrier header (case-insensitive), in the carrier's

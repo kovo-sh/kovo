@@ -11,24 +11,26 @@
  * (body-token liveness never credits).
  */
 import { randomInt } from 'node:crypto'
+import { isErr, type Result } from '../../core/fx/result.ts'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
 import { tokenShapeAlphabet } from '../../kernel/support/anti-abuse-readback-control.ts'
 import {
-  dispatchOnHostJar,
+  type CookieSwapFailure,
   replayExchangeWithHostCookieSwap,
   replayRequestOf,
+  sendOnHostJar,
 } from './prove-control-replay.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import type { NoAnswer } from './prove-transport-error.ts'
 
-/** The round's recording replay of one exchange with literal `[from, to]` swaps (`replayExchange`). */
+/** The round's recording replay of one exchange with literal `[from, to]` swaps (`sendReplay`). */
 export type ReadbackReplay = (
   src: RecordedProveExchange,
   swaps: readonly (readonly [string, string])[],
-) => Promise<RecordedProveExchange>
+) => Promise<Result<RecordedProveExchange, NoAnswer>>
 
 /** A fresh token of `token`'s shape: every shaped char redrawn from its alphabet (never itself), others verbatim. */
 export function foreignTokenLike(token: string): string {
@@ -139,22 +141,38 @@ async function bracketAfter(
   return { negativeControl, livenessReplay }
 }
 
+/** What a failed arm is counted as: the wire gave no answer, or the host could not build the send. */
+function armFailureCauseOf(failure: CookieSwapFailure): 'transport' | 'error' {
+  switch (failure.kind) {
+    case 'no_answer':
+      return 'transport'
+    case 'source_unrecorded':
+      return 'error'
+    default:
+      return assertNever(failure, 'CookieSwapFailure')
+  }
+}
+
 /** Sends one bracket arm: its recorded exchange, or the counted send failure. */
 async function sendArm(
   arm: 'negative_control' | 'liveness_replay',
-  send: () => Promise<RecordedProveExchange>,
+  send: () => Promise<Result<RecordedProveExchange, CookieSwapFailure>>,
   onCounter: ((name: string) => void) | undefined,
 ): Promise<ReadbackArm> {
-  try {
-    const sent = await send()
-    onCounter?.(`coding_prove.anti_abuse.readback_${arm}.sent`)
-    return { kind: 'sent', exchangeId: sent.exchangeId }
-  } catch (err: unknown) {
-    // Counted, never silent: the kernel sees no such arm and the readback never credits (fail closed).
-    const cause = err instanceof ProveHttpTransportError ? 'transport' : 'error'
+  // Counted, never silent: the kernel sees no such arm and the readback never credits (fail closed).
+  const failed = (cause: 'transport' | 'error'): ReadbackArm => {
     onCounter?.(`coding_prove.anti_abuse.readback_${arm}.send_failed.${cause}`)
     return { kind: 'send_failed', cause }
   }
+  let sent: Awaited<ReturnType<typeof send>>
+  try {
+    sent = await send()
+  } catch {
+    return failed('error')
+  }
+  if (isErr(sent)) return failed(armFailureCauseOf(sent.error))
+  onCounter?.(`coding_prove.anti_abuse.readback_${arm}.sent`)
+  return { kind: 'sent', exchangeId: sent.value.exchangeId }
 }
 
 /** Sends the readback's negative control, then (once it landed) its verbatim liveness replay. */
@@ -216,17 +234,9 @@ export async function sendCookieAblatedReadbackBracket(
   }
   const negative = await sendArm(
     'negative_control',
-    async () => {
+    () => {
       const swap = { name: carrier.name, value: foreign }
-      const sent = await replayExchangeWithHostCookieSwap(
-        core,
-        state,
-        readback.exchangeId,
-        swap,
-        carrierJar,
-      )
-      if (sent.kind === 'refused') throw new Error(`cookie swap refused: ${sent.refusal}`)
-      return sent.exchange
+      return replayExchangeWithHostCookieSwap(core, state, readback.exchangeId, swap, carrierJar)
     },
     onCounter,
   )
@@ -234,7 +244,7 @@ export async function sendCookieAblatedReadbackBracket(
     sendArm(
       'liveness_replay',
       () =>
-        dispatchOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback, []), {
+        sendOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback, []), {
           sessionKey: carrierJar,
           cookieCustody: { kind: 'raw_cookie' },
         }),

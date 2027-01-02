@@ -2,7 +2,6 @@
  * kovo-dispatch shared shapes (types only): the normalized job, the parsed options, the repository context, the injected
  * dependencies of a run and a settled result row.
  */
-import type { spawnSync } from 'node:child_process'
 import type { BatchJobResult, runBatch } from '../run-batch.mjs'
 import type { AgyNodeStore } from './agy-node-registry.mts'
 import type { LeaseWidenDagNode } from './kovo-dispatch-lease-widen.mts'
@@ -248,7 +247,6 @@ export interface DispatchDeps {
   readonly rebaseStream?: typeof rebaseStreamOntoMain
   readonly mergeSpawn?: unknown
   readonly mergeScriptExists?: unknown
-  readonly mergeSpawnSync?: typeof spawnSync
   readonly targetSyncResolver?: ResolverRun
   readonly syncTargetEarly?: (ref: string) => Promise<unknown>
 }

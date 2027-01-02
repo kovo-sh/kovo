@@ -7,7 +7,8 @@
  *
  * Reports a notice for a version we ship and a version at Neon that is newer than ours, nothing else. JSON goes to
  * stdout, a short summary to stderr. Exit 0: both were checked and there is nothing to report; 1: something to report;
- * 2: nothing to report, but a check could not be made (no network, an answer nobody can read). It changes no file and
+ * 2: nothing to report, but a check could not be made (no network, an answer nobody can read). With exit 1 too,
+ * `notChecked` in the JSON names a check that could not be made; `regular-look.mts` reads it. It changes no file and
  * needs no key. `--mirror` reads `https://<host>/<path>` from `<base url>/<host>/<path>` instead.
  *
  * It needs the network, so only the weekly timer in `scripts/host-control-plane.json` runs it, never a merge gate:

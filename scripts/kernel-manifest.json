@@ -321,6 +321,7 @@
     "src/server/kernel/support/bounded-contains.ts",
     "src/server/kernel/support/bounded-json-walk.ts",
     "src/server/kernel/support/browser-page-route.ts",
+    "src/server/kernel/support/browser-path-input-twin.ts",
     "src/server/kernel/support/browser-stack-custody.ts",
     "src/server/kernel/support/canary-bytes.ts",
     "src/server/kernel/support/canary-object-custody.ts",
@@ -4929,6 +4930,14 @@
     },
     {
       "file": "src/server/kernel/support/browser-page-route.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/browser-path-input-twin.ts",
       "reasons": [
         "kernel_directory"
       ],

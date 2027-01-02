@@ -154,6 +154,8 @@ export type ProveRoleWitnessPort =
   | {
       readonly kind: 'bound'
       readonly witnesses: ProveRoleWitnesses
+      /** The live target's denials, for a round on its own fork: they only veto a role order (none on the live target). */
+      readonly vetoWitnesses: ProveRoleWitnesses
       readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
       /** n14 ledger order of a witness exchange the ledger minted (`null` for any other object: unstamped). */
       readonly dispatchOrderOf: (exchange: RecordedRequestExchange) => WitnessDispatchOrder | null
@@ -168,7 +170,7 @@ export interface ProveForkRoleWitnesses {
 
 /**
  * The role-denial ledger of a proof round's own fork, opened before the round's first hop there. Denials of the live
- * target or of another fork are never credited to such a round.
+ * target or of another fork are never credited to such a round; the live target's still veto (`vetoWitnesses`).
  */
 export type ProveForkRoleWitnessPort =
   | { readonly kind: 'bound'; readonly open: (forkId: string) => ProveForkRoleWitnesses }

@@ -3,7 +3,10 @@
  * lease gate, and promote it to main (`--promote-main`).
  */
 
+import type { ChildProcess } from 'node:child_process'
 import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
+import { killCmdGroup } from './kovo-dispatch-dag-cmd.mts'
+import { runMergeStreamOffLoop } from './kovo-dispatch-dag-landing.mts'
 import { landWithLeaseGate } from './kovo-dispatch-dag-lease.mjs'
 import { ensureTargetBranch, fastMergeOntoTarget, targetLockDir } from './kovo-dispatch-helpers.mjs'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
@@ -12,7 +15,7 @@ import { mergeFailureDetail } from './kovo-dispatch-merge-failure.mts'
 import { withMergeLock } from './kovo-dispatch-merge-lock.mjs'
 import { PREMERGE_HEAD_UNATTESTED } from './kovo-dispatch-preflight-review.mjs'
 import { resolveRepoContext, worktreeIsDirty } from './kovo-dispatch-repo-context.mts'
-import { finalExitCode, runMergeStream } from './kovo-dispatch-results.mjs'
+import { ABORT_EXIT_CODE, finalExitCode } from './kovo-dispatch-results.mjs'
 import {
   NO_TARGET_SYNC_FLAG,
   resolveTargetSyncConflict,
@@ -25,6 +28,7 @@ import { targetSyncJobDetail } from './kovo-dispatch-target-sync-report.mts'
 import { SELF } from './kovo-dispatch-usage.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { ALREADY_ON_MAIN_DETAIL } from './no-commits-outcome.mts'
+import type { RunAbort } from './kovo-dispatch-dag-targets.mts'
 import type { TargetMergeResult } from './kovo-dispatch-helpers.mjs'
 import type { TargetSync, TargetSyncConflict } from './kovo-dispatch-target-branch.mts'
 import type {
@@ -125,26 +129,26 @@ export async function landRowsOnTarget(
   return changed ? { exitCode: finalExitCode(res.rows.map(r => r.exit)), rows: res.rows } : res
 }
 
+interface PromoteIo {
+  readonly repoRoot: string
+  readonly env: Env
+  readonly deps: Pick<DispatchDeps, 'git'>
+  readonly say: Say
+  readonly unlanded: readonly string[]
+  readonly abort: RunAbort
+}
+type PromoteOpts = Pick<DispatchOpts, 'promoteMain' | 'targetBranch'>
+
 /**
  * --promote-main: ONE authoritative merge-stream.sh of the fully wired integration branch, only when all jobs are green
  * AND landed. `unlanded` names the jobs that exited 0 without landing (handoff_override): the target lacks their work.
+ * The merge child runs off the event loop: sibling DAG nodes' exits, lease heartbeats and SIGTERM are served meanwhile.
+ * After an abort no merge starts, and the abort kills a running one.
  */
 export async function promoteTargetToMain(
-  opts: Pick<DispatchOpts, 'promoteMain' | 'targetBranch'>,
+  opts: PromoteOpts,
   exitCode: number,
-  {
-    repoRoot,
-    env,
-    deps,
-    say,
-    unlanded,
-  }: {
-    repoRoot: string
-    env: Env
-    deps: Pick<DispatchDeps, 'git' | 'mergeSpawnSync'>
-    say: Say
-    unlanded: readonly string[]
-  },
+  { repoRoot, env, deps, say, unlanded, abort }: PromoteIo,
 ): Promise<number> {
   if (!opts.promoteMain) return exitCode
   const ref = opts.targetBranch as string // validateTargetOpts: --promote-main requires --target-branch
@@ -164,16 +168,44 @@ export async function promoteTargetToMain(
     say(`[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=target-sync-failed`)
     return 1
   }
-  const m = runMergeStream(ref, {
-    repoRoot,
-    env,
-    spawnSync: deps.mergeSpawnSync,
-    say,
-    label: `promote-main target=${ref}`,
-  })
+  if (abort.aborted) {
+    say(`[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=aborted`)
+    return ABORT_EXIT_CODE
+  }
+  const label = `promote-main target=${ref}`
+  const m = await runMergeStreamOffLoop(ref, { repoRoot, env, say, abort, label })
   const detail = m.exit === 0 ? '' : ` detail=${mergeFailureDetail(m)}` // no verdict: merge-unsettled, never merge-failed
   say(`[kovo-dispatch] PROMOTE_MAIN_DONE target=${ref} exit=${m.exit}${detail} ${m.line ?? ''}`)
-  return m.exit
+  return m.exit !== 0 && abort.aborted ? ABORT_EXIT_CODE : m.exit
+}
+
+/**
+ * The run's own promotion, after every job settled: `promoteTargetToMain` in an abort scope of its own, since the DAG's
+ * signal handlers are gone by then and the merge child's process group no longer hears the terminal's Ctrl-C.
+ */
+export async function promoteRunToMain(
+  opts: PromoteOpts,
+  exitCode: number,
+  {
+    deps,
+    ...io
+  }: Omit<PromoteIo, 'abort' | 'deps'> & {
+    readonly deps: Pick<DispatchDeps, 'git' | 'signalTarget'>
+  },
+): Promise<number> {
+  const signals = (deps.signalTarget ?? process) as Pick<NodeJS.EventEmitter, 'on' | 'off'>
+  const abort = { aborted: false, children: new Set<ChildProcess>() }
+  const onSignal = () => {
+    abort.aborted = true
+    for (const c of abort.children) killCmdGroup(c, 'SIGTERM')
+  }
+  const names = ['SIGTERM', 'SIGINT'] as const
+  for (const n of names) signals.on(n, onSignal)
+  try {
+    return await promoteTargetToMain(opts, exitCode, { ...io, deps, abort })
+  } finally {
+    for (const n of names) signals.off(n, onSignal)
+  }
 }
 
 /**
