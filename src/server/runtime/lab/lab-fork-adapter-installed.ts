@@ -529,13 +529,11 @@ class FrozenLab {
     const boot = { containerId: containerName, startedAt: 'once' }
     const entropy = independentBootOf({ engine: { kind: 'host' }, ...boot }, 'boot_only')
     const universe: LaunchedForkUniverse = {
-      ...{ forkId, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
+      ...{ forkId, containerName, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
       coldRestart: async () => Object.freeze({ kind: 'unsupported', reason: 'installed_copy' }),
-      containerName,
       oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
-      fsSentinel: { kind: 'not_armed' },
+      ...{ fsSentinel: { kind: 'not_armed' }, witness: { kind: 'unavailable', reason: 'no_lab' } },
       statementJournal: { kind: 'unavailable', reason: 'gate_copy_has_no_engine' },
-      witness: { kind: 'unavailable', reason: 'no_lab' },
       sql: {
         kind: 'copy_rows',
         read: signal => this.#read(copy, lifetime, AbortSignal.any([signal, lifetime.signal])),
