@@ -12,7 +12,8 @@
  *   - `omitted` rides ONLY a top-level cross-site form navigation (browsers without Lax-by-default, and Chromium's
  *     Lax+POST window): a CORS simple `POST` whose `Content-Type` essence is a form enctype. A cross-site fetch never
  *     carries it (Lax-by-default, third-party cookie partitioning), so the credentialed-preflight arm never admits it.
- * Every arm also requires the recorded cross-site request headers ({@link hasCrossSiteProvenance}, FP-26).
+ * Every arm also requires the recorded cross-site request headers ({@link hasCrossSiteProvenance}, FP-26); a missing
+ * `Sec-Fetch-*` line is accepted only on a plain-HTTP target that is not loopback, where browsers never send one.
  * Preflight order is the sealed `EvidenceView` host order (`view.order`), never a raw `seq` comparison.
  * Fetch-standard constants only. Sublayer k2 (`kernel/support`): the `protocol_state` oracle derives each arm's
  * canonical target and custody ({@link CsrfPreflightCandidate}) with its own readers and hands them in, so this module
@@ -97,9 +98,32 @@ function hasWireCredentialHeader(headers: unknown): boolean {
 export const isCrossSite = (a: string, b: string): boolean =>
   compareSchemefulSite(a, b).kind === 'cross-site'
 
+/** Browsers send Fetch Metadata only to a potentially trustworthy target (W3C Secure Contexts): https or loopback. */
+function sendsFetchMetadata(targetOrigin: string): boolean {
+  const { protocol, hostname } = new URL(targetOrigin)
+  const labels = hostname.split('.')
+  return (
+    protocol === 'https:' ||
+    hostname === '[::1]' ||
+    labels.at(-1) === 'localhost' ||
+    (labels.length === 4 && labels[0] === '127' && labels.every(l => Number.isInteger(Number(l))))
+  )
+}
+
+/** Exactly one `name` line equal to `value`; no line at all only where a browser would not have sent it. */
+const fetchMetadataIs = (
+  headers: unknown,
+  name: 'sec-fetch-site' | 'sec-fetch-mode',
+  value: string,
+  targetOrigin: string,
+): boolean =>
+  hasHeader(headers, name)
+    ? headerValue(headers, name)?.toLowerCase() === value
+    : !sendsFetchMetadata(targetOrigin)
+
 /**
  * FP-26: the recorded headers are those of a browser's cross-site request from `probeOrigin`: exactly one matching
- * `Origin`, exactly one `Sec-Fetch-Site: cross-site`, and a `Referer` that is absent, empty or cross-site too.
+ * `Origin`, one `Sec-Fetch-Site: cross-site` ({@link fetchMetadataIs}), and a `Referer` that is absent, empty or cross-site too.
  */
 function hasCrossSiteProvenance(
   headers: unknown,
@@ -108,7 +132,7 @@ function hasCrossSiteProvenance(
 ): boolean {
   if (!isCrossSite(probeOrigin, targetOrigin)) return false
   if (normalizeHttpOrigin(headerValue(headers, 'origin')) !== probeOrigin) return false
-  if (headerValue(headers, 'sec-fetch-site')?.toLowerCase() !== 'cross-site') return false
+  if (!fetchMetadataIs(headers, 'sec-fetch-site', 'cross-site', targetOrigin)) return false
   if (!hasHeader(headers, 'referer')) return true
   const ref = headerValue(headers, 'referer')
   return ref !== null && (ref === '' || isCrossSite(ref, targetOrigin))
@@ -254,8 +278,8 @@ export function csrfBrowserGate(input: {
   const simplePost = t.method === 'POST' && unsafeNames.length === 0
   if (sameSite === 'omitted') {
     // Only a top-level form navigation carries an omitted-SameSite cookie cross-site: a form always frames its body
-    // with a form enctype and always sends `Sec-Fetch-Mode: navigate`.
-    if (headerValue(probe.requestHeaders, 'sec-fetch-mode')?.toLowerCase() !== 'navigate')
+    // with a form enctype and sends `Sec-Fetch-Mode: navigate` wherever browsers send Fetch Metadata.
+    if (!fetchMetadataIs(probe.requestHeaders, 'sec-fetch-mode', 'navigate', t.origin))
       return 'csrf_cookie_samesite_blocks_cross_site'
     const contentType = headerValue(probe.requestHeaders, 'content-type')
     return simplePost && contentType !== null && SIMPLE_MEDIA.has(essence(contentType))

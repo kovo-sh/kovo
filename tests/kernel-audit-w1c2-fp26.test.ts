@@ -155,3 +155,23 @@ describe('R3-05 corpus pin r305-fp26-csrf-browser-navigation-noise-tp', () => {
     }
   })
 })
+
+describe('R3-05 corpus pins: a missing Sec-Fetch-* line counts only where browsers never send one', () => {
+  for (const id of [
+    'c13-fp-protocol-r305-fp26-loopback-no-fetch-metadata',
+    'r305-fp26-plain-http-no-fetch-metadata-tp',
+  ]) {
+    const url = new URL(`./parity/corpus/${id}.json`, import.meta.url)
+    const { c13Pins } = JSON.parse(readFileSync(url, 'utf8')) as {
+      readonly c13Pins: readonly Pin[]
+    }
+    it(id, () => {
+      assert.ok(c13Pins.length > 1)
+      for (const p of c13Pins) {
+        const v = evaluateCsrfBypass(p.input)
+        assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.rejectedBy}`)
+        if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+      }
+    })
+  }
+})
