@@ -2,7 +2,7 @@
 import { basename } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { lastLine } from './lab-network.mjs'
-import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { copyFilesIn, listRepoFiles } from './lab-repo-copy.mjs'
 
 /** Server data volume layout read by white-box runs: `<KOVO_DATA_DIR>/repos/<projectId>/<owner>/<repo>`. */
 const SERVER_REPOS_DIR = '/data/repos'
@@ -39,16 +39,8 @@ export async function copyRepo(ctx, engine, id, repoDir, projectId) {
       .replace(/[^A-Za-z0-9_.-]/g, '_')
       .replace(/^\.+/, '_')
       .slice(0, 128) || 'app'
-  const tar = repoTar(repoDir, listed.files, {
-    prefix,
-    uid: Number(uid.stdout.trim()),
-    gid: Number(gid.stdout.trim()),
-  })
-  // Without `-a`: the tar names the owner already, and for `-a` an older Docker (seen on 26.1.5) looks the container's user up in
-  // the user list of the computer it runs on, and fails when it is not there.
-  const res = await engine.docker(['cp', '-', `${id}:${dest}/${REPO_OWNER_DIR}`], {
-    input: tar,
-  })
+  const owner = { uid: Number(uid.stdout.trim()), gid: Number(gid.stdout.trim()) }
+  const res = await copyFilesIn(engine.docker, `${id}:${dest}/${REPO_OWNER_DIR}`, repoDir, listed.files, { prefix, ...owner })
   if (res.code !== 0)
     return { kind: 'failed', reason: `Copying the code into Kovo failed: ${lastLine(res)}` }
   return { kind: 'copied', files: listed.files.length }
