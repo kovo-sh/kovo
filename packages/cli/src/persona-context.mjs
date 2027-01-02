@@ -10,7 +10,7 @@ import { CliError } from './util.mjs'
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
- * @typedef {{ projectId: string, source: 'flag' | 'lab' | 'running_url' }} PersonaProject
+ * @typedef {{ projectId: string, source: 'flag' | 'lab' }} PersonaProject
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -44,7 +44,6 @@ export async function personaProject(ctx, flags) {
   const found = await resolveProject(ctx, resolveHome(ctx, flags.dir))
   switch (found.kind) {
     case 'lab':
-    case 'running_url':
       if (UUID_RE.test(found.projectId)) return { projectId: found.projectId, source: found.kind }
       break
     case 'none':

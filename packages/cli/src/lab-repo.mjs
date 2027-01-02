@@ -30,7 +30,7 @@ import { CliError } from './util.mjs'
  */
 export async function findLabRepo(ctx, home, flags, deps, state) {
   const known = path => knownFolder(home, appFolders(state), resolve(ctx.cwd, path))
-  const selected = state.app && state.app.kind !== 'url' ? state.app.path : null
+  const selected = state.app?.path ?? null
   const selectedRepo = selected === null ? null : resolve(ctx.cwd, selected)
   const { platform } = ctx
   if (flags.repo !== undefined) {
