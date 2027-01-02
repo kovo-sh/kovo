@@ -902,7 +902,10 @@ test('a checkout is complete, and its files are written and deleted while others
 
 test('a checkout that cannot be made fails the job instead of starting it without files', t => {
   const { dir, run } = lockRig(t)
-  const r = run(join(dir, 'wt'), 'remote_worktree add --quiet --detach "$WT" no-such-commit; echo started')
+  const r = run(
+    join(dir, 'wt'),
+    'remote_worktree add --quiet --detach "$WT" no-such-commit; echo started',
+  )
   assert.notEqual(r.status, 0)
   assert.doesNotMatch(r.stdout, /started/)
 })
