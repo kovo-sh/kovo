@@ -79,6 +79,13 @@ const CONTAINER_SHELL_REAL_DOCKER_TEXT =
   'relays) must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the real image the command runs in, ' +
   'never trusting mocked shell sessions alone; a missing one is P0.'
 
+/** R6 clause both surfaces state verbatim: a test that fills in one side of a connection by hand never proves it. */
+const TWO_SIDED_TEST_TEXT =
+  'A diff that adds or changes a connection between two parts of `src/**` or `worker/**` (one part writes, registers ' +
+  'or returns a value that another part reads) needs a test that runs the real code of both sides. A test that builds ' +
+  'the other side by hand does not count: cut the connecting line, and it must go red. P0 only when no such test ' +
+  'exists and you name that line; otherwise advisory.'
+
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
 
@@ -176,13 +183,13 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
           'checking `stateUniverse`. Every new or modified ' +
           '`scripts/**` CLI/harness needs >= 1 real-process test spawning the actual script end to end against a ' +
           'fast (< 5s) loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests. ' +
-          CONTAINER_SHELL_REAL_DOCKER_TEXT,
+          `${CONTAINER_SHELL_REAL_DOCKER_TEXT} ${TWO_SIDED_TEST_TEXT}`,
         reviewer:
           'catch {} error erasure or silent {} tool-arg fallback. Also newly added: (a) a silent `string | null` ' +
           'default-scope fallback, where an unknown or null oracle, class, or scope defaults to an access-control or ' +
           'permissive scope instead of a closed discriminated union with `assertNever`; (b) a `StateUniverse`-blind ' +
           'cross-fork comparison that compares or pairs exchanges or grants across forks without checking ' +
-          `\`stateUniverse\`. ${CONTAINER_SHELL_REAL_DOCKER_TEXT}`,
+          `\`stateUniverse\`. ${CONTAINER_SHELL_REAL_DOCKER_TEXT} ${TWO_SIDED_TEST_TEXT}`,
         allowlist:
           'explicit non-fatal telemetry in telemetry.ts; best-effort cleanup catches with a comment; a `null` arm ' +
           'that rejects, abstains, or stays an explicit unknown; pairs proven to share one `stateUniverse`.',
