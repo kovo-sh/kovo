@@ -271,7 +271,11 @@ function lowerCpusValue(service: string, directive: string, value: unknown): str
 function lowerPidsValue(service: string, directive: string, value: unknown): number {
   const pids = typeof value === 'string' || typeof value === 'number' ? Number(value) : Number.NaN
   if (!Number.isSafeInteger(pids) || pids <= 0)
-    rejectDirective(service, directive, `not a positive integer pids limit: ${JSON.stringify(value)}`)
+    rejectDirective(
+      service,
+      directive,
+      `not a positive integer pids limit: ${JSON.stringify(value)}`,
+    )
   return pids
 }
 

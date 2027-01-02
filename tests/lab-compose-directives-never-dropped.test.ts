@@ -67,7 +67,10 @@ const valuesOf = (argv: readonly string[], flag: string): string[] =>
 test('working_dir is the working directory of the launched container', async () => {
   const argv = await runArgv({ composeYaml: app('working_dir: /srv/app') })
   assert.deepEqual(valuesOf(argv, '--workdir'), ['/srv/app'])
-  assert.ok(!(await runArgv({ composeYaml: app() })).includes('--workdir'), 'else the image WORKDIR')
+  assert.ok(
+    !(await runArgv({ composeYaml: app() })).includes('--workdir'),
+    'else the image WORKDIR',
+  )
 })
 
 for (const [directive, flag, value] of [
@@ -113,14 +116,24 @@ for (const [refusal, ...directives] of [
   ['"cpus" rejected', 'cpus: 0'],
   ['"pids_limit" rejected', 'pids_limit: -1'],
   ['conflicts with cpus 1', 'cpus: 1', 'deploy: { resources: { limits: { cpus: "2" } } }'],
-  ['conflicts with pids_limit 9', 'pids_limit: 9', 'deploy: { resources: { limits: { pids: 8 } } }'],
+  [
+    'conflicts with pids_limit 9',
+    'pids_limit: 9',
+    'deploy: { resources: { limits: { pids: 8 } } }',
+  ],
 ] as const)
   test(`${directives.join(' + ')} is refused`, async () => {
     await assert.rejects(runArgv({ composeYaml: app(...directives) }), new RegExp(refusal))
   })
 
 test('an explicit labConfig service keeps its working directory, host name and init', async () => {
-  const service = { name: 'app', image: 'node:24', workingDir: '/srv/app', hostname: 'app-a', init: true }
+  const service = {
+    name: 'app',
+    image: 'node:24',
+    workingDir: '/srv/app',
+    hostname: 'app-a',
+    init: true,
+  }
   const argv = await runArgv({ labConfig: { services: [service] } })
   assert.deepEqual(valuesOf(argv, '--workdir'), ['/srv/app'])
   assert.deepEqual(valuesOf(argv, '--hostname'), ['app-a'])
