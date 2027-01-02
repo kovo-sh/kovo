@@ -44,7 +44,10 @@ import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
-import { credentialCustodySnapshotOf, recordFactCredentialCustody } from '../fact-credential-custody.ts'
+import {
+  credentialCustodySnapshotOf,
+  recordFactCredentialCustody,
+} from '../fact-credential-custody.ts'
 import { recordFactResponseBinary } from '../fact-response-custody.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
@@ -139,7 +142,9 @@ export function wsUnattestedCustodyOf(
  * The broker's credential attestation of one upgrade in an HTTP hop's shape, or `null` when nobody can be named for the
  * conversation: a frame changed its credential, or its port projected no custody.
  */
-function wsHopCredentialOf(res: Pick<BrokerWebsocketResult, 'credentialCustody' | 'personaHandle'>) {
+function wsHopCredentialOf(
+  res: Pick<BrokerWebsocketResult, 'credentialCustody' | 'personaHandle'>,
+) {
   const custody = res.credentialCustody
   if (custody === undefined || wsUnattestedCustodyOf(res) !== null) return null
   return {

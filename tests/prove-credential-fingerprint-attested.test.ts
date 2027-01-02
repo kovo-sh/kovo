@@ -86,8 +86,14 @@ describe('prove host credential identity is broker-attested, never synthesized',
     assert.deepEqual(fp, ok(WIRE_FP))
     assert.equal(credentialFingerprintOf(core, 'alice'), WIRE_FP)
     // A WS upgrade its port attested nothing for takes the persona's wire attestation.
-    assert.deepEqual(exchangeCredentialFingerprintOf(core, 'alice', { kind: 'ws', attested: undefined }), ok(WIRE_FP))
-    assert.deepEqual(exchangeCredentialFingerprintOf(core, 'anonymous', { kind: 'ws', attested: undefined }), ok(null))
+    assert.deepEqual(
+      exchangeCredentialFingerprintOf(core, 'alice', { kind: 'ws', attested: undefined }),
+      ok(WIRE_FP),
+    )
+    assert.deepEqual(
+      exchangeCredentialFingerprintOf(core, 'anonymous', { kind: 'ws', attested: undefined }),
+      ok(null),
+    )
   })
 
   it('an authenticated exchange without attestation fails closed (no sha256(runId:persona))', () => {
@@ -95,7 +101,11 @@ describe('prove host credential identity is broker-attested, never synthesized',
     const synthetic = createHash('sha256').update('fp-attested:alice').digest('hex').slice(0, 24)
     const unattested = { kind: 'http', attested: undefined } as const
     assert.ok(isUnattested(exchangeCredentialFingerprintOf(core, 'alice', unattested)))
-    assert.ok(isUnattested(exchangeCredentialFingerprintOf(core, 'alice', { kind: 'ws', attested: undefined })))
+    assert.ok(
+      isUnattested(
+        exchangeCredentialFingerprintOf(core, 'alice', { kind: 'ws', attested: undefined }),
+      ),
+    )
     assert.notEqual(credentialFingerprintOf(core, 'alice'), synthetic)
     assert.equal(credentialFingerprintOf(core, 'alice'), null)
     assert.deepEqual(exchangeCredentialFingerprintOf(core, 'anonymous', unattested), ok(null))

@@ -302,15 +302,16 @@ function scriptHeadersOf(
   )
 }
 
-/** The request's headers with every captured credential header installed over the script's own. */
-const carriedHeaders = (
-  req: RuntimeHttpRequest,
+/** `headers` with every captured credential header installed over the script's own. */
+function carriedHeaders(
+  headers: Readonly<Record<string, string>>,
   session: HostPersonaSession,
   onOrigin: boolean,
-): Record<string, string> => ({
-  ...scriptHeadersOf(req.headers ?? {}, session, onOrigin),
-  ...(onOrigin ? Object.fromEntries(session.headers) : {}),
-})
+): Record<string, string> {
+  const out = new Map(Object.entries(scriptHeadersOf(headers, session, onOrigin)))
+  if (onOrigin) for (const [name, value] of session.headers) out.set(name, value)
+  return Object.fromEntries(out)
+}
 
 /** The run fact-log custody the router stamps each host-persona hop's attribution into (RSR-W0 P1 #6). */
 export interface HostPersonaHopCustody {
@@ -373,7 +374,7 @@ export function hostPersonaSessionSend(
     const carry = isolated || (onOrigin && session.headers.size > 0)
     const hop = {
       ...req,
-      ...(carry ? { headers: carriedHeaders(req, session, onOrigin) } : {}),
+      ...(carry ? { headers: carriedHeaders(req.headers ?? {}, session, onOrigin) } : {}),
       ...(signedIn.length > 0
         ? { hostVaultSecrets: [...(req.hostVaultSecrets ?? []), ...signedIn] }
         : {}),
@@ -429,10 +430,10 @@ export function hostPersonaSessionWs(
         vaultPersona !== null
           ? conversation
           : {
-            ...conversation,
-            headers: scriptHeadersOf(conversation.headers ?? {}, session, onOrigin),
-            personaHeaders: onOrigin ? Object.fromEntries(session.headers) : {},
-          }
+              ...conversation,
+              headers: scriptHeadersOf(conversation.headers ?? {}, session, onOrigin),
+              personaHeaders: carriedHeaders({}, session, onOrigin),
+            }
       const res = await port.send(
         vaultPersona,
         ...([hop, quiesce, exchangeId, session.jarKey, forkDial, caller] as const),

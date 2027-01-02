@@ -61,7 +61,9 @@ async function startApp(t: TestContext) {
     upgrades.push(req.headers)
     acceptWsUpgrade(req, socket, null)
     // After the first client frame: one text frame that repeats what the upgrade presented, then a clean close.
-    const echo = Buffer.from(`${req.headers.cookie ?? ''}|${String(req.headers['x-api-key'] ?? '')}`)
+    const echo = Buffer.from(
+      `${req.headers.cookie ?? ''}|${String(req.headers['x-api-key'] ?? '')}`,
+    )
     const answer = [Buffer.from([0x81, echo.length]), echo, Buffer.from([0x88, 0x00])]
     socket.once('data', () => void socket.write(Buffer.concat(answer)))
     t.after(() => socket.destroy())
@@ -73,7 +75,13 @@ async function openRun(t: TestContext) {
   const app = await startApp(t)
   const { origin } = app
   const bearer = (handle: string, secret: string) =>
-    ({ handle, roleLabel: 'member', tenantRef: `org-${handle}`, authKind: 'bearer', secret }) as const
+    ({
+      handle,
+      roleLabel: 'member',
+      tenantRef: `org-${handle}`,
+      authKind: 'bearer',
+      secret,
+    }) as const
   const run = realGrant(t, {
     origins: [origin],
     maxRpsPerOrigin: 200,
@@ -164,10 +172,10 @@ async function openRun(t: TestContext) {
   }
 }
 
-test('one persona attests one 64-hex fingerprint over HTTP and WebSocket', OPTS, async t => {
+test('TP twin: a socket that repeats its own credential is attested as its HTTP hops are', OPTS, async t => {
   const r = await openRun(t)
   const http = await r.http('alice')
-  const { exchange } = await r.converse('alice')
+  const { exchange } = await r.converse('alice', [`{"auth":"${ALICE}"}`])
   assert.match(String(http.credentialFingerprint), HEX64)
   assert.equal(exchange.credentialFingerprint, http.credentialFingerprint)
   const held = factCredentialCustodyOf(r.wsFact())
@@ -199,42 +207,46 @@ test('clean twin: a credential changed inside a frame stays unrecorded', OPTS, a
   assert.deepEqual(r.priorCustody(), { read: 0, unrecorded: 1 })
 })
 
-test('a signed-in persona opens its socket on its own session until its round ends', OPTS, async t => {
-  const r = await openRun(t)
-  const user = await r.signIn({ kind: 'set_cookie' }, '/login')
-  await r.http(user.id)
-  assert.equal(r.app.http.at(-1)?.headers.cookie, `sid=${COOKIE}`)
-  const { out, exchange } = await r.converse(user.id)
-  assert.equal(out.connected, true)
-  assert.match(out.frames.find(f => f.direction === 'received')?.data ?? '', /^sid=\[redacted/)
-  assert.equal(r.app.upgrades.at(-1)?.cookie, `sid=${COOKIE}`, 'the jar its HTTP hops ride')
-  assert.equal(exchange.actorPersona, user.id)
-  assert.equal(exchange.credentialFingerprint, user.credentialFingerprint)
-  assert.ok(!JSON.stringify([out, exchange, r.wsFact()]).includes(COOKIE), 'masked')
-  assert.equal(factHostPersonaOf(r.wsFact())?.persona, user.id)
+test(
+  'a signed-in persona opens its socket on its own session until its round ends',
+  OPTS,
+  async t => {
+    const r = await openRun(t)
+    const user = await r.signIn({ kind: 'set_cookie' }, '/login')
+    await r.http(user.id)
+    assert.equal(r.app.http.at(-1)?.headers.cookie, `sid=${COOKIE}`)
+    const { out, exchange } = await r.converse(user.id)
+    assert.equal(out.connected, true)
+    assert.match(out.frames.find(f => f.direction === 'received')?.data ?? '', /^sid=\[redacted/)
+    assert.equal(r.app.upgrades.at(-1)?.cookie, `sid=${COOKIE}`, 'the jar its HTTP hops ride')
+    assert.equal(exchange.actorPersona, user.id)
+    assert.equal(exchange.credentialFingerprint, user.credentialFingerprint)
+    assert.ok(!JSON.stringify([out, exchange, r.wsFact()]).includes(COOKIE), 'masked')
+    assert.equal(factHostPersonaOf(r.wsFact())?.persona, user.id)
 
-  await r.converse('anonymous')
-  assert.equal(r.app.upgrades.at(-1)?.cookie, undefined, 'clean twin: nobody else rides the jar')
+    await r.converse('anonymous')
+    assert.equal(r.app.upgrades.at(-1)?.cookie, undefined, 'clean twin: nobody else rides the jar')
 
-  const dials = r.app.upgrades.length
-  const port = r.core.ws
-  assert.ok(port.kind === 'bound')
-  await r.endRound()
-  await assert.rejects(r.converse(user.id), { reasonCode: 'ws_unknown_persona' })
-  await assert.rejects(
-    port.send(
-      user.id,
-      { origin: r.app.origin, pathAndQuery: '/socket' },
-      { kind: 'hop_lease' } as Parameters<typeof port.send>[2],
-      'fix7:late',
-      r.state.session,
-      null,
-      r.state.caller,
-    ),
-    /ended with its round/,
-  )
-  assert.equal(r.app.upgrades.length, dials, 'nothing dialed')
-})
+    const dials = r.app.upgrades.length
+    const port = r.core.ws
+    assert.ok(port.kind === 'bound')
+    await r.endRound()
+    await assert.rejects(r.converse(user.id), { reasonCode: 'ws_unknown_persona' })
+    await assert.rejects(
+      port.send(
+        user.id,
+        { origin: r.app.origin, pathAndQuery: '/socket' },
+        { kind: 'hop_lease' } as Parameters<typeof port.send>[2],
+        'fix7:late',
+        r.state.session,
+        null,
+        r.state.caller,
+      ),
+      /ended with its round/,
+    )
+    assert.equal(r.app.upgrades.length, dials, 'nothing dialed')
+  },
+)
 
 test('a captured custom header is host-sent on HTTP and rides the socket', OPTS, async t => {
   const r = await openRun(t)
