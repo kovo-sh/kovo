@@ -84,7 +84,7 @@ const waitOf = (v: unknown, what: string, fallback: number, refuse: Refuse): num
 }
 
 /** Attribute text. CR and LF are spelled as references: the HTML parser would rewrite a raw CR. */
-// @syntactic-regex: wire-grammar HTML attribute value — the characters spelled as numeric references
+// @syntactic-regex: rfc WHATWG HTML attribute value — the characters spelled as numeric references
 const attr = (text: string): string =>
   text.replace(/[&<>"'\r\n]/g, c => `&#${String(c.charCodeAt(0))};`)
 
