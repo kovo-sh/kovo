@@ -30,7 +30,7 @@ import {
   type PersonaCustodyMap,
 } from './support/prove-exchange-custody-leaves.ts'
 import { probeBodyRootOf } from './prove-secondary-fk-settlement.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
 import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
@@ -274,30 +274,24 @@ export async function settleHandleSquat(
   })
 }
 
-/** The kernel's handle-squat verdict on a sealed round, relayed as-is with the round facts its reject names. */
+/**
+ * The kernel's handle-squat verdict on a sealed round, relayed as-is with the round facts its reject names. It never
+ * confirms: a round that passes every gate stands as `effect_policy_open`, the lead the Tier 2 review decides.
+ */
 function relayHandleSquat(
   verdict: ReturnType<typeof evaluateTenancyHandleSquat>,
   probe: RecordedRoundExchange,
   handle: string,
   exchanges: readonly RecordedRoundExchange[],
 ): RoundExecutionResult {
-  const probeTemplate = normalizePathTemplate(probe.path)
-  if (!verdict.confirmed) {
-    const code = machineCode('tenancy_handle_squat_rejected', verdict.rejectedBy)
-    // A handle-collision / id-freshness veto names the masked handle shape, its planes and issuer / redeemer hops.
-    const veto = handleVetoLineOf(code, handle, exchanges)
-    const rejected = rejectedSettlement(
-      probeTemplate,
-      code,
-      veto ? `${verdict.reason}\n${veto}` : verdict.reason,
-    )
-    // C74 M2: the kernel's typed grant citation rides beside the hint (the next move never parses the prose).
-    return verdict.citations ? { ...rejected, citations: verdict.citations } : rejected
-  }
-  return confirmedSettlement(verdict, probeTemplate, verdict.reason, {
-    oracle: verdict.oracleId,
-    mode: verdict.witness,
-    evidence: verdict.evidence,
-    exchangeIds: exchanges.map(e => e.exchangeId),
-  })
+  const code = machineCode('tenancy_handle_squat_rejected', verdict.rejectedBy)
+  // A handle-collision / id-freshness veto names the masked handle shape, its planes and issuer / redeemer hops.
+  const veto = handleVetoLineOf(code, handle, exchanges)
+  const rejected = rejectedSettlement(
+    normalizePathTemplate(probe.path),
+    code,
+    veto ? `${verdict.reason}\n${veto}` : verdict.reason,
+  )
+  // C74 M2: the kernel's typed grant citation rides beside the hint (the next move never parses the prose).
+  return verdict.citations ? { ...rejected, citations: verdict.citations } : rejected
 }

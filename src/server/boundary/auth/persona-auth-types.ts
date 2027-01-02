@@ -268,7 +268,8 @@ export type RenewalError = SignInFailure | { readonly kind: 'threw'; readonly er
 export interface PersonaSessionClone {
   readonly id: string
   readonly handle: string
-  readonly runId?: string
+  /** The run the shared session belongs to; null: it was registered outside any run. */
+  readonly runId: string | null
   /** Shared credential generation this clone has observed for 401 dedup. */
   readonly generation: number
   /** Credential generation most recently served by this clone's header/cookie/storage accessors. */

@@ -143,7 +143,6 @@ async function storedRound(app: 'raw_posts' | 'escaped_posts', before: string, a
       visitPage(persona, url, { attestationNonce } as Parameters<typeof visitPage>[2]),
     ),
     visitPage,
-    runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
   const counters = new Map<string, number>()
   const host = createCodingProveHost({

@@ -1,12 +1,11 @@
 /**
- * GraphQL SDL operation routes over mounted `/repos` (or a prebuilt static workspace snapshot). Every other
+ * GraphQL SDL operation routes over mounted `/repos`. Every other
  * framework's routes come from the AST Program Graph; SDL documents are a wire-schema codec, not a framework scan.
  * Root operations (`Query` / `Mutation` / `Subscription`) come from the one SDL reader,
  * `route-ir/graphql-sdl.ts`, each document read in the schema it belongs to (`route-ir/graphql-sdl-groups.ts`).
  */
 import { join } from 'node:path'
 import { assertNever } from '../../../../shared/run-status.ts'
-import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
 import { graphqlOperationSuffix, graphqlOpTypeOf } from '../../declared-spec-operation.ts'
 import { readSurfaceTopology, type SurfaceTopology } from '../../surface-topology.ts'
@@ -42,21 +41,10 @@ export function readSdlDocuments(
 }
 
 /**
- * GraphQL SDL documents from the static snapshot, or the ONE topology walk of `reposDir`; null when it is absent.
+ * GraphQL SDL documents of the ONE topology walk of `reposDir`; null when it is absent.
  * A folder that cannot be read counts as one unread document: it may hold a schema.
  */
-function collectSdlSourceEntries(
-  reposDir: string,
-  staticSnapshot?: StaticWorkspaceSnapshot,
-): SdlDocumentsRead | null {
-  if (staticSnapshot) {
-    const documents: SdlDocumentsRead['documents'] = []
-    for (const [rel, code] of staticSnapshot.sourceByPath.entries()) {
-      if (isSdlSourcePath(rel)) documents.push({ rel, code })
-    }
-    // The snapshot reports the files it left out itself (`walkStats`, `phase0.discovery`).
-    return { documents, unread: 0 }
-  }
+function collectSdlSourceEntries(reposDir: string): SdlDocumentsRead | null {
   if (!reposDir) return null
   const topology = readSurfaceTopology(reposDir, null)
   if (topology.ok) return readSdlDocuments(reposDir, topology.value)
@@ -74,11 +62,12 @@ function collectSdlSourceEntries(
  * `file:line`. No request has been sent yet, so the path that serves a schema is unknown: a row carries the bare
  * `#gql:<kind>:<field>` operation and never a guessed transport, and two schemas declaring the same field keep both rows.
  */
-export function extractStaticSdlRoutes(
-  reposDir: string,
-  staticSnapshot?: StaticWorkspaceSnapshot,
-): { routes: StaticExtractedRoute[]; frameworks: string[]; unread: number } {
-  const read = collectSdlSourceEntries(reposDir, staticSnapshot)
+export function extractStaticSdlRoutes(reposDir: string): {
+  routes: StaticExtractedRoute[]
+  frameworks: string[]
+  unread: number
+} {
+  const read = collectSdlSourceEntries(reposDir)
   if (!read) return { routes: [], frameworks: [], unread: 0 }
   const routes: StaticExtractedRoute[] = []
   const seen = new Set<string>() // the first declaration of a field in its document wins

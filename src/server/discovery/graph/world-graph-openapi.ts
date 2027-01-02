@@ -316,6 +316,9 @@ export function isDeclaredRoutePathKey(rawPath: string): boolean {
   return DECLARED_PATH_KEY_RE.test(rawPath)
 }
 
+/** A `paths` member that names no route: a `^x-` specification extension, or the `$ref` of a split-out object. */
+const isPathsAnnotationKey = (key: string): boolean => key === '$ref' || key.startsWith('x-')
+
 /** What a declared-spec read could not resolve (counts and codes only). */
 export interface DeclaredSpecReadGaps {
   /** Distinct unresolvable `$ref`s, per document: each may hide a path item, parameter or body the document declares. */
@@ -324,6 +327,8 @@ export interface DeclaredSpecReadGaps {
   readonly incompleteBodies: number
   /** Distinct reasons a declared server was not fully read: its paths may be mounted at the wrong origin or prefix. */
   readonly serverMountGaps: readonly ServerMountGap[]
+  /** `paths` keys refused as malformed routes (`isDeclaredRoutePathKey`): each hides the operations under it. */
+  readonly refusedPathKeys: number
 }
 
 /** Declared operations of one document, and what it declares that nothing resolved. */
@@ -404,10 +409,15 @@ export function readDeclaredSpecDocument(
   const document = resolveOpenApiServerMounts(root)
   const serverMountGaps = new Set(document.gaps)
   let incompleteBodies = 0
+  let refusedPathKeys = 0
   // `paths` itself may be split out (`paths: { $ref: ./paths.yaml }`).
   const paths = refs.resolve({ root, source }, root.paths)
   for (const [rawPath, rawItem] of Object.entries(paths.kind === 'not_an_object' ? {} : paths.node)) {
-    if (paths.kind === 'not_an_object' || !isDeclaredRoutePathKey(rawPath)) continue
+    if (paths.kind === 'not_an_object' || isPathsAnnotationKey(rawPath)) continue
+    if (!isDeclaredRoutePathKey(rawPath)) {
+      refusedPathKeys += 1
+      continue
+    }
     // A Path Item may be a `$ref` (OpenAPI 3.1 `components/pathItems`, or its own file): read what it points at.
     const item = refs.resolve(paths.doc, rawItem)
     if (item.kind === 'not_an_object') continue
@@ -430,5 +440,6 @@ export function readDeclaredSpecDocument(
       out.push({ rawPath, routePath, mounts, method, ...inputs, security })
     }
   }
-  return { operations: out, unresolvedPathRefs: refs.unresolved.size, incompleteBodies, serverMountGaps: [...serverMountGaps] }
+  const gaps = { unresolvedPathRefs: refs.unresolved.size, incompleteBodies, serverMountGaps: [...serverMountGaps], refusedPathKeys }
+  return { operations: out, ...gaps }
 }

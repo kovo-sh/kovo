@@ -129,7 +129,6 @@ function recordingPort(): { port: ProveBrowserPort; seen: ScopedBrowserVisitOpti
     port: {
       openLivePage: unexpectedRuntimeLivePage,
       visitPage: async (_persona, url, opts) => (seen.push(opts), visitResult(url)),
-      runSession: async (_persona, url, _steps, opts) => (seen.push(opts), visitResult(url)),
     },
   }
 }

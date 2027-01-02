@@ -545,32 +545,17 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
 })
 
 // ============================================================================
-// M2.4: Tier-2 sandboxWriteAllowlist
+// M2.4: Tier-2 writes in a local lab
 // ============================================================================
 
-test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, wildcard /actions* works, traversal & DELETE/multipart/destructive blocked', async t => {
+test('M2.4 Tier-2 writes in a local lab: a harmless POST is sent, DELETE/multipart/destructive blocked', async t => {
   const fx = await httpFixture((_req, _b, res) => { res.end('{"ok":true}') })
   t.after(() => fx.close())
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const sig = AbortSignal.timeout(10_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2,
-          sandboxWriteAllowlist: [] }), sig),
-      BrokerDenied,
-    )
-
-    const grant = makeLabGrant(fx.origin, {
-      tier: 2,
-      sandboxWriteAllowlist: [
-        { origin: fx.origin, method: 'POST', pathPattern: '/api/search' },
-        { origin: fx.origin, method: 'POST', pathPattern: '/actions*' },
-      ],
-    })
+    const grant = makeLabGrant(fx.origin, { tier: 2 })
     const ok1 = await broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
@@ -582,14 +567,6 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
     assert.equal(ok1.status, 200)
     assert.equal(ok2.status, 200)
 
-    await assert.rejects(broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search-admin', body: '{}' }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search/../admin', body: '{}' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },

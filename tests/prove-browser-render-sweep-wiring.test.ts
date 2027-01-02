@@ -229,7 +229,6 @@ const loopbackRuntime: ScopedBrowserRuntime = {
     }
     return result
   },
-  runSession: () => Promise.reject(new Error('sessions are not driven by the render sweep')),
 }
 
 const proceedUnlessUnsafe = (e: RenderSweepWireEvent) =>
