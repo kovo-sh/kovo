@@ -31,8 +31,8 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
-import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { err, isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
 import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
@@ -52,10 +52,11 @@ import type { LabTargetHandle, StartLabTargetParams } from '../../runtime/lab/la
 import { assertSandboxRuleArgv } from '../../runtime/lab/sandbox-rule.ts'
 import {
   createSeedExploreSession,
-  seedDrift,
+  parseSeedRecipeText,
   type SeedBrowserPort,
   type SeedRecipePin,
 } from '../../runtime/lab/seed-apply.ts'
+import { SeedApplyDriftError, type SeedDrift } from '../../runtime/lab/seed-apply-drift.ts'
 import {
   SEED_SYNTH_TOOL_SCHEMAS,
   type SeedSynthToolCall,
@@ -381,14 +382,19 @@ function refuseFreshBootNetwork(target: SeedComposeTarget): void {
     )
 }
 
-function recipeBootEnv(recipeText: string): Record<string, string> {
-  let raw: unknown
+const recipeBootEnv = (recipeText: string): Result<Record<string, string>, SeedDrift> =>
+  mapResult(parseSeedRecipeText(recipeText), recipe => ({ ...recipe.boot.env }))
+
+/** The lab's answer to a boot; a boot env it cannot resolve is a drift of the recipe. */
+async function bootedLab(
+  boot: Promise<LabTargetHandle>,
+): Promise<Result<LabTargetHandle, SeedDrift>> {
   try {
-    raw = JSON.parse(recipeText) as unknown
-  } catch {
-    throw seedDrift('pin', 'RECIPE_JSON_INVALID', '$', 'seed-recipe.json is not valid JSON')
+    return ok(await boot)
+  } catch (cause) {
+    if (cause instanceof SeedApplyDriftError) return err(cause.drift)
+    throw cause
   }
-  return { ...parseSeedRecipe(raw).boot.env }
 }
 
 const inspectSchema = z.tuple([
@@ -449,23 +455,24 @@ export function createSeedLabPort(input: {
   const sensorsFile = takeLabSensorsFile(input.env)
   return {
     observePin: ({ target, signal }) => observePin(docker, target, signal),
-    bootFresh: async ({ target, recipe, discoveryTimeoutMs, signal }): Promise<SeedLabStack> => {
+    bootFresh: async ({ target, recipe, discoveryTimeoutMs, signal }) => {
       refuseFreshBootNetwork(target)
-      const env = recipe.kind === 'recipe' ? recipeBootEnv(recipe.recipeText) : {}
+      const env = recipe.kind === 'recipe' ? recipeBootEnv(recipe.recipeText) : ok({})
+      if (isErr(env)) return env
       const bootGenerationId = randomUUID()
-      const handle = await runner.startLabTarget({
+      const starting = runner.startLabTarget({
         runId: bootGenerationId,
         environment: 'local-lab',
         repoDir: target.repo,
         labConfig: {
           enabled: true,
           dockerComposeFile: composeRelativePath(target),
-          env,
+          env: env.value,
           healthTimeoutMs: discoveryTimeoutMs,
         },
         signal,
       })
-      return {
+      return mapResult(await bootedLab(starting), handle => ({
         baseOrigin: handle.origin,
         // Host-reachable `$ref(origin:<service>)` targets: the primary (sidecar URLs live on the lab network only).
         origins: new Map(
@@ -476,7 +483,7 @@ export function createSeedLabPort(input: {
         browser: SEED_BROWSER_UNAVAILABLE,
         dbPlant: SEED_FRESH_BOOT_DB_PLANT,
         dispose: () => handle.stop(),
-      }
+      }))
     },
     attach: async ({ target, origin, ext, signal }): Promise<SeedLabStack> => {
       const boot = await observeSeedOriginBootGeneration(docker, origin, signal)
@@ -683,7 +690,10 @@ export function createSeedCliDeps(input: {
   }
   const lab: SeedLabPort = {
     observePin: async req => (observed = await input.lab.observePin(req)),
-    bootFresh: async req => withBrowser(await input.lab.bootFresh(req)),
+    bootFresh: async req => {
+      const booted = await input.lab.bootFresh(req)
+      return isErr(booted) ? booted : ok(await withBrowser(booted.value))
+    },
     attach: async req => withBrowser(await input.lab.attach(req)),
   }
   const observedPin = (): SeedRecipePin => {

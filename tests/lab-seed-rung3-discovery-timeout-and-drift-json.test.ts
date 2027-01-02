@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { runSeedCli, type SeedCliDeps, type SeedLabStack } from '../src/server/app/cli/seed-cli.ts'
 import { parseAndSanitizeComposeYaml } from '../src/server/lab-proxy.ts'
 import {
@@ -306,7 +307,7 @@ async function synthesizeJson(t: TestContext, turns: SeedSynthToolCall[][]) {
       observePin: async () => PIN,
       bootFresh: async req => {
         discovery.push(req.discoveryTimeoutMs)
-        return stack()
+        return ok(stack())
       },
       attach: async () => stack(),
     },

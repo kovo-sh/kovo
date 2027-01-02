@@ -1,6 +1,6 @@
 /**
  * Canary-less custody W2: a lab-startup DB plant whose engine fails AFTER catalog introspection (the persona identity
- * lookup exec dies; a failed owned `INSERT` is already a typed `insert_rejected` row refusal) is a typed, non-fatal skip of that database: `runLabDbPlantStartup` resolves a `skipped`
+ * lookup exec dies; an owned `INSERT` the database refuses is a typed `insert_rejected` row refusal) is a typed, non-fatal skip of that database: `runLabDbPlantStartup` resolves a `skipped`
  * outcome (`db_unreachable`, detail naming the plant failure), never rejects into lab startup, and hands no persona a
  * planted-row handle for the failed database. An operator abort still propagates. Rung 1, hermetic, `$0`, < 5s: a
  * real temp SQLite lab DB behind a SANDBOX-RULE-admitting stub engine (`ps` / `inspect` / `exec sqlite3`).
@@ -38,7 +38,11 @@ function seedLabDb(file: string): void {
  * One app container naming the SQLite file; the batched persona identity lookup (the first keyed row query, after
  * catalog introspection succeeded) fails through `failIdentity`.
  */
-function stubEngine(dbFile: string, failIdentity: () => void): DbPlantExecutor {
+function stubEngine(
+  dbFile: string,
+  failIdentity: () => void,
+  failWrite: () => void = () => {},
+): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
@@ -55,6 +59,7 @@ function stubEngine(dbFile: string, failIdentity: () => void): DbPlantExecutor {
         throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
       const sql = argv.at(-1)!
       if (sql.startsWith('SELECT json_array(b."q"')) failIdentity()
+      if (!argv.includes('-readonly')) failWrite()
       const db = new DatabaseSync(dbFile)
       try {
         if (!sql.startsWith('SELECT')) {
@@ -94,6 +99,27 @@ describe('lab-startup DB plant: an engine failure mid-plant is a non-fatal typed
     if (outcome.kind !== 'skipped') return
     assert.equal(outcome.reason, 'db_unreachable')
     assert.match(outcome.detail, /sqlite@ctr-app: plant failed: .*container ctr-app is restarting/)
+  })
+
+  test('a client that starts for reads and not for writes is unreachable, not a database that rejects rows', async () => {
+    const dbFile = join(mkdtempSync(join(root, 'db-')), 'lab.sqlite')
+    seedLabDb(dbFile)
+    const plantOver = (failWrite: () => void) =>
+      runLabDbPlantStartup({
+        exec: stubEngine(dbFile, () => {}, failWrite),
+        scope: SCOPE,
+        personas: PERSONAS,
+        signal: AbortSignal.timeout(4_000),
+      })
+    const outcome = await plantOver(() => {
+      throw new Error('Docker command failed (exec): cannot start another process')
+    })
+    assert.equal(outcome.kind, 'skipped', JSON.stringify(outcome))
+    if (outcome.kind !== 'skipped') return
+    assert.equal(outcome.reason, 'db_unreachable')
+    assert.match(outcome.detail, /plant failed: .*cannot start another process/)
+    const healthy = await plantOver(() => {})
+    assert.equal(healthy.kind, 'planted', JSON.stringify(healthy))
   })
 
   test('an operator abort mid-plant still propagates', async () => {

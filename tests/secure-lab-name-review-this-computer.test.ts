@@ -40,6 +40,7 @@ import {
   sendAs,
   WEB,
 } from './helpers/secure-lab-name-review-lab.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -278,7 +279,9 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
     const clock = clockOf(t)
     const step = sent(`${scheme}://127.0.0.1:${port}`)
     // A step that fails before it arrives says why.
-    const failed = step.result.then(() => assert.fail('nothing was answered yet'))
+    const failed = step.result.then(read =>
+      assert.fail(read.ok ? 'nothing was answered yet' : read.error.detail),
+    )
     return { clock, step, res: await Promise.race([asked.promise, failed]) }
   }
 
@@ -301,7 +304,10 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
     assert.equal(step.over, false)
     await clock.passes(0.001)
     assert.equal(step.over, true)
-    await assert.rejects(step.result, /TRANSPORT_FAILED.*connection timed out after 10000ms/s)
+    assert.match(
+      seedDriftOf(await step.result).detail,
+      /TRANSPORT_FAILED.*connection timed out after 10000ms/s,
+    )
   })
 
   test('10 seconds for a connection whose TLS handshake nobody answers', async t => {
@@ -318,7 +324,7 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
     await clock.passes(9.999)
     assert.equal(step.over, false)
     await clock.passes(0.001)
-    await assert.rejects(step.result, /connection timed out after 10000ms/)
+    assert.match(seedDriftOf(await step.result).detail, /connection timed out after 10000ms/)
   })
 
   for (const scheme of ['http', 'https'])
@@ -327,7 +333,7 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
       await clock.passes(200)
       assert.equal(step.over, false)
       res.end('compiled')
-      assert.equal((await step.result).text, 'compiled')
+      assert.equal(seedOk(await step.result).text, 'compiled')
     })
 
   test('300 seconds and no more, before the first answer and between two pieces', async t => {
@@ -338,7 +344,7 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
         await clock.passes(299.999)
         assert.equal(step.over, false)
         await clock.passes(0.001)
-        await assert.rejects(step.result, /timed out after 300000ms/)
+        assert.match(seedDriftOf(await step.result).detail, /timed out after 300000ms/)
       })
     }
   })
@@ -351,7 +357,7 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
       assert.equal(step.over, false, `minute ${minute}`)
     }
     res.end()
-    assert.equal((await step.result).text, '0123456789')
+    assert.equal(seedOk(await step.result).text, '0123456789')
   })
 })
 
@@ -361,7 +367,8 @@ describe('a seed step, the question whether the lab is up again, and a private c
     const names = nameService(t)
     for (const answer of THIS_COMPUTER) {
       names.says(WEB, answer)
-      await assert.rejects(seedStep(app.at(WEB)), NOT_RUNNING, answer.join())
+      const { detail } = seedDriftOf(await seedStep(app.at(WEB)))
+      assert.match(detail, NOT_RUNNING, answer.join())
     }
     const recovery = await awaitOriginRecovery(app.at(WEB), 1)
     assert.equal(recovery.kind, 'unrecovered')
@@ -392,13 +399,14 @@ describe('a seed step, the question whether the lab is up again, and a private c
       heard.push(req.headers)
       res.end(heard.length === 1 ? 'ok' : Buffer.alloc(CAPTURED_WIRE_VAULT_MAX_BYTES + 1))
     })
-    const { text, sent } = await seedStep(app.at('127.0.0.1'))
+    const { text, sent } = seedOk(await seedStep(app.at('127.0.0.1')))
     assert.deepEqual([text, sent], ['ok', { cookies: ['sid'], headers: ['content-type'] }])
     const [{ 'user-agent': agent, accept, 'content-type': type } = {}] = heard
     assert.deepEqual([agent, accept, type], ['node', '*/*', 'application/json'])
     const [{ cookie, body } = {}] = app.came
     assert.deepEqual([cookie, body], ['sid=session-of-ann', '{"password":"password-of-ann"}'])
-    await assert.rejects(seedStep(app.at('127.0.0.1')), /RESPONSE_BODY_OVER_CEILING/)
+    const tooLong = seedDriftOf(await seedStep(app.at('127.0.0.1')))
+    assert.equal(tooLong.reason, 'RESPONSE_BODY_OVER_CEILING')
   })
 
   /** What the run of a private copy asked of the program that answers under the name of the stopped lab. */

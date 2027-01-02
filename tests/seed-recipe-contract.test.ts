@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  assertRecipeSecretFree,
+  checkRecipeSecretFree,
   parseSeedRecipe,
   type SeedRecipe,
-  SeedRecipeDriftError,
+  type SeedRecipeResult,
 } from '../src/domain/seed-recipe.ts'
 import { validateRecipeCanaryPartition } from '../src/server/runtime/lab/seed-clean-twin-guard.ts'
 import { mintRecipeParams } from '../src/server/runtime/lab/seed-param-minter.ts'
 import { HOST_MARKER_RE } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const HEX = (c: string): string => c.repeat(64)
 const DIGEST = `sha256:${HEX('d')}`
@@ -142,30 +143,24 @@ function variant(mutate: Mutator): Record<string, unknown> {
   return recipe
 }
 
-function assertDrift(fn: () => unknown, reason: string, stage?: string): SeedRecipeDriftError {
-  let caught: unknown
-  try {
-    fn()
-  } catch (err) {
-    caught = err
-  }
-  assert.ok(
-    caught instanceof SeedRecipeDriftError,
-    `expected SeedRecipeDriftError, got ${String(caught)}`,
-  )
-  assert.equal(caught.code, 'SEED_RECIPE_DRIFT')
-  assert.equal(caught.reason, reason)
-  if (stage) assert.equal(caught.stage, stage)
-  return caught
+function assertDrift(
+  fn: () => SeedRecipeResult<unknown>,
+  reason: string,
+  stage?: string,
+): { readonly detail: string } {
+  const drift = seedDriftOf(fn())
+  assert.equal(drift.reason, reason)
+  if (stage) assert.equal(drift.stage, stage)
+  return drift
 }
 
 describe('seed recipe schema', () => {
   it('parses a valid recipe with separated boot env, whoami, and finite uses', () => {
-    const recipe = parseSeedRecipe(baseRecipe())
+    const recipe = seedOk(parseSeedRecipe(baseRecipe()))
     assert.equal(recipe.boot.env.FEATURE_SIGNUP, 'true')
     assert.equal(recipe.objects[0]?.uses, 3)
     assert.equal(recipe.personas[0]?.whoami.principalIdCapture.capture, 'alice.principal')
-    validateRecipeCanaryPartition(recipe)
+    seedOk(validateRecipeCanaryPartition(recipe))
   })
 
   it('rejects env on a step (boot/steps separation) and missing whoami', () => {
@@ -201,7 +196,7 @@ describe('seed recipe schema', () => {
 
   it('accepts a typed patch overlay pin and rejects a locally built tag in place of a digest', () => {
     const overlay = { basePin: baseRecipe().pin, patchDiffSha256: HEX('e') }
-    parseSeedRecipe(variant(r => (r.pin.patchOverlay = overlay)))
+    seedOk(parseSeedRecipe(variant(r => (r.pin.patchOverlay = overlay))))
     assertDrift(
       () =>
         parseSeedRecipe(variant(r => (r.pin.registryBaseImageDigests = { api: 'local-build' }))),
@@ -211,7 +206,7 @@ describe('seed recipe schema', () => {
   })
 })
 
-describe('assertRecipeSecretFree', () => {
+describe('checkRecipeSecretFree', () => {
   const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlLXZhbHVl'
   const cases: Array<[string, Mutator]> = [
     ['plaintext password field', r => (r.steps[1].body.password = 'hunter2!')],
@@ -232,48 +227,53 @@ describe('assertRecipeSecretFree', () => {
   for (const [name, mutate] of cases)
     it(`rejects ${name}`, () => {
       const err = assertDrift(
-        () => assertRecipeSecretFree(variant(mutate)),
+        () => checkRecipeSecretFree(variant(mutate)),
         'RECIPE_PLAINTEXT_SECRET_FORBIDDEN',
         'secret_leak',
       )
       assert.ok(
-        !err.message.includes('hunter2') && !err.message.includes(JWT),
+        !err.detail.includes('hunter2') && !err.detail.includes(JWT),
         'error must not echo the secret',
       )
     })
 
   it('rejects unknown or malformed $ref slots', () => {
     assertDrift(
-      () => assertRecipeSecretFree(variant(r => (r.steps[1].body.password = '$ref(vault:alice)'))),
+      () => checkRecipeSecretFree(variant(r => (r.steps[1].body.password = '$ref(vault:alice)'))),
       'RECIPE_REF_MALFORMED',
     )
     assertDrift(
       () =>
-        assertRecipeSecretFree(variant(r => (r.steps[1].body.password = '$ref(mint:canary:acme)'))),
+        checkRecipeSecretFree(variant(r => (r.steps[1].body.password = '$ref(mint:canary:acme)'))),
       'RECIPE_REF_MALFORMED',
     )
     assertDrift(
       () =>
-        assertRecipeSecretFree(variant(r => (r.steps[1].body.password = '$ref(mint:secret:alice'))),
+        checkRecipeSecretFree(variant(r => (r.steps[1].body.password = '$ref(mint:secret:alice'))),
       'RECIPE_REF_MALFORMED',
     )
   })
 
-  it('accepts symbolic cookie pairs and every allowed ref kind', () => {
-    assertRecipeSecretFree(
-      variant(
-        r =>
-          (r.steps[1].headers.Cookie =
-            'sid=$ref(capture:alice.sid); csrf=$ref(capture:alice.csrf)'),
-      ),
+  it('rejects a malformed $ref slot in a JSON key, which the schema lets through', () => {
+    const drift = seedDriftOf(
+      parseSeedRecipe(variant(r => (r.steps[1].body = { '$ref(vault:alice)': 'x' }))),
     )
+    assert.equal(drift.reason, 'RECIPE_REF_MALFORMED')
+    assert.equal(drift.path, '$.steps[1].body.$ref(vault:alice)')
+  })
+
+  it('accepts symbolic cookie pairs and every allowed ref kind', () => {
+    const cookie = 'sid=$ref(capture:alice.sid); csrf=$ref(capture:alice.csrf)'
+    seedOk(checkRecipeSecretFree(variant(r => (r.steps[1].headers.Cookie = cookie))))
   })
 })
 
 describe('validateRecipeCanaryPartition', () => {
   it('rejects a canary on a shared object', () => {
-    const recipe = parseSeedRecipe(
-      variant(r => r.objects[1].readback.expectContains.push('$ref(mint:canary:acme:board-1)')),
+    const recipe = seedOk(
+      parseSeedRecipe(
+        variant(r => r.objects[1].readback.expectContains.push('$ref(mint:canary:acme:board-1)')),
+      ),
     )
     assertDrift(
       () => validateRecipeCanaryPartition(recipe),
@@ -283,8 +283,8 @@ describe('validateRecipeCanaryPartition', () => {
   })
 
   it('rejects a step canary that targets a shared object', () => {
-    const recipe = parseSeedRecipe(
-      variant(r => (r.steps[4].body.title = '$ref(mint:canary:acme:board-1)')),
+    const recipe = seedOk(
+      parseSeedRecipe(variant(r => (r.steps[4].body.title = '$ref(mint:canary:acme:board-1)'))),
     )
     assertDrift(
       () => validateRecipeCanaryPartition(recipe),
@@ -294,7 +294,7 @@ describe('validateRecipeCanaryPartition', () => {
   })
 
   it('rejects a private canary whose owner has no tenantRef', () => {
-    const recipe = parseSeedRecipe(variant(r => (r.personas[0].tenantRef = null)))
+    const recipe = seedOk(parseSeedRecipe(variant(r => (r.personas[0].tenantRef = null))))
     assertDrift(
       () => validateRecipeCanaryPartition(recipe),
       'PRIVATE_CANARY_REQUIRES_TENANT_REF',
@@ -303,24 +303,24 @@ describe('validateRecipeCanaryPartition', () => {
   })
 
   it('rejects canaries for undeclared objects or a foreign tenant', () => {
-    const undeclared = parseSeedRecipe(
-      variant(r => (r.steps[4].body.title = '$ref(mint:canary:acme:ghost)')),
+    const undeclared = seedOk(
+      parseSeedRecipe(variant(r => (r.steps[4].body.title = '$ref(mint:canary:acme:ghost)'))),
     )
     assertDrift(() => validateRecipeCanaryPartition(undeclared), 'CANARY_OBJECT_UNDECLARED')
-    const foreign = parseSeedRecipe(
-      variant(r => (r.steps[4].body.title = '$ref(mint:canary:globex:invoice-1)')),
+    const foreign = seedOk(
+      parseSeedRecipe(variant(r => (r.steps[4].body.title = '$ref(mint:canary:globex:invoice-1)'))),
     )
     assertDrift(() => validateRecipeCanaryPartition(foreign), 'CANARY_TENANT_MISMATCH')
   })
 })
 
 describe('mintRecipeParams', () => {
-  const recipe: SeedRecipe = parseSeedRecipe(baseRecipe())
+  const recipe: SeedRecipe = seedOk(parseSeedRecipe(baseRecipe()))
   const recipeSha256 = HEX('c')
 
   it('replays byte-identically and mints host-marker canaries', () => {
-    const a = mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256 })
-    const b = mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256 })
+    const a = seedOk(mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256 }))
+    const b = seedOk(mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256 }))
     assert.deepEqual([...a], [...b])
     assert.deepEqual([...a.keys()].sort(), [
       '$ref(mint:canary:acme:invoice-1)',
@@ -334,9 +334,11 @@ describe('mintRecipeParams', () => {
   })
 
   it('mints completely disjoint values for disjoint apply keys and recipe digests', () => {
-    const target = mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256 })
-    const twin = mintRecipeParams(recipe, { applyKey: 'clean-twin-apply', recipeSha256 })
-    const drifted = mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256: HEX('f') })
+    const target = seedOk(mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256 }))
+    const twin = seedOk(mintRecipeParams(recipe, { applyKey: 'clean-twin-apply', recipeSha256 }))
+    const drifted = seedOk(
+      mintRecipeParams(recipe, { applyKey: 'target-apply', recipeSha256: HEX('f') }),
+    )
     const targetValues = new Set(target.values())
     for (const other of [twin, drifted])
       for (const v of other.values()) assert.ok(!targetValues.has(v))
