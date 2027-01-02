@@ -3,8 +3,8 @@
  * other question to the model, and a partial report. The real command in a process of its own; only the model, the
  * container engine and the browser program are stood in for.
  *
- * Red on purpose, in two ways. Without a browser the process dies at once: no report, and its run stays `running`. With
- * one it goes on without its containers, and asks the model again.
+ * It did not, in two ways. Without a browser the process died at once: no report, and its run stayed `running`. With one it
+ * went on without its containers, and asked the model again.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -16,6 +16,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { AGENT_EXIT_CODES } from '../src/shared/agent-contract/index.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { bashReply } from './helpers/engine-chaos-harness.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
@@ -96,6 +97,8 @@ async function stoppedDuringCommand(t: TestContext, nodeArgs: readonly string[])
   signalled = true
   child.kill('SIGTERM')
   const then = await Promise.race([closed, askedAgain.promise])
+  if (then === 'ended')
+    assert.deepEqual([child.exitCode, child.signalCode], [AGENT_EXIT_CODES.interrupted, null])
 
   const db = new DatabaseSync(join(out, 'data', 'kovo.sqlite'), { readOnly: true })
   t.after(() => db.close())

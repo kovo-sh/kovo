@@ -13,7 +13,11 @@ import {
   type PlaywrightChromiumLaunchOptions,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import { launchChromium } from '../src/server/boundary/browser/scoped-browser.ts'
-import { buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
+import {
+  buildCrossSitePlaywrightChromiumLaunchOptions,
+  buildLabVendorRelayPlaywrightChromiumLaunchOptions,
+  buildPlaywrightChromiumLaunchOptions,
+} from '../src/server/boundary/browser/launch.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 describe('R3-H-6 Chromium sandbox enforcement', () => {
@@ -31,6 +35,18 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
       assert.equal(form.chromiumSandbox, true)
       assert.equal(form.args.some(a => a === '--no-sandbox' || a.startsWith('--no-sandbox=')), false)
       assert.ok(form.args.some(a => a.includes('MAP app.example.com 93.184.216.34')))
+    }
+  })
+
+  test('every launch leaves the signals to the process: Playwright listens for none', async () => {
+    const pin = { spkiSha256Base64: Buffer.alloc(32).toString('base64') }
+    for (const options of [
+      buildPlaywrightChromiumLaunchOptions({ env: {} }),
+      buildCrossSitePlaywrightChromiumLaunchOptions({ kind: 'cross_site_ca_spki', ...pin }, { env: {} }),
+      buildLabVendorRelayPlaywrightChromiumLaunchOptions({ kind: 'lab_vendor_relay_ca_spki', ...pin }, { env: {} }),
+    ]) {
+      const { handleSIGINT, handleSIGTERM, handleSIGHUP } = await launchPlaywrightChromium(options, async o => o)
+      assert.deepEqual([handleSIGINT, handleSIGTERM, handleSIGHUP], [false, false, false])
     }
   })
 
@@ -238,7 +254,7 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
     let contradictoryAttempts = 0
     await assert.rejects(
       () => launchPlaywrightChromium(
-        { headless: true, chromiumSandbox: true, args: ['--no-sandbox'] },
+        { ...buildPlaywrightChromiumLaunchOptions({ env: {} }), args: ['--no-sandbox'] },
         async () => {
           contradictoryAttempts += 1
           return {}

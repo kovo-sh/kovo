@@ -3,9 +3,9 @@
  * command. Each case is a real process (`helpers/scan-stop-signal-child.ts`) with the real exit hooks; with a browser,
  * Playwright's own signal listeners are there too, as `launch.ts` starts it.
  *
- * Red on purpose where a browser is open: the hooks see Playwright's listener, take it for one that ends the process, and
- * do not send the signal again. On SIGTERM and SIGHUP that listener only closes the browser; on SIGINT it ends the process
- * too, but after the browser has closed, and commands start until then.
+ * `launch.ts` switches Playwright's own listeners off. The hooks would take one for a listener that ends the process, and not
+ * send the signal again. On SIGTERM and SIGHUP it only closes the browser; on SIGINT it ends the process too, but after the
+ * browser has closed, and commands start until then.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'

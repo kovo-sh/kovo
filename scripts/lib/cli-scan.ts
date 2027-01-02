@@ -20,7 +20,7 @@ import {
 } from '../../src/server/app/cli/advisory-cli.ts'
 import { runSeedCli } from '../../src/server/app/cli/seed-cli.ts'
 import { dispatchAgentCli } from '../../src/server/app/cli/cli-dispatch.ts'
-import type { AgentExitCode } from '../../src/shared/agent-contract/index.ts'
+import { AGENT_EXIT_CODES, type AgentExitCode } from '../../src/shared/agent-contract/index.ts'
 import {
   createSeedCliDeps,
   createSeedDockerCli,
@@ -96,6 +96,7 @@ import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './cli-repo-mou
 import { finishCliScan } from './cli-scan-finish.ts'
 import { assertCliObjectPrototypeIntegrity } from './cli-process-hardening.ts'
 import { installCliSignalReport, type CliDiagnosticState } from './cli-signal-report.ts'
+import { onCliStopSignal, type CliStopSignal } from './cli-stop-signal.ts'
 
 /**
  * Operator-requested engine wall-clock budget for an explicit `--timeout-sec`: the whole timeout. The engine subtracts
@@ -374,6 +375,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   // `kill -USR2 <pid>`: one structured stderr diagnostic (run id, stage, phase, handles, JS stack); never exits.
   const diag: CliDiagnosticState = { runId: null, stage: 'setup', runPhase: null, runStatus: null }
   const uninstallSignalReport = installCliSignalReport(diag)
+  let stopSignal: CliStopSignal | null = null
 
   try {
     // A store that cannot be recovered ends the scan here: the engine would go on with every run left `running`.
@@ -573,6 +575,23 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     // so a slow setup or provider-stall credits never push the engine deadline past it (drains inside the reserve).
     const hardStop = computeV9RunHardStop(Date.now(), opts.timeoutSec * 1000)
     engine.armRunHardStop(runId, hardStop)
+    const stopRun = (): void => {
+      if (storage.run(runId).status !== 'running') return
+      storage.lostAnswers.endBeforeForcing(runId, () =>
+        storage.command({ requestId: randomUUID(), runId, action: 'stop' }),
+      )
+    }
+    const stopped = onCliStopSignal(signal => {
+      console.error(`[kovo] ${signal}: stopping the scan. A second signal ends it at once, without a report.`)
+      try {
+        stopRun()
+        engine.wake()
+      } catch (err) {
+        // The wait below ends all the same, and the end of the scan stops the run again.
+        console.error(`[kovo] ${signal}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    })
+    stopSignal = stopped
     engine.wake()
 
     // Past the hard stop, a started post-loop review keeps its registered wall (bounded; `tier2-poll-deadline.ts`).
@@ -584,7 +603,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
           stopAt,
         }),
     })
-    while (Date.now() < stopAtMs()) {
+    while (stopped.received() === null && Date.now() < stopAtMs()) {
       const current = storage.run(runId)
       diag.runPhase = current.phase
       diag.runStatus = current.status
@@ -595,10 +614,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     }
 
     diag.stage = 'export'
-    if (storage.run(runId).status === 'running') {
-      storage.lostAnswers.endBeforeForcing(runId, () =>
-        storage.command({ requestId: randomUUID(), runId, action: 'stop' }),
-      )
+    if (stopped.received() !== null || storage.run(runId).status === 'running') {
+      stopRun()
       await storage.lostAnswers.settleEnd(runId)
     }
 
@@ -617,11 +634,12 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
             })
           : null,
       stopEngine: () => engine.stop(),
+      stopSignal: stopped.received,
       labSeed: seedGeneration ? { kind: 'open', close: closeLabSeed } : { kind: 'none' },
     })
   } catch (err) {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
-    return 1
+    return stopSignal?.received() ? AGENT_EXIT_CODES.interrupted : AGENT_EXIT_CODES.error
   } finally {
     // `SIGUSR2` stays a diagnostic dump through every close await below (a hung close step is what it attributes);
     // uninstalling first would revert it to Node's default terminate mid-teardown.
@@ -637,5 +655,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     const { errors } = await cliRuntime.dispose()
     for (const error of errors) console.error(`[kovo] Shutdown: ${error}`)
     uninstallSignalReport()
+    stopSignal?.dispose()
   }
 }
