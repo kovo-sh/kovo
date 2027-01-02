@@ -8,7 +8,7 @@ import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { OriginQuiesceError } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { isWireTimeout } from '../../boundary/transport/origin-budget-breaker.ts'
-import { wireFailureOf } from '../../boundary/egress/wire-stream.ts'
+import { wasLostOnWire } from '../../boundary/egress/wire-stream.ts'
 import { egressDeniedCodeIn } from '../../boundary/transport/broker-lifecycle-custody.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { brokerCircuitOutcomeIn } from '../../boundary/transport/origin-outage-recovery.ts'
@@ -126,15 +126,9 @@ export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): NoAnsw
   return { kind: 'no_answer', message, reasonCode, retryAfterMs, circuit }
 }
 
-/** The wire lost the exchange: a timeout, a lost socket, or any other failure its dial stamped. An abort is none. */
-function isWireLoss(err: unknown): boolean {
-  const stamped = wireFailureOf(err)
-  return (
-    (stamped !== null && stamped !== 'deadline_abort') ||
-    isWireTimeout(err) ||
-    socketLossOf(err) !== null
-  )
-}
+/** The wire lost the exchange: a timeout, a lost socket, or any other failure of its dial. An abort is none. */
+const isWireLoss = (err: unknown): boolean =>
+  wasLostOnWire(err) || isWireTimeout(err) || socketLossOf(err) !== null
 
 /** The seam's structured broker refusal (`{ ok: false, error }`): its class ranks above this layer. */
 const isSeamRefusal = (err: unknown): boolean =>

@@ -62,8 +62,6 @@ export type WireFailureKind =
   | 'deadline_abort'
   | 'h2_unavailable'
   | 'h2_stream_closed_before_headers'
-  /** Any other failure inside a dial: a lost connection, TLS, an answer that was cut short or no parser reads. */
-  | 'exchange_failed'
 /** The wire phase an abort interrupted: the TCP/TLS/proxy dial, the wait for response headers, or the body read. */
 export type WirePhase = 'connect' | 'headers' | 'body'
 
@@ -74,7 +72,6 @@ const WIRE_FAILURE_KINDS: readonly WireFailureKind[] = [
   'deadline_abort',
   'h2_unavailable',
   'h2_stream_closed_before_headers',
-  'exchange_failed',
 ]
 const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
   connect: 'connect_timeout',
@@ -118,6 +115,19 @@ export function wireFailureOf(err: unknown): WireFailureKind | null {
   return WIRE_FAILURE_KINDS.find(k => k === v) ?? null
 }
 
+const LOST_ON_WIRE = 'lostOnWire'
+
+/** Marks what a dial itself threw (non-enumerable, whatever the error's class). A built-in mistake is a bug of ours. */
+function markLostOnWire(err: unknown): void {
+  if (!(err instanceof Error) || !Object.isExtensible(err)) return
+  if (err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError) return
+  Object.defineProperty(err, LOST_ON_WIRE, { value: true, enumerable: false, configurable: true })
+}
+
+/** Whether the exchange failed inside its dial: a lost connection, TLS, or an answer cut short or that no parser reads. */
+export const wasLostOnWire = (err: unknown): boolean =>
+  err instanceof Error && LOST_ON_WIRE in err
+
 // ---------------------------------------------------------------------------
 // Pre-dial floor
 // ---------------------------------------------------------------------------
@@ -152,9 +162,9 @@ export async function withEgressFloor<T>(
     return await dial(bound.signal)
   } catch (cause) {
     const err = killSwitchAwareEgressError(ks, tenantId, bound.signal, cause)
-    // An abort is the caller's to name, and a built-in mistake is a bug of ours.
-    if (bound.signal.aborted || err instanceof TypeError || err instanceof RangeError) throw err
-    throw err instanceof ReferenceError ? err : stampWireFailure(err, 'exchange_failed')
+    // What an abort rejects with is its caller's reason, not a loss.
+    if (!bound.signal.aborted) markLostOnWire(err)
+    throw err
   } finally {
     bound.release()
   }
