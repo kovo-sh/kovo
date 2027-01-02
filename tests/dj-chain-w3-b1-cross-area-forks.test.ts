@@ -2,8 +2,8 @@
  * Provers forked across areas (Rung 1, `$0`). The engine, its sessions, the board and the spawn path are the production
  * ones; only the model and the proof verdicts are scripted.
  *
- *   - a prover forked from one worker onto a lead another one posted is told to read that lead's source first; on the
- *     forked worker's own lead, or on none, it goes straight to the live proof;
+ *   - a prover forked from one worker onto a lead another one posted, or with no lead into another area, is told to read
+ *     source first; on the forked worker's own lead, or with none in its own area, it goes straight to the live proof;
  *   - a fork skipped because its parent is near its window opens on a brief that states what that parent proved, as one
  *     inert line per kind; a parent that proved nothing, and a fork that fits, add no such text;
  *   - the auditor is pointed at the run's route table by its brief alone: the shared prompt prefix stays as it was.
@@ -130,12 +130,33 @@ async function scan(turns: Readonly<Record<string, readonly Turn[]>>, reports = 
 }
 
 describe('a fork onto a lead', () => {
-  it('is on read source only when the forked worker posted the lead, or none is followed', () => {
-    assert.equal(isSameAreaLeadFork('w1', 'w1'), true)
-    assert.equal(isSameAreaLeadFork('w1', undefined), true)
-    assert.equal(isSameAreaLeadFork('w1', 'w2'), false)
-    assert.equal(isSameAreaLeadFork(undefined, 'w2'), false)
-    assert.equal(isSameAreaLeadFork(undefined, undefined), false)
+  it('is on read source only when the forked worker posted the lead, or worked the same area and none is followed', () => {
+    assert.equal(isSameAreaLeadFork('w1', 'w1', 'src', 'src'), true)
+    assert.equal(isSameAreaLeadFork('w1', 'w1', 'src', 'lib'), true)
+    assert.equal(isSameAreaLeadFork('w1', undefined, 'src', 'src'), true)
+    assert.equal(isSameAreaLeadFork('w1', undefined, 'src', 'lib'), false)
+    assert.equal(isSameAreaLeadFork('w1', undefined, undefined, 'src'), false)
+    assert.equal(isSameAreaLeadFork('w1', 'w2', 'src', 'src'), false)
+    assert.equal(isSameAreaLeadFork(undefined, 'w2', undefined, 'src'), false)
+    assert.equal(isSameAreaLeadFork(undefined, undefined, undefined, 'src'), false)
+  })
+
+  it('with no lead, into another area reads source first, and into the same area goes straight to the proof', async () => {
+    const r = await scan({
+      coordinator: [
+        () => act(spawn({})),
+        waiting,
+        () => act(spawn({ fork_from: 'w1', area: 'lib' }), spawn({ fork_from: 'w1' })),
+        waiting,
+      ],
+      w1: [() => act(bash('kovo-board leads'))],
+    })
+    const [other, same] = [r.handoffOf('w2'), r.handoffOf('w3')]
+    assert.ok(other.includes(PROVER_LINE))
+    assert.ok(!other.includes(FORKED_PROVER_LINE))
+    assert.ok(same.includes(FORKED_PROVER_LINE))
+    assert.ok(!same.includes(STEP_A))
+    assert.equal(r.c('root.spawn.context_forked'), 2)
   })
 
   for (const duty of ['auditor', 'prover'] as const)

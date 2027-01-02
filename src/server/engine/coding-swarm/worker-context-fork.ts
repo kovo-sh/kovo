@@ -198,8 +198,11 @@ export interface ActiveForks {
 /** The run's published worker contexts, and who forked each. */
 export class ContextSnapshots {
   private readonly byWorker = new Map<string, WorkerContextSnapshot>()
-  /** Every worker opened, with a snapshot or not. */
-  private readonly opened = new Map<string, ForkParentKind>()
+  /** Every worker opened, with a snapshot or not, and the area it was sent to. */
+  private readonly opened = new Map<
+    string,
+    { readonly duty: ForkParentKind; readonly area: string }
+  >()
   private readonly forksOf = new Map<string, string[]>()
   private disposed = false
 
@@ -210,6 +213,11 @@ export class ContextSnapshots {
 
   get(workerId: string): WorkerContextSnapshot | undefined {
     return this.byWorker.get(workerId)
+  }
+
+  /** The area `workerId` was opened on (`undefined`: no worker of this run). */
+  areaOf(workerId: string): string | undefined {
+    return this.opened.get(workerId)?.area
   }
 
   /** Each of `workers` with its {@link ActiveForks}. */
@@ -233,7 +241,7 @@ export class ContextSnapshots {
   /** Why a `fork_from` cannot be forked (`null`: it can, or none was named). */
   refusalOf(forkFrom: string | null): string | null {
     if (forkFrom === null || this.byWorker.has(forkFrom)) return null
-    const kind = this.opened.get(forkFrom)
+    const kind = this.opened.get(forkFrom)?.duty
     const why =
       kind === undefined
         ? `'${forkFrom}' is no Source Auditor or prover of this run`
@@ -244,7 +252,7 @@ export class ContextSnapshots {
 
   /** The context worker `r.workerId` opens on; `parent`: the worker it was asked to fork, or the auditor of its lead. */
   open(duty: SubWorkerDuty, parent: string | null, r: ForkRequest): OpenedContext {
-    this.opened.set(r.workerId, duty)
+    this.opened.set(r.workerId, { duty, area: r.area })
     const publisher: ContextPublisher = { parentKind: duty, publish: this.publish }
     switch (duty) {
       case 'auditor':

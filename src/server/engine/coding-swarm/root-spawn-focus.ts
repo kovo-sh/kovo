@@ -118,15 +118,18 @@ export const focusedWorkerBrief = (
 ): string => briefOn(workerDutyLine(f.duty), f, lease, brief)
 
 /**
- * Whether the forked worker read the source its prover needs: it posted the followed lead, or no lead is followed, so none
- * of another worker is. A lead somebody else posted is on code the inherited history may not hold.
+ * Whether the forked worker read the source its prover needs: it posted the followed lead, or, with no lead followed, it
+ * worked the very area the prover is sent to. A lead somebody else posted, or another area, is on code the inherited
+ * history may not hold.
  */
 export function isSameAreaLeadFork(
   parentWorkerId: string | undefined,
   leadWorkerId: string | undefined,
+  parentArea: string | undefined,
+  area: string,
 ): boolean {
   if (parentWorkerId === undefined) return false
-  return leadWorkerId === undefined || leadWorkerId === parentWorkerId
+  return leadWorkerId === undefined ? parentArea === area : leadWorkerId === parentWorkerId
 }
 
 /** The same for a prover whose history already holds that source reading ({@link isSameAreaLeadFork}): no step of it reads that again. */

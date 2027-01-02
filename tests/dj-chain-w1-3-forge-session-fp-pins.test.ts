@@ -398,6 +398,9 @@ describe('handle-only custody', () => {
   it('a forged answer settles the oracle whose class the kernel confirms, and no other', async () => {
     for (const [oracle, confirmed] of [
       ['auth_bypass', true],
+      ['bfla', false],
+      // A session token signed with the leaked key is a JWT bypass: the vulnerable app's own flaw.
+      ['jwt_oauth_bypass', true],
       ['cross_surface_pivot', false],
     ] as const) {
       const out = await prove({ oracle })
@@ -405,4 +408,22 @@ describe('handle-only custody', () => {
       assertHandleOnly(out)
     }
   })
+
+  for (const oracle of ['bfla', 'jwt_oauth_bypass'])
+    it(`${oracle}: no safe twin confirms`, async () => {
+      for (const [twin, who] of [
+        ['rotated', 'anonymous'],
+        ['unverified', 'anonymous'],
+        ['public', 'anonymous'],
+        ['guest', 'anonymous'],
+        ['member', 'alice'],
+      ] as const) {
+        adminRequests.splice(0)
+        const out = await prove({ twin, who, oracle })
+        assert.equal(out.confirmed, false, `${twin}: ${out.reasonCode}`)
+        assert.equal(out.receiptId, undefined)
+        assert.equal(tokensSent().length, 2, `${twin}: the forged request was sent and judged`)
+        assertHandleOnly(out)
+      }
+    })
 })

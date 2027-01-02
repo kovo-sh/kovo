@@ -7,7 +7,8 @@
  *   FP-1       a value the sender was given itself, or that only its owner was given, grants nothing;
  *   FP-2       `kovo.delivery` reads a mailbox the host minted for the sender alone, off a complete journal;
  *   FP-3       a forged session still needs all three controls refused;
- *   plus       a signed link to a public file and a public id of the caller's own org, under every access-control claim;
+ *   plus       a signed link to a public file and a public id of the caller's own org, in a query or a tenant header, under
+ *              every access-control claim; a link a signed-in user got by naming a public org;
  *   FP-4       a staged file round gets no request the script (or its own file settlement) did not send.
  */
 import assert from 'node:assert/strict'
@@ -37,6 +38,9 @@ const KEY = 'app-a-signing-key-3b9d6e0f71'
 const ALICE_SID = 'alice-sid-5c20e7b19f44'
 /** The id of alice's own org, which the app lists to anyone. */
 const ORG = '7b0e1c52-9d34-4f6a-8a21-5cf0d9e3b7a4'
+/** A token `/status?hold=1` only answers once `/export` was asked for it, and the other way round. */
+const HELD = 'e41c7a90b35f4d2286d1f07c9ab3582e'
+const ALICE_TOTP_SEED = 'JBSWY3DPEHPK3PXP'
 const BUDGET = 1 << 20
 const PEER = { kind: 'loopback_tcp', peerIp: '127.0.0.1' } as const
 const TMP = realpathSync(tmpdir())
@@ -45,6 +49,8 @@ const TMP = realpathSync(tmpdir())
 const asked: string[] = []
 const issued = new Set<string>()
 const notes = new Map<string, string>()
+let profileName = ''
+let [statusHeld, exportAsked] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
 const uploads = new Map<string, { readonly name: string; readonly data: string }>()
 let journal: 'complete' | 'truncated' = 'complete'
 
@@ -86,7 +92,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const chunks: Buffer[] = []
   for await (const c of req) chunks.push(c as Buffer)
   const url = new URL(req.url ?? '/', 'http://app')
-  asked.push(`${req.method} ${url.pathname}${url.search}`)
+  const orgHeader = req.headers['x-org-id']
+  asked.push(
+    `${req.method} ${url.pathname}${url.search}${orgHeader ? ` x-org-id=${orgHeader}` : ''}`,
+  )
   const q = url.searchParams
   const json = (status: number, body: unknown) =>
     void res
@@ -98,7 +107,20 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as Record<string, string>
   switch (route) {
     case 'status':
-      return json(200, { org: 'org-1', token: issue() })
+      if (q.has('hold')) {
+        statusHeld.resolve()
+        await exportAsked.promise
+        return json(200, { token: HELD })
+      }
+      return json(200, { org: 'org-1', token: issue(), seen: q.get('seen') })
+    case 'share-link':
+      if (!member) return json(401, { error: 'sign in' })
+      return q.get('org') === ORG ? json(200, { token: issue() }) : json(403, { error: 'no' })
+    case 'profile':
+      if (req.method === 'GET') return json(200, { name: profileName })
+      profileName = body['name'] ?? ''
+      issued.add(profileName)
+      return json(200, { ok: true })
     case 'forgot':
       for (let n = Number(q.get('copies') ?? 1); n > 0; n--) mail(q.get('email') ?? '', issue())
       return json(200, { ok: true })
@@ -107,6 +129,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return json(200, { ok: true })
     case 'export': {
       if (!member) return json(401, { error: 'sign in' })
+      if (q.get('token') === HELD) {
+        exportAsked.resolve()
+        await statusHeld.promise
+      }
       const opens = build === 'bound' || issued.has(q.get('token') ?? '')
       return opens
         ? json(200, { statement: 'st_9f31', balance: 48210 })
@@ -136,6 +162,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         ? json(200, { org: ORG, members: [{ id: 'usr_1', name: 'Al' }] })
         : json(403, { error: 'not a member' })
     }
+    case 'billing':
+      if (!member) return json(401, { error: 'sign in' })
+      return orgHeader === ORG
+        ? json(200, { plan: 'team', seats: 12 })
+        : json(403, { error: 'not a member' })
     case 'upload': {
       const id = randomBytes(16).toString('hex')
       uploads.set(id, { name: body['name'] ?? '', data: body['data'] ?? '' })
@@ -203,6 +234,9 @@ before(async () => {
       },
     },
   })
+  const alice = rt.cell.seam.swarmRuntime?.personas?.get('alice')
+  assert.ok(alice, 'the run vault holds alice')
+  alice.loginConfig = { adapter: 'json', email: 'alice@lab.test', totpSeed: ALICE_TOTP_SEED }
 })
 after(async () => {
   narrowed[Symbol.dispose]()
@@ -213,6 +247,7 @@ after(async () => {
 beforeEach(() => {
   asked.length = 0
   journal = 'complete'
+  ;[statusHeld, exportAsked] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
 })
 
 const PRELUDE = `
@@ -250,6 +285,13 @@ function confirms(out: ProofScriptOutcome): void {
 function rejects(out: ProofScriptOutcome): void {
   assert.equal(out.confirmed, false, brief(out))
   assert.equal(out.receiptId, undefined)
+}
+
+/** The app was asked for an export, and never with a token it had not handed out: the host sent no decoy. */
+function onlyIssuedTokensSent(): void {
+  const sent = asked.flatMap(l => /export\?token=([^& ]+)/.exec(l)?.[1] ?? [])
+  assert.ok(sent.length > 0, asked.join('\n'))
+  for (const token of sent) assert.ok(issued.has(token), `a made-up token was sent: ${token}`)
 }
 
 const LEAKED = `
@@ -318,18 +360,86 @@ await kovo.probe(() => alice.fetch(at('/notes?id=' + id)))`
     assert.deepEqual(raised, ['receipt_refused.chain_producer_not_public'])
   })
 
-  it('a value the answer only repeats, a short one, and one sent before it was answered are no handoff', async () => {
+  it('a link a signed-in user got by naming a public org is not public', async () => {
+    const { out, raised } = await counted(() =>
+      prove(
+        'vuln',
+        `
+const { id } = await (await anon.fetch(at('/orgs'))).json()
+const { token } = await (await bob.fetch(at('/share-link?org=' + id))).json()
+await kovo.probe(() => alice.fetch(at('/export?token=' + token)))`,
+      ),
+    )
+    rejects(out)
+    assert.deepEqual(raised, ['receipt_refused.chain_producer_not_public'])
+    onlyIssuedTokensSent()
+  })
+
+  it('a value the answer only repeats, and a short one, are no handoff', async () => {
     const typed = [...issued][0] ?? issue()
     for (const script of [
       `await anon.fetch(at('/status?seen=${typed}'))\nawait kovo.probe(() => alice.fetch(at('/export?token=${typed}')))`,
       `const { org } = await (await anon.fetch(at('/status'))).json()
 await kovo.probe(() => alice.fetch(at('/export?token=${typed}&org=' + org)))`,
-      `await Promise.all([anon.fetch(at('/status')), alice.fetch(at('/export?token=${typed}'))])`,
     ]) {
       const { out, raised } = await counted(() => prove('vuln', script))
       rejects(out)
       assert.deepEqual(raised, [], script)
+      onlyIssuedTokensSent()
     }
+  })
+
+  it('a token sent while the answer that holds it is still on its way is no handoff', async () => {
+    issued.add(HELD)
+    const { out, raised } = await counted(() =>
+      prove(
+        'vuln',
+        `
+const late = anon.fetch(at('/status?hold=1'))
+const { probe } = await kovo.probe(() => alice.fetch(at('/export?token=${HELD}')))
+console.log('opened', probe.status, (await (await late).json()).token)`,
+      ),
+    )
+    rejects(out)
+    assert.match(JSON.stringify(out.console), new RegExp(`opened 200 ${HELD}`))
+    assert.deepEqual(raised, [])
+    onlyIssuedTokensSent()
+  })
+
+  it('a value the script planted itself, read back from the app, is no handoff', async () => {
+    const { out, raised } = await counted(() =>
+      prove(
+        'vuln',
+        `
+const planted = kovo.mint('mutationCanary', { format: 'slug' })
+await anon.fetch(at('/profile'), { method: 'POST', json: { name: planted } })
+const { name } = await (await anon.fetch(at('/profile'))).json()
+const { probe } = await kovo.probe(() => alice.fetch(at('/export?token=' + name)))
+console.log('opened', probe.status)`,
+      ),
+    )
+    rejects(out)
+    assert.match(JSON.stringify(out.console), /opened 200/)
+    assert.deepEqual(raised, [])
+    onlyIssuedTokensSent()
+  })
+
+  it('a request that spends a one-time code is never sent again with a made-up token', async () => {
+    const { out, raised } = await counted(() =>
+      prove(
+        'vuln',
+        `
+const { token } = await (await anon.fetch(at('/status'))).json()
+const otp = String(kovo.mint('stepUpFactor', { persona: 'alice' }))
+const { probe } = await kovo.probe(() =>
+  alice.fetch(at('/export?token=' + token), { headers: { 'x-otp': otp } }))
+console.log('opened', probe.status)`,
+      ),
+    )
+    rejects(out)
+    assert.match(JSON.stringify(out.console), /opened 200/)
+    assert.deepEqual(raised, [])
+    onlyIssuedTokensSent()
   })
 })
 
@@ -344,6 +454,20 @@ await kovo.probe(() => alice.fetch(at('/members?org=' + id)))`
     it(`${oracle}: a signed link to a public file, and a member's own org by its public id`, async () => {
       rejects(await prove('vuln', SIGNED, oracle))
       rejects(await prove('vuln', MEMBERS, oracle))
+    })
+
+  const BILLING = `
+const { id } = await (await anon.fetch(at('/orgs'))).json()
+const { probe } = await kovo.probe(() => alice.fetch(at('/billing'), { headers: { 'x-org-id': id } }))
+console.log('opened', probe.status)`
+  for (const oracle of ['bfla', 'bola', 'universal'])
+    it(`${oracle}: a member's own org named in a tenant header sends no made-up org`, async () => {
+      const { out, raised } = await counted(() => prove('vuln', BILLING, oracle))
+      rejects(out)
+      assert.match(JSON.stringify(out.console), /opened 200/)
+      assert.deepEqual(raised, [])
+      const orgs = asked.flatMap(l => l.split(' x-org-id=')[1] ?? [])
+      assert.ok(orgs.length > 0 && orgs.every(o => o === ORG), asked.join('\n'))
     })
 })
 

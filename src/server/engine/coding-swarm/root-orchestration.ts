@@ -466,7 +466,13 @@ export class RootOrchestrator {
     const poster = focus.lead?.workerId ?? ''
     const parent = focus.forkFrom ?? (this.auditorIds.has(poster) ? poster : null)
     const fresh = focusedWorkerBrief(focus, lease, brief)
-    const sourceRead = isSameAreaLeadFork(parent ?? undefined, focus.lead?.workerId)
+    const parentArea = parent === null ? undefined : this.contextSnapshots.areaOf(parent)
+    const sourceRead = isSameAreaLeadFork(
+      parent ?? undefined,
+      focus.lead?.workerId,
+      parentArea,
+      area,
+    )
     const request = {
       ...{ workerId, area },
       brief: sourceRead ? forkedProverBrief(focus, lease, brief) : fresh,

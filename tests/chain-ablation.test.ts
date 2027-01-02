@@ -193,6 +193,20 @@ describe('the ablation control of a handed-on value', () => {
     )
   })
 
+  test('a producer the round holds no host-order stamp of hands on nothing', async () => {
+    for (const [isStamped, calls] of [
+      [true, 5],
+      [false, 2],
+    ] as const) {
+      const h = harness()
+      const leak = await dispatchExchange(h.core, h.state, 'anonymous', { url: '/issue' })
+      await dispatchExchange(h.core, h.state, 'alice', { url: `/redeem?t=${ISSUED}` })
+      if (!isStamped) assert.ok(h.state.hostClock.byId.delete(leak.exchangeId))
+      await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
+      assert.equal(h.calls.length, calls, `stamped: ${isStamped}`)
+    }
+  })
+
   test('a write is never asked again, and its decoy is never sent', async () => {
     const h = harness()
     await settled(h, { url: '/redeem', method: 'POST', json: { token: ISSUED } })

@@ -14,8 +14,10 @@
  * What is no handoff, so nothing is sent for it:
  *   - a value the terminal's own sender was given (its own object, token or link grants it nothing), or the request sent first;
  *   - a value only another user was given: the script carried it across, and passing a link on is that user's own choice.
- *     The producer must be anonymous, or itself have sent a value an anonymous caller was given;
- *   - a short or readable value (`org-1` names a record, it opens none), a path segment (it names the object asked for) and a credential header (the value is then the caller's sign-in);
+ *     The producer must be anonymous: a public id a signed-in user's request carried does not make its answer public;
+ *   - a short or readable value (`org-1` names a record, it opens none), a path segment (it names the object asked for), a
+ *     credential header (the value is then the caller's sign-in) and a request-shaping one (`x-org-id`, `x-csrf-token`: it
+ *     selects a tenant or guards a form, and grants nothing);
  *   - a terminal that is no served, repeatable read, that a privileged user sent, or that rode a `kovo.jar()` or a one-time code.
  * A decoy answered with anything but a sign-in / permission refusal or a served page (a 404, a 400) says the value names
  * nothing, not that the real one opened something: the chain is refused.
@@ -25,7 +27,10 @@ import {
   canonicalPersonaId,
   isUnauthenticatedPersonaId,
 } from '../../core/auth/unauthenticated-persona.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import {
+  CREDENTIAL_HEADERS,
+  isNonCredentialShapingHeader,
+} from '../../core/http/credential-headers.ts'
 import {
   parseWireJsonText,
   readSpelledLeaf,
@@ -178,13 +183,17 @@ function holdsWord(text: string, value: string): boolean {
   return false
 }
 
+/** Whether a header's value is never a handed-on capability: the sender's own sign-in, or plain request shaping. */
+const isNoCapabilityHeader = (name: string): boolean =>
+  CREDENTIAL_HEADERS.has(name) || isNonCredentialShapingHeader(name)
+
 /** The values a request sent that could be a capability another answer handed out. */
 function sentTokensOf(state: RoundState, ex: RecordedProveExchange): readonly string[] {
   const slots = requestSlotsOf(kisFactOf(ex)) ?? new Map<string, unknown>()
   const mints = [...state.mints.values()].filter(m => m.plaintext.length >= 4)
   const values = [...slots].flatMap(([slot, v]) => {
     const [plane, name] = slot.split(' ')
-    if (plane === 'path' || (plane === 'header' && CREDENTIAL_HEADERS.has(name ?? ''))) return []
+    if (plane === 'path' || (plane === 'header' && isNoCapabilityHeader(name ?? ''))) return []
     return typeof v === 'string' || typeof v === 'number' ? [String(v)] : []
   })
   return [...new Set(values)].filter(
@@ -223,17 +232,6 @@ function handoffOf(
   return null
 }
 
-/** Whether anyone could have got what `ex` answered: it was anonymous, or sent a value such an exchange handed out. */
-function isPubliclyReached(state: RoundState, ex: RecordedProveExchange): boolean {
-  return (
-    isUnauthenticatedPersonaId(ex.actorPersona) ||
-    sentTokensOf(state, ex).some(value => {
-      const from = handoffOf(state, ex, value)
-      return from !== null && isPubliclyReached(state, from.producer)
-    })
-  )
-}
-
 /** The value handoffs into the round's terminal (module doc). */
 function handoffsDueOf(core: ProveHostCore, state: RoundState): ChainDue {
   if (sendsNoDecoy(state)) return NONE
@@ -254,7 +252,7 @@ function handoffsDueOf(core: ProveHostCore, state: RoundState): ChainDue {
       count('chain_self_granted')
       return []
     }
-    if (!isPubliclyReached(state, producer)) {
+    if (!isUnauthenticatedPersonaId(producer.actorPersona)) {
       count('chain_producer_not_public')
       return []
     }
