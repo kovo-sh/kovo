@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { awaitMailedSecret, type SignInMail } from '../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import type { LabMail } from '../src/server/core/ports/lab-mail.ts'
@@ -77,8 +78,8 @@ for (const [form, text] of [
 ] as const)
   test(`TP twin: one sign-in link written ${form} in the text part opens (with and without a hint)`, async () => {
     const mail = captured(text, `<p><a href="${LINK}">Sign in</a></p>`)
-    assert.deepEqual(await read(mail, null), { kind: 'link', url: LINK })
-    assert.deepEqual(await read(mail, '/verify'), { kind: 'link', url: LINK })
+    assert.deepEqual(await read(mail, null), ok({ kind: 'link', url: LINK }))
+    assert.deepEqual(await read(mail, '/verify'), ok({ kind: 'link', url: LINK }))
   })
 
 test('clean twin: two different app links and no hint are refused', async () => {

@@ -3,13 +3,13 @@
  * Kovo looks where a click would land, presses Escape once when that cannot close the form itself, and names what stayed.
  * `actOn` is how the sign-in acts on a control, whatever the act is.
  */
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import type { SignInStepHandle } from './form-login-write-guard.ts'
-import { PersonaAuthError } from './persona-auth-types.ts'
+import type { SignInStepHandle } from './sign-in-step.ts'
+import type { StopOf } from './sign-in-cause.ts'
 import { seeing } from './sign-in-fields.ts'
 import { onPage, typeOnPage, type PageJudge } from './sign-in-on-page.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const POLL_MS = 50
 
@@ -150,23 +150,17 @@ export function coverMessage({ element, escape }: ClickCover): string {
 export const closedCoverMessage = (element: string): string =>
   `Another element of the page lay over its controls: ${element}. Kovo closed it with Escape and went on. ${COVER_HELP}`
 
-/** What Kovo could not do to the sign-in form because `cover` lies over it. */
-export class CoveredFormError extends PersonaAuthError {
-  static {
-    brandAcrossModuleCopies(this, 'CoveredFormError')
-  }
+export type Covered = StopOf<'covered'>
 
-  constructor(could: 'open' | 'fill in' | 'submit', cover: ClickCover) {
-    super(
-      'AUTH_FAILED',
-      `Kovo could not ${could} the sign-in form, so the app refused nobody. ${coverMessage(cover)}`,
-    )
-  }
-}
+/** What Kovo could not do to the sign-in form because `cover` lies over it. */
+export const coveredForm = (could: 'open' | 'fill in' | 'submit', cover: ClickCover): Covered => ({
+  kind: 'covered',
+  message: `Kovo could not ${could} the sign-in form, so the app refused nobody. ${coverMessage(cover)}`,
+})
 
 /**
- * Do `act` on `control`. When it fails and something lies over the control, that is closed as `clearPath` decides and `act`
- * is done once more, or the error names it. With nothing over the control the error stays as it is.
+ * Do `act` on `control`. When it fails on a page that `takes` lets have it and something lies over the control, that is closed as
+ * `clearPath` decides and `act` is done once more, or the stop names it. With nothing over the control the error stays as it is.
  */
 export async function actOn(
   page: AuthBrowserPage,
@@ -176,16 +170,20 @@ export async function actOn(
     readonly form: FormToKeep
     /** A text of the page as Kovo may show it. */
     readonly shown: (text: string) => string
+    readonly takes: PageJudge
   },
   act: () => Promise<void>,
-): Promise<void> {
+): Promise<Result<void, Covered>> {
   try {
-    await act()
+    return ok(await act())
   } catch (error) {
+    // The page may be another one by now: on one that is refused nothing is pressed, and the refusal is what to say.
+    on.takes(page.url())
     const path = await clearPath(page, control, on.form)
     if (path.kind === 'clear') throw error
     if (path.kind === 'opened') return await actOn(page, control, { ...on, form: 'keep_open' }, act)
-    throw new CoveredFormError(on.could, { ...path.cover, element: on.shown(path.cover.element) })
+    const element = on.shown(path.cover.element)
+    return err(coveredForm(on.could, { ...path.cover, element }))
   }
 }
 
@@ -202,14 +200,16 @@ export async function pressControl(
     readonly takes: PageJudge
   },
   { press }: Pick<SignInStepHandle, 'press'>,
-): Promise<void> {
-  await actOn(page, control, { ...on, form: 'none' }, async () => {
+): Promise<Result<void, Covered>> {
+  const reached = await actOn(page, control, { ...on, form: 'none' }, async () => {
     await control.hover?.({ timeout: 5_000 })
   })
+  if (isErr(reached)) return reached
   await onPage(page, control, on.takes, async (element, leftMs) => {
     press()
     await element.click({ timeout: leftMs(), noWaitAfter: true })
   })
+  return ok(undefined)
 }
 
 /**
