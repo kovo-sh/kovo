@@ -141,7 +141,7 @@ The lab is a private copy of your app. Kovo tests this copy, never the app that 
 
 Your agent writes `.kovo/lab.compose.yml`, a Docker Compose file that starts your app and its database. You can commit the `.kovo` folder, so that your team can start the same lab. Git leaves out the secrets in `.kovo/.env`.
 
-If your app cannot run in a lab, Kovo can test a live one instead. This is the last resort: test only an app that you own or may test.
+Kovo needs the source code of your app to start the lab. It refuses to scan any address outside its labs, such as your staging or production site.
 
 ### Databases {#databases}
 
@@ -159,7 +159,7 @@ In the lab, a stand-in usually answers in place of other companies' services. No
 | Google, Microsoft, OpenID Connect sign-in | A stand-in with made-up accounts                                                   |
 | {{LAB_STAND_INS}}                         | A stand-in for the most used features                                              |
 | Supabase                                  | Supabase's own database, sign-in, storage and data API, run in the lab             |
-| Clerk                                     | Clerk's real test mode. It needs the internet, but no Clerk account.               |
+| Clerk                                     | Clerk's real test mode, for sign-in only. It needs the internet, but no Clerk account.              |
 | Firebase sign-in                          | A stand-in for accounts with an email and a password                               |
 | Anything else                             | Your agent writes a small stand-in, uses the service's test mode, or leaves it out |
 

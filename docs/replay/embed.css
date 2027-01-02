@@ -116,19 +116,10 @@ body.embed.dark .stage {
 body.embed.dark .chrome { background: #1c1c1c; }
 body.embed.dark .chrome .url { background: #131313; }
 body.embed.dark .btn.primary { color: #0c0c0c; }
-body.embed.dark .cb { background: #191919; box-shadow: inset 0 0 0 1px #555; }
-body.embed.dark .cb.on { background: var(--accent); box-shadow: none; }
-body.embed.dark .cb svg { stroke: #0c0c0c; }
-body.embed.dark .tile { color: #3a3a3a; }
-body.embed.dark .st-reported { background: rgba(58, 29, 18, .72); border-color: #683420; color: #ff8a5b; }
-body.embed.dark .st-needs_follow_up { background: rgba(48, 37, 14, .72); border-color: #584219; color: #e9b04a; }
-body.embed.dark .st-no_issue_found { background: rgba(21, 38, 58, .68); border-color: #244563; color: #79aee6; }
-body.embed.dark .st-ruled_out { background: rgba(33, 35, 37, .75); border-color: #36393d; color: #9a9fa6; }
-body.embed.dark .st-not_applicable { background: #1a1a1a repeating-linear-gradient(135deg, #2b2b2b 0 1px, transparent 1px 5px); color: #62666b; }
 body.embed.dark .scrim,
 body.embed.dark #ov-replay .scrim,
 body.embed.dark #ov-blocked .scrim { background: rgba(10, 10, 10, .62); }
-body.embed.dark .modal, body.embed.dark .rsheet, body.embed.dark .ticket { box-shadow: 0 0 0 1px var(--line-2), 0 30px 70px -20px rgba(0, 0, 0, .8); }
+body.embed.dark .rsheet, body.embed.dark .ticket { box-shadow: 0 0 0 1px var(--line-2), 0 30px 70px -20px rgba(0, 0, 0, .8); }
 body.embed.dark .colb .diff { background: rgba(242, 85, 90, .12); }
 body.embed.dark .tst .ub { background: rgba(0, 0, 0, .08); }
 body.embed.dark .tst .bar { background: rgba(0, 0, 0, .3); }
@@ -140,6 +131,9 @@ body.embed.dark #ov-term { box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 50p
    sit inside one ~640 px-wide crop instead of spanning the 1440 px stage. */
 body.embed.focus #toast { left: auto; right: 16px; transform: translateY(8px); }
 body.embed.focus #toast.on { transform: none; }
+body.embed.focus .consent .in { max-width: 600px; }
+body.embed.focus .routes { width: 600px; }
+body.embed.focus .route .f { display: none; }
 body.embed.focus #ov-skip { left: 1116px; top: 250px; flex-wrap: wrap; justify-content: center; row-gap: 4px; width: 580px; border-radius: 22px; text-align: center; }
 body.embed.focus #ov-skip small { flex-basis: 100%; font-size: 17px; line-height: 22px; }
 body.embed.focus #ov-llm small { max-width: 175px; text-align: right; }

@@ -10,8 +10,9 @@
 
 ## 1. Executive architecture & design thesis
 
-Kovo is a defensive web-application security verifier. It finds vulnerabilities in
-authorized targets, **proves** them with host-verified evidence, and re-tests patches. v8's scope
+Kovo is a defensive web-application security verifier. It tests a private local copy of an app,
+never the live one: it finds vulnerabilities, **proves** them with host-verified evidence, and
+re-tests patches. v8's scope
 is deep multi-hop causal chains (3–6 hops) across multi-service SaaS apps, where each endpoint
 looks fine on its own and the impact only shows up when identities, state transitions and
 surfaces are combined.
@@ -21,7 +22,15 @@ The whole design rests on one asymmetry:
 > **The LLM is a cheap, creative, untrusted hypothesis generator. The host is an expensive,
 > boring, trusted proof kernel. Nothing the model says counts as evidence.**
 
-Everything below follows from taking that seriously:
+Two rules about the target hold for every run, and a run that breaks one fails before its first request
+(`execution-grants.ts`, `execution-wake.ts`):
+
+- **Local targets only.** The target is a lab that Kovo starts in Docker from your repository, or an app
+  that already runs on this computer, such as a dev server on `localhost:3000`. Any other address is refused.
+  Real vendor services take part only for sign-in, in their test mode.
+- **Source code required.** Every run mounts the app's source read-only.
+
+Everything below follows from taking the asymmetry seriously:
 
 | Concern                                             | Lives on the **host** (trusted)                                                            | Lives in the **worker container** (untrusted)                     |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
@@ -79,7 +88,7 @@ flowchart LR
     BR["worker/bridge.ts<br/>SAST, AST, call-graph, offline scripts"]
     GV["kovo_verify.ts SDK"]
   end
-  TGT["Target app<br/>(authorized / local lab)"]
+  TGT["App under test<br/>(local lab or localhost)"]
 
   SPA <-->|"REST + SSE (Last-Event-ID)"| API
   API --> EXE
@@ -262,7 +271,7 @@ rejection carries `failedStage`, `rejectedBy` and `missingEvidence`, which feed 
 
 | File                                |  LOC | Role                                                                                         | Key symbols                                                                                                                                                |
 | ----------------------------------- | ---: | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/server/broker.ts`              | 4030 | The only path to the target. Scope, approval, circuit breakers, cookie jars, race bursts, WS | `RequestBroker.executeHttp`, `Grant`, `BrokerHttpRequest.onRawResponse`, `BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`, `isLoopbackOrigin` |
+| `src/server/broker.ts`              | 4030 | The only path to the target. Scope, circuit breakers, cookie jars, race bursts, WS           | `RequestBroker.executeHttp`, `Grant`, `BrokerHttpRequest.onRawResponse`, `BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`, `isLoopbackOrigin` |
 | `src/server/redact.ts`              |  500 | Pure leaf: secret/PII/ZDR redaction                                                          | `redact`, `redactHeaders`, `redactJsonValue`, `scanSecrets`, `redactZdr`                                                                                   |
 | `src/server/worker-backend.ts`      | 1837 | Docker lifecycle, typed job schemas                                                          | `WorkerBackend`, `WorkerSession` (`shellExec`), `workerContainerCreateArgs`                                                                                |
 | `src/server/lab-runner.ts`          | 1726 | Local lab target lifecycle and patching                                                      | `LabRunner`, `assertLocalLabAllowed`, `applyUnifiedDiffToDirectory`, `bindLabSignalHooks`                                                                  |
