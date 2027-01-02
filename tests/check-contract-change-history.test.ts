@@ -419,6 +419,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // actor-reach readers were deleted; their FP pins still veto on `db-row-diff-run-vetoes.ts` and keep citing them.
     'src/server/kernel/causal/db-row-actor-reach.ts',
     'src/server/kernel/causal/db-row-prior-replay.ts',
+    // KERNEL-AUDIT-WIDE W0-A1 (DEL-01, DEL-02): the `stream_wire_event` adapter and the `policy_toggle_diff` control (zero
+    // live producers) were deleted outright; the FP pins that cover them alongside live files keep citing them.
+    'src/server/kernel/causal/adapters/stream-wire-event-adapter.ts',
+    'src/server/kernel/causal/policy-toggle.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export
