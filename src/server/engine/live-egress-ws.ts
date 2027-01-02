@@ -13,6 +13,7 @@ import { circuitOfNotAsked } from '../boundary/transport/origin-outage-recovery.
 import type { WsOutboundMessage } from '../boundary/transport/broker-ws.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import type { BrokerCircuitOutcome } from '../core/coverage/broker-circuit-outcome.ts'
+import type { BrokerAssignmentId } from '../core/ids/broker-assignment.ts'
 import { assertNever } from '../run-status.ts'
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import {
@@ -25,9 +26,9 @@ import { wsHostHooksOf, type WsHostHooks } from '../verify/coding-prove/prove-ws
 import { isPersonaOwnedHeader, personaVaultHeaderNames } from './exchange-custody-helpers.ts'
 import { assertV9BrokerAdmissible } from './live-seam-helpers.ts'
 
-/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
+/** A held broker quiesce lease: the assignment that opened it + its explicit token (never ambient state). */
 export interface V9QuiesceHold {
-  readonly workerId: string
+  readonly assignmentId: BrokerAssignmentId
   readonly leaseToken: string
 }
 export interface V9WebSocketRequest extends WsHostHooks {
@@ -157,7 +158,14 @@ export async function executeV9BrokerWebSocket(
       ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
       // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
-      ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
+      ...(req.quiesce.kind === 'round_lease'
+        ? {
+            quiesceHold: {
+              workerId: req.quiesce.hold.assignmentId,
+              leaseToken: req.quiesce.hold.leaseToken,
+            },
+          }
+        : {}),
       ...wsHostHooksOf(req),
       custody: {
         kind: 'run',

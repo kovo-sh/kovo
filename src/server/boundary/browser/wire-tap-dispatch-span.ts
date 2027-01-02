@@ -114,7 +114,7 @@ export function brokerLeaseOf(quiesce: BrowserHopQuiesce): {
     case 'hop_lease':
       return {}
     case 'round_lease':
-      return { assignmentId: quiesce.hold.workerId, leaseToken: quiesce.hold.leaseToken }
+      return { assignmentId: quiesce.hold.assignmentId, leaseToken: quiesce.hold.leaseToken }
     default:
       return assertNever(quiesce, 'BrowserHopQuiesce')
   }

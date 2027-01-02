@@ -98,7 +98,13 @@ test('a review keeps its corrected verdict and its origin', async t => {
   for (const body of model.bodies) assert.equal(body.includes(attempt), false)
 })
 
-test('a rejected attempt is named for the team, and no model message carries it', async t => {
+/** What `worker_id` holds after the assignment of its row, and who the team's page then names. */
+const SENDERS = [
+  { sentBy: 'an agent', after: '::w:w3', agent: 'w3' },
+  { sentBy: 'the run session', after: '', agent: 'Root' },
+]
+for (const { sentBy, after, agent } of SENDERS)
+  test(`a rejected attempt of ${sentBy} is named for the team, and no model message carries it`, async t => {
   const model = await modelServer(t, [submits(CONVICTING)])
   const s = await closeScan(t)
   // The whole round is recorded, so every fact of the capsule names an exchange of the run.
@@ -114,21 +120,26 @@ test('a rejected attempt is named for the team, and no model message carries it'
     JSON.stringify(sealed),
   )
   const snapshot = JSON.parse(recorded) as typeof sealed
-  s.storage.client
-    .prepare('UPDATE broker_exchanges SET worker_id = ? WHERE id = ?')
-    .run('worker-seven', snapshot.claims.probe)
+  const stored = s.storage.client
+    .prepare(
+      'UPDATE broker_exchanges SET worker_id = assignment_id || ? WHERE id = ? RETURNING worker_id',
+    )
+    .get(after, snapshot.claims.probe)
   const attempt = s.seal(snapshot)
   await close(s, liveBinder(model.profile))
   const { row, page } = await reviewed(s)
   assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
   assert.deepEqual(row.teamOnly.origin, {
-    agent: 'worker-seven',
+    agent,
     from: { kind: 'rejected_attempts', kisSnapshotIds: [attempt] },
   })
   assert.equal(page.factCheck, null, 'a conviction asks no second model')
   assert.equal(model.bodies.length, 1)
-  for (const body of model.bodies)
-    for (const secret of ['worker-seven', attempt]) assert.equal(body.includes(secret), false)
+  for (const body of model.bodies) {
+    for (const secret of [String(stored?.['worker_id']), attempt])
+      assert.equal(body.includes(secret), false)
+    assert.doesNotMatch(body, /\bw3\b/)
+  }
 })
 
 test('a verdict is recorded without a planted credential', async t => {

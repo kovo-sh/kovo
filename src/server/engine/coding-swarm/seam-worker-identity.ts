@@ -7,8 +7,8 @@
  *     `runExploreScript` carry its host-stamped caller (`swarm_worker`, with the child's own abort signal); nothing
  *     is copied, the run-wide `persona_base` jar stays run-scoped in `resolveJarKey`.
  *   - `roundCancelOf` composes that child signal with the run's into each proof round's cancellation.
- *   - `workerAssignmentIdOf` is the ONE mint of a caller's broker assignment: `${sessionAssignmentId}::w:${workerId}`
- *     for a swarm worker, the session assignment itself for the run session (Root, floor, non-swarm callers).
+ *   - `workerAssignmentIdOf` answers a caller's broker assignment (`core/ids/broker-assignment.ts`): the agent's own for
+ *     a swarm worker, the session's for the run session (Root, floor, non-swarm callers).
  *   - `createRoundLeaseAttribution` opens each proof round's quiesce lease under its caller's assignment and resolves
  *     every hop that re-enters the lease (HTTP, `kovo.ws`, `kovo.browser`) to that same barrier worker.
  */
@@ -18,6 +18,11 @@ import type {
   RefusedWriteSink,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  agentAssignment,
+  type BrokerAssignmentId,
+  runSessionAssignment,
+} from '../../core/ids/broker-assignment.ts'
 import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { isOk, type Result } from '../../core/fx/result.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -29,14 +34,14 @@ import type { MinimalSwarmRuntime } from './worker-loop.ts'
 export function workerAssignmentIdOf(
   sessionAssignmentId: string,
   caller: RuntimeRoundCaller | undefined,
-): string {
-  if (caller === undefined) return sessionAssignmentId
+): BrokerAssignmentId {
+  if (caller === undefined) return runSessionAssignment(sessionAssignmentId)
   switch (caller.kind) {
     case 'run_session':
     case 'root_agent':
-      return sessionAssignmentId
+      return runSessionAssignment(sessionAssignmentId)
     case 'swarm_worker':
-      return `${sessionAssignmentId}::w:${caller.workerId}`
+      return agentAssignment(sessionAssignmentId, caller.workerId)
     default:
       return assertNever(caller, 'RuntimeRoundCaller')
   }
@@ -135,7 +140,7 @@ export interface RoundLeaseAttribution {
   /** Open a lease (`open`) under `caller`'s worker-scoped assignment; a granted token is attributed to it. */
   acquire(
     caller: RuntimeRoundCaller,
-    open: (assignmentId: string) => Promise<Result<string, NoOriginTurn>>,
+    open: (assignmentId: BrokerAssignmentId) => Promise<Result<string, NoOriginTurn>>,
   ): Promise<Result<string, NoOriginTurn>>
   /** The broker hold a hop presenting `leaseToken` re-enters: the worker that opened it. */
   holdOf(leaseToken: string): V9QuiesceHold
@@ -147,23 +152,23 @@ export function createRoundLeaseAttribution(
   sessionAssignmentId: string,
   bump: (name: string) => void,
 ): RoundLeaseAttribution {
-  const workers = new Map<string, string>()
+  const assignments = new Map<string, BrokerAssignmentId>()
   return {
     async acquire(caller, open) {
       const assignmentId = workerAssignmentIdOf(sessionAssignmentId, caller)
       const answer = await open(assignmentId)
-      if (isOk(answer)) workers.set(answer.value, assignmentId)
+      if (isOk(answer)) assignments.set(answer.value, assignmentId)
       return answer
     },
     holdOf(leaseToken) {
-      const workerId = workers.get(leaseToken)
-      if (workerId !== undefined) return { workerId, leaseToken }
+      const assignmentId = assignments.get(leaseToken)
+      if (assignmentId !== undefined) return { assignmentId, leaseToken }
       // A token this seam never granted (or already released): the barrier refuses it under any worker.
       bump('kernel.round_lease_unattributed')
-      return { workerId: sessionAssignmentId, leaseToken }
+      return { assignmentId: runSessionAssignment(sessionAssignmentId), leaseToken }
     },
     forget(leaseToken) {
-      workers.delete(leaseToken)
+      assignments.delete(leaseToken)
     },
   }
 }

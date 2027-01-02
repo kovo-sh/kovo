@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import {
   type Grant,
   type PublicAddress,
@@ -26,7 +27,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 const ORIGIN = 'https://app.prove-ws-lease.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const RUN = 'default'
-const ROUND_WORKER = 'prove-round-worker'
+const ROUND_WORKER = runSessionAssignment('prove-round-worker')
 
 const grant = (): Grant => ({
   origin: ORIGIN,

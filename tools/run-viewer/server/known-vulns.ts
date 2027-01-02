@@ -22,6 +22,7 @@ import {
   type SurfaceCheckpointRead,
 } from '../../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { LoopReader } from '../../../src/server/observability/loop-timeline-reader.ts'
+import { senderOf as requestSenderOf } from '../../../src/server/core/ids/broker-assignment.ts'
 import { ROOT_AGENT_ID } from '../../../src/server/observability/loop-timeline.ts'
 import {
   allOf,
@@ -31,6 +32,7 @@ import {
   readReviewBodies,
 } from '../../../src/server/observability/post-loop-passes.ts'
 import { RUN_TIMELINE_EVENT_KINDS } from '../../../src/server/observability/run-timeline-tracer.ts'
+import { assertNever } from '../../../src/shared/run-status.ts'
 import { readArtifactFileOnDisk } from '../../../src/server/storage/store-session-files.ts'
 import { readRejectCode } from '../../../src/server/verify/leads/reject-lattice.ts'
 import { readRegularFile } from '../collect/run-copy.ts'
@@ -66,8 +68,6 @@ const JUDGED_EVENT = 'policy.tier2_judged.lead_judged'
 const ABSTAINED_EVENT = 'policy.tier2_judged.lead_abstained'
 /** The reviewer's label for a lead it cleared. */
 const CLEARED = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-/** What `workerAssignmentIdOf` puts between the run session's name and a sub-worker's. */
-const WORKER_MARK = '::w:'
 
 const textOrNull = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null
@@ -393,12 +393,17 @@ class RunFacts {
     return ({ id, worker, session }) => {
       const known = senders.get(id)
       if (known) return known
-      if (worker === null) return { id: null, name: say('agentNotRecorded') }
-      if (worker === session) return { id: ROOT_AGENT_ID, name: say('runSession') }
-      const mark = worker.lastIndexOf(WORKER_MARK)
-      if (mark === -1) return { id: null, name: say('agentNotRecorded') }
-      const workerId = worker.slice(mark + WORKER_MARK.length)
-      return { id: workerId, name: names.get(workerId) ?? workerId }
+      const sender = requestSenderOf({ workerId: worker, assignmentId: session })
+      switch (sender.kind) {
+        case 'run_session':
+          return { id: ROOT_AGENT_ID, name: say('runSession') }
+        case 'agent':
+          return { id: sender.agentId, name: names.get(sender.agentId) ?? sender.agentId }
+        case 'not_recorded':
+          return { id: null, name: say('agentNotRecorded') }
+        default:
+          return assertNever(sender, 'Sender')
+      }
     }
   }
 }
