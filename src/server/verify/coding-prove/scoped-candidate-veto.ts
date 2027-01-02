@@ -116,7 +116,7 @@ export function withMadeUpTwinVeto(
   if (witness?.kind !== 'unconfirmed' || arms.kind === 'none') return out
   const probeExchangeId = arms.probe.exchangeId
   const twin = twins.get(probeExchangeId)
-  if (twin?.kind !== 'settled' || !twin.isPublic) return out
+  if (twin?.kind !== 'settled' || twin.asked !== 'page_twin' || !twin.isPublic) return out
   const veto = { kind: 'public_access', vetoingOracle: MADE_UP_TWIN, probeExchangeId } as const
   return { ...out, witness: { ...witness, scopedVetoes: [...witness.scopedVetoes, veto] } }
 }
