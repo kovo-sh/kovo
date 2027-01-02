@@ -35,6 +35,8 @@
  *     Raw facts alone: that a record has such an owner, or no group, restricts nothing by itself
  *   counterparty identity reads (host-shuffled order; omitted when none): the same for the party the capsule itself attests
  *     on the other side of the probed object, when no reference names it (`probed-object-owner.ts`)
+ *   other account identity reads (host-shuffled order; omitted when none): the same for every other recorded account, only
+ *     when neither section above shows anybody. Nothing recorded ties these accounts to the probed object
  *   committed source locations (sorted; a second review's alone): what every first review of the resource cited, whatever
  *     it concluded (`sibling-policy-reopen.ts`)
  */
@@ -204,10 +206,28 @@ const referencedIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): reado
         ]),
       ]
 
-const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] => [
-  ...referencedIdentityLines(reads.filter(r => r.references.length > 0)),
-  ...counterpartyIdentityLines(reads.filter(r => r.references.length === 0)),
-]
+/** What it answered the run's other accounts, when nobody is known on the other side of the probed object. */
+const otherAccountIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
+  reads.length === 0
+    ? []
+    : [
+        '',
+        'other account identity reads (host-recorded wire, same origin; raw application responses, on reads that name no object',
+        'or their own account, to recorded personas other than the actor; host-shuffled order):',
+        'nothing recorded ties these accounts to the probed object: none is stated to be its owner or its creator. A role or',
+        'group stated here is a recorded fact, never a restriction: only production code restricts a record.',
+        ...identityFilesGuideOf(reads),
+        ...reads.flatMap(r => [`  other account: ${partyLine(r.party)}`, ...identityRowLines(r)]),
+      ]
+
+const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] => {
+  const tied = reads.filter(r => r.relationToProbedObject === undefined)
+  return [
+    ...referencedIdentityLines(tied.filter(r => r.references.length > 0)),
+    ...counterpartyIdentityLines(tied.filter(r => r.references.length === 0)),
+    ...otherAccountIdentityLines(reads.filter(r => r.relationToProbedObject === 'none_recorded')),
+  ]
+}
 
 /** What the host may call the probe: a request nobody saw change anything is never called a write. */
 type ProbeNoun = 'write' | 'request'
