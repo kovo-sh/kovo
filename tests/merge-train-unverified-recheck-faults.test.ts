@@ -54,7 +54,12 @@ function unverifiedQueue(t: TestContext, n: number) {
   const file = join(dir, 'merge-train-queue.json')
   const branches = Array.from({ length: n }, (_, i) => {
     const branch = `agents/t${i}`
-    recordPreEnqueueVerdict(dir, { branch, sha: shaOf(i + 1), result: NO_HOST })
+    recordPreEnqueueVerdict(dir, {
+      branch,
+      sha: shaOf(i + 1),
+      result: NO_HOST,
+      askedAt: new Date().toISOString(),
+    })
     const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()
     q.enqueueBranch({ branch, sha: shaOf(i + 1), nonKernel: true }, { file, now })
     return branch

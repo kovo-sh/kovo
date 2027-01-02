@@ -197,8 +197,9 @@ export async function recheckUnverifiedTickets(o: {
   const tally = { started: heads.length, ...ended }
   for (const head of heads) o.say(`${TAG} start ${at(head)} was=${JSON.stringify(head.diagnostic)}`)
   for (const head of heads) {
+    const askedAt = now().toISOString() // a failure of the head while the check runs is not answered by its pass
     const result = await runCheck(o.check, o.mainHealth, head)
-    recordPreEnqueueVerdict(queueDir, { branch: head.branch, sha: head.sha, result }, now)
+    recordPreEnqueueVerdict(queueDir, { branch: head.branch, sha: head.sha, result, askedAt }, now)
     if (!result.ok) retryFlake(o.flake, head, result, o.say)
     const outcome = recheckOutcome(preEnqueueStanding(queueDir, head.branch, head.sha), head)
     switch (outcome.kind) {

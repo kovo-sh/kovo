@@ -14,10 +14,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { noteWholePass } from '../scripts/lib/branch-failure-record.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import {
   batchPassRate,
@@ -70,6 +71,11 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
 /** A queue dir without a failure record (branch-failure-record.mts). */
 const NO_RECORDS = join(tmpdir(), 'kovo-solo-after-fail-no-records')
+/** A queue dir in which the head of `gatesSolo`'s lead passed a whole check after every failure its rows show. */
+const PASSED_SINCE = mkdtempSync(join(tmpdir(), 'kovo-solo-after-fail-passed-'))
+after(() => rmSync(PASSED_SINCE, { recursive: true, force: true }))
+const inAMinute = () => new Date(Date.now() + 60_000).toISOString()
+noteWholePass(PASSED_SINCE, 'agents/lead', { sha: sha(1), at: inAMinute() })
 /** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
 const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
   isolateUnverified(
@@ -78,7 +84,7 @@ const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown
       { branch: 'agents/v', sha: sha(2), preEnqueue: VERIFIED },
     ],
     false,
-    NO_RECORDS,
+    PASSED_SINCE,
   ).isSolo
 const FAILED_ONCE = [enqueueRow('repair')]
 const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
@@ -117,6 +123,9 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
     file,
     JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
   )
+  // A `verified` head passed a whole check since the failures its rows show.
+  for (const e of entries)
+    if (e.preEnqueue === VERIFIED) noteWholePass(dir, e.branch, { sha: e.sha, at: inAMinute() })
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   return { dir, file, env }
 }
@@ -366,6 +375,7 @@ test('a repaired head that nothing checked never rides in a batch; one whose che
       recordPreEnqueueVerdict(f.dir, {
         ...{ branch, sha: s },
         result: PASS,
+        askedAt: new Date().toISOString(),
       })
     enq('agents/x', sha(11))
     const first = q.dequeueReadyBatch({ ...at, soloSlots: 4 })
@@ -590,7 +600,11 @@ test('tickets no node checked share a batch as its riders, also while their re-c
   // None of them joins the retest of a red batch.
   for (const preEnqueue of [neverRan, rechecking(neverRan)])
     assert.equal(
-      mayJoinRetest({ branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue }, [{ nonKernel: true }], NO_RECORDS),
+      mayJoinRetest(
+        { branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue },
+        [{ nonKernel: true }],
+        NO_RECORDS,
+      ),
       false,
     )
   // A check that ran to no verdict, and an unchecked ticket re-armed after two failures, still gate alone.

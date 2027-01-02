@@ -4,7 +4,7 @@
  * left the claimed state meanwhile stays put (SETTLE_SKIPPED), never revived.
  */
 import { dirname } from 'node:path'
-import { noteBranchFailure } from './branch-failure-record.mts'
+import { noteGateVerdict } from './branch-failure-record.mts'
 import type { MainRedFact } from './merge-batch-main-red.mts'
 import { rowHeadMismatch } from './merge-batch-pin.mts'
 import { RETRY_BUDGET, assertNever, settleRow } from './merge-infra-verdict.mts'
@@ -106,10 +106,10 @@ function settle(
   return true
 }
 
-/** Keep a gate's verdict against a head, whatever its ticket became meanwhile (a newer head, another branch's). */
-function noteGateFailure(file: string, { branch, sha }: ClaimedHead, patch: SettlePatch): void {
-  if (size.isGateFailure(patch))
-    noteBranchFailure(dirname(file), branch, { sha, at: new Date().toISOString() })
+/** Record the verdict on a claim, whatever its ticket became meanwhile; a row of another head of the branch is that head's. */
+function noteVerdict(file: string, { branch, sha }: ClaimedHead, r: VerdictRow): void {
+  const gated = rowHeadMismatch(sha, r) ? String(r.sha) : sha
+  noteGateVerdict(dirname(file), { ...r, branch, sha: gated })
 }
 
 /** `from`: the states a ticket settles from (default any live ticket). */
@@ -187,7 +187,7 @@ export function markFailed(
   }
   // queuedOnly (merge-train-queued-recheck.mts): a ticket a consumer claimed meanwhile is never failed under it.
   return withQueue(file, (q, landed) => {
-    noteGateFailure(file, { branch, sha }, patch)
+    noteGateVerdict(dirname(file), { branch, sha, status })
     return settle(q, landed, branch, sha, patch, queuedOnly ? ['queued'] : LIVE)
   })
 }
@@ -335,7 +335,7 @@ export function settleFailedNow(
     if (cur?.sha !== claim.sha || cur.state !== 'in_flight' || cur.claimedBy !== process.pid)
       return false
     const [patch, bucket] = claimVerdict(claim, cur, verdictRow(row), mainSha)
-    noteGateFailure(file, claim, patch)
+    noteVerdict(file, claim, verdictRow(row))
     return bucket === 'failed' && settle(q, landed, claim.branch, claim.sha, patch, CLAIMED)
   })
 }
@@ -374,7 +374,7 @@ export function applyBatchResults(
         out.failed.push(c.branch)
         continue
       }
-      noteGateFailure(file, c, patch)
+      noteVerdict(file, c, r)
       const from = r.settledFailed ? LANDED_OVER : CLAIMED
       if (settle(q, landed, c.branch, c.sha, patch, from, requeue)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)

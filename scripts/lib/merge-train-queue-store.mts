@@ -67,7 +67,7 @@ import { type RepairBinding, repairEnqueueRefusal } from './merge-train-repair-b
 import * as reslice from './merge-train-reslice.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as superseded from './merge-train-superseded-claim.mts'
-import { noteBranchFailure } from './branch-failure-record.mts'
+import { noteBranchFailure, ticketGateFailures } from './branch-failure-record.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
 
@@ -491,9 +491,8 @@ export function enqueueBranch(
         : moved && movedHeadEnqueueRefusal(cur, moved))
     if (refused) return { ...cur, enqueued: false, refused } as EnqueueResult
     if (cur?.sha !== sha) refuseWhileLanding(cur, `enqueue of ${sha.slice(0, 12)}`)
-    if (cur && size.isGateFailure(cur))
-      // settled before there was a record of it
-      noteBranchFailure(dirname(file), branch, { sha: cur.sha, at: cur.updatedAt })
+    // Settled before there was a record of them: kept, because the ticket loses its rows when it lands.
+    for (const f of cur ? ticketGateFailures(cur) : []) noteBranchFailure(dirname(file), branch, f)
     const standing = preEnqueueStanding(dirname(file), branch, sha)
     if (standing.kind === 'refused') {
       noteRefusedHead(cur, sha, at) // the next admitted head re-queues with cause pre_enqueue_refusal

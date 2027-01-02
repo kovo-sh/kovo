@@ -1,101 +1,158 @@
 /**
- * When each head of a branch last failed, and the one rule read from it: once a gate or a container suite of a branch
- * failed, a head of it shares a landing group only if that same head passed a whole check after its own last failure.
- * Nothing closes a failure: no landing, drop, revert or pass of another head.
+ * When each head of a branch last failed and last passed a whole check, and the one rule read from it: once a gate or a
+ * container suite of a branch failed, a head of it shares a landing group only if that same head passed a whole check,
+ * containers included, that was asked for after its own last failure. Nothing closes a failure: no landing, drop, revert
+ * or pass of another head; and no later check without a failure takes a whole pass away.
  *
- * `<queue dir>/branch-failures/<branch>.jsonl`, one `{sha, at}` line per failure, appended and never rewritten, so two
- * writers at once lose none; the latest time of a head counts. Writers: the gate settlement (merge-train-settlement.mts)
- * and every check verdict (pre-enqueue-deferral.mts). `enqueueBranch` adds the gate failure a ticket already carries,
- * which a version without this record settled. That version's container record is a failure too, as it stands.
+ * `<queue dir>/branch-failures/<branch>.jsonl`, one line per failure or whole pass, appended and never rewritten, so two
+ * writers at once lose none. Writers: `noteGateVerdict` (every path on which a gate judges one branch: the settlement,
+ * merge-batch.mjs run by itself, a direct merge-stream.sh) and every check verdict (pre-enqueue-deferral.mts). Failures
+ * from before this record stand in the ticket's own rows (`ticketGateFailures`): the claim reads them there, and
+ * `enqueueBranch` copies them, because a landing empties those rows. The container record of that time counts as it stands.
  * Reader of the rule: the claim (merge-train-batch-size.mts `soloReason`).
  */
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
+import { settleRow } from './merge-infra-verdict.mts'
+import { MERGE_STATUS } from './merge-status.mts'
 import { readOldContainerFailure } from './pre-enqueue-open-failures.mts'
+
+/** The statuses that are a gate's verdict against a branch. */
+export const GATE_FAILURES: readonly string[] = [MERGE_STATUS.GATE_FAILED, MERGE_STATUS.FAIL]
+
+interface HeadAt {
+  readonly sha: string
+  readonly at: string
+}
+/** `at`: when the head failed, or when its whole pass was asked for. `written`: when the line was. */
+type Line = HeadAt & { readonly kind: 'failed' | 'whole_pass'; readonly written: string }
 
 export interface BranchFailures {
   /** The last failure of each head, in epoch ms. */
   readonly lastFailedMs: ReadonlyMap<string, number>
-  /** A failure is recorded that cannot be read: it may be any head's, at any time. */
+  /** When the last whole pass of each head was asked for. */
+  readonly wholePassAskedMs: ReadonlyMap<string, number>
+  /** An unreadable line is the failure of an unknown head, at this time at the latest; -Infinity: there is none. */
+  readonly unknownFailedMs: number
+  /** The record cannot be read at all: any head may have failed, at any time. */
   readonly unreadable: boolean
 }
 
 const recordPath = (queueDir: string, branch: string): string =>
   join(queueDir, 'branch-failures', `${encodeURIComponent(branch)}.jsonl`)
 
-/** The record's lines; null when there is no file. Throws when it cannot be read. */
-function readLines(file: string): string[] | null {
+function parseLine(text: string): Line | null {
   try {
-    return readFileSync(file, 'utf8').split('\n').filter(Boolean)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-}
-
-export function readBranchFailures(queueDir: string, branch: string): BranchFailures {
-  const lastFailedMs = new Map<string, number>()
-  const add = ({ sha, at }: { readonly sha?: unknown; readonly at?: unknown }) => {
-    const ms = Date.parse(String(at))
-    if (typeof sha !== 'string' || Number.isNaN(ms)) throw new Error('malformed branch failure')
-    lastFailedMs.set(sha, Math.max(lastFailedMs.get(sha) ?? ms, ms))
-  }
-  const old = readOldContainerFailure(queueDir, branch)
-  let unreadable = old === 'unreadable'
-  try {
-    if (old !== null && old !== 'unreadable') add(old)
-    for (const line of readLines(recordPath(queueDir, branch)) ?? []) add(JSON.parse(line) ?? {})
+    const l = JSON.parse(text) as Partial<Line> | null
+    const isTimed = [l?.at, l?.written].every(t => !Number.isNaN(Date.parse(String(t))))
+    const isKnown = l?.kind === 'failed' || l?.kind === 'whole_pass'
+    return isTimed && isKnown && typeof l.sha === 'string' ? (l as Line) : null
   } catch {
-    unreadable = true // said by the claim: `mayShareGroup` names it as its reason
+    return null // a torn line: the reader counts it as a failure
   }
-  return { lastFailedMs, unreadable }
 }
 
-export const hasFailed = (f: BranchFailures): boolean => f.unreadable || f.lastFailedMs.size > 0
-
-/** Record that `sha` of `branch` failed at `at`; a time the record already covers adds nothing. */
-export function noteBranchFailure(
+/** The branch's record, with the failures its ticket carries (`own`). */
+export function readBranchFailures(
   queueDir: string,
   branch: string,
-  failure: { readonly sha: string; readonly at: string },
-): void {
-  const known = readBranchFailures(queueDir, branch).lastFailedMs.get(failure.sha)
-  if (known !== undefined && known >= Date.parse(failure.at)) return
-  const file = recordPath(queueDir, branch)
-  mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, `${JSON.stringify(failure)}\n`)
+  own: readonly HeadAt[] = [],
+): BranchFailures {
+  const [lastFailedMs, wholePassAskedMs] = [new Map<string, number>(), new Map<string, number>()]
+  const add = (to: Map<string, number>, { sha, at }: HeadAt) =>
+    to.set(sha, Math.max(to.get(sha) ?? -Infinity, Date.parse(at)))
+  const old = readOldContainerFailure(queueDir, branch)
+  for (const f of old === null || old === 'unreadable' ? own : [...own, old]) add(lastFailedMs, f)
+  let unreadable = old === 'unreadable'
+  let unknownFailedMs = -Infinity
+  try {
+    const file = recordPath(queueDir, branch)
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map(parseLine)
+    const changedMs = statSync(file).mtimeMs
+    lines.forEach((line, i) => {
+      if (line) return add(line.kind === 'failed' ? lastFailedMs : wholePassAskedMs, line)
+      const next = lines.slice(i).find(l => l !== null)
+      unknownFailedMs = Math.max(unknownFailedMs, next ? Date.parse(next.written) : changedMs)
+    })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = true // the claim names it as its reason
+  }
+  return { lastFailedMs, wholePassAskedMs, unknownFailedMs, unreadable }
 }
 
-/** What the rule reads of a head's verdict row (pre-enqueue-deferral.mts). */
-export interface HeadCheck {
-  readonly at: string
-  /** When the check was asked for; null: not named. */
-  readonly askedAt: string | null
-  readonly verdict: { readonly kind: string }
-  /** Every part of the check ran, its container suites too. */
-  readonly isWhole: boolean
+export const hasFailed = (f: BranchFailures): boolean =>
+  f.unreadable || f.unknownFailedMs > -Infinity || f.lastFailedMs.size > 0
+
+/** Did `sha` pass a whole check that was asked for after its last failure, and after any failure of an unknown head? */
+export const hasStandingPass = (f: BranchFailures, sha: string): boolean =>
+  (f.wholePassAskedMs.get(sha) ?? -Infinity) >
+  Math.max(f.lastFailedMs.get(sha) ?? -Infinity, f.unknownFailedMs)
+
+/** Every append starts on a line of its own: one cut off before it takes nothing with it. */
+function append(queueDir: string, branch: string, line: Omit<Line, 'written'>): void {
+  const file = recordPath(queueDir, branch)
+  mkdirSync(dirname(file), { recursive: true })
+  appendFileSync(file, `\n${JSON.stringify({ ...line, written: new Date().toISOString() })}\n`)
 }
+
+/** Record that `sha` of `branch` failed at `at`; a time the record already covers adds nothing. */
+export function noteBranchFailure(queueDir: string, branch: string, { sha, at }: HeadAt): void {
+  const known = readBranchFailures(queueDir, branch).lastFailedMs.get(sha)
+  if (known === undefined || known < Date.parse(at))
+    append(queueDir, branch, { kind: 'failed', sha, at })
+}
+
+/** Record that `sha` of `branch` passed a whole check, containers included, asked for at `at`. */
+export const noteWholePass = (queueDir: string, branch: string, { sha, at }: HeadAt): void =>
+  append(queueDir, branch, { kind: 'whole_pass', sha, at })
+
+/** Record a gate's verdict on one head: a failure, unless it is another status (a conflict) or an infrastructure fault. */
+export function noteGateVerdict(
+  queueDir: string,
+  row: { readonly branch: string; readonly sha: string; readonly status: string } & Parameters<
+    typeof settleRow
+  >[0],
+): void {
+  if (GATE_FAILURES.includes(row.status) && settleRow(row, 0).kind === 'verdict')
+    noteBranchFailure(queueDir, row.branch, { sha: row.sha, at: new Date().toISOString() })
+}
+
+/** The gate failures a ticket itself still shows: the attempts its `requeues` rows replaced, and its present state. */
+export function ticketGateFailures(t: {
+  readonly sha: string
+  readonly state?: unknown
+  readonly status?: unknown
+  readonly updatedAt?: unknown
+  readonly infraFaults?: unknown
+  readonly requeues?: unknown
+}): HeadAt[] {
+  const now = { prevSha: t.sha, prevState: t.state, prevStatus: t.status }
+  const present = { ...now, prevSettledAt: t.updatedAt, prevInfraFaults: t.infraFaults }
+  const rows = [...(Array.isArray(t.requeues) ? t.requeues : []), present]
+  return rows
+    .filter(r => r?.prevState === 'failed' && GATE_FAILURES.includes(String(r.prevStatus)))
+    .filter(r => !r.prevInfraFaults) // out of infrastructure retries: no verdict
+    .map(r => ({ sha: String(r.prevSha), at: String(r.prevSettledAt ?? r.at) }))
+}
+
 export type GroupStanding =
   | { readonly kind: 'may_share' }
   | { readonly kind: 'alone'; readonly because: string }
 
-/** May head `sha` of a branch with these failures share a group? `check`: that head's verdict row, null = none. Pure. */
-export function mayShareGroup(
-  failures: BranchFailures,
-  sha: string,
-  check: HeadCheck | null,
-): GroupStanding {
+/** May head `sha` of a branch with this record share a group? Pure. */
+export function mayShareGroup(failures: BranchFailures, sha: string): GroupStanding {
   if (!hasFailed(failures)) return { kind: 'may_share' }
   if (failures.unreadable)
     return { kind: 'alone', because: "the branch's failure record is unreadable" }
-  if (check?.verdict.kind !== 'passed' || !check.isWhole)
-    return {
-      kind: 'alone',
-      because: 'the branch failed before and this head passed no whole check',
-    }
-  // A check counts from when it was asked for: one under way when the head failed does not answer that failure.
-  const failedMs = failures.lastFailedMs.get(sha) ?? -Infinity
-  return Date.parse(check.askedAt ?? check.at) > failedMs
+  return hasStandingPass(failures, sha)
     ? { kind: 'may_share' }
-    : { kind: 'alone', because: 'this head passed no whole check since it failed' }
+    : { kind: 'alone', because: 'the branch failed, and this head passed no whole check since' }
+}
+
+// `branch-failure-record.mts <branch> <sha>`: merge-stream.sh's entry for a gate that failed.
+if (import.meta.main) {
+  const [branch = '', sha = ''] = process.argv.slice(2)
+  const status = MERGE_STATUS.GATE_FAILED
+  noteGateVerdict(resolveMergeTrainQueueDir(), { branch, sha, status })
 }

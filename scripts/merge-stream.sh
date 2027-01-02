@@ -506,8 +506,15 @@ say() {
   if (( JSON_OUT == 1 || TRAIN == 1 )); then printf '%s\n' "$*" >&2; else printf '%s\n' "$*"; fi
 }
 
+# note_gate_failure <branch>: a gate judged this one branch here, outside the merge train (lib/branch-failure-record.mts).
+note_gate_failure() {
+  node "${SCRIPT_DIR}/lib/branch-failure-record.mts" "$1" "$(git -C "$REPO_ROOT" rev-parse "${1}^{commit}")" >&2 ||
+    echo "merge-stream: warning: the gate failure of '$1' was not recorded" >&2
+}
+
 emit_result() {
   local status="$1"
+  [[ "$status" != "GATE_FAILED" ]] || note_gate_failure "$STREAM_REF"
   local ok="$2"
   local reason="$3"
   local old_sha="$4"
@@ -2350,6 +2357,7 @@ if (( TRAIN == 1 )); then
     [[ -n "$TRAIN_ABORT_STATUS" ]] && return 0 # no verdict (GATE_UNAVAILABLE): never eject or bisect on it
     if (( ${#built[@]} == 1 )); then
       TRAIN_FAILED+=("${built[0]}")
+      note_gate_failure "${built[0]}"
       echo "TRAIN_EJECT_FAILED ${built[0]}" >&2
       return 0
     fi

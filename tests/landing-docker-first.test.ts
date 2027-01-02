@@ -350,7 +350,7 @@ function queue(t: TestContext) {
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   const at = { file, env }
   const record = (branch: string, s: string, result: PreEnqueueResult) =>
-    recordPreEnqueueVerdict(dir, { branch, sha: s, result })
+    recordPreEnqueueVerdict(dir, { branch, sha: s, result, askedAt: new Date().toISOString() })
   const enqueue = (branch: string, s: string) =>
     q.enqueueBranch({ branch, sha: s, nonKernel: true }, at)
   const claim = () => q.dequeueReadyBatch({ ...at, soloSlots: 4 })

@@ -96,6 +96,7 @@ describe('a repair knows the tests its pre-queue check failed on', () => {
       branch: BRANCH,
       sha,
       result: { ...result, testedMain: main },
+      askedAt: new Date().toISOString(),
     })
   const sent = (state: string, branch = BRANCH, changed = [CHANGED]) =>
     resolveSentGateFailures(wt, { KOVO_STATE_DIR: state }, branch, changed)

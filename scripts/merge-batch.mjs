@@ -61,7 +61,7 @@ import { createRunState, short } from './lib/merge-batch-run-state.mts'
 import { createPreflight } from './lib/merge-batch-preflight.mts'
 import { createRedWaiver } from './lib/merge-batch-red-waiver.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
 import { createPoolBusy } from './lib/merge-train-pool-busy.mts'
@@ -69,6 +69,7 @@ import { verifyPremergeReview } from './lib/merge-train-git-facts.mts'
 import { claimableTickets, criticalClaimable, dequeueReadyBatch, fitsNextBatch } from './lib/merge-train-queue.mjs'
 import { queuePath, readQueue, withQueue } from './lib/merge-train-queue-store.mts'
 import { applyBatchResults, markFailed, markLanded, releaseClaims } from './lib/merge-train-settlement.mts'
+import { noteGateVerdict } from './lib/branch-failure-record.mts'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
 import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
@@ -358,6 +359,9 @@ async function main(argv) {
   if (o.help) { process.stdout.write(USAGE); return 0 }
   const s = await runMergeBatch(o)
   process.stdout.write(o.json ? `${JSON.stringify(s)}\n` : formatTable(s))
+  // Run by itself (fast lane, docs lane, red lanes, a dispatcher, by hand) no queue consumer settles these verdicts.
+  const queueFile = o.trainQueueFile || o.admissionQueueFile
+  for (const r of s.results) noteGateVerdict(queueFile ? dirname(queueFile) : o.stateDir || resolveMergeTrainQueueDir(), r)
   return s.results.every((r) => ['MERGED', 'WOULD_MERGE', 'NOOP'].includes(r.status)) ? 0 : 1
 }
 

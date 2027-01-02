@@ -34,7 +34,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
-import { hasFailed, noteBranchFailure, readBranchFailures } from './branch-failure-record.mts'
+import {
+  hasFailed,
+  hasStandingPass,
+  noteBranchFailure,
+  noteWholePass,
+  readBranchFailures,
+} from './branch-failure-record.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { redact } from './log-redact.mts'
 import { mainConflictMessage } from './merge-conflict-message.mts'
@@ -169,8 +175,6 @@ interface LedgerRow {
   readonly verdict: PreEnqueueVerdict
   /** When the check was asked for, before any wait for a machine; null = the writer named no time (an older row). */
   readonly askedAt: string | null
-  /** Every part of the check ran, its container suites too; a row that does not say so is not whole. */
-  readonly isWhole: boolean
 }
 
 /** A key's ledger row as read: absent, a row, torn (read but unparseable: logged once, the key re-checks), or a
@@ -307,7 +311,7 @@ function readRow(queueDir: string, branch: string, sha: string): LedgerRead {
   try {
     const o = JSON.parse(text) as { at?: unknown; branch?: unknown; sha?: unknown }
     if (o.branch !== branch || o.sha !== sha) throw new Error('row names another branch / head')
-    const row = o as { main?: unknown; verdict?: unknown; askedAt?: unknown; isWhole?: unknown }
+    const row = o as { main?: unknown; verdict?: unknown; askedAt?: unknown }
     return {
       kind: 'row',
       row: {
@@ -317,18 +321,11 @@ function readRow(queueDir: string, branch: string, sha: string): LedgerRead {
         main: parseMain(row.main),
         verdict: parseVerdict(row.verdict),
         askedAt: typeof row.askedAt === 'string' ? row.askedAt : null,
-        isWhole: row.isWhole === true,
       },
     }
   } catch (err) {
     return { kind: 'torn', file, error: (err as Error).message }
   }
-}
-
-/** The verdict row of `branch` @ `sha`; null when there is none to read. */
-export function headCheckRow(queueDir: string, branch: string, sha: string): LedgerRow | null {
-  const read = readRow(queueDir, branch, sha)
-  return read.kind === 'row' ? read.row : null
 }
 
 const readErrorText = (
@@ -369,7 +366,7 @@ function ledgerVerdict(
   head: { readonly branch: string; readonly sha: string | null },
   verdict: PreEnqueueVerdict,
   main: MainAnchor,
-  { askedAt, isWhole }: Pick<LedgerRow, 'askedAt' | 'isWhole'>,
+  askedAt: string,
   now: () => Date,
 ): void {
   const { branch, sha } = head
@@ -388,7 +385,7 @@ function ledgerVerdict(
     if (cur.kind === 'row' && cur.row.verdict.kind === 'failed' && sameMain(cur.row.main, main))
       return
   }
-  writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict, askedAt, isWhole })
+  writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict, askedAt })
 }
 
 /** Move the branch's failure records along with a check's verdict (pre-enqueue-open-failures.mts, branch-failure-record.mts). */
@@ -424,25 +421,25 @@ export function recordPreEnqueueVerdict(
   queueDir: string,
   /**
    * `sha`: the checked head; an unresolved head (null) throws: a verdict is never ledgered on a guessed head.
-   * `askedAt`: when an enqueue asked for the check; absent for a check no enqueue waits on (a recheck of a queued head).
+   * `askedAt`: when the check was asked for (a background re-check: when it began). Its pass answers only what failed before.
    */
   row: {
     readonly branch: string
     readonly sha: string | null
     readonly result: PreEnqueueResult
-    readonly askedAt?: string
+    readonly askedAt: string
   },
   now: () => Date = () => new Date(),
 ): void {
   const verdict = preEnqueueVerdictOf(row.result)
   if (verdict === null) return
-  const { branch, sha } = row
+  const { branch, sha, askedAt } = row
   const anchor = verdictAnchor(queueDir, row.result)
-  const isWhole = verdict.kind === 'passed' && !('containersNotRun' in row.result)
-  const asked = { askedAt: row.askedAt ?? null, isWhole }
-  ledgerVerdict(queueDir, { branch, sha }, verdict, anchor, asked, now)
-  if (sha !== null)
-    settleOpenFailure(queueDir, { branch, sha }, verdict, anchor, now().toISOString())
+  ledgerVerdict(queueDir, { branch, sha }, verdict, anchor, askedAt, now)
+  if (sha === null) return
+  settleOpenFailure(queueDir, { branch, sha }, verdict, anchor, now().toISOString())
+  if (verdict.kind === 'passed' && !('containersNotRun' in row.result))
+    noteWholePass(queueDir, branch, { sha, at: askedAt })
 }
 
 /** `recordFlakeRecheckOutcome`'s outcome: the final verdict was ledgered, or the head keeps its row (`why`). */
@@ -475,8 +472,8 @@ export function recordFlakeRecheckOutcome(
   // Written directly: ledgerVerdict never lets an inconclusive check overwrite a same-main FAIL blind; this one
   // replaces exactly the FAIL it re-examined.
   writeRow(queueDir, { ...cur.row, at: now().toISOString(), verdict: final })
-  // Either outcome withdraws the FAIL the record was written from. That check never came to its container suites: the
-  // row stays not whole.
+  // Either outcome withdraws the FAIL the record was written from. That check never came to its container suites: it
+  // is no whole pass.
   clearOpenCheckFailure(queueDir, head.branch)
   return { kind: 'ledgered' }
 }
@@ -576,7 +573,6 @@ function settleUnreadable(
     main: { kind: 'unresolved' },
     verdict: { kind: 'inconclusive', diagnostic },
     askedAt: null,
-    isWhole: false,
   })
   return { kind: 'unverified', diagnostic }
 }
@@ -595,7 +591,7 @@ export function preEnqueueStanding(
   const read = readRow(queueDir, branch, sha)
   switch (read.kind) {
     case 'absent':
-      return { kind: 'admitted', fact: factAfterFailure(queueDir, branch, { kind: 'unchecked' }) }
+      return { kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, { kind: 'unchecked' }) }
     case 'torn':
       return { kind: 'admitted', fact: settleUnreadable(queueDir, { branch, sha }, read) }
     case 'read-error':
@@ -613,7 +609,7 @@ export function preEnqueueStanding(
   }
   const { row } = read
   if (row.verdict.kind !== 'failed')
-    return { kind: 'admitted', fact: factAfterFailure(queueDir, branch, factOf(row.verdict)) }
+    return { kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, factOf(row.verdict)) }
   const main = trainMainAnchor(queueDir)
   const log = row.verdict.log ? ` ${row.verdict.log}` : ''
   const at = `branch=${branch} sha=${sha.slice(0, 12)} reason=${row.verdict.reason} at=${row.at}${log}`
@@ -635,16 +631,22 @@ export function preEnqueueStanding(
   process.stderr.write(
     `merge-train-queue: PRE_ENQUEUE_FAIL_REARMED ${at} failed_main=${anchorText(row.main)} main=${anchorText(main)}\n`,
   )
-  return { kind: 'admitted', fact: factAfterFailure(queueDir, branch, { kind: 'unchecked' }) }
+  return { kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, { kind: 'unchecked' }) }
 }
 
 /**
  * `fact`, but `unverified` for a head of a branch with a failure on record that nothing checked, or whose container suites
  * gave way: so the background re-check takes it (merge-train-unverified-recheck.mts), and it can come to pass a whole one.
+ * A head whose whole pass still stands needs none.
  */
-function factAfterFailure(queueDir: string, branch: string, fact: PreEnqueueFact): PreEnqueueFact {
+function factAfterFailure(
+  queueDir: string,
+  { branch, sha }: { readonly branch: string; readonly sha: string },
+  fact: PreEnqueueFact,
+): PreEnqueueFact {
   if (fact.kind !== 'unchecked' && fact.kind !== 'containers_left') return fact
-  if (!hasFailed(readBranchFailures(queueDir, branch))) return fact
+  const failures = readBranchFailures(queueDir, branch)
+  if (!hasFailed(failures) || hasStandingPass(failures, sha)) return fact
   const own = fact.kind === 'containers_left' ? `: ${fact.diagnostic}` : ''
   return { kind: 'unverified', diagnostic: `no whole check since the branch failed${own}` }
 }

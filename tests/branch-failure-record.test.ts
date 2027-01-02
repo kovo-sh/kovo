@@ -4,19 +4,32 @@
  * ledger, enqueue, claim, settlement and re-check over a temp queue dir.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import {
-  type BranchFailures,
-  type HeadCheck,
   mayShareGroup,
   noteBranchFailure,
   readBranchFailures,
 } from '../scripts/lib/branch-failure-record.mts'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import * as trainQueue from '../scripts/lib/merge-train-queue.mjs'
-import { dropBranch, enqueueBranch, readQueue } from '../scripts/lib/merge-train-queue-store.mts'
+import {
+  dropBranch,
+  enqueueBranch,
+  readQueue,
+  withQueue,
+} from '../scripts/lib/merge-train-queue-store.mts'
 import {
   RED_REVERT_RECORD_SCHEMA,
   writeRedRevertRecord,
@@ -32,6 +45,7 @@ import {
   recordFlakeRecheckOutcome,
   recordPreEnqueueVerdict,
 } from '../scripts/lib/pre-enqueue-deferral.mts'
+import { makeMergeLockRepo, runChild } from './helpers/merge-stream-lock-fixture.ts'
 
 const X = 'agents/x'
 const OTHERS = ['agents/v1', 'agents/v2']
@@ -50,63 +64,73 @@ const DOCKER_FAIL = failed('docker-suite', 'tests/s0-docker.test.ts')
 /** Read by the claim, absent from its JSDoc type. */
 const SLOTS: object = { soloSlots: 4 }
 const shaOf = (i: number) => i.toString(16).padStart(40, '0')
+const HEAD = shaOf(7)
 /** Two stamps a real train never makes in the same millisecond. */
 const tick = () => new Promise(r => setTimeout(r, 4))
 type Claim = { branch: string; sha: string }
 
-test('the rule: may this head share a group?', () => {
+test('the rule: may this head share a group?', t => {
   const at = (minute: number) => new Date(Date.UTC(2027, 0, 2, 0, minute)).toISOString()
-  const failures = (heads: Record<string, number>, unreadable = false): BranchFailures => ({
-    lastFailedMs: new Map(Object.entries(heads).map(([sha, m]) => [sha, Date.parse(at(m))])),
-    unreadable,
-  })
-  const check = (kind: string, minute: number, more: Partial<HeadCheck> = {}): HeadCheck => ({
-    ...{ at: at(minute), askedAt: null, verdict: { kind }, isWhole: kind === 'passed', ...more },
-  })
-  const rows: readonly [string, BranchFailures, HeadCheck | null, 'may_share' | 'alone'][] = [
+  type Write = (dir: string) => void
+  /** Each head's failure, as the writers record it. */
+  const failures =
+    (heads: Record<string, number>): Write =>
+    dir => {
+      for (const [sha, m] of Object.entries(heads)) noteBranchFailure(dir, X, { sha, at: at(m) })
+    }
+  /** A check of `HEAD` that ended at `minute` and was asked for then, or at `askedAt`. */
+  const check =
+    (result: PreEnqueueResult, minute: number, askedAt = at(minute)): Write =>
+    dir =>
+      recordPreEnqueueVerdict(
+        dir,
+        { branch: X, sha: HEAD, result, askedAt },
+        () => new Date(at(minute)),
+      )
+  /** A directory in the record's place. */
+  const unreadable: Write = dir => {
+    const log = join(dir, 'branch-failures', `${encodeURIComponent(X)}.jsonl`)
+    rmSync(log)
+    mkdirSync(log)
+  }
+  const rows: readonly [string, Write, Write | null, 'may_share' | 'alone'][] = [
     ['no failure, no check', failures({}), null, 'may_share'],
-    ['no failure, containers left', failures({}), check('containers_left', 5), 'may_share'],
+    ['no failure, containers left', failures({}), check(LEFT, 5), 'may_share'],
     ['another head failed, no check', failures({ old: 1 }), null, 'alone'],
+    ['another head failed, containers left', failures({ old: 1 }), check(LEFT, 5), 'alone'],
+    ['another head failed, no verdict', failures({ old: 1 }), check(NO_HOST, 5), 'alone'],
     [
-      'another head failed, containers left',
+      'another head failed, check failed',
       failures({ old: 1 }),
-      check('containers_left', 5),
+      check(failed('fast-test', FILES[0]!), 5),
       'alone',
     ],
-    ['another head failed, no verdict', failures({ old: 1 }), check('inconclusive', 5), 'alone'],
-    ['another head failed, check failed', failures({ old: 1 }), check('failed', 5), 'alone'],
     [
       'a pass that is not whole',
       failures({ old: 1 }),
-      check('passed', 5, { isWhole: false }),
+      check({ ...PASS, containersNotRun: true }, 5),
       'alone',
     ],
-    ['a whole pass', failures({ old: 1 }), check('passed', 5), 'may_share'],
-    [
-      'a whole pass, then another head failed',
-      failures({ old: 9 }),
-      check('passed', 5),
-      'may_share',
-    ],
+    ['a whole pass', failures({ old: 1 }), check(PASS, 5), 'may_share'],
+    ['a whole pass, then another head failed', failures({ old: 9 }), check(PASS, 5), 'may_share'],
     [
       'a whole pass after its own failure',
-      failures({ old: 9, head: 4 }),
-      check('passed', 5),
+      failures({ old: 9, [HEAD]: 4 }),
+      check(PASS, 5),
       'may_share',
     ],
-    ['a whole pass before its own failure', failures({ head: 6 }), check('passed', 5), 'alone'],
-    ['a whole pass at its own failure', failures({ head: 5 }), check('passed', 5), 'alone'],
-    [
-      'asked for before its own failure',
-      failures({ head: 4 }),
-      check('passed', 5, { askedAt: at(3) }),
-      'alone',
-    ],
-    ['a check without a time', failures({ old: 1 }), check('passed', 5, { at: '' }), 'alone'],
-    ['an unreadable record', failures({}, true), check('passed', 5), 'alone'],
+    ['a whole pass before its own failure', failures({ [HEAD]: 6 }), check(PASS, 5), 'alone'],
+    ['a whole pass at its own failure', failures({ [HEAD]: 5 }), check(PASS, 5), 'alone'],
+    ['asked for before its own failure', failures({ [HEAD]: 4 }), check(PASS, 5, at(3)), 'alone'],
+    ['a check without a time', failures({ old: 1 }), check(PASS, 5, ''), 'alone'],
+    ['an unreadable record', unreadable, check(PASS, 5), 'alone'],
   ]
-  for (const [what, record, row, kind] of rows)
-    assert.equal(mayShareGroup(record, 'head', row).kind, kind, what)
+  for (const [what, record, row, kind] of rows) {
+    const { dir } = train(t)
+    row?.(dir)
+    record(dir)
+    assert.equal(mayShareGroup(readBranchFailures(dir, X), HEAD).kind, kind, what)
+  }
 })
 
 function train(t: TestContext) {
@@ -115,7 +139,12 @@ function train(t: TestContext) {
   const file = join(dir, 'merge-train-queue.json')
   const record = async (i: number, result: PreEnqueueResult, branch = X, askedAt?: string) => {
     await tick()
-    recordPreEnqueueVerdict(dir, { branch, sha: shaOf(i), result, askedAt })
+    recordPreEnqueueVerdict(dir, {
+      branch,
+      sha: shaOf(i),
+      result,
+      askedAt: askedAt ?? new Date().toISOString(),
+    })
     await tick()
   }
   const enqueue = (i: number, branch = X, mainSha?: string) =>
@@ -302,7 +331,12 @@ test('a container failure that arrives after a newer head was queued keeps that 
   await x.record(1, NO_HOST)
   x.enqueue(1)
   await x.recheck(() => {
-    recordPreEnqueueVerdict(x.dir, { branch: X, sha: shaOf(2), result: LEFT })
+    recordPreEnqueueVerdict(x.dir, {
+      branch: X,
+      sha: shaOf(2),
+      result: LEFT,
+      askedAt: new Date().toISOString(),
+    })
     x.enqueue(2)
     return DOCKER_FAIL
   })
@@ -348,7 +382,12 @@ test('a late container failure of a replaced head holds the heads after the one 
   const x = train(t)
   await x.checked(1, NO_HOST)
   await x.recheck(() => {
-    recordPreEnqueueVerdict(x.dir, { branch: X, sha: shaOf(2), result: PASS })
+    recordPreEnqueueVerdict(x.dir, {
+      branch: X,
+      sha: shaOf(2),
+      result: PASS,
+      askedAt: new Date().toISOString(),
+    })
     x.enqueue(2) // the worker pushed a fix meanwhile
     assert.equal(x.fact(), 'verified')
     return DOCKER_FAIL
@@ -361,7 +400,12 @@ test('a late pass of a replaced head does not close the container failure of the
   const x = train(t)
   await x.checked(1, NO_HOST)
   await x.recheck(() => {
-    recordPreEnqueueVerdict(x.dir, { branch: X, sha: shaOf(2), result: DOCKER_FAIL })
+    recordPreEnqueueVerdict(x.dir, {
+      branch: X,
+      sha: shaOf(2),
+      result: DOCKER_FAIL,
+      askedAt: new Date().toISOString(),
+    })
     return PASS
   })
   await x.record(3, LEFT)
@@ -473,4 +517,159 @@ test('an older time never moves a head back', t => {
     noteBranchFailure(dir, X, { sha: shaOf(1), at })
   const { lastFailedMs } = readBranchFailures(dir, X)
   assert.deepEqual([...lastFailedMs], [[shaOf(1), Date.UTC(2027, 0, 2, 0, 5)]])
+})
+
+/** What the version before this record leaves behind: the same queue file, no `branch-failures`. */
+const asOldVersionLeftIt = ({ dir }: ReturnType<typeof train>) =>
+  rmSync(join(dir, 'branch-failures'), { recursive: true, force: true })
+
+test('upgrade: a gate failure the old queue holds only in `requeues` keeps the next head alone', async t => {
+  const x = train(t)
+  await x.record(1, PASS)
+  x.enqueue(1)
+  await x.gate('GATE_FAILED')
+  await x.record(2, PASS)
+  x.enqueue(2) // the repair is queued when the new version starts
+  asOldVersionLeftIt(x)
+  await x.record(3, LEFT)
+  x.enqueue(3)
+  assert.match(JSON.stringify(x.ticket()?.requeues), /"prevStatus":"GATE_FAILED"/, 'control')
+  assert.equal(await x.ridesWithOthers(), false)
+})
+
+test('upgrade: the re-check of such a queued repair, whose containers gave way, keeps it alone', async t => {
+  const x = train(t)
+  await x.record(1, PASS)
+  x.enqueue(1)
+  await x.gate('GATE_FAILED')
+  await x.record(2, NO_HOST)
+  x.enqueue(2)
+  asOldVersionLeftIt(x)
+  await x.recheck(() => LEFT)
+  assert.equal(await x.ridesWithOthers(), false)
+})
+
+test('a head that passed a whole check still shares after a re-check of it left the containers out', async t => {
+  const x = train(t)
+  await x.record(1, DOCKER_FAIL)
+  await x.record(2, PASS) // the whole check of head 2, which never fails
+  x.enqueue(2)
+  while (x.ticket()?.state === 'queued') await x.gate('CONFLICT_DEFERRED') // spends its retries
+  assert.equal(x.ticket()?.state, 'failed', 'control')
+  await x.record(2, LEFT) // main moved: the enqueue command checks the same head again
+  x.enqueue(2, X, 'a'.repeat(40))
+  assert.equal(x.ticket()?.state, 'queued', 'control')
+  assert.equal(await x.ridesWithOthers(), true)
+})
+
+test('a background re-check begun before the head failed does not answer that failure', async t => {
+  const x = train(t)
+  await x.record(1, NO_HOST)
+  x.enqueue(1)
+  await x.recheck(() => {
+    // Meanwhile a dispatcher's own check of the same head ends with a failed container suite.
+    recordPreEnqueueVerdict(x.dir, {
+      branch: X,
+      sha: shaOf(1),
+      result: DOCKER_FAIL,
+      askedAt: new Date().toISOString(),
+    })
+    const until = Date.now() + 5
+    while (Date.now() < until);
+    return PASS
+  })
+  assert.equal(await x.ridesWithOthers(), false)
+})
+
+test('one torn line does not keep every later head alone, whole passes and landings or not', async t => {
+  const x = train(t)
+  await x.record(1, DOCKER_FAIL)
+  const log = join(x.dir, 'branch-failures', `${encodeURIComponent(X)}.jsonl`)
+  if (existsSync(log)) appendFileSync(log, '{"sha":"00') // an append cut by a full disk or a crash
+  for (const i of [2, 3]) {
+    await x.record(i, PASS)
+    x.enqueue(i)
+    await x.gate('MERGED')
+  }
+  await x.record(4, PASS)
+  x.enqueue(4)
+  assert.equal(await x.ridesWithOthers(), true)
+})
+
+test('a failure of the old version outlives the landing that empties the rows it stands in', async t => {
+  const x = train(t)
+  await x.checked(1, PASS)
+  await x.gate('GATE_FAILED')
+  await x.checked(2, PASS)
+  asOldVersionLeftIt(x)
+  await x.checked(3, LEFT)
+  await x.gate('MERGED')
+  await x.checked(4, LEFT)
+  assert.deepEqual(x.ticket()?.requeues, [], 'control: the landed ticket starts afresh')
+  assert.equal(await x.ridesWithOthers(), false)
+})
+
+test('a failure written after a torn line is not lost in it', async t => {
+  const { dir, record } = train(t)
+  await record(1, DOCKER_FAIL)
+  const log = join(dir, 'branch-failures', `${encodeURIComponent(X)}.jsonl`)
+  appendFileSync(log, '{"sha":"00')
+  await record(2, DOCKER_FAIL)
+  const { lastFailedMs, unknownFailedMs } = readBranchFailures(dir, X)
+  assert.deepEqual([...lastFailedMs.keys()], [shaOf(1), shaOf(2)])
+  assert.ok(unknownFailedMs >= lastFailedMs.get(shaOf(2))!, 'bounded by the next line')
+  appendFileSync(log, '{"sha":"00')
+  assert.equal(readBranchFailures(dir, X).unknownFailedMs, statSync(log).mtimeMs, 'by the file')
+})
+
+test('never-checked branches share a group, but not one whose branch failed before', async t => {
+  for (const pending of [false, true]) {
+    const x = train(t)
+    await x.record(1, DOCKER_FAIL)
+    for (const [i, branch] of [...OTHERS, X].entries()) {
+      await x.record(10 + i, UNPLACED, branch)
+      x.enqueue(10 + i, branch)
+    }
+    const pid = process.pid
+    const since = new Date().toISOString()
+    if (pending)
+      withQueue(x.file, q => {
+        for (const e of q.entries) {
+          const { diagnostic } = e.preEnqueue as { diagnostic: string }
+          const own = { since, pid, owner: bootIdentity(pid), diagnostic }
+          Object.assign(e, { preEnqueue: { kind: 'recheck_pending', ...own } })
+        }
+      })
+    assert.deepEqual(
+      x.claim().map(c => c.branch),
+      OTHERS,
+      `recheck_pending=${pending}`,
+    )
+    assert.equal(x.ticket()?.state, 'queued')
+    assert.deepEqual(
+      x.claim().map(c => c.branch),
+      [X],
+    )
+  }
+})
+
+test('merge-stream.sh run by itself records the branch its gate failed, and none for a gate without a verdict', async t => {
+  for (const [args, gate, failed] of [
+    [[], 'exit 1', true],
+    [[], 'exit 75', false],
+    [['--train'], 'exit 1', true],
+  ] as const) {
+    const fx = makeMergeLockRepo(t)
+    const state = dirname(fx.lockDir)
+    const [script, branch, ...opts] = fx.argv
+    const argv = [script!, ...args, branch!, ...opts.slice(0, -1), gate]
+    const r = await runChild(t, fx, 'bash', argv, { KOVO_STATE_DIR: state })
+    assert.notEqual(r.code, 0, r.stderr)
+    const head = execFileSync('git', ['-C', fx.repo, 'rev-parse', branch!], { encoding: 'utf8' })
+    assert.deepEqual(
+      [...readBranchFailures(state, branch!).lastFailedMs.keys()],
+      failed ? [head.trim()] : [],
+      `${args.join(' ')} ${gate}: ${r.stdout}${r.stderr}`,
+    )
+  }
 })

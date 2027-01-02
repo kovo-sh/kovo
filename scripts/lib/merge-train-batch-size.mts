@@ -51,13 +51,13 @@
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
-import { mayShareGroup, readBranchFailures } from './branch-failure-record.mts'
 import {
-  checkNeverRan,
-  headCheckRow,
-  isUnverifiedTicket,
-  recheckPendingFact,
-} from './pre-enqueue-deferral.mts'
+  GATE_FAILURES as FAIL,
+  mayShareGroup,
+  readBranchFailures,
+  ticketGateFailures,
+} from './branch-failure-record.mts'
+import { checkNeverRan, isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import {
@@ -81,7 +81,6 @@ import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 export const PASS_RATE_WINDOW_MS = 60 * 60 * 1000
 
 const PASS: readonly string[] = [MERGE_STATUS.MERGED, MERGE_STATUS.PASS]
-const FAIL: readonly string[] = [MERGE_STATUS.GATE_FAILED, MERGE_STATUS.FAIL]
 
 /** Queue-entry fields the estimator reads (merge-train-queue.mjs entries carry all of them once settled). */
 export interface SettledTicket {
@@ -116,13 +115,6 @@ export interface PassRate {
   readonly p: number | null
   readonly samples: number
 }
-
-/** Did this ticket end in a gate's verdict against it? One out of infra retries keeps its faults counted: no verdict. */
-export const isGateFailure = (t: {
-  readonly state?: unknown
-  readonly status?: unknown
-  readonly infraFaults?: unknown
-}): boolean => t.state === 'failed' && FAIL.includes(String(t.status)) && !t.infraFaults
 
 /** A gate-failure `failure` record (GATE_FAILED / FAIL) stamped with the head it failed on, else null. */
 function gateFailure(failure: unknown): { readonly sha: string; readonly status: string } | null {
@@ -615,8 +607,8 @@ type SoloReason =
  */
 function soloReason(t: GroupableTicket, queueDir: string): SoloReason | null {
   if (isUnverifiedTicket(t) && !checkNeverRan(t)) return { kind: 'pre_enqueue_no_verdict' }
-  const failures = readBranchFailures(queueDir, t.branch)
-  const standing = mayShareGroup(failures, t.sha, headCheckRow(queueDir, t.branch, t.sha))
+  const failures = readBranchFailures(queueDir, t.branch, ticketGateFailures(t))
+  const standing = mayShareGroup(failures, t.sha)
   if (standing.kind === 'alone') return { kind: 'branch_failed', because: standing.because }
   if (entryPriority(t) === 'critical') return null
   const g = gateFailureStanding(t)

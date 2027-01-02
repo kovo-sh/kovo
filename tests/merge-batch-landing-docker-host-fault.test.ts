@@ -222,6 +222,7 @@ test('all that a failed suite printed is kept, and the status line, the saved ve
   recordPreEnqueueVerdict(queue, {
     ...{ branch: 'agents/s', sha: loudTip },
     result: { ...got, testedMain: tip },
+    askedAt: new Date().toISOString(),
   })
   const [row] = readdirSync(join(queue, 'pre-enqueue-verdicts'))
   const saved = JSON.parse(readFileSync(join(queue, 'pre-enqueue-verdicts', row!), 'utf8'))

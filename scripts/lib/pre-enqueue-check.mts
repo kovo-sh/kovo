@@ -881,7 +881,7 @@ export function preEnqueueCheckCli(
   )
   const ledger = resolveMergeTrainQueueDir(process.env)
   if (refail) {
-    recordPreEnqueueVerdict(ledger, { branch, sha, result: refail.result })
+    recordPreEnqueueVerdict(ledger, { branch, sha, result: refail.result, askedAt })
     say(refail.line)
     slowTestLines(at(sha), refail.result.slowTests).forEach(say)
     say(failureBody(refail.result))
