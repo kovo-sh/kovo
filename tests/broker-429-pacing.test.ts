@@ -5,7 +5,8 @@
  *   (b) an admission whose budget is shorter than the armed cooldown is the typed `BrokerThrottled` deferral;
  *   (c) clean twin: 5 transport failures and 5 gateway 502s still trip the hard `BrokerCircuitOpen`;
  *   (d) a prove round waits out the cooldown deferral (`sendThroughThrottle`) instead of failing as a transport error,
- *       and a structured broker refusal keeps its code instead of erasing to `transport_error`.
+ *       and a structured broker refusal keeps its code instead of erasing to `transport_error`;
+ *   (e) a request that left before its redirect was held back: a `POST` is not sent again, a `GET` is.
  */
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -17,6 +18,8 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent } from '../src/server/boundary/transport/broker-types.ts'
+import { heldBackError } from '../src/server/boundary/transport/broker-errors.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { resolveThrottleCooldownMs } from '../src/server/target-load-policy.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
@@ -41,9 +44,11 @@ class PacingBroker extends RequestBroker {
     this.recordTransportFailure(ORIGIN, audit, { lane: ORIGIN, runId: null })
   }
   async slot(admissionBudgetMs: number): Promise<() => void> {
-    return this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(2_000), false, undefined, undefined, {
+    const signal = AbortSignal.timeout(2_000)
+    const slot = await this.acquireSlot(ORIGIN, 10, signal, false, undefined, undefined, {
       admissionBudgetMs,
     })
+    return unwrapOrThrow(slot, refusal => heldBackError({ refusal, wire: 'unsent' }))
   }
 }
 
@@ -201,3 +206,64 @@ test('(d) a prove round waits out the 429 cooldown deferral instead of failing a
   )
   assert.equal(transportReasonCodeOf(new Error('socket hang up')), 'transport_error')
 })
+
+for (const method of ['POST', 'GET'] as const)
+  test(`(e) a ${method} whose redirect leads to a cooling page`, async () => {
+    const wire: string[] = []
+    const json = { 'content-type': 'application/json' }
+    const broker = new RequestBroker({
+      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async (url, _address, _signal, options) => {
+        wire.push(`${options?.method ?? 'GET'} ${url.pathname}`)
+        if (url.pathname === '/orders')
+          return { status: 303, headers: { ...json, location: '/orders/1' }, body: '{}' }
+        return wire.filter(w => w === 'GET /orders/1').length === 1
+          ? { status: 429, headers: { ...json, 'retry-after': '2' }, body: '{}' }
+          : { status: 200, headers: json, body: '{"id":1}' }
+      },
+    })
+    const grant: Grant = {
+      ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 200, audit },
+      canRead: o => o === ORIGIN,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    }
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'run-429-redirect',
+      targetOrigin: ORIGIN,
+      personas: attestedPersonas([...PERSONAS]),
+      send: async (_persona, req, signal) => {
+        const { status, respHeaders, body } = await broker.executeHttp(
+          {
+            ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+            ...{ origin: ORIGIN, method: req.method as 'GET' | 'POST', timeoutMs: 1_000 },
+            pathAndQuery: new URL(req.url).pathname,
+          },
+          grant,
+          signal ?? AbortSignal.timeout(5_000),
+        )
+        return { status, headers: respHeaders, body: String(body) }
+      },
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      timeoutMs: 5_000,
+      script: `const user = kovo.user('alice')
+console.log('page ' + (await user.fetch('/orders/1')).status)
+try { console.log('order ' + (await user.fetch('/orders', { method: '${method}' })).status) }
+catch (e) { console.log(['order', e.name, e.reasonCode, e.retryAfterMs, e.message].join(' | ')) }`,
+    })
+    const seen = JSON.stringify(out)
+    assert.match(seen, /page 429/)
+    const sends = wire.filter(w => w === `${method} /orders`).length
+    if (method === 'GET') {
+      assert.equal(sends, 2)
+      assert.match(seen, /order 200/)
+    } else {
+      assert.equal(sends, 1, 'one order')
+      assert.match(
+        seen,
+        /order \| ProveHttpTransportError \| BROKER_THROTTLED \| \d+ \| Rate-limit admission deferral for /,
+      )
+    }
+  })

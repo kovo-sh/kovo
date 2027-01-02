@@ -270,8 +270,10 @@ async function startBroker(
     req.resume()
     if (req.method !== 'GET') seen.push(`${req.method} ${req.url}`)
     const who = String(req.headers.authorization).slice('Bearer tok-'.length) as keyof typeof IDS
-    res.writeHead(req.url?.includes('/kc_broken/') ? 503 : 200, {
+    const isLimited = req.url?.includes('/kc_limited') === true
+    res.writeHead(isLimited ? 429 : req.url?.includes('/kc_broken/') ? 503 : 200, {
       'content-type': 'application/json',
+      ...(isLimited ? { 'retry-after': '120' } : {}),
     })
     res.end(JSON.stringify({ id: IDS[who], name: who }))
   })
@@ -566,6 +568,19 @@ describe("what the scan's guards refuse", () => {
     assert.match(await ordinary('eve', NOTE.join('/')), /BrokerCircuitOpen/)
     assert.equal(await begins('eve', [NOTE]), 'no_room')
     assert.match(whyNoTurn('no_room'), /too many errors/)
+  })
+
+  test('whoever is told why is told of the rate when the address asked the scan to wait', async t => {
+    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0)
+    assert.equal(await begins('eve', [NOTE]), 'begun')
+    // Two places that answer so: the whole address asks for it.
+    for (const place of ['kc_limited_a/1', 'kc_limited_b/1'])
+      assert.equal(await ordinary('eve', place), 'sent')
+    const arrived = seen.length
+    assert.match(await ordinary('eve', NOTE.join('/')), /BrokerThrottled/)
+    assert.equal(seen.length, arrived)
+    assert.equal(await begins('eve', [NOTE]), 'no_room')
+    assert.match(whyNoTurn('no_room'), /too many of them/)
   })
 
   test('a change that the scan cannot note down does not leave, and no proof waits for it', async t => {

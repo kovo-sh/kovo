@@ -35,7 +35,8 @@ import {
 } from '../egress/lab-firestore-turns.ts'
 import type { BrokerHttpRequest, Grant, RequestBroker } from '../transport/broker.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { BrokerCircuitOpen } from '../transport/broker-errors.ts'
+import type { SlotRefusal } from '../transport/broker-errors.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { isBrokerDenied } from '../transport/broker-denial.ts'
 import type { PlainWrite } from '../transport/broker-exchange-hop-custody.ts'
 import { egressRefusalReasonCode } from '../transport/live-egress-judge.ts'
@@ -126,12 +127,22 @@ function whyRefused(error: unknown, signal: AbortSignal): WhyNoTurn {
   if (signal.aborted) return 'over'
   if (error instanceof OriginQuiesceError) return whyNoData(error)
   if (error instanceof KillSwitchTrippedError) return 'stopped'
-  if (error instanceof BrokerCircuitOpen) return 'no_room'
   if (!isBrokerDenied(error)) return 'not_allowed'
   const { reasonCode } = error
   if (reasonCode === egressRefusalReasonCode({ code: 'live_principal_write' }))
     return 'shared_account'
   return isCustodyDenialCode(reasonCode) ? whyShielded(reasonCode) : 'not_allowed'
+}
+
+/** Why the address takes no more requests for now: too many errors, or too many requests. */
+function whyNoSlot({ kind }: SlotRefusal): WhyNoTurn {
+  switch (kind) {
+    case 'circuit_open':
+    case 'throttled':
+      return 'no_room'
+    default:
+      return assertNever(kind, 'SlotRefusal')
+  }
 }
 
 /** What the change would have done to the accounts of the scan. */
@@ -165,14 +176,21 @@ async function markedTurn(
   commit: URL,
   signal: AbortSignal,
   cut: () => void,
-  enter: (mark: Pick<BrowserHopDispatch, 'chargeUnrecorded'>) => Promise<() => void>,
+  enter: (
+    mark: Pick<BrowserHopDispatch, 'chargeUnrecorded'>,
+  ) => Promise<Result<() => void, SlotRefusal>>,
 ): Promise<ChangeTurn> {
   const mark = openBrowserHopDispatch({
     ...{ grant, url: commit, method: 'POST', assetHydration: false },
     universe: { kind: 'canonical' },
   })
   try {
-    const leave = await enter(mark)
+    const entered = await enter(mark)
+    if (isErr(entered)) {
+      mark.settle()
+      return refused(signal.aborted ? 'over' : whyNoSlot(entered.error))
+    }
+    const leave = entered.value
     mark.onQuiesceAdmitted()
     const run = runId === undefined ? {} : { runId }
     const forget = broker.untilRunEnds(run, grant, cut)
@@ -225,14 +243,18 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
       const { takesSlot } = await broker.admitPageWrite(asked, changes, grant, signal)
       const leave = await broker.enterPageWrite(asked, grant, signal)
       try {
-        await takesSlot()
+        const slot = await takesSlot()
+        if (isErr(slot)) {
+          leave()
+          return slot
+        }
         mark.chargeUnrecorded()
         visit.onLeaving({
           ...{ url: commit, method: 'POST', headers: asRawCallerHeaders(headers) },
           ...{ body: { kind: 'text', text: body }, resourceType: 'fetch' },
           ...{ persona: persona ?? null, sentAtMs: Date.now() },
         })
-        return leave
+        return ok(leave)
       } catch (error) {
         leave()
         throw error
@@ -260,13 +282,13 @@ export function runSignInTurns({
       if (commit === null) return OUTSIDE_SCAN.begin(change, signal, cut)
       return markedTurn({ broker, grant, runId }, commit, signal, cut, async () => {
         const leavesAtOnce = (): boolean => requestAsks.aborted && !signal.aborted
-        if (leavesAtOnce()) return () => undefined
+        if (leavesAtOnce()) return ok(() => undefined)
         const waits = AbortSignal.any([signal, requestAsks])
         try {
-          return await broker.enterPageWrite({ origin: commit.origin, runId }, grant, waits)
+          return ok(await broker.enterPageWrite({ origin: commit.origin, runId }, grant, waits))
         } catch (error) {
           const isLetGo = error instanceof OriginQuiesceError && error.code === 'aborted'
-          if (isLetGo && leavesAtOnce()) return () => undefined
+          if (isLetGo && leavesAtOnce()) return ok(() => undefined)
           throw error
         }
       })

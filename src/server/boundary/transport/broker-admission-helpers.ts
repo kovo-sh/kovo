@@ -32,6 +32,7 @@ import {
   routeScopeLabel,
   routeScopeTemplate,
 } from './broker-types.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import type { Grant } from './broker.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { originRecoveryGates, type OriginRecoveryGate } from './run-keyed-feed.ts'
@@ -253,24 +254,25 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   }
 
   /**
-   * Origin breaker admission (pre-wire, zero bytes left: `wire: 'unsent'`): refused while it cools down, and while its
+   * Origin breaker admission (pre-wire, zero bytes left): refused while it cools down, and while its
    * single half-open probe is in flight, so siblings re-admit after the probe instead of stampeding the origin.
    */
-  protected assertOriginAdmissible(origin: string, state: OriginHealth): void {
-    if (state.openReason === undefined) return
-    if (state.openUntil === undefined || this.now() < state.openUntil)
-      throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
-    if (this.halfOpenProbes.has(state))
-      throw new BrokerCircuitOpen(
-        origin,
-        `${state.openReason} (half-open probe in flight)`,
-        'unsent',
-      )
+  private originRefusal(origin: string, state: OriginHealth): SlotRefusal | null {
+    const { openReason, openUntil } = state
+    if (openReason === undefined) return null
+    const refusedBy = (reason: string): SlotRefusal => ({
+      ...{ kind: 'circuit_open', origin, reason },
+      covers: { scope: 'origin', recovery: 'transient' },
+    })
+    if (openUntil === undefined || this.now() < openUntil) return refusedBy(openReason)
+    return this.halfOpenProbes.has(state)
+      ? refusedBy(`${openReason} (half-open probe in flight)`)
+      : null
   }
 
   /**
    * Claim the expired breaker's single half-open probe for the slot being granted (call right after
-   * `assertOriginAdmissible`, no await in between); returns the slot-settle release (a no-op on a closed breaker).
+   * `circuitRefusal`, no await in between); returns the slot-settle release (a no-op on a closed breaker).
    */
   protected claimHalfOpenProbe(state: OriginHealth): () => void {
     if (state.openReason === undefined) return () => {}
@@ -419,16 +421,24 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     return throttleBackoffMs(consecutiveOpens, base, max)
   }
 
-  /** `lane` holds the route's breaker state; `origin` is what the refusal names. */
-  protected assertRouteCircuit(origin: string, route: RouteScope, lane: string): void {
-    if (!this.isRouteCircuitOpen(lane, route)) return
-    throw new BrokerCircuitOpen(
-      origin,
-      `Route ${routeScopeLabel(route)} tripped its 5xx circuit; half-open retry pending.`,
-      'unsent',
-      'route',
-      routeScopeTemplate(route),
-    )
+  /**
+   * The open circuit that keeps a hop from leaving: the origin's (`state`), else its route's (`lane` holds that state).
+   * `origin` is what the refusal names.
+   */
+  protected circuitRefusal(
+    origin: string,
+    state: OriginHealth,
+    route: RouteScope | undefined,
+    lane: string,
+  ): SlotRefusal | null {
+    const refusal = this.originRefusal(origin, state)
+    if (refusal !== null || route === undefined || !this.isRouteCircuitOpen(lane, route))
+      return refusal
+    return {
+      ...{ kind: 'circuit_open', origin },
+      reason: `Route ${routeScopeLabel(route)} tripped its 5xx circuit; half-open retry pending.`,
+      covers: { scope: 'route', routeTemplate: routeScopeTemplate(route) },
+    }
   }
 
   /** Open one route circuit (exponential half-open cooldown) and throw a route-scoped `BrokerCircuitOpen`. */
@@ -512,7 +522,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     // failure after the half-open expiry may re-open, so one dead burst never reads as a lost origin.
     const openReason = state.openReason
     if (openReason !== undefined && state.openUntil !== undefined && now < state.openUntil)
-      throw circuitOpenWithWireTruth(origin, openReason, meta.err)
+      throw trippedCircuit(origin, openReason, meta.err)
     state.openReason = reason
     state.consecutiveOpens += 1
     state.backoffMs = this.cooldownMs(state.consecutiveOpens)
@@ -534,7 +544,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       },
       meta.storage,
     )
-    throw circuitOpenWithWireTruth(origin, reason, meta.err)
+    throw trippedCircuit(origin, reason, meta.err)
   }
 
   protected recordRouteStatus(
@@ -634,14 +644,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
 }
 
 /**
- * The origin open a failed exchange surfaces, keeping its wire truth: a connect refusal (`unconnected`: zero bytes of
- * this hop left) is `unsent` and carries the refusal as its `cause` (the seam re-admits a single-hop request on it even
- * after the pipeline stamps a dispatched exchange `sent`); a 5xx status or a post-write reset / broken pipe / timeout
- * stays `sent` (the target may have acted: never auto-resent).
+ * The origin open a dispatched exchange surfaces: always `sent` (after a 5xx status or a post-write reset / broken pipe /
+ * timeout the target may have acted: never auto-resent). A connect refusal (`unconnected`: zero bytes of this hop left)
+ * rides along as its `cause`, on which the seam re-admits a single-hop request.
  */
-function circuitOpenWithWireTruth(origin: string, reason: string, err: unknown): BrokerCircuitOpen {
-  if (socketLossOf(err) !== 'unconnected') return new BrokerCircuitOpen(origin, reason, 'sent')
-  const open = new BrokerCircuitOpen(origin, reason, 'unsent')
-  open.cause = err
+function trippedCircuit(origin: string, reason: string, err: unknown): BrokerCircuitOpen {
+  const open = new BrokerCircuitOpen(origin, reason, 'sent')
+  if (socketLossOf(err) === 'unconnected') open.cause = err
   return open
 }
