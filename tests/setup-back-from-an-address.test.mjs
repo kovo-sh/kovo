@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import test from 'node:test'
-import { gitTopLevel } from '../packages/cli/src/app-pick.mjs'
+import { gitTopLevel, listCandidates, resolveChoice } from '../packages/cli/src/app-pick.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { recordStartedLab } from './helpers/started-lab.mjs'
@@ -137,4 +137,82 @@ test('a lab the user booted with `kovo lab boot` is trusted when setup is then t
   assert.equal(booted.envelope.status, 'ok', booted.stdout)
   const told = await h.run(b, 5, ...SETUP, '--app-folder', b)
   assert.equal(told.data.complete, true, told.data.message)
+})
+
+const FULL = [...SETUP, '--full']
+
+/** Setup had finished on an address, as an older Kovo did; the real app pick runs. */
+async function onAddress(t) {
+  const h = harness(t)
+  mkdirSync(join(h.repo, '.git'))
+  const done = await h.cli([...FULL, '--app-folder', h.repo])
+  assert.equal(done.data.complete, true, done.stdout)
+  Object.assign(h.setup, { gitTopLevel, listCandidates, resolveChoice })
+  const state = () => JSON.parse(readFileSync(h.stateFile, 'utf8'))
+  writeFileSync(
+    h.stateFile,
+    JSON.stringify({ ...state(), app: { kind: 'url', url: 'http://localhost:3000' } }),
+    { mode: 0o600 },
+  )
+  return { ...h, read: state }
+}
+
+test('a folder that setup refused is not tried again: the next plain setup asks which app, with the current repository', async t => {
+  const h = await onAddress(t)
+  const typo = await h.cli([...FULL, '--app-folder', join(h.repo, 'no-such-folder')])
+  assert.equal(typo.envelope.status, 'needs_human', typo.stdout)
+  assert.match(typo.data.message, /is not a folder/)
+  const next = await h.cli(FULL)
+  assert.match(next.data.message, /Which app should Kovo test\?/, next.data.message)
+  assert.doesNotMatch(next.data.message, /no-such-folder/)
+})
+
+test('a folder refused in this terminal: the next `kovo setup` opens the menu', async t => {
+  const h = await onAddress(t)
+  await h.cli(['setup', '--skip-model-key', '--app-folder', join(h.repo, 'no-such-folder')])
+  let asked = 0
+  h.setup.ask = async () => (asked++, '1')
+  const next = await h.cli(['setup', '--skip-model-key'])
+  assert.ok(asked > 0, next.stderr + next.stdout)
+})
+
+test('status does not ask for the app again once it is chosen, when Kovo could not start in that call', async t => {
+  const h = await onAddress(t)
+  const { checkHealth, startStack } = h.setup
+  h.setup.checkHealth = async () => ({ ok: false, status: 0 })
+  h.setup.startStack = async () => {
+    throw new Error('Docker is not running')
+  }
+  const told = await h.cli([...FULL, '--app-folder', h.repo])
+  assert.notEqual(told.data.complete, true, told.stdout)
+  Object.assign(h.setup, { checkHealth, startStack })
+  const status = await h.cli(['status', '--json', '--full'])
+  assert.doesNotMatch(
+    status.stdout,
+    /Which app should Kovo test/,
+    JSON.stringify([h.read().app, status.data.next]),
+  )
+})
+
+test('a lab booted in another terminal while the menu waits stays trusted', async t => {
+  const h = await onAddress(t)
+  const file = join(h.repo, '.kovo', 'lab.compose.yml')
+  mkdirSync(join(h.repo, '.kovo'))
+  writeFileSync(file, 'services: {}\n')
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(file, later, later)
+  const now = () => Date.now() + 120_000
+  const asked = []
+  let noted
+  h.setup.ask = async question => {
+    asked.push(question)
+    if (asked.length > 1) return '1'
+    const booted = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { now })
+    assert.equal(booted.envelope.status, 'ok', booted.stdout)
+    noted = h.read().labBoots
+    return '1'
+  }
+  await h.cli(['setup', '--skip-model-key'], { now })
+  assert.ok(noted?.[h.repo], 'the boot was noted')
+  assert.doesNotMatch(asked.join('\n'), /the lab has not started with them yet/)
 })

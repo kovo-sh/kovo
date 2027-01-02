@@ -598,15 +598,15 @@ function reopenWithLab(state, first) {
  * @param {SetupState} state @param {SetupApp} app @param {number} nowMs @returns {SetupState}
  */
 export function withOtherApp(state, app, nowMs) {
-  const { labBootedAt: _, hadAddress: __, leftLabs = [], labBoots: before = {}, ...rest } = state
+  const { labBootedAt: _, hadAddress: __, namedApp: ___, leftLabs = [], labBoots: before = {}, ...rest } = state
   const last = lastLabBoot(state).steps.lab_boot
   const labBoots = state.app === null || last.status !== 'done' ? before : { ...before, [state.app.path]: last.at }
   const labBootedAt = labBoots[app.path]
   const paths = [...leftLabs, ...(state.app === null ? [] : [state.app.path])]
   const left = [...new Set(paths)].filter(path => path !== app.path)
   /** @type {SetupState['steps']} */
-  const steps = { ...state.steps, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
-  if (isPassed(steps.app)) steps.app = { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
+  const steps = { ...state.steps, app: { status: 'pending' }, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
+  if (isPassed(state.steps.app)) steps.app = { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
   return {
     ...rest,
     app,

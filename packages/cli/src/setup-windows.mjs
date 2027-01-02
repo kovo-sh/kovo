@@ -313,7 +313,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
     show('app', true)
     const pick = await pickNamedApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, state, flags, deps, interactive)
     if (pick.kind === 'selected') {
-      state = withOtherApp(state, pick.app, ctx.now())
+      state = withOtherApp(loadSetupState(home, ctx.now()), pick.app, ctx.now())
       saveSetupState(home, state)
     } else {
       asks.push(pick.reason)

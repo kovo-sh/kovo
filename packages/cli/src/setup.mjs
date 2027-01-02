@@ -533,6 +533,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (requestedApp !== undefined && (state.app !== null || state.hadAddress)) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {
+      // Not what the next plain call should try again.
+      const { namedApp: _, ...unnamed } = state
+      if (state.namedApp !== undefined) saveSetupState(home, (state = unnamed))
       const still = `${change.reason} Nothing was changed.`
       return emit('needs_human', still, { ...dataOf(state), candidates: change.candidates }, change.fixes)
     }
@@ -868,7 +871,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         // Once: a later call finds the app chosen.
         if (state.app === null && result.kind === 'selected') {
           tell(await deps.appDriveNote(local, result.app.path))
-          saveSetupState(home, (state = withOtherApp(state, result.app, ctx.now())))
+          // Read again: a menu can wait long, and `kovo lab boot` in another terminal notes its boot meanwhile.
+          saveSetupState(home, (state = withOtherApp(loadSetupState(home, ctx.now()), result.app, ctx.now())))
         }
         outcome =
           result.kind === 'selected'
