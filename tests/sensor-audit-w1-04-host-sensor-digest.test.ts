@@ -68,10 +68,7 @@ function browserOf(page: 'reflects' | 'escapes'): ScopedBrowserRuntime {
             },
     } satisfies RuntimeBrowserVisitResult
   }
-  return withRenderedLivePages({
-    visitPage,
-    runSession: async () => assert.fail('no page of these rounds is driven'),
-  })
+  return withRenderedLivePages({ visitPage })
 }
 
 const browserPort = (page: 'reflects' | 'escapes'): LoopbackProveHostPorts['browserPort'] => {
