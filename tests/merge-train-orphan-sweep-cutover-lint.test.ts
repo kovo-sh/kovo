@@ -208,7 +208,6 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
     lease: null,
     mergePriority: 'normal' as never,
     criticalReason: null,
-    openP0: null,
   }
   const [plain] = orphanDispatchManifest({ ...base, kernel: false }).jobs
   assert.equal('model' in plain, false)
@@ -216,37 +215,6 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
   const [kern] = orphanDispatchManifest({ ...base, kernel: true }).jobs
   assert.equal((kern as { model?: string }).model, 'opus')
   assert.equal((kern as { allowKernel?: boolean }).allowKernel, true)
-})
-
-test('the repair of an open post-merge P0 fix names its repeat-patch exemption; a review id alone never does', t => {
-  const finding = (status: 'open' | 'overridden'): LedgerRecord => ({
-    kind: 'finding',
-    id: 'pmr-1',
-    reviewId: 'rv-1',
-    severity: 'P0',
-    ruleId: 'R1',
-    file: 'src/new.ts',
-    line: 1,
-    edge: null,
-    proof: 'synthetic',
-    branch: null,
-    blame: 'synthetic',
-    landed: [],
-    base: 'a',
-    head: 'b',
-    status,
-    ts: '2026-12-26T02:00:00.000Z',
-  })
-  const exemption = (claimed: readonly string[], status: 'open' | 'overridden') => {
-    const f = fixture(t, claimed)
-    appendLedger(ledgerPath(f.state), [finding(status)])
-    assert.equal(f.sweep([]).length, 1, f.says.join('\n'))
-    const [job] = JSON.parse(readFileSync(f.launches[0].args[1], 'utf8')).jobs
-    return [job.emergency, job.emergencyRef]
-  }
-  assert.deepEqual(exemption(['rv-1', 'pmr-1'], 'open'), ['post-merge-p0', 'pmr-1'])
-  assert.deepEqual(exemption(['pmr-1'], 'overridden'), [undefined, undefined])
-  assert.deepEqual(exemption(['rv-1'], 'open'), [undefined, undefined])
 })
 
 test('a sweep that meets a red-main lock defers the repair: the same head is repaired once main is green', t => {

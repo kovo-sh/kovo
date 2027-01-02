@@ -7,7 +7,6 @@ import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
 import { separateFlagValue } from './dispatch-flag-value.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
-import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
@@ -39,7 +38,6 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
   '--model': 'model',
   '--effort': 'effort',
   '--mode': 'mode',
-  ...REPEAT_PATCH_FLAG_KEYS,
 }
 /** The appended job's own kernel opt-in; without one it takes the live run's. */
 const KERNEL_FLAGS: Record<string, string> = {

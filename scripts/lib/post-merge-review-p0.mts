@@ -169,10 +169,9 @@ export function p0BaseAlignment(repo: string): P0BaseAlignment {
 }
 
 /**
- * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). The node
- * always names the `post-merge-p0` emergency (ref = the `fix-p0-<id>` stream): a P0 on a twice-bugfixed `src/server/**`
- * file must still get its owner, unless that file is a kernel file (repeat-patch-tripwire.mts). Its `priority` places its worker, review and checks first
- * (pool-scheduler-priority); the merge ticket's lane stays the dispatcher's `--merge-priority`.
+ * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). Its `priority`
+ * places its worker, review and checks first (pool-scheduler-priority); the merge ticket's lane stays the dispatcher's
+ * `--merge-priority`.
  */
 export function writeP0DagManifest(
   file: string,
@@ -189,8 +188,6 @@ export function writeP0DagManifest(
     mode: 'implement',
     priority: 'critical',
     lease: [...job.lease],
-    emergency: 'post-merge-p0',
-    emergencyRef: job.stream,
   }
   writeFileSync(file, `${JSON.stringify([node], null, 2)}\n`, { mode: 0o600 })
 }
