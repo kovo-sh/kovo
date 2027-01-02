@@ -66,6 +66,8 @@ const ROUTE_ROW_DEPS = [
   // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
   'protocol-round-claim.ts',
+  // The host's own plane of a hop: whether the broker forged the probe's JWT.
+  'prove-host-hop.ts',
   // The witness kinds it re-exports, and the option keys their module words its hints with.
   'prove-block-option-shape.ts',
   'prove-sdk-misuse-hints.ts',
