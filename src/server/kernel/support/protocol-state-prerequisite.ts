@@ -11,7 +11,7 @@
  * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
-import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { decodeProtocolResponse, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
 import { partReadings } from './decoded-request-plane.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
@@ -21,6 +21,7 @@ import {
   decodeReadArm,
   envelopeReadingAdmits,
   okReading,
+  type ReadArmDecode,
   readArmBody,
   readArmServes,
   readEnvelope,
@@ -255,6 +256,28 @@ function leafDelta(b: ReadonlyMap<string, string>, a: ReadonlyMap<string, string
   return out
 }
 
+/**
+ * Every leaf of the GraphQL read `x` carries the name its schema gives the field. The restricted-field premise binds the
+ * written field to the read leaf by name, so an alias (`state: requestedState`), or a persisted id that may run another
+ * document than the one sent, would let the requester choose what the leaf proves.
+ */
+function readsOwnFieldNames<X extends PrerequisiteExchange>(x: X, av: ArmsView<X>): boolean {
+  const slots = inspectGraphqlRequestSlots({
+    method: x.method,
+    path: x.pathAndQuery,
+    headers: x.requestHeaders ?? undefined,
+    body: av.requestPayload(x),
+  })
+  return (
+    slots !== null &&
+    slots.every(
+      s =>
+        s.aliasFreeSignature === s.canonicalSignature &&
+        (s.persistedHash === null || s.registeredHash !== null),
+    )
+  )
+}
+
 export function evaluatePrerequisiteOmission<
   X extends PrerequisiteExchange,
   V,
@@ -363,7 +386,10 @@ export function evaluatePrerequisiteOmission<
     const decoded = decodeProtocolResponse(op, wire)
     return decoded.outcome === 'ok' ? decoded.dataPayload : undefined
   }
-  const readOf = (x: X) => decodeReadArm(x, H.targetOf(x)!.method === 'GET', rpcData)
+  const readOf = (x: X): ReadArmDecode => {
+    const read = decodeReadArm(x, H.targetOf(x)!.method === 'GET', rpcData)
+    return read.kind === 'rpc_read' && !readsOwnFieldNames(x, av) ? { kind: 'not_a_read' } : read
+  }
   const readArms = new Map(reads.map(([x]) => [x, readOf(x)] as const))
   if (rk.size !== 1 || [...readArms.values()].some(d => d.kind === 'not_a_read'))
     return fail('readback_not_twin')
