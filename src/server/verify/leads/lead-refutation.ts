@@ -169,9 +169,9 @@ function codeRefutationOf(
 }
 
 /**
- * A rejection's refutation. A `target_safe` premise speaks for its own claim only (`ClaimOnOperation`: a public owner anchor
- * refutes a tenancy claim, never an access-control one); an `actor_entitled` one only for its own persona's attempts, so it never
- * vetoes alone; a provenance taint or a Stage E refutation (the write never persisted) is
+ * A rejection's refutation. A `target_safe` premise speaks for its own claim only (`ClaimOnOperation`: a public owner
+ * anchor refutes a tenancy claim, never an access-control one); an `actor_entitled` one only for its own persona's
+ * attempts, so it never vetoes alone; a provenance taint or a Stage E refutation (the write never persisted) is
  * a wire / custody fact that speaks for every oracle. A claim that is no access-control question is tainted on its own
  * sink custody (a browser binding, a callback window), which says nothing about any claim. A defect of the attempt
  * itself (`attempt_defect`, `script_defect`) and a Stage E gap refute nothing (`leadHoldOf`).

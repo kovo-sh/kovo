@@ -25,9 +25,10 @@
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
  *      oracle: a family premise refutation speaks for its family, a wire / custody fact for every family. A defect of the
  *      attempt itself (`attempt_defect`, `script_defect`) drops that attempt alone (`refutationOf`), and not even that
- *      one beside a sealed effect (`selectionClassOf`). A host setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle
- *      carries no lead itself (`leadHoldOf`), but holds back no other attempt and is no refutation (`wireVetoes`). A refutation with no admissible attempt beside
- *      it is a veto too, when it shows the target safe (`RowRefutation.alone`);
+ *      one beside a sealed effect (`selectionClassOf`). A host setup gap (`tenancySetupGapOf`) never judged the claim: it
+ *      refutes nothing. A write Stage E could not settle carries no lead itself (`leadHoldOf`), but holds back no other
+ *      attempt and is no refutation (`wireVetoes`). A refutation with no admissible attempt beside it is a veto too, when
+ *      it shows the target safe (`RowRefutation.alone`);
  *   4. on an access-control / tenancy capsule (`publicServeRefutes`), no sealed anonymous 2xx served substantive data
  *      (but for a probe whose object such a refusal shows is kept back) on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
