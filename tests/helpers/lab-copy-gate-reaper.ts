@@ -11,13 +11,18 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
+import { unwrapOrThrow } from '../../src/server/core/fx/result.ts'
+import { Engine, engineError } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
 
 const [tag = '', folder = ''] = process.argv.slice(2)
 if (tag === '' || folder === '') throw new Error('the reaper needs the tag and the folder of a run')
 const engine = new Engine('/engine.sock')
-await engine.get(['version'])
+const ask = async (...[path, query]: Parameters<Engine['get']>): Promise<unknown> =>
+  unwrapOrThrow(await engine.get(path, query), engineError)
+const remove = async (...[path, query]: Parameters<Engine['remove']>): Promise<unknown> =>
+  unwrapOrThrow(await engine.remove(path, query), engineError)
+await ask(['version'])
 process.stdout.write('ready\n')
 
 let said = ''
@@ -25,7 +30,7 @@ for await (const chunk of process.stdin) said += String(chunk)
 const inOrder = said.includes('done')
 
 /** The gate goes first, or it would go on making things. */
-await engine.remove(['containers', `${tag}-gate`], { force: '1', v: '1' })
+await remove(['containers', `${tag}-gate`], { force: '1', v: '1' })
 
 const starts = [`${tag}-`]
 for (const state of readdirSync(folder)) {
@@ -43,9 +48,9 @@ type Thing = readonly ['containers' | 'networks' | 'volumes' | 'images', string]
 /** Containers first: they hold the rest. */
 async function things(): Promise<Thing[]> {
   const namesIn = async (path: readonly string[], query?: Readonly<Record<string, string>>) =>
-    asList(await engine.get(path, query)).map(asRecord)
+    asList(await ask(path, query)).map(asRecord)
   const containers = await namesIn(['containers', 'json'], { all: '1' })
-  const volumes = asList(asRecord(await engine.get(['volumes'])).Volumes).map(asRecord)
+  const volumes = asList(asRecord(await ask(['volumes'])).Volumes).map(asRecord)
   const all: Thing[] = [
     ...containers.flatMap(one =>
       asList(one.Names).map((name): Thing => ['containers', String(name).slice(1)]),
@@ -70,7 +75,7 @@ async function removeAll(): Promise<void> {
     for (const [kind, name] of left)
       try {
         const query = kind === 'containers' || kind === 'images' ? queries[kind] : {}
-        await engine.remove([kind, name], query)
+        await remove([kind, name], query)
         gone += 1
       } catch (err) {
         process.stderr.write(`${String(err)}\n`)

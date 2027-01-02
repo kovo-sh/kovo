@@ -5,9 +5,12 @@
  */
 import { randomInt } from 'node:crypto'
 import { LAB_BRIDGE_POOL_CIDR, parseDottedQuad } from '../lab/sandbox-rule-dns.ts'
-import { EngineError } from './engine.ts'
-import type { Engine } from './engine.ts'
-import { Refused, asList, asRecord, asText } from './refusal.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import type { Engine, EngineFault } from './engine.ts'
+import { asList, asRecord, asText, refused } from './refusal.ts'
+import type { Undone } from './refusal.ts'
 
 /** Sixteen addresses, as the smallest lab has: a copy uses three, and the engine keeps three. */
 const BLOCK_PREFIX = 28
@@ -57,44 +60,56 @@ export async function makeClosedNetwork(
   engine: Engine,
   name: string,
   Labels: Readonly<Record<string, string>>,
-): Promise<void> {
-  const freeNow = async (): Promise<string[]> => freeBlocks(asList(await engine.get(['networks'])))
+): Promise<Result<void, EngineFault>> {
+  const freeNow = async (): Promise<Result<string[], EngineFault>> =>
+    mapResult(await engine.get(['networks']), all => freeBlocks(asList(all)))
   // None of these is drawn again, so this ends.
   const taken = new Set<string>()
-  for (let free = await freeNow(); ;) {
+  const first = await freeNow()
+  if (isErr(first)) return first
+  for (let free = first.value; ;) {
     if (free.length === 0) throw new Error('no block of the lab bridge pool is free')
     const Subnet = free[randomInt(free.length)] ?? ''
-    try {
-      await engine.post(['networks', 'create'], {
-        ...{ Name: name, Driver: 'bridge', Internal: true, EnableIPv6: false },
-        Labels,
-        Options: { [NO_HOST_ADDRESS]: 'true' },
-        IPAM: { Config: [{ Subnet }] },
-      })
-      return
-    } catch (err) {
-      const freeAgain = await freeNow()
-      // Another network may have taken the block meanwhile; anything else would happen again.
-      if (!(err instanceof EngineError)) throw err
-      if (freeAgain.includes(Subnet) && !err.message.includes(BLOCK_TAKEN)) throw err
-      taken.add(Subnet)
-      free = freeAgain.filter(block => !taken.has(block))
+    const made = await engine.post(['networks', 'create'], {
+      ...{ Name: name, Driver: 'bridge', Internal: true, EnableIPv6: false },
+      Labels,
+      Options: { [NO_HOST_ADDRESS]: 'true' },
+      IPAM: { Config: [{ Subnet }] },
+    })
+    if (!isErr(made)) return ok(undefined)
+    switch (made.error.kind) {
+      case 'unanswered':
+        return made
+      case 'said_no':
+      case 'missing':
+        break
+      default:
+        return assertNever(made.error)
     }
+    const freeAgain = await freeNow()
+    if (isErr(freeAgain)) return freeAgain
+    // Another network may have taken the block meanwhile; anything else would happen again.
+    if (freeAgain.value.includes(Subnet) && !made.error.said.includes(BLOCK_TAKEN)) return made
+    taken.add(Subnet)
+    free = freeAgain.value.filter(block => !taken.has(block))
   }
 }
 
 /** Refuses a network that the engine did not make as {@link makeClosedNetwork} asked, before anything is on it. */
-export async function proveClosed(engine: Engine, name: string): Promise<void> {
-  const net = asRecord(await engine.get(['networks', name]))
+export async function proveClosed(engine: Engine, name: string): Promise<Result<void, Undone>> {
+  const seen = await engine.get(['networks', name])
+  if (isErr(seen)) return seen
+  const net = asRecord(seen.value)
   const closed =
     net.Driver === 'bridge' &&
     net.Internal === true &&
     net.EnableIPv6 === false &&
     asRecord(net.Options)[NO_HOST_ADDRESS] === 'true' &&
     Object.keys(asRecord(net.Containers)).length === 0
-  if (!closed)
-    throw new Refused(
-      'network_not_closed',
-      'The container engine did not close the network of the copy off, so no app was started on it.',
-    )
+  return closed
+    ? ok(undefined)
+    : refused(
+        'network_not_closed',
+        'The container engine did not close the network of the copy off, so no app was started on it.',
+      )
 }

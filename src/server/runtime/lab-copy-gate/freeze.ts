@@ -11,6 +11,9 @@
  */
 import { posix } from 'node:path'
 import type { FrozenId, LabCopyAnswer, LabName } from '../../../domain/lab-copies.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { flatMapResult, isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Err, Result } from '../../core/fx/result.ts'
 import {
   answering,
   flushServer,
@@ -19,22 +22,25 @@ import {
   serverDigest,
   serverEngineOf,
   serverLoginsOf,
-  sqliteCheckOf,
+  sqliteCheckCommand,
+  sqliteCheckIn,
   unlessLocked,
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
 import { measuring } from './engine.ts'
+import type { EngineFault, TreeCopy } from './engine.ts'
 import { appFolderVolumeOf, containersOf } from './lab-record.ts'
 import type { RecordedLab } from './lab-record.ts'
 import { isUnder, named, originalOf, runOf, stateOf } from './original.ts'
-import type { Original, OriginalMount } from './original.ts'
-import { Refused, asList, asRecord, asText } from './refusal.ts'
+import type { Original, OriginalMount, Part } from './original.ts'
+import { asList, asRecord, asText, refused } from './refusal.ts'
+import type { Undone } from './refusal.ts'
 import { bytesOf, demandDisk, demandMemory } from './room.ts'
 import type { Room } from './room.ts'
 import { databasesOf, inReader, namesUnsafeJournal, ownSqliteFiles } from './sqlite-files.ts'
 import type { AppMount, SqliteFile } from './sqlite-files.ts'
 import { sqliteFilesIn } from './tar-files.ts'
-import { keptFolder } from './workshop.ts'
+import { keptFolder, settled } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
 /** One mounted file or folder of the lab, once however many containers mount it. */
@@ -77,6 +83,13 @@ export interface Frozen {
   readonly memoryBytes: number
 }
 
+/** What was taken of a lab while it stood still. */
+interface Cut {
+  readonly digest: string
+  readonly copied: readonly TreeCopy[]
+  readonly images: readonly string[]
+}
+
 const OF_THE_LAB =
   "The lab's database does not answer Kovo's questions with the login the lab gives it."
 
@@ -101,19 +114,21 @@ async function volumeKind(
   { engine }: Workshop,
   lab: LabName,
   volume: string,
-): Promise<'data' | 'app_folder'> {
-  const { Driver, Options } = asRecord(await engine.get(['volumes', volume]))
+): Promise<Result<'data' | 'app_folder', Undone>> {
+  const seen = await engine.get(['volumes', volume])
+  if (isErr(seen)) return seen
+  const { Driver, Options } = asRecord(seen.value)
   const options = asRecord(Options)
   if (Driver === 'local' && volume === appFolderVolumeOf(lab) && bindsFolder(options))
-    return 'app_folder'
+    return ok('app_folder')
   if (options.type === 'tmpfs')
-    throw new Refused('data_in_memory', 'The lab keeps data in a volume that is only in memory.')
+    return refused('data_in_memory', 'The lab keeps data in a volume that is only in memory.')
   if (Driver !== 'local' || Object.keys(options).length > 0)
-    throw new Refused(
+    return refused(
       'data_on_host_path',
       'The lab keeps data in a volume that is a folder of the computer or lies outside it.',
     )
-  return 'data'
+  return ok('data')
 }
 
 /** Refuses a volume that a container outside the lab writes to, or could at any moment. */
@@ -121,29 +136,36 @@ async function checkWriters(
   { engine }: Workshop,
   volume: string,
   lab: ReadonlySet<string>,
-): Promise<void> {
+): Promise<Result<void, Undone>> {
   const status = ['running', 'paused', 'restarting']
   const filters = JSON.stringify({ volume: [volume], status })
-  const users = asList(await engine.get(['containers', 'json'], { filters })).map(asRecord)
+  const listed = await engine.get(['containers', 'json'], { filters })
+  if (isErr(listed)) return listed
+  const users = asList(listed.value).map(asRecord)
   const writes = (raw: unknown): boolean => {
     const { Name, RW } = asRecord(raw)
     return Name === volume && RW !== false
   }
-  if (users.some(user => !lab.has(asText(user.Id)) && asList(user.Mounts).some(writes)))
-    throw new Refused(
-      'shared_with_another_container',
-      'A container outside the lab writes to the data of the lab, so a pause does not hold it still.',
-    )
+  return users.some(user => !lab.has(asText(user.Id)) && asList(user.Mounts).some(writes))
+    ? refused(
+        'shared_with_another_container',
+        'A container outside the lab writes to the data of the lab, so a pause does not hold it still.',
+      )
+    : ok(undefined)
 }
 
 /** What a container uses, without the file contents the kernel would give up at once. */
-async function memoryOf({ engine }: Workshop, container: string): Promise<number> {
+async function memoryOf(
+  { engine }: Workshop,
+  container: string,
+): Promise<Result<number, EngineFault>> {
   const query = { stream: 'false', 'one-shot': 'true' }
-  const answer = asRecord(await engine.get(['containers', container, 'stats'], query))
-  const { usage, stats } = asRecord(answer.memory_stats)
+  const answer = await engine.get(['containers', container, 'stats'], query)
+  if (isErr(answer)) return answer
+  const { usage, stats } = asRecord(asRecord(answer.value).memory_stats)
   const { inactive_file: spare } = asRecord(stats)
   if (typeof usage !== 'number') throw new Error('the engine names no memory use of a container')
-  return usage - (typeof spare === 'number' ? spare : 0)
+  return ok(usage - (typeof spare === 'number' ? spare : 0))
 }
 
 /** Kovo's Firebase sign-in service in a lab (`packages/cli/src/lab-firebase-names.mjs`, which the server image does not have). */
@@ -152,15 +174,43 @@ const FIREBASE_SERVICE = 'kovo-firebase'
 /**
  * Why a lab that runs `services` beside its app has no copies. The label only picks the words: the lab is refused either way.
  */
-async function otherService({ engine }: Workshop, services: readonly string[]): Promise<Refused> {
+async function otherService(
+  { engine }: Workshop,
+  services: readonly string[],
+): Promise<Err<Undone>> {
   const filters = JSON.stringify({ label: [`com.docker.compose.service=${FIREBASE_SERVICE}`] })
-  const found = asList(await engine.get(['containers', 'json'], { filters })).map(asRecord)
-  return new Refused(
+  const found = await engine.get(['containers', 'json'], { filters })
+  if (isErr(found)) return found
+  return refused(
     'other_service',
-    found.some(({ Id }) => services.includes(asText(Id)))
+    asList(found.value)
+      .map(asRecord)
+      .some(({ Id }) => services.includes(asText(Id)))
       ? "The lab runs Kovo's Firebase sign-in service, which Kovo cannot copy yet. Without it the app of a copy could check no sign-in."
       : 'The lab runs something beside one app and one database that Kovo can copy.',
   )
+}
+
+/** The first of `logins` the database answers to, with the folder it keeps its data in. */
+async function opening(
+  shop: Workshop,
+  container: string,
+  [as, next, ...rest]: readonly [ServerLogin, ...ServerLogin[]],
+  signal: AbortSignal,
+): Promise<Result<{ readonly as: ServerLogin; readonly folder: string }, Undone>> {
+  const ask = () => serverDataFolder(shop.engine, container, as, signal)
+  const folder = await answering(ask, OF_THE_LAB, shop.log, signal)
+  if (!isErr(folder)) return ok({ as, folder: posix.normalize(folder.value) })
+  switch (folder.error.kind) {
+    case 'refused':
+      return next === undefined ? folder : opening(shop, container, [next, ...rest], signal)
+    case 'said_no':
+    case 'missing':
+    case 'unanswered':
+      return folder
+    default:
+      return assertNever(folder.error)
+  }
 }
 
 /** `turns`: called when the lab begins to stand still, and when it goes on. */
@@ -171,23 +221,35 @@ export async function freeze(
   room: Room,
   signal: AbortSignal,
   turns: () => void,
-): Promise<{ readonly frozen: Frozen; readonly answer: LabCopyAnswer }> {
+): Promise<Result<{ readonly frozen: Frozen; readonly answer: LabCopyAnswer }, Undone>> {
   const { engine } = shop
   const owner: Owner = { lab: recorded.lab, id }
   const [service, ...more] = recorded.services
-  if (more.length > 0) throw await otherService(shop, recorded.services)
+  if (more.length > 0) return otherService(shop, recorded.services)
 
-  const inspected = async (container: string): Promise<unknown> => {
+  const inspected = async (container: string): Promise<Result<unknown, Undone>> => {
     const doc = await engine.get(['containers', container, 'json'])
-    const { running, paused } = stateOf(doc)
+    if (isErr(doc)) return doc
+    const { running, paused } = stateOf(doc.value)
     if (running && !paused) return doc
-    throw new Refused('lab_not_running', 'A container of the lab is stopped or paused.')
+    return refused('lab_not_running', 'A container of the lab is stopped or paused.')
   }
-  const app = originalOf(await inspected(recorded.app.container), 'app')
-  const server = service === undefined ? null : originalOf(await inspected(service), 'database')
+  const originalIn = async (container: string, part: Part): Promise<Result<Original, Undone>> =>
+    flatMapResult(await inspected(container), (doc): Result<Original, Undone> =>
+      originalOf(doc, part),
+    )
+  const ofApp = await originalIn(recorded.app.container, 'app')
+  if (isErr(ofApp)) return ofApp
+  const app = ofApp.value
+  const ofServer = service === undefined ? ok(null) : await originalIn(service, 'database')
+  if (isErr(ofServer)) return ofServer
+  const server = ofServer.value
   const kind = server === null ? null : serverEngineOf(server.env)
-  if (server !== null && kind === null) throw await otherService(shop, recorded.services)
-  for (const container of recorded.kovo) await inspected(container)
+  if (server !== null && kind === null) return otherService(shop, recorded.services)
+  for (const container of recorded.kovo) {
+    const doc = await inspected(container)
+    if (isErr(doc)) return doc
+  }
 
   const originals = server === null ? [app] : [app, server]
   const all = new Set(containersOf(recorded))
@@ -197,11 +259,13 @@ export async function freeze(
     for (const mount of original.mounts) {
       if (mount.kind === 'volume') {
         const kind = await volumeKind(shop, recorded.lab, mount.volume)
-        if (kind === 'data') {
-          await checkWriters(shop, mount.volume, all)
+        if (isErr(kind)) return kind
+        if (kind.value === 'data') {
+          const alone = await checkWriters(shop, mount.volume, all)
+          if (isErr(alone)) return alone
           shared.add(mount.volume)
         } else if (!mount.readOnly)
-          throw new Refused(
+          return refused(
             'data_on_host_path',
             `${named(original.part)} may write to the app's own folder on the computer, or to a path in it. ` +
               'In the lab file, mount that path read-only, and use a named volume for what is written.',
@@ -215,64 +279,73 @@ export async function freeze(
 
   let login: { readonly server: Original; readonly as: ServerLogin } | null = null
   if (server !== null && kind !== null) {
-    let refused: unknown = null
-    for (const as of await serverLoginsOf(engine, server, kind, signal)) {
-      const ask = () => serverDataFolder(engine, server.id, as, signal)
-      let folder: string
-      try {
-        folder = posix.normalize(await answering(ask, OF_THE_LAB, shop.log, signal))
-      } catch (err) {
-        signal.throwIfAborted()
-        refused = err
-        continue
-      }
-      if (server.inMemory.some(place => isUnder(folder, place)))
-        throw new Refused('data_in_memory', 'The database keeps its data only in memory.')
-      login = { server, as }
-      break
-    }
-    if (login === null) throw refused
-    if (!seesEveryDatabase(login.as))
-      throw new Refused(
+    const logins = await serverLoginsOf(engine, server, kind, signal)
+    if (isErr(logins)) return logins
+    const open = await opening(shop, server.id, logins.value, signal)
+    if (isErr(open)) return open
+    const { as, folder } = open.value
+    if (server.inMemory.some(place => isUnder(folder, place)))
+      return refused('data_in_memory', 'The database keeps its data only in memory.')
+    login = { server, as }
+    if (!seesEveryDatabase(as))
+      return refused(
         'data_not_all_visible',
         'The lab names no database login that sees everything, so Kovo cannot check a copy of it. Name the root password.',
       )
   }
   let memoryBytes = 0
-  for (const original of originals) memoryBytes += await memoryOf(shop, original.id)
+  for (const original of originals) {
+    const used = await memoryOf(shop, original.id)
+    if (isErr(used)) return used
+    memoryBytes += used.value
+  }
   // What a copy will ask for. Without it nothing could run on the frozen data, so the lab need not stand still for that.
-  demandMemory(room, memoryBytes)
+  const memory = demandMemory(room, memoryBytes)
+  if (isErr(memory)) return memory
   let diskBytes = 0
   for (const original of originals) {
     const from = [...trees.values()].filter(tree => tree.from.container === original.id)
     const folders = from.map(tree => tree.from.path)
-    diskBytes += await bytesOf(shop, owner, original, folders, signal)
+    const bytes = await bytesOf(shop, owner, original, folders, signal)
+    if (isErr(bytes)) return bytes
+    diskBytes += bytes.value
   }
-  demandDisk(room, diskBytes)
+  const disk = demandDisk(room, diskBytes)
+  if (isErr(disk)) return disk
 
   const volumes: string[] = []
-  for (const at of [...trees.keys()].keys()) volumes.push(await shop.volume(owner, `data${at}`))
-  const keeper = await shop.keeper(owner, volumes)
+  for (const at of [...trees.keys()].keys()) {
+    const volume = await shop.volume(owner, `data${at}`)
+    if (isErr(volume)) return volume
+    volumes.push(volume.value)
+  }
+  const kept = await shop.keeper(owner, volumes)
+  if (isErr(kept)) return kept
+  const keeper = kept.value
   signal.throwIfAborted()
 
   const before = performance.now()
   turns()
-  const standing = shop.whilePaused([...all], signal, async pause => {
-    await pause([...all].filter(container => container !== service))
+  const standing = shop.whilePaused<Cut, Undone>([...all], signal, async pause => {
+    const quiet = await pause([...all].filter(container => container !== service))
+    if (isErr(quiet)) return quiet
     let digest = ''
     if (login !== null) {
       const { server: from, as } = login
-      digest = await answering(
+      const counted = await answering(
         () =>
           unlessLocked(engine, from.id, as, signal, async within => {
-            await flushServer(engine, from.id, as, within)
-            return serverDigest(engine, from.id, as, within)
+            const flushed = await flushServer(engine, from.id, as, within)
+            return isErr(flushed) ? flushed : serverDigest(engine, from.id, as, within)
           }),
         OF_THE_LAB,
         shop.log,
         signal,
       )
-      await pause([from.id])
+      if (isErr(counted)) return counted
+      digest = counted.value
+      const still = await pause([from.id])
+      if (isErr(still)) return still
     }
     const copying = [...trees.values()].map(({ from }, at) =>
       engine.copyTree(from, { container: keeper, dir: keptFolder(at) }, signal),
@@ -280,18 +353,26 @@ export async function freeze(
     // A database's lock files or an app's cache: something in a container's own files always changed.
     const imaging = originals.map(({ part, id: container }) => shop.imageOf(owner, part, container))
     await Promise.allSettled([...copying, ...imaging])
-    const copied = await Promise.all(copying)
-    const images = await Promise.all(imaging)
+    const copied = await settled(copying)
+    if (isErr(copied)) return copied
+    const images = await settled(imaging)
+    if (isErr(images)) return images
     for (const original of originals) {
       const doc = await engine.get(['containers', original.id, 'json'])
-      if (!stateOf(doc).paused || runOf(doc) !== original.run)
-        throw new Refused('pause_broken', 'The lab did not stand still while its data was copied.')
+      if (isErr(doc)) return doc
+      if (!stateOf(doc.value).paused || runOf(doc.value) !== original.run)
+        return refused('pause_broken', 'The lab did not stand still while its data was copied.')
     }
     // One may have started since the first look.
-    for (const volume of shared) await checkWriters(shop, volume, all)
-    return { digest, copied, images }
+    for (const volume of shared) {
+      const alone = await checkWriters(shop, volume, all)
+      if (isErr(alone)) return alone
+    }
+    return ok({ digest, copied: copied.value, images: images.value })
   })
-  const cut = await standing.finally(turns)
+  const stood = await standing.finally(turns)
+  if (isErr(stood)) return stood
+  const cut = stood.value
   const pausedMs = Math.round(performance.now() - before)
 
   const keys = [...trees.keys()]
@@ -307,21 +388,29 @@ export async function freeze(
   const appPart = partOf(app, appImage)
 
   /** Reads one tree back whole: it must be what was read off the lab. Answers the SQLite files in it. */
-  const verified = async (at: number, base: string): Promise<string[]> => {
+  const verified = async (at: number, base: string): Promise<Result<string[], Undone>> => {
     const tar = await engine.archive(keeper, `${keptFolder(at)}/${base}`, signal)
-    const { stream, result } = measuring(tar)
+    if (isErr(tar)) return tar
+    const { stream, result } = measuring(tar.value)
     const files = await sqliteFilesIn(stream)
     if (result().sha256 !== cut.copied[at]?.sha256)
-      throw new Refused('copy_differs', "The copy of the lab's data is not what the lab held.")
-    return files
+      return refused('copy_differs', "The copy of the lab's data is not what the lab held.")
+    return ok(files)
   }
   const mounted = new Map<number, readonly string[]>()
   const bases = [...trees.values()].map(({ base }) => base)
-  for (const [at, base] of bases.entries()) mounted.set(at, await verified(at, base))
+  for (const [at, base] of bases.entries()) {
+    const found = await verified(at, base)
+    if (isErr(found)) return found
+    mounted.set(at, found.value)
+  }
   const body = { ...app.config, Image: appPart.image, HostConfig: { NetworkMode: 'none' } }
-  const files = await shop.container(owner, 'files', body)
+  const made = await shop.container(owner, 'files', body)
+  if (isErr(made)) return made
+  const files = made.value
   const own = await ownSqliteFiles(engine, files, signal)
-  const { databases, leftOut } = databasesOf(app, appPart.mounts, own, mounted)
+  if (isErr(own)) return own
+  const { databases, leftOut } = databasesOf(app, appPart.mounts, own.value, mounted)
   const sqlite = databases.map(({ name, tree, path }) => ({
     name,
     at:
@@ -330,14 +419,14 @@ export async function freeze(
         : { container: keeper, path: `${keptFolder(tree)}/${bases[tree]}${path}` },
   })) satisfies SqliteFile[]
   if (login === null && sqlite.length === 0)
-    throw new Refused(
+    return refused(
       'no_database_on_disk',
       leftOut.length === 0
         ? 'Kovo found no database of the lab on disk. One that is only in memory cannot be copied.'
         : 'Kovo found SQLite files only where an app keeps no data. If one is its database, name it in a setting of the app.',
     )
   if (sqlite.length > 0 && namesUnsafeJournal(app))
-    throw new Refused(
+    return refused(
       'data_unsafe_to_copy',
       'The app writes its SQLite database without a journal on disk, so there is no safe moment to copy it.',
     )
@@ -346,10 +435,12 @@ export async function freeze(
     owner,
     signal,
     take => take(sqlite),
-    (reader, file) => sqliteCheckOf(engine, reader, file, signal),
+    async (reader, file) =>
+      mapResult(await engine.exec(reader, sqliteCheckCommand(file), signal), sqliteCheckIn),
   )
-  if (checks.includes('damaged'))
-    throw new Refused(
+  if (isErr(checks)) return checks
+  if (checks.value.includes('damaged'))
+    return refused(
       'data_unsafe_to_copy',
       'SQLite finds a database file of the lab broken. The app may have been in the middle of a write.',
     )
@@ -373,7 +464,9 @@ export async function freeze(
   const copiedBytes = cut.copied.reduce((sum, { bytes }) => sum + bytes, 0)
   // The engine's own `/dev` holds no data of anybody's.
   const startsEmpty = app.inMemory.filter(folder => folder !== '/dev')
-  const notChecked = sqlite.flatMap(({ name }, at) => (checks[at] === 'not_checked' ? [name] : []))
+  const notChecked = sqlite.flatMap(({ name }, at) =>
+    checks.value[at] === 'not_checked' ? [name] : [],
+  )
   const answer = {
     kind: 'frozen',
     frozen: id,
@@ -383,5 +476,5 @@ export async function freeze(
     leftOut,
     notChecked,
   } as const
-  return { frozen, answer }
+  return ok({ frozen, answer })
 }

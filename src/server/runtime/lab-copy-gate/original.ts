@@ -5,7 +5,10 @@
  * when it is set. So a setting nobody thought of here never turns into a copy with more rights than its original.
  */
 import { posix } from 'node:path'
-import { Refused, asList, asRecord, asText } from './refusal.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Err, Result } from '../../core/fx/result.ts'
+import { asList, asRecord, asText, refused } from './refusal.ts'
+import type { Refused } from './refusal.ts'
 
 /** Which part of the lab a container is. */
 export type Part = 'app' | 'database'
@@ -119,24 +122,27 @@ const pick = (from: Record<string, unknown>, keys: readonly string[]): Record<st
 
 export const named = (part: Part): string => (part === 'app' ? 'The app' : 'The database')
 
-function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string, unknown> {
-  const notCopied = (what: string): Refused =>
-    new Refused('setting_not_copied', `${named(part)} has ${what}, which Kovo gives to no copy.`)
+function hostConfigOf(
+  host: Record<string, unknown>,
+  part: Part,
+): Result<Record<string, unknown>, Refused> {
+  const notCopied = (what: string): Err<Refused> =>
+    refused('setting_not_copied', `${named(part)} has ${what}, which Kovo gives to no copy.`)
   const known = new Set([...HOST_KEPT, ...HOST_IGNORED])
   if (Object.keys(host).some(key => !known.has(key) && !isUnset(host[key])))
-    throw notCopied('an extra right or a setting Kovo does not know')
+    return notCopied('an extra right or a setting Kovo does not know')
   if (!OWN_MEMORY.has(asText(host.IpcMode)))
-    throw notCopied('the memory of another container or of the computer')
+    return notCopied('the memory of another container or of the computer')
   const turnsOff = (opt: string): boolean => opt.endsWith('unconfined') || opt.endsWith('disable')
   if (asList(host.SecurityOpt).some(opt => turnsOff(String(opt))))
-    throw notCopied('a protection turned off')
+    return notCopied('a protection turned off')
   const mode = asText(host.NetworkMode)
   if (mode === 'host' || mode === 'none' || mode.startsWith('container:'))
-    throw notCopied('no network of its own')
+    return notCopied('no network of its own')
   const dropped = asList(host.CapDrop).map(String)
   // Without raw frames an app cannot address the bridge itself, as in the lab (`closeToHost`, `lab-network.mjs`).
   const CapDrop = dropped.includes('ALL') ? dropped : [...dropped, 'NET_RAW']
-  return { ...pick({ ...host, LogConfig: logConfigOf(host) }, HOST_KEPT), CapDrop }
+  return ok({ ...pick({ ...host, LogConfig: logConfigOf(host) }, HOST_KEPT), CapDrop })
 }
 
 /** The log drivers that keep a container's output with the engine, where it goes when the container is removed. */
@@ -157,9 +163,9 @@ export const isUnder = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(`${folder}/`)
 
 /** An absolute path that means what it says. */
-function cleanPath(path: string): string {
-  if (posix.isAbsolute(path) && path !== '/' && posix.normalize(path) === path) return path
-  throw new Refused('unsafe_name', 'A folder the lab mounts has a path Kovo does not use.')
+function cleanPath(path: string): Result<string, Refused> {
+  if (posix.isAbsolute(path) && path !== '/' && posix.normalize(path) === path) return ok(path)
+  return refused('unsafe_name', 'A folder the lab mounts has a path Kovo does not use.')
 }
 
 const LOWER = 'abcdefghijklmnopqrstuvwxyz'
@@ -171,46 +177,56 @@ const isNetworkName = (name: string): boolean =>
   !name.startsWith('-') &&
   !name.startsWith('.')
 
-function aliasesOf(settings: Record<string, unknown>): string[] {
+function aliasesOf(settings: Record<string, unknown>): Result<string[], Refused> {
   const names = Object.values(asRecord(settings.Networks)).flatMap(endpoint => {
     const { Aliases, DNSNames } = asRecord(endpoint)
     return [...asList(Aliases), ...asList(DNSNames)].map(String)
   })
   if (!names.every(isNetworkName))
-    throw new Refused('unsafe_name', 'A container of the lab has a network name Kovo does not use.')
-  return [...new Set(names)].sort()
+    return refused('unsafe_name', 'A container of the lab has a network name Kovo does not use.')
+  return ok([...new Set(names)].sort())
 }
 
-function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
+function mountsOf(doc: Record<string, unknown>, part: Part): Result<OriginalMount[], Refused> {
   const asked = asList(asRecord(doc.HostConfig).Mounts).map(asRecord)
-  return asList(doc.Mounts).flatMap((raw): OriginalMount[] => {
-    const { Type, Name, Source, Destination, RW } = asRecord(raw)
-    const target = cleanPath(asText(Destination))
-    if (Type === 'tmpfs') return []
+  const mounts: OriginalMount[] = []
+  for (const { Type, Name, Source, Destination, RW } of asList(doc.Mounts).map(asRecord)) {
+    const path = cleanPath(asText(Destination))
+    if (isErr(path)) return path
+    const target = path.value
+    if (Type === 'tmpfs') continue
     if (Type === 'volume') {
       const options = asRecord(
         asked.find(mount => asMounted(mount.Target) === target)?.VolumeOptions,
       )
       const volume = { volume: asText(Name), subpath: asText(options.Subpath) }
-      return [{ kind: 'volume', ...volume, target, readOnly: RW === false }]
+      mounts.push({ kind: 'volume', ...volume, target, readOnly: RW === false })
+      continue
     }
     if (Type !== 'bind')
-      throw new Refused('setting_not_copied', `${named(part)} has a mount Kovo does not copy.`)
+      return refused('setting_not_copied', `${named(part)} has a mount Kovo does not copy.`)
     if (RW !== false)
-      throw new Refused(
+      return refused(
         'data_on_host_path',
         `${named(part)} writes to a folder of the computer. Use a named volume in the lab file instead.`,
       )
-    return [{ kind: 'host_file', source: asText(Source), target }]
-  })
+    mounts.push({ kind: 'host_file', source: asText(Source), target })
+  }
+  return ok(mounts)
 }
 
 /** The original of one part of a copy. Refuses one that is not running, or that has something a copy cannot have. */
-export function originalOf(raw: unknown, part: Part): Original {
+export function originalOf(raw: unknown, part: Part): Result<Original, Refused> {
   const doc = asRecord(raw)
   const config = asRecord(doc.Config)
   const host = asRecord(doc.HostConfig)
-  const hostConfig = hostConfigOf(host, part)
+  const kept = hostConfigOf(host, part)
+  if (isErr(kept)) return kept
+  const hostConfig = kept.value
+  const aliases = aliasesOf(asRecord(doc.NetworkSettings))
+  if (isErr(aliases)) return aliases
+  const mounts = mountsOf(doc, part)
+  if (isErr(mounts)) return mounts
   // `--mount type=tmpfs` keeps its size and mode only here.
   const tmpfs = asList(host.Mounts).filter(mount => asRecord(mount).Type === 'tmpfs')
   const env = asList(config.Env).map(entry => {
@@ -218,7 +234,7 @@ export function originalOf(raw: unknown, part: Part): Original {
     const eq = text.indexOf('=')
     return eq < 0 ? ([text, ''] as const) : ([text.slice(0, eq), text.slice(eq + 1)] as const)
   })
-  return {
+  return ok({
     ...{ part, id: asText(doc.Id), run: runOf(doc) },
     // The labels of the lab stay behind, or compose would take the copy for a part of the lab. An image made from the
     // original's files carries them too, so each is emptied by name.
@@ -231,14 +247,14 @@ export function originalOf(raw: unknown, part: Part): Original {
     },
     hostConfig: tmpfs.length === 0 ? hostConfig : { ...hostConfig, Mounts: tmpfs },
     env: new Map(env),
-    aliases: aliasesOf(asRecord(doc.NetworkSettings)),
-    mounts: mountsOf(doc, part),
+    aliases: aliases.value,
+    mounts: mounts.value,
     inMemory: [
       ...Object.keys(asRecord(host.Tmpfs)).map(asMounted),
       ...tmpfs.map(mount => asMounted(asRecord(mount).Target)),
       '/dev',
     ],
-  }
+  })
 }
 
 export function stateOf(raw: unknown): { readonly running: boolean; readonly paused: boolean } {

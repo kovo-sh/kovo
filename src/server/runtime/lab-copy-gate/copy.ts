@@ -8,6 +8,9 @@
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CopyId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import {
   answering,
   seesEveryDatabase,
@@ -18,8 +21,10 @@ import {
   withoutRows,
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
+import type { EngineFault } from './engine.ts'
 import type { Frozen, FrozenPart } from './freeze.ts'
-import { Refused, asList, asRecord, asText } from './refusal.ts'
+import { asList, asRecord, asText, refused } from './refusal.ts'
+import type { Undone } from './refusal.ts'
 import { demandDisk, demandMemory } from './room.ts'
 import type { Room } from './room.ts'
 import type { Send } from './row-sums.ts'
@@ -70,24 +75,29 @@ async function until(
   shop: Workshop,
   containers: readonly string[],
   signal: AbortSignal,
-  missing: (signal: AbortSignal) => Promise<unknown>,
-): Promise<void> {
+  missing: (signal: AbortSignal) => Promise<Result<unknown, Undone>>,
+): Promise<Result<void, Undone>> {
   const over = new AbortController()
   const either = AbortSignal.any([signal, over.signal])
   const log = shop.changes('copy_not_ready_yet')
-  const asking = async (): Promise<void> => {
-    for (let lacks = await missing(either); lacks !== null; lacks = await missing(either)) {
-      log(lacks)
+  const asking = async (): Promise<Result<void, Undone>> => {
+    for (;;) {
+      const lacks = await missing(either)
+      if (isErr(lacks)) return lacks
+      if (lacks.value === null) return ok(undefined)
+      log(lacks.value)
       await delay(ASK_AGAIN_MS, undefined, { signal: either })
     }
   }
   const stops = containers.map(async container => {
-    await shop.engine.stopped(container, either)
-    throw new Refused('copy_did_not_start', 'A container of the copy stopped while it started.')
+    const end = await shop.engine.stopped(container, either)
+    return isErr(end)
+      ? end
+      : refused('copy_did_not_start', 'A container of the copy stopped while it started.')
   })
   const steps = [asking(), ...stops]
   try {
-    await Promise.race(steps)
+    return await Promise.race(steps)
   } finally {
     over.abort()
     await Promise.allSettled(steps)
@@ -100,9 +110,9 @@ async function startEgress(
   network: string,
   setup: CopySetup,
   app: { readonly host: string; readonly port: number },
-): Promise<{ readonly name: string; readonly address: string }> {
+): Promise<Result<{ readonly name: string; readonly address: string }, EngineFault>> {
   const { reachNetwork, egressProgram } = setup
-  const name = await shop.helper(owner, 'egress', {
+  const made = await shop.helper(owner, 'egress', {
     Entrypoint: ['node', '--input-type=module', '-e', egressProgram],
     Env: [`KOVO_EGRESS_GATE=${egressConfig(app.host, app.port)}`],
     HostConfig: {
@@ -114,12 +124,17 @@ async function startEgress(
       EndpointsConfig: { [network]: { Aliases: ['kovo-egress'] }, [reachNetwork]: {} },
     },
   })
-  await shop.start(name)
-  const doc = asRecord(await shop.engine.get(['containers', name, 'json']))
+  if (isErr(made)) return made
+  const name = made.value
+  const started = await shop.start(name)
+  if (isErr(started)) return started
+  const described = await shop.engine.get(['containers', name, 'json'])
+  if (isErr(described)) return described
+  const doc = asRecord(described.value)
   const endpoint = asRecord(asRecord(asRecord(doc.NetworkSettings).Networks)[network])
   const address = asText(endpoint.IPAddress)
   if (address === '') throw new Error("the engine names no address of a copy's egress container")
-  return { name, address }
+  return ok({ name, address })
 }
 
 export async function startCopy(
@@ -128,43 +143,60 @@ export async function startCopy(
   frozen: Frozen,
   id: CopyId,
   signal: AbortSignal,
-): Promise<{ readonly copy: Copy; readonly answer: LabCopyAnswer }> {
+): Promise<Result<{ readonly copy: Copy; readonly answer: LabCopyAnswer }, Undone>> {
   const { engine } = shop
   const { trees, keeper, database, memoryBytes } = frozen
-  demandMemory(setup, memoryBytes)
-  demandDisk(
-    setup,
-    trees.reduce((sum, { bytes }) => sum + bytes, 0),
-  )
+  const memory = demandMemory(setup, memoryBytes)
+  if (isErr(memory)) return memory
+  const diskBytes = trees.reduce((sum, { bytes }) => sum + bytes, 0)
+  const disk = demandDisk(setup, diskBytes)
+  if (isErr(disk)) return disk
   const owner: Owner = { lab: frozen.owner.lab, id }
 
   const volumes: string[] = []
-  for (const at of trees.keys()) volumes.push(await shop.volume(owner, `data${at}`))
+  for (const at of trees.keys()) {
+    const volume = await shop.volume(owner, `data${at}`)
+    if (isErr(volume)) return volume
+    volumes.push(volume.value)
+  }
   const filled = await shop.keeper(owner, volumes)
-  await settled(
-    trees.map(async ({ base, sha256 }, at) => {
+  if (isErr(filled)) return filled
+  const filling = await settled(
+    trees.map(async ({ base, sha256 }, at): Promise<Result<void, Undone>> => {
       const from = { container: keeper, path: `${keptFolder(at)}/${base}` }
-      const read = await engine.copyTree(from, { container: filled, dir: keptFolder(at) }, signal)
-      if (read.sha256 !== sha256)
-        throw new Refused('copy_differs', 'The frozen data is not what it was when it was made.')
+      const into = { container: filled.value, dir: keptFolder(at) }
+      const read = await engine.copyTree(from, into, signal)
+      if (isErr(read)) return read
+      return read.value.sha256 === sha256
+        ? ok(undefined)
+        : refused('copy_differs', 'The frozen data is not what it was when it was made.')
     }),
   )
+  if (isErr(filling)) return filling
 
   signal.throwIfAborted()
-  const network = await shop.closedNetwork(owner)
+  const closed = await shop.closedNetwork(owner)
+  if (isErr(closed)) return closed
+  const network = closed.value
   /** The app's name on that network; the container gets the same one. */
   const appName = `kovo-copy-${id}-app`
-  const egress = await startEgress(shop, owner, network, setup, {
+  const relay = await startEgress(shop, owner, network, setup, {
     ...{ host: appName, port: frozen.port },
   })
-  const start = async ({ original, image, mounts }: FrozenPart): Promise<string> => {
+  if (isErr(relay)) return relay
+  const egress = relay.value
+  const start = async ({
+    original,
+    image,
+    mounts,
+  }: FrozenPart): Promise<Result<string, EngineFault>> => {
     signal.throwIfAborted()
     const own = mounts.map(({ tree, target, readOnly }) => ({
       ...{ Type: 'volume', Source: volumes[tree], Target: target, ReadOnly: readOnly },
       VolumeOptions: { NoCopy: true, Subpath: trees[tree]?.base },
     }))
     const { hostConfig } = original
-    const name = await shop.container(owner, original.part, {
+    const made = await shop.container(owner, original.part, {
       ...{ ...original.config, Image: image },
       HostConfig: {
         ...{ ...hostConfig, NetworkMode: network, Dns: [egress.address] },
@@ -172,45 +204,66 @@ export async function startCopy(
       },
       NetworkingConfig: { EndpointsConfig: { [network]: { Aliases: original.aliases } } },
     })
-    await shop.start(name)
-    return name
+    if (isErr(made)) return made
+    const started = await shop.start(made.value)
+    return isErr(started) ? started : made
   }
 
   let own: Copy['database']
   if (database.kind === 'sqlite') own = database
   else {
     const { part, login, digest } = database
-    const container = await start(part)
+    const begun = await start(part)
+    if (isErr(begun)) return begun
+    const container = begun.value
     let held = ''
-    await until(shop, [container], signal, async waiting => {
+    const counted = await until(shop, [container], signal, async waiting => {
       try {
-        held = await serverDigest(engine, container, login, waiting)
-        return null
+        const read = await serverDigest(engine, container, login, waiting)
+        if (!isErr(read)) {
+          held = read.value
+          return ok(null)
+        }
+        switch (read.error.kind) {
+          case 'refused':
+            // It answered, and asking again would get the same answer.
+            return read
+          case 'said_no':
+          case 'missing':
+          case 'unanswered':
+            // A container that stops or goes ends the wait by itself.
+            return ok(read.error.said)
+          default:
+            return assertNever(read.error)
+        }
       } catch (err) {
         waiting.throwIfAborted()
-        // It answered, and asking again would get the same answer.
-        if (err instanceof Refused) throw err
-        return withoutRows(err)
+        return ok(withoutRows(err))
       }
     })
+    if (isErr(counted)) return counted
     if (held !== digest)
-      throw new Refused(
+      return refused(
         'copy_differs',
         'The copied database started, but does not hold the rows the lab held when it was frozen.',
       )
     own = { kind: 'server', container, login }
   }
-  const app = await start(frozen.app)
+  const begun = await start(frozen.app)
+  if (isErr(begun)) return begun
+  const app = begun.value
   const running = [app, egress.name, ...(own.kind === 'server' ? [own.container] : [])]
-  await until(shop, running, signal, async waiting => {
+  const serving = await until(shop, running, signal, async waiting => {
     const asked = { cmd: ['node', '-e', APP_ANSWERS], env: [] }
-    const { exitCode, stderr } = await engine.exec(egress.name, asked, waiting)
-    return exitCode === 0 ? null : stderr.trim()
+    return mapResult(await engine.exec(egress.name, asked, waiting), ({ exitCode, stderr }) =>
+      exitCode === 0 ? null : stderr.trim(),
+    )
   })
-  return {
+  if (isErr(serving)) return serving
+  return ok({
     copy: { owner, app, startedAs: frozen.app, database: own },
     answer: { kind: 'copied', copy: id, reach: { host: egress.name, port: RELAY_PORT } },
-  }
+  })
 }
 
 const OF_THE_COPY = "The copy's database does not answer Kovo's questions."
@@ -225,27 +278,32 @@ export async function readCopy(
   { owner, app, startedAs, database }: Copy,
   send: Send,
   signal: AbortSignal,
-): Promise<Extract<LabCopyAnswer, { readonly kind: 'rows' }>> {
+): Promise<Result<Extract<LabCopyAnswer, { readonly kind: 'rows' }>, Undone>> {
   const { engine, log } = shop
-  const ofServer = async (): Promise<void> => {
-    if (database.kind === 'sqlite') return
+  const ofServer = async (): Promise<Result<void, Undone>> => {
+    if (database.kind === 'sqlite') return ok(undefined)
     const { container, login } = database
     const read = (within: AbortSignal) => serverRows(engine, container, login, send, within)
     const ask = () => unlessLocked(engine, container, login, signal, read)
-    await answering(ask, OF_THE_COPY, log, signal)
+    return answering(ask, OF_THE_COPY, log, signal)
   }
-  await inReader(
+  const read = await inReader(
     shop,
     owner,
     signal,
     take =>
       shop.whilePaused([app], signal, async pause => {
-        if ((await shop.state(app)).running) await pause([app])
+        const now = await shop.state(app)
+        if (isErr(now)) return now
+        const stands = now.value.running ? await pause([app]) : ok(null)
+        if (isErr(stands)) return stands
         const [serving, searching] = [ofServer(), sqliteFilesNow(engine, app, startedAs, signal)]
         // An archive that is still open would keep the app from going on.
         await Promise.allSettled([serving, searching])
-        await serving
-        await take(await searching)
+        const served = await serving
+        if (isErr(served)) return served
+        const files = await searching
+        return isErr(files) ? files : take(files.value)
       }),
     (reader, file, name) =>
       answering(
@@ -255,6 +313,7 @@ export async function readCopy(
         signal,
       ),
   )
+  if (isErr(read)) return read
   const everyDatabase = database.kind === 'sqlite' || seesEveryDatabase(database.login)
-  return { kind: 'rows', everyDatabase }
+  return ok({ kind: 'rows', everyDatabase })
 }
