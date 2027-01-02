@@ -683,8 +683,8 @@ export interface OobCustodyAssembly {
 
 /**
  * Assemble the oob_custody request from cited exchanges + host collector custody. Probe = the newest cited live
- * carrier; control = a cited inert carrier of another token in another exchange (the structural twin first, else any,
- * so the kernel names the mismatch). A create -> trigger flow carries each token only in its arm's create exchange, so
+ * carrier; control = a cited inert carrier of another token in another exchange (a structural twin first, the one
+ * the probe's own sender sent before any other, else any, so the kernel names the mismatch). A create -> trigger flow carries each token only in its arm's create exchange, so
  * the creates are the kernel arms and the triggers ride as readbacks. `facts` are the arm exchanges, probe last (the
  * persisted finding target); `inertControl` says why the control arm was (not) assembled. A request whose carrier field
  * cannot be named refuses the whole round: it may be the control, or a second send of the probe's address.
@@ -724,7 +724,8 @@ export function assembleOobCustodyFromTrace(
   const inert = carriers
     .filter(isArmOf('inert'))
     .filter(c => c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId)
-  const control = inert.find(c => sameShape(c, live)) ?? inert[0]
+  const twins = inert.filter(c => sameShape(c, live))
+  const control = twins.find(c => c.fact.actor === live.fact.actor) ?? twins[0] ?? inert[0]
   const tiers = boundaryOf(collector, carriers, live, control, readbackBodies)
   // The co-hosted redirect tier's refused direct-internal twin (kernel-judged; absent = fails closed there).
   const direct = tiers
