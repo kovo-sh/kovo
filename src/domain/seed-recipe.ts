@@ -40,27 +40,33 @@ export type SeedRecipeDriftReason =
   | 'CANARY_OBJECT_UNDECLARED'
   | 'CANARY_TENANT_MISMATCH'
   | 'MINT_INPUT_INVALID'
-  | 'MINT_MARKER_SHAPE_INVALID'
 
-/** Typed recipe drift / contract violation. Messages name the JSON path, never the offending value. */
-export class SeedRecipeDriftError extends Error {
-  readonly code = 'SEED_RECIPE_DRIFT' as const
+/** Why a seed cannot be used, and where. `detail` names the reason and the path, never a secret or a body. */
+export interface SeedDriftOf<Reason extends string> {
   readonly stage: SeedRecipeDriftStage
-  readonly reason: SeedRecipeDriftReason
+  readonly reason: Reason
   readonly path: string
-  constructor(
-    stage: SeedRecipeDriftStage,
-    reason: SeedRecipeDriftReason,
-    path: string,
-    detail: string,
-  ) {
-    super(`${reason} at ${path}: ${detail}`)
-    this.name = 'SeedRecipeDriftError'
-    this.stage = stage
-    this.reason = reason
-    this.path = path
+  readonly detail: string
+}
+
+/** A `Result` (`src/server/core/fx/result.ts`), spelled out: this layer imports nothing of the server. */
+export type SeedRecipeResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: SeedDriftOf<SeedRecipeDriftReason> }
+
+/** The failed result of a seed function. */
+export function seedDrift<Reason extends string>(
+  stage: SeedRecipeDriftStage,
+  reason: Reason,
+  path: string,
+  detail: string,
+): { readonly ok: false; readonly error: SeedDriftOf<Reason> } {
+  return {
+    ok: false,
+    error: { stage, reason, path, detail: `${reason} at ${path}: ${detail}` },
   }
 }
+type Drifted = ReturnType<typeof seedDrift<SeedRecipeDriftReason>>
 
 // ------------------------------------------------------------------------------------------------ symbolic refs
 
@@ -117,29 +123,18 @@ function parseRef(raw: string, kind: string, body: string): SeedRef | null {
   }
 }
 
-/** Parses every `$ref(…)` slot in one string; `residual` replaces each slot by `[ref]`. */
-function scanRefs(value: string, path: string): { refs: SeedRef[]; residual: string } {
+/** Parses every `$ref(…)` slot in one string; `residual` replaces each slot by `[ref]`; `malformed` says what is wrong. */
+function scanRefs(value: string): { refs: SeedRef[]; residual: string; malformed: string | null } {
   const refs: SeedRef[] = []
+  let malformed: string | null = null
   const residual = value.replace(REF_RE, (raw: string, kind: string, body: string) => {
     const ref = parseRef(raw, kind, body)
-    if (!ref)
-      throw new SeedRecipeDriftError(
-        'secret_leak',
-        'RECIPE_REF_MALFORMED',
-        path,
-        'unknown $ref kind or arguments',
-      )
-    refs.push(ref)
+    if (ref) refs.push(ref)
+    else malformed ??= 'unknown $ref kind or arguments'
     return REF_PLACEHOLDER
   })
-  if (residual.includes('$ref('))
-    throw new SeedRecipeDriftError(
-      'secret_leak',
-      'RECIPE_REF_MALFORMED',
-      path,
-      'unterminated or malformed $ref slot',
-    )
-  return { refs, residual }
+  if (residual.includes('$ref(')) malformed ??= 'unterminated or malformed $ref slot'
+  return { refs, residual, malformed }
 }
 
 type StringVisitor = (path: string, value: string) => void
@@ -156,16 +151,32 @@ function forEachString(node: unknown, path: string, visit: StringVisitor): void 
   }
 }
 
-/** Every symbolic ref under `node` (any subtree of a recipe), with the JSON path it was found at. */
+const malformedRef = (path: string, detail: string): Drifted =>
+  seedDrift('secret_leak', 'RECIPE_REF_MALFORMED', path, detail)
+
+/** Every symbolic ref under `node`, which nobody has checked yet, with the JSON path it was found at. */
+export function readRecipeRefs(
+  node: unknown,
+  rootPath: string,
+): SeedRecipeResult<Array<{ path: string; ref: SeedRef }>> {
+  const value: Array<{ path: string; ref: SeedRef }> = []
+  const faults: Drifted[] = []
+  forEachString(node, rootPath, (path, text) => {
+    const { refs, malformed } = scanRefs(text)
+    if (malformed !== null) faults.push(malformedRef(path, malformed))
+    for (const ref of refs) value.push({ path, ref })
+  })
+  return faults[0] ?? { ok: true, value }
+}
+
+/** {@link readRecipeRefs} of any subtree of a parsed recipe: {@link parseSeedRecipe} refused every malformed ref. */
 export function collectRecipeRefs(
   node: unknown,
   rootPath = '$',
 ): Array<{ path: string; ref: SeedRef }> {
-  const out: Array<{ path: string; ref: SeedRef }> = []
-  forEachString(node, rootPath, (path, value) => {
-    for (const ref of scanRefs(value, path).refs) out.push({ path, ref })
-  })
-  return out
+  const refs = readRecipeRefs(node, rootPath)
+  if (!refs.ok) throw new Error(refs.error.detail)
+  return refs.value
 }
 
 /** True when any token of any string under `node` is a raw host marker literal (`kovo_tc_…` / `kovo_rb_…`). */
@@ -396,22 +407,22 @@ function schemaIssueStage(path: readonly PropertyKey[]): SeedRecipeDriftStage {
   return 'step'
 }
 
-/** Parses `seed-recipe.json` (strict schema + declaration closure) and enforces {@link assertRecipeSecretFree}. */
-export function parseSeedRecipe(input: unknown): SeedRecipe {
+/** Parses `seed-recipe.json` (strict schema + declaration closure) and enforces {@link checkRecipeSecretFree}. */
+export function parseSeedRecipe(input: unknown): SeedRecipeResult<SeedRecipe> {
   const parsed = seedRecipeSchema.safeParse(input)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
     const path = issue ? issue.path : []
     const detail = `${parsed.error.issues.length} schema issue(s); first: ${issue?.message ?? 'unknown'}`
-    throw new SeedRecipeDriftError(
+    return seedDrift(
       schemaIssueStage(path),
       'RECIPE_SCHEMA_INVALID',
       `$.${path.map(String).join('.')}`,
       detail,
     )
   }
-  assertRecipeSecretFree(parsed.data)
-  return parsed.data
+  const secretFree = checkRecipeSecretFree(parsed.data)
+  return secretFree.ok ? { ok: true, value: parsed.data } : secretFree
 }
 
 // ------------------------------------------------------------------------------------------------ secret-free gate
@@ -430,44 +441,55 @@ function isSymbolicCredentialSlot(value: string): boolean {
   return pairs.length > 0 && pairs.every(pair => COOKIE_PAIR_REF_SLOT_RE.test(pair))
 }
 
-function plaintext(path: string, detail: string): SeedRecipeDriftError {
-  return new SeedRecipeDriftError('secret_leak', 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN', path, detail)
-}
+const plaintext = (path: string, detail: string): Drifted =>
+  seedDrift('secret_leak', 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN', path, detail)
 
 /** Residual copy of `node`: refs become `[ref]`; validated credential-carrier header values collapse to `[ref]`. */
-function residualTree(node: unknown, path: string, parentKey: string | null): unknown {
-  if (typeof node === 'string') return scanRefs(node, path).residual
-  if (Array.isArray(node)) return node.map((item, i) => residualTree(item, `${path}[${i}]`, null))
+function residualTree(
+  node: unknown,
+  path: string,
+  parentKey: string | null,
+  faults: Drifted[],
+): unknown {
+  const residualOf = (value: string, at: string): string => {
+    const { residual, malformed } = scanRefs(value)
+    if (malformed !== null) faults.push(malformedRef(at, malformed))
+    return residual
+  }
+  if (typeof node === 'string') return residualOf(node, path)
+  if (Array.isArray(node))
+    return node.map((item, i) => residualTree(item, `${path}[${i}]`, null, faults))
   if (node === null || typeof node !== 'object') return node
   const headerSlots = parentKey === 'headers' || parentKey === 'extraHeaders'
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(node)) {
     const childPath = `${path}.${key}`
     if (headerSlots && typeof value === 'string' && isSensitiveHttpHeaderName(key)) {
-      scanRefs(value, childPath)
+      residualOf(value, childPath)
       if (!isSymbolicCredentialSlot(value))
-        throw plaintext(childPath, 'credential header must be a symbolic $ref slot')
+        faults.push(plaintext(childPath, 'credential header must be a symbolic $ref slot'))
       out[key] = REF_PLACEHOLDER
       continue
     }
-    out[key] = residualTree(value, childPath, key)
+    out[key] = residualTree(value, childPath, key, faults)
   }
   return out
 }
 
-function assertResidualClean(node: unknown, path: string): void {
+function checkResidual(node: unknown, path: string, faults: Drifted[]): void {
   if (typeof node === 'string') {
-    if (redactCredentialText(node) !== node) throw plaintext(path, 'credential-shaped literal')
+    if (redactCredentialText(node) !== node)
+      faults.push(plaintext(path, 'credential-shaped literal'))
     return
   }
   if (Array.isArray(node))
-    return node.forEach((item, i) => assertResidualClean(item, `${path}[${i}]`))
+    return node.forEach((item, i) => checkResidual(item, `${path}[${i}]`, faults))
   if (node === null || typeof node !== 'object') return
   for (const [key, value] of Object.entries(node)) {
     const entry = JSON.stringify({ [key]: value })
     if (typeof value === 'string' && redactCredentialText(entry) !== entry)
-      throw plaintext(`${path}.${key}`, 'credential-named field carries a literal value')
-    assertResidualClean(value, `${path}.${key}`)
+      faults.push(plaintext(`${path}.${key}`, 'credential-named field carries a literal value'))
+    checkResidual(value, `${path}.${key}`, faults)
   }
 }
 
@@ -475,12 +497,14 @@ function assertResidualClean(node: unknown, path: string): void {
  * Static secret-free gate: rejects raw host marker literals, malformed / unknown `$ref` slots, non-symbolic
  * credential-carrier headers, and any literal the canonical shared redactor would scrub (JWTs, known token prefixes,
  * PEM keys, auth-scheme tokens, secret query params, credential-named fields). Only `$ref(mint|capture|ext|smtp_link|
- * origin|cookie:…)` slots may stand in for secret material.
+ * origin|cookie:…)` slots may stand in for secret material. The first fault in this order is returned.
  */
-export function assertRecipeSecretFree(recipe: unknown): void {
+export function checkRecipeSecretFree(recipe: unknown): SeedRecipeResult<void> {
+  const faults: Drifted[] = []
   forEachString(recipe, '$', (path, value) => {
     if (value.split(/[^A-Za-z0-9_-]+/).some(token => HOST_MARKER_RE.test(token)))
-      throw plaintext(path, 'raw host marker literal; use $ref(mint:canary:<tenant>:<slug>)')
+      faults.push(plaintext(path, 'raw host marker literal; use $ref(mint:canary:<tenant>:<slug>)'))
   })
-  assertResidualClean(residualTree(recipe, '$', null), '$')
+  checkResidual(residualTree(recipe, '$', null, faults), '$', faults)
+  return faults[0] ?? { ok: true, value: undefined }
 }

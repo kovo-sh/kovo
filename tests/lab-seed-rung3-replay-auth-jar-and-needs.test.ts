@@ -25,6 +25,7 @@ import {
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { verifySeededState } from '../src/server/runtime/lab/seed-verify.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -145,7 +146,7 @@ async function replay(origin: string, personas: unknown[], steps: unknown[]) {
     baseOrigin: origin,
     signal: AbortSignal.timeout(3000),
   })
-  return verifySeededState(state)
+  return verifySeededState(seedOk(state))
 }
 
 const principalOf = (map: ReadonlyMap<string, string>, value: string) => map.get(value) ?? ''
@@ -153,16 +154,18 @@ const principalOf = (map: ReadonlyMap<string, string>, value: string) => map.get
 describe('C57 rung-3 clean replay binds the persona session for whoami and later steps', () => {
   it('cookie session: an anonymous 302 sign-in hands its Set-Cookie to the persona whoami and steps', async t => {
     const app = await startApp(t)
-    const report = await replay(
-      app.origin,
-      [persona('alice'), persona('bob')],
-      [
-        http('signup-alice', null, '/signup', 201, { body: creds('alice') }),
-        http('login-alice', null, '/session/cookie', 302, { body: creds('alice') }),
-        http('signup-bob', null, '/signup', 201, { body: creds('bob') }),
-        http('login-bob', null, '/session/cookie', 302, { body: creds('bob') }),
-        http('item-alice', 'alice', '/items', 201, { body: { name: 'first' } }),
-      ],
+    const report = seedOk(
+      await replay(
+        app.origin,
+        [persona('alice'), persona('bob')],
+        [
+          http('signup-alice', null, '/signup', 201, { body: creds('alice') }),
+          http('login-alice', null, '/session/cookie', 302, { body: creds('alice') }),
+          http('signup-bob', null, '/signup', 201, { body: creds('bob') }),
+          http('login-bob', null, '/session/cookie', 302, { body: creds('bob') }),
+          http('item-alice', 'alice', '/items', 201, { body: { name: 'first' } }),
+        ],
+      ),
     )
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 2)
     const sidOf = (s: Seen) => /sid=([^;]+)/.exec(s.cookie)?.[1] ?? ''
@@ -180,32 +183,34 @@ describe('C57 rung-3 clean replay binds the persona session for whoami and later
   it('bearer session: a captured token sent by a persona step rides whoami and later steps', async t => {
     const app = await startApp(t)
     const bearer = (handle: string) => `Bearer $ref(capture:${handle}.token)`
-    const report = await replay(
-      app.origin,
-      // bob also DECLARES the bearer with a case-variant name: the learned + declared carrier is sent once.
-      [persona('alice'), persona('bob', { Authorization: bearer('bob') })],
-      [
-        http('signup-alice', 'alice', '/signup', 201, { body: creds('alice') }),
-        http('login-alice', 'alice', '/session/token', 200, {
-          body: creds('alice'),
-          capture: { 'alice.token': '/token' },
-        }),
-        http('item-alice', 'alice', '/items', 201, {
-          headers: { authorization: bearer('alice') },
-          body: { name: 'first' },
-        }),
-        // No explicit header: the persona's learned bearer carrier authenticates this later step.
-        http('item-alice-2', 'alice', '/items', 201, { body: { name: 'second' } }),
-        http('signup-bob', 'bob', '/signup', 201, { body: creds('bob') }),
-        http('login-bob', 'bob', '/session/token', 200, {
-          body: creds('bob'),
-          capture: { 'bob.token': '/token' },
-        }),
-        http('item-bob', 'bob', '/items', 201, {
-          headers: { authorization: bearer('bob') },
-          body: { name: 'bob-first' },
-        }),
-      ],
+    const report = seedOk(
+      await replay(
+        app.origin,
+        // bob also DECLARES the bearer with a case-variant name: the learned + declared carrier is sent once.
+        [persona('alice'), persona('bob', { Authorization: bearer('bob') })],
+        [
+          http('signup-alice', 'alice', '/signup', 201, { body: creds('alice') }),
+          http('login-alice', 'alice', '/session/token', 200, {
+            body: creds('alice'),
+            capture: { 'alice.token': '/token' },
+          }),
+          http('item-alice', 'alice', '/items', 201, {
+            headers: { authorization: bearer('alice') },
+            body: { name: 'first' },
+          }),
+          // No explicit header: the persona's learned bearer carrier authenticates this later step.
+          http('item-alice-2', 'alice', '/items', 201, { body: { name: 'second' } }),
+          http('signup-bob', 'bob', '/signup', 201, { body: creds('bob') }),
+          http('login-bob', 'bob', '/session/token', 200, {
+            body: creds('bob'),
+            capture: { 'bob.token': '/token' },
+          }),
+          http('item-bob', 'bob', '/items', 201, {
+            headers: { authorization: bearer('bob') },
+            body: { name: 'bob-first' },
+          }),
+        ],
+      ),
     )
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 2)
     const items = app.seen.filter(s => s.url === '/items')
@@ -222,12 +227,10 @@ describe('C57 rung-3 clean replay binds the persona session for whoami and later
 
   it('clean twin: a recipe that never signs the persona in still drifts whoami with its empty carriers', async t => {
     const app = await startApp(t)
-    await assert.rejects(
-      replay(
-        app.origin,
-        [persona('alice')],
-        [http('signup', null, '/signup', 201, { body: creds('alice') })],
-      ),
+    const signUp = http('signup', null, '/signup', 201, { body: creds('alice') })
+    const drift = seedDriftOf(await replay(app.origin, [persona('alice')], [signUp]))
+    assert.match(
+      drift.detail,
       /STATUS_MISMATCH at \$\.personas\[0\]\.whoami: expected HTTP 200, got 401 \(sent cookies: \[\]; sent headers: \["accept"\]\)/,
     )
   })

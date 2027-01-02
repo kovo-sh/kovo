@@ -14,6 +14,7 @@ import { test } from 'node:test'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { resolveLabBootEnv } from '../src/server/runtime/lab/lab-runner-boot.ts'
+import { SeedApplyDriftError } from '../src/server/runtime/lab/seed-apply-drift.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
@@ -128,8 +129,10 @@ test('a boot-env $ref needing live apply state fails closed before any container
       repoDir,
       labConfig: labConfig({ ADMIN_PASSWORD: '$ref(mint:secret:admin)' }),
     }),
-    (err: Error & { reason?: string }) =>
-      err.reason === 'REF_UNRESOLVED' && /\$boot\.env\.ADMIN_PASSWORD/.test(err.message),
+    (err: unknown) =>
+      err instanceof SeedApplyDriftError &&
+      err.drift.reason === 'REF_UNRESOLVED' &&
+      /\$boot\.env\.ADMIN_PASSWORD/.test(err.message),
   )
   assert.equal(runs, 0, 'no container was launched with an unresolved slot')
 })

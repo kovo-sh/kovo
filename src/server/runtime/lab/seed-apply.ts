@@ -17,17 +17,26 @@ import { createHash, randomBytes } from 'node:crypto'
 import {
   collectRecipeRefs,
   parseSeedRecipe,
+  seedDrift,
   type SeedRecipe,
-  SeedRecipeDriftError,
   type SeedRecipeStep,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import {
+  flatMapResult,
+  isErr,
+  mapResult,
+  ok,
+  type Result,
+  unwrapOrThrow,
+} from '../../core/fx/result.ts'
 import { canonicalJson } from '../../core/json/canonical-json.ts'
 import {
+  everyOk,
   parseJsonBody,
   recordCaptures,
-  SeedApplyDriftError,
-  seedDrift,
+  type SeedDrift,
+  seedDriftError,
 } from './seed-apply-drift.ts'
 import type { LabExternalServicesHost } from './lab-external-host.ts'
 import { expectContains, expectStatus, jarOf, sendSeedRequest } from './seed-apply-http.ts'
@@ -44,9 +53,8 @@ export {
   parseJsonBody,
   readJsonPointer,
   recordCaptures,
-  SeedApplyDriftError,
-  type SeedApplyDriftReason,
-  seedDrift,
+  type SeedDrift,
+  seedDriftError,
 } from './seed-apply-drift.ts'
 export {
   cookieHeaderOf,
@@ -147,7 +155,11 @@ export interface SeedApplyState {
 // ------------------------------------------------------------------------------------------------ steps
 
 /** Host capture view of one external mock; `ext_mock` captures are JSON pointers into it. */
-function extMockView(state: SeedApplyState, mock: string, path: string): unknown {
+function extMockView(
+  state: SeedApplyState,
+  mock: string,
+  path: string,
+): Result<unknown, SeedDrift> {
   const host = state.extHost
   switch (mock) {
     case 'smtp': {
@@ -159,20 +171,20 @@ function extMockView(state: SeedApplyState, mock: string, path: string): unknown
         links: host.smtp.extractLinks(m.seq),
       }))
       const latest = mails.at(-1) ?? null
-      return { count: mails.length, mails, latest, links: latest?.links ?? [] }
+      return ok({ count: mails.length, mails, latest, links: latest?.links ?? [] })
     }
     case 'oidc':
-      return oidcSeedView(host, state.recipe, handle =>
-        state.minted.get(`$ref(mint:email:${handle})`),
+      return ok(
+        oidcSeedView(host, state.recipe, handle => state.minted.get(`$ref(mint:email:${handle})`)),
       )
     case 'http': {
       const exchanges = host.http
         .exchanges(null)
         .map(e => ({ seq: e.seq, method: e.method, path: e.path }))
-      return { count: exchanges.length, exchanges }
+      return ok({ count: exchanges.length, exchanges })
     }
     default:
-      throw seedDrift(
+      return seedDrift(
         'step',
         'EXT_MOCK_UNKNOWN',
         `${path}.mock`,
@@ -186,24 +198,24 @@ function resolveBrowserAction(
   action: SeedBrowserAction,
   path: string,
   jar: SeedRefJar,
-): SeedBrowserAction {
-  const at = (field: string, value: string): string =>
+): Result<SeedBrowserAction, SeedDrift> {
+  const at = (field: string, value: string): Result<string, SeedDrift> =>
     interpolate(state, value, `${path}.${field}`, 'step', jar)
   switch (action.op) {
     case 'goto':
-      return {
-        op: 'goto',
-        url: resolveSeedUrl(state, at('url', action.url), `${path}.url`, 'step').href,
-      }
+      return mapResult(
+        flatMapResult(at('url', action.url), url =>
+          resolveSeedUrl(state, url, `${path}.url`, 'step'),
+        ),
+        url => ({ op: 'goto', url: url.href }),
+      )
     case 'fill':
-      return {
-        op: 'fill',
-        selector: at('selector', action.selector),
-        value: at('value', action.value),
-      }
+      return flatMapResult(at('selector', action.selector), selector =>
+        mapResult(at('value', action.value), value => ({ op: 'fill', selector, value })),
+      )
     case 'click':
     case 'wait_for':
-      return { op: action.op, selector: at('selector', action.selector) }
+      return mapResult(at('selector', action.selector), selector => ({ op: action.op, selector }))
     default:
       return assertNever(action, 'Unhandled seed browser action')
   }
@@ -215,10 +227,10 @@ async function runContainerExec(
   step: Extract<SeedRecipeStep, { kind: 'container_exec' }>,
   path: string,
   tap: SeedStepTap,
-): Promise<void> {
+): Promise<Result<void, SeedDrift>> {
   switch (exec.kind) {
     case 'denied':
-      throw seedDrift(
+      return seedDrift(
         'step',
         'EXEC_DENIED',
         path,
@@ -226,26 +238,28 @@ async function runContainerExec(
       )
     case 'allowed': {
       if (!exec.services.has(step.service))
-        throw seedDrift(
+        return seedDrift(
           'step',
           'EXEC_SERVICE_NOT_PERMITTED',
           `${path}.service`,
           'service not exec-permitted',
         )
       const jar: SeedRefJar = { kind: 'none', reason: 'container_exec' }
-      const argv = step.argv.map((arg, i) =>
+      const argv = everyOk(step.argv, (arg, i) =>
         interpolate(state, arg, `${path}.argv[${i}]`, 'step', jar),
       )
-      const { exitCode } = await exec.run({ service: step.service, argv, signal: state.signal })
+      if (isErr(argv)) return argv
+      const { service } = step
+      const { exitCode } = await exec.run({ service, argv: argv.value, signal: state.signal })
       tap({ status: null, exitCode, headers: {}, body: '' })
       if (exitCode !== step.expectExit)
-        throw seedDrift(
+        return seedDrift(
           'step',
           'EXEC_EXIT_MISMATCH',
           path,
           `expected exit ${step.expectExit}, got ${exitCode}`,
         )
-      return
+      return ok(undefined)
     }
     default:
       return assertNever(exec, 'Unhandled container exec permission')
@@ -257,23 +271,26 @@ async function runBrowser(
   browser: SeedBrowserPort,
   step: BrowserStep,
   path: string,
-): Promise<void> {
+): Promise<Result<void, SeedDrift>> {
   switch (browser.kind) {
     case 'unavailable':
-      throw seedDrift('step', 'BROWSER_UNAVAILABLE', path, browser.reason)
+      return seedDrift('step', 'BROWSER_UNAVAILABLE', path, browser.reason)
     case 'available': {
-      const actions = step.actions.map((a, i) =>
+      const actions = everyOk(step.actions, (a, i) =>
         resolveBrowserAction(state, a, `${path}.actions[${i}]`, {
           kind: 'persona',
           handle: step.as,
         }),
       )
+      if (isErr(actions)) return actions
       const jar = jarOf(state, step.as)
       const cookies = [...jar].map(([name, value]) => ({ name, value }))
-      const out = await browser.run({ as: step.as, actions, cookies, signal: state.signal })
-      if (out.kind === 'failed') throw seedDrift('step', 'BROWSER_FAILED', path, out.detail)
+      const out = await browser.run({
+        ...{ as: step.as, actions: actions.value, cookies, signal: state.signal },
+      })
+      if (out.kind === 'failed') return seedDrift('step', 'BROWSER_FAILED', path, out.detail)
       for (const { name, value } of out.cookies) jar.set(name, value)
-      return
+      return ok(undefined)
     }
     default:
       return assertNever(browser, 'Unhandled seed browser availability')
@@ -296,15 +313,19 @@ function credentialOwnerOf(state: SeedApplyState, step: HttpStep, path: string):
 // Persona session binding after a completed `http` step (one executor: exploration == clean replay): an anonymous
 // sign-in carrying ONE persona's minted credentials moves the anonymous jar into that persona's jar; a persona step
 // header echoing an app-issued `$ref(capture|ext:…)` token becomes that persona's carrier (later steps, whoami).
-function bindPersonaSession(state: SeedApplyState, step: HttpStep, path: string): void {
+function bindPersonaSession(
+  state: SeedApplyState,
+  step: HttpStep,
+  path: string,
+): Result<void, SeedDrift> {
   if (step.as === null) {
     const owner = credentialOwnerOf(state, step, path)
     const anonymous = state.jars.get(null)
-    if (owner === null || anonymous === undefined || anonymous.size === 0) return
+    if (owner === null || anonymous === undefined || anonymous.size === 0) return ok(undefined)
     const jar = jarOf(state, owner)
     for (const [name, value] of anonymous) jar.set(name, value)
     anonymous.clear()
-    return
+    return ok(undefined)
   }
   for (const [name, template] of Object.entries(step.headers ?? {})) {
     const at = `${path}.headers.${name}`
@@ -315,8 +336,10 @@ function bindPersonaSession(state: SeedApplyState, step: HttpStep, path: string)
     let carriers = state.headerJars.get(step.as)
     if (carriers === undefined) state.headerJars.set(step.as, (carriers = new Map()))
     const value = interpolate(state, template, at, 'step', { kind: 'persona', handle: step.as })
-    carriers.set(name.toLowerCase(), value)
+    if (isErr(value)) return value
+    carriers.set(name.toLowerCase(), value.value)
   }
+  return ok(undefined)
 }
 
 /** Raw wire fact of one executed step, tapped BEFORE its expectations run (exploration shows it on drift too). */
@@ -331,23 +354,24 @@ async function runStep(
   step: SeedRecipeStep,
   index: number,
   tap: SeedStepTap,
-): Promise<void> {
+): Promise<Result<void, SeedDrift>> {
   const path = `$.steps[${index}]`
   switch (step.kind) {
     case 'ext_mock': {
       const view = extMockView(state, step.mock, path)
-      tap({ status: null, exitCode: null, headers: {}, body: JSON.stringify(view) })
-      recordCaptures(state.extCaptures, view, step.capture, path, 'step')
-      if (step.mock !== 'smtp') return
+      if (isErr(view)) return view
+      tap({ status: null, exitCode: null, headers: {}, body: JSON.stringify(view.value) })
+      const recorded = recordCaptures(state.extCaptures, view.value, step.capture, path, 'step')
+      if (isErr(recorded) || step.mock !== 'smtp') return recorded
       for (const name of Object.keys(step.capture)) {
         const link = state.extCaptures.get(name)
         if (link !== undefined) state.smtpLinks.set(name, link)
       }
-      return
+      return recorded
     }
     case 'http':
     case 'assert': {
-      const res = await sendSeedRequest(state, {
+      const sent = await sendSeedRequest(state, {
         identity: { kind: 'persona', handle: step.as, headers: 'bootstrap' },
         method: step.method,
         target: step.path,
@@ -356,17 +380,22 @@ async function runStep(
         path,
         stage: 'step',
       })
+      if (isErr(sent)) return sent
+      const res = sent.value
       tap({ status: res.status, exitCode: null, headers: res.headers, body: res.text })
-      expectStatus(res, step.expectStatus, path, 'step')
-      if (step.kind === 'http') bindPersonaSession(state, step, path)
+      const expected = expectStatus(res, step.expectStatus, path, 'step')
+      if (isErr(expected)) return expected
       if (step.kind === 'assert')
         return expectContains(state, res, step.expectContains, path, 'step', {
           kind: 'persona',
           handle: step.as,
         })
-      if (step.capture)
-        recordCaptures(state.captures, parseJsonBody(res, path, 'step'), step.capture, path, 'step')
-      return
+      const bound = bindPersonaSession(state, step, path)
+      const { capture } = step
+      if (isErr(bound) || capture === undefined) return bound
+      return flatMapResult(parseJsonBody(res, path, 'step'), doc =>
+        recordCaptures(state.captures, doc, capture, path, 'step'),
+      )
     }
     case 'container_exec':
       return runContainerExec(state, input.containerExec, step, path, tap)
@@ -404,61 +433,78 @@ function pinFieldsCompared(
     .map(key => [key, Reflect.get(recipePin, key), Reflect.get(observed, key)] as const)
 }
 
-function assertPinMatches(recipePin: SeedRecipePin, observed: SeedRecipePin): void {
+function checkPin(recipePin: SeedRecipePin, observed: SeedRecipePin): Result<void, SeedDrift> {
   for (const [key, a, b] of pinFieldsCompared(recipePin, observed)) {
     if (canonicalJson(a) !== canonicalJson(b))
-      throw seedDrift(
+      return seedDrift(
         'pin',
         'PIN_MISMATCH',
         `$.pin.${key}`,
         'recipe pin differs from the observed lab input',
       )
   }
+  return ok(undefined)
 }
 
-function originOf(value: string, path: string): string {
+function originOf(value: string, path: string): Result<string, SeedDrift> {
   try {
-    return new URL(value).origin
+    return ok(new URL(value).origin)
   } catch {
-    throw seedDrift('pin', 'ORIGIN_NOT_ALLOWED', path, 'declared lab origin is not a valid URL')
+    return seedDrift('pin', 'ORIGIN_NOT_ALLOWED', path, 'declared lab origin is not a valid URL')
   }
 }
 
-function declaredOrigins(input: Pick<SeedApplyInput, 'baseOrigin' | 'origins'>): Set<string> {
-  return new Set([
-    originOf(input.baseOrigin, '$baseOrigin'),
-    ...[...input.origins].map(([name, value]) => originOf(value, `$origins.${name}`)),
-  ])
+function declaredOrigins(
+  input: Pick<SeedApplyInput, 'baseOrigin' | 'origins'>,
+): Result<ReadonlySet<string>, SeedDrift> {
+  const named = [...input.origins].map(([name, value]) => [`$origins.${name}`, value] as const)
+  const declared = [['$baseOrigin', input.baseOrigin] as const, ...named]
+  return mapResult(
+    everyOk(declared, ([path, value]) => originOf(value, path)),
+    origins => new Set(origins),
+  )
+}
+
+/** Parses the bytes of a `seed-recipe.json`: strict schema, declaration closure and the secret-free gate. */
+export function parseSeedRecipeText(recipeText: string): Result<SeedRecipe, SeedDrift> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(recipeText) as unknown
+  } catch {
+    return seedDrift('pin', 'RECIPE_JSON_INVALID', '$', 'seed-recipe.json is not valid JSON')
+  }
+  return parseSeedRecipe(raw)
 }
 
 /**
  * Validates, mints, and executes `seed-recipe.json` against the lab. Every contract check (schema, secret-free gate,
- * canary partition, pin) runs before the first mutation; any failure throws a typed `SEED_RECIPE_DRIFT`.
+ * canary partition, pin) runs before the first mutation. A stop of the run is thrown.
  */
-export async function applySeedRecipe(input: SeedApplyInput): Promise<SeedApplyState> {
-  let raw: unknown
-  try {
-    raw = JSON.parse(input.recipeText) as unknown
-  } catch {
-    throw seedDrift('pin', 'RECIPE_JSON_INVALID', '$', 'seed-recipe.json is not valid JSON')
-  }
-  // parseSeedRecipe = strict schema + declaration closure + assertRecipeSecretFree.
-  const recipe = parseSeedRecipe(raw)
-  validateRecipeCanaryPartition(recipe)
-  assertPinMatches(recipe.pin, input.observedPin)
+export async function applySeedRecipe(
+  input: SeedApplyInput,
+): Promise<Result<SeedApplyState, SeedDrift>> {
+  const parsed = parseSeedRecipeText(input.recipeText)
+  if (isErr(parsed)) return parsed
+  const recipe = parsed.value
+  const partition = validateRecipeCanaryPartition(recipe)
+  if (isErr(partition)) return partition
+  const pinned = checkPin(recipe.pin, input.observedPin)
+  if (isErr(pinned)) return pinned
   const recipeSha256 = createHash('sha256').update(input.recipeText).digest('hex')
   const minted = mintRecipeParams(recipe, { applyKey: input.applyKey, recipeSha256 })
+  if (isErr(minted)) return minted
   const canaries = new Set(
     collectRecipeRefs(recipe)
       .filter(({ ref }) => ref.kind === 'mint' && ref.mint.kind === 'canary')
       .map(({ ref }) => ref.raw),
   )
   const allowedOrigins = declaredOrigins(input)
+  if (isErr(allowedOrigins)) return allowedOrigins
   const counters = { ...EMPTY_APPLY_COUNTERS, 'seed.apply.private_canaries_minted': canaries.size }
   const state: SeedApplyState = {
     recipe,
     recipeSha256,
-    minted,
+    minted: minted.value,
     captures: new Map(),
     extCaptures: new Map(),
     smtpLinks: new Map(),
@@ -466,16 +512,17 @@ export async function applySeedRecipe(input: SeedApplyInput): Promise<SeedApplyS
     headerJars: new Map(),
     baseOrigin: input.baseOrigin,
     origins: input.origins,
-    allowedOrigins,
+    allowedOrigins: allowedOrigins.value,
     extHost: input.extHost,
     signal: input.signal,
     counters,
   }
   for (const [index, step] of recipe.steps.entries()) {
-    await runStep(state, input, step, index, () => undefined)
+    const ran = await runStep(state, input, step, index, () => undefined)
+    if (isErr(ran)) return ran
     counters['seed.apply.steps_executed'] += 1
   }
-  return state
+  return ok(state)
 }
 
 // ------------------------------------------------------------------------------------------------ exploration
@@ -532,7 +579,8 @@ export function createSeedExploreSession(lab: SeedExploreLabInput): SeedExploreP
     jars: new Map<string | null, Map<string, string>>(),
     headerJars: new Map<string, Map<string, string>>(),
     minted: new Map<string, string>(),
-    allowedOrigins: declaredOrigins(lab),
+    // The lab, not a person, names these origins.
+    allowedOrigins: unwrapOrThrow(declaredOrigins(lab), seedDriftError),
     recipeSha256: hex32(),
     counters: { ...EMPTY_APPLY_COUNTERS },
   }
@@ -547,19 +595,18 @@ export function createSeedExploreSession(lab: SeedExploreLabInput): SeedExploreP
   return {
     async runStep({ step, draft, signal }) {
       const recipe: SeedRecipe = { version: 1, pin: lab.observedPin, ...draft, steps: [step] }
-      for (const [ref, value] of mintRecipeParams(recipe, { applyKey, recipeSha256 }))
+      const mint = mintRecipeParams(recipe, { applyKey, recipeSha256 })
+      for (const [ref, value] of unwrapOrThrow(mint, seedDriftError))
         if (!minted.has(ref)) minted.set(ref, value)
       let fact: SeedStepFact = { status: null, exitCode: null, headers: {}, body: '' }
       const rollback = snapshotClientSession(session)
-      try {
-        await runStep({ ...session, recipe, signal }, lab, step, 0, tapped => (fact = tapped))
-      } catch (err) {
-        if (!(err instanceof SeedApplyDriftError || err instanceof SeedRecipeDriftError)) throw err
+      const state = { ...session, recipe, signal }
+      const ran = await runStep(state, lab, step, 0, tapped => (fact = tapped))
+      if (isErr(ran)) {
         // Observed secrets (incl. the drifted step's Set-Cookie) are still registered as needles, THEN rolled back.
         const observed = secrets()
         rollback()
-        const site = { stage: err.stage, reason: err.reason, path: err.path, detail: err.message }
-        return { kind: 'drift', site, body: fact.body, ...observed }
+        return { kind: 'drift', site: ran.error, body: fact.body, ...observed }
       }
       return { kind: 'completed', ...fact, ...secrets() }
     },

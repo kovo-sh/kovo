@@ -1,10 +1,13 @@
 /** The one seed HTTP primitive + response expectations for the seed-recipe executor (split from `seed-apply.ts`). */
-import type { SeedRecipeDriftStage } from '../../../domain/seed-recipe.ts'
+import { validateHeaderValue } from 'node:http'
+import { seedDrift, type SeedRecipeDriftStage } from '../../../domain/seed-recipe.ts'
 import { EgressDeniedError } from '../../boundary/egress/gateway-types.ts'
 import { defaultEgressBoundary } from '../../boundary/egress/spi.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { SeedApplyState } from './seed-apply.ts'
-import { describeSentCarriers, seedDrift } from './seed-apply-drift.ts'
+import { describeSentCarriers, type SeedDrift } from './seed-apply-drift.ts'
 import {
   interpolate,
   interpolateJson,
@@ -77,7 +80,7 @@ export function personaHeaders(
   handle: string,
   mode: 'bootstrap' | 'strict',
   stage: SeedRecipeDriftStage,
-): Record<string, string> {
+): Result<Record<string, string>, SeedDrift> {
   const index = state.recipe.personas.findIndex(p => p.handle === handle)
   const persona = state.recipe.personas[index]
   const out: Record<string, string> = {}
@@ -88,10 +91,11 @@ export function personaHeaders(
     const resolved =
       mode === 'strict'
         ? interpolate(state, value, path, stage, jar)
-        : tryInterpolate(state, value, path, jar)
-    if (resolved !== null) setHeader(out, name, resolved)
+        : ok(tryInterpolate(state, value, path, jar))
+    if (isErr(resolved)) return resolved
+    if (resolved.value !== null) setHeader(out, name, resolved.value)
   }
-  return out
+  return ok(out)
 }
 
 /** What Node's `fetch` says of itself when the recipe says nothing: apps may ask for it. */
@@ -102,53 +106,72 @@ const FETCH_HEADERS = { accept: '*/*', 'accept-language': '*', 'user-agent': 'no
  */
 const NODE_FETCH_LIMITS = { connectTimeoutMs: 10_000, timeoutMs: 300_000 } as const
 
+/** `headers` as they go on the wire; HTTP carries no line break inside a value, for one. */
+function wireHeadersOf(
+  headers: Readonly<Record<string, string>>,
+  req: SeedRequest,
+): Result<Headers, SeedDrift> {
+  const wire = new Headers(FETCH_HEADERS)
+  for (const [name, value] of Object.entries(headers))
+    try {
+      wire.set(name, value)
+      validateHeaderValue(name, wire.get(name) ?? '')
+    } catch {
+      // What Node says of it quotes the value, which may be a secret.
+      const at = `${req.path}.headers.${name}`
+      return seedDrift(req.stage, 'HEADER_UNSENDABLE', at, 'HTTP cannot carry the value')
+    }
+  return ok(wire)
+}
+
 /**
  * The one seed HTTP primitive: allowlisted origin, one lookup whose answer it connects to, manual redirects, bounded body,
- * per-persona cookie jar.
+ * per-persona cookie jar. A stop of the run is thrown: it is no answer of the app.
  */
 export async function sendSeedRequest(
   state: SeedApplyState,
   req: SeedRequest,
-): Promise<SeedResponse> {
+): Promise<Result<SeedResponse, SeedDrift>> {
   const scope: SeedRefJar =
     req.identity.kind === 'persona'
       ? { kind: 'persona', handle: req.identity.handle }
       : { kind: 'none', reason: 'a bare (jar-less) request' }
-  const url = resolveSeedUrl(
-    state,
-    interpolate(state, req.target, req.path, req.stage, scope),
-    req.path,
-    req.stage,
-  )
+  const target = interpolate(state, req.target, req.path, req.stage, scope)
+  if (isErr(target)) return target
+  const resolved = resolveSeedUrl(state, target.value, req.path, req.stage)
+  if (isErr(resolved)) return resolved
+  const url = resolved.value
   const headers: Record<string, string> = {}
   const jar = req.identity.kind === 'persona' ? jarOf(state, req.identity.handle) : null
-  if (req.identity.kind === 'persona' && req.identity.handle !== null)
-    Object.assign(
-      headers,
-      personaHeaders(state, req.identity.handle, req.identity.headers, req.stage),
-    )
+  if (req.identity.kind === 'persona' && req.identity.handle !== null) {
+    const own = personaHeaders(state, req.identity.handle, req.identity.headers, req.stage)
+    if (isErr(own)) return own
+    Object.assign(headers, own.value)
+  }
   for (const [name, value] of Object.entries(req.headers)) {
     const at = `${req.path}.headers.${name}`
-    setHeader(headers, name, interpolate(state, value, at, req.stage, scope))
+    const sent = interpolate(state, value, at, req.stage, scope)
+    if (isErr(sent)) return sent
+    setHeader(headers, name, sent.value)
   }
   const cookie = jar ? cookieHeaderOf(jar) : null
   if (cookie !== null) setHeader(headers, 'cookie', cookie)
   const sentCookies = [...(jar ?? [])].map(([name]) => name)
   let body: string | null = null
   if (req.body !== null) {
-    body = JSON.stringify(
-      interpolateJson(state, req.body.json, `${req.path}.body`, req.stage, scope),
-    )
+    const json = interpolateJson(state, req.body.json, `${req.path}.body`, req.stage, scope)
+    if (isErr(json)) return json
+    body = JSON.stringify(json.value)
     if (!Object.keys(headers).some(h => h.toLowerCase() === 'content-type'))
       headers['content-type'] = 'application/json'
   }
+  const wire = wireHeadersOf(headers, req)
+  if (isErr(wire)) return wire
   let res: Response
   try {
-    const wire = new Headers(FETCH_HEADERS)
-    for (const [name, value] of Object.entries(headers)) wire.set(name, value)
     res = await defaultEgressBoundary.fetch(
       url,
-      { method: req.method, headers: wire, body, signal: state.signal },
+      { method: req.method, headers: wire.value, body, signal: state.signal },
       {
         ...{ allowLocalLab: true, allowedOrigins: [url.origin], ...NODE_FETCH_LIMITS },
         labTargetOrigin: origin => origin === url.origin,
@@ -156,15 +179,17 @@ export async function sendSeedRequest(
       },
     )
   } catch (err) {
+    state.signal.throwIfAborted()
+    if (err instanceof KillSwitchTrippedError) throw err
     if (err instanceof EgressDeniedError && err.code === 'response_too_large')
-      throw seedDrift(
+      return seedDrift(
         req.stage,
         'RESPONSE_BODY_OVER_CEILING',
         req.path,
         `response body exceeded CAPTURED_WIRE_VAULT_MAX_BYTES (${CAPTURED_WIRE_VAULT_MAX_BYTES})`,
       )
     const cause = err instanceof Error ? err.message : String(err)
-    throw seedDrift(
+    return seedDrift(
       req.stage,
       'TRANSPORT_FAILED',
       req.path,
@@ -179,7 +204,7 @@ export async function sendSeedRequest(
       .map(h => h.toLowerCase())
       .filter(h => h !== 'cookie'),
   }
-  return { status: res.status, headers: resHeaders, text: await res.text(), sent }
+  return ok({ status: res.status, headers: resHeaders, text: await res.text(), sent })
 }
 
 export function expectStatus(
@@ -187,10 +212,10 @@ export function expectStatus(
   expected: number,
   path: string,
   stage: SeedRecipeDriftStage,
-): void {
-  if (res.status === expected) return
+): Result<void, SeedDrift> {
+  if (res.status === expected) return ok(undefined)
   // Raw host fact: which carriers rode the request (a whoami / readback sends ONLY the persona jar + extraHeaders).
-  throw seedDrift(
+  return seedDrift(
     stage,
     'STATUS_MISMATCH',
     path,
@@ -205,15 +230,18 @@ export function expectContains(
   path: string,
   stage: SeedRecipeDriftStage,
   jar: SeedRefJar,
-): void {
-  needles.forEach((needle, i) => {
+): Result<void, SeedDrift> {
+  for (const [i, needle] of needles.entries()) {
     const at = `${path}.expectContains[${i}]`
-    if (!res.text.includes(interpolate(state, needle, at, stage, jar)))
-      throw seedDrift(
+    const text = interpolate(state, needle, at, stage, jar)
+    if (isErr(text)) return text
+    if (!res.text.includes(text.value))
+      return seedDrift(
         stage,
         'EXPECT_CONTAINS_MISSING',
         at,
         'expected text absent from the response',
       )
-  })
+  }
+  return ok(undefined)
 }

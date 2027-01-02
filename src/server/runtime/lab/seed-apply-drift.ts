@@ -3,7 +3,13 @@
  * re-exports them), the verification triad, and the lab boot seams. Drift messages name the JSON path and status,
  * never a secret or body. Like `seed-apply.ts`, this module stays free of engine and LLM-provider imports.
  */
-import type { SeedRecipeDriftStage } from '../../../domain/seed-recipe.ts'
+import {
+  seedDrift,
+  type SeedDriftOf,
+  type SeedRecipeDriftReason,
+  type SeedRecipeDriftStage,
+} from '../../../domain/seed-recipe.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type SeedApplyDriftReason =
@@ -11,6 +17,7 @@ export type SeedApplyDriftReason =
   | 'PIN_MISMATCH'
   | 'REF_UNRESOLVED'
   | 'ORIGIN_NOT_ALLOWED'
+  | 'HEADER_UNSENDABLE'
   | 'TRANSPORT_FAILED'
   | 'RESPONSE_BODY_OVER_CEILING'
   | 'STATUS_MISMATCH'
@@ -31,37 +38,43 @@ export type SeedApplyDriftReason =
   | 'GENERATION_EXISTS'
   | 'GENERATION_MISMATCH'
 
-/** Typed apply / verify / publish drift. Messages name the JSON path and status, never a secret or body. */
+/**
+ * Why a seed was not recorded, applied, verified or published. The reason says what to do: the app or its lab changed
+ * (`PIN_MISMATCH`, `STATUS_MISMATCH`, `CAPTURE_UNRESOLVED`, ...: record again), the seed file is wrong (every
+ * {@link SeedRecipeDriftReason}, `REF_UNRESOLVED`, `HEADER_UNSENDABLE`, ...: a person corrects it), or the app gave no
+ * answer (`TRANSPORT_FAILED`: nothing is known of the seed). A stopped run is none of them: it is thrown.
+ */
+export type SeedDrift = SeedDriftOf<SeedRecipeDriftReason | SeedApplyDriftReason>
+
+/** A drift for a caller whose own contract is to reject. */
+export const seedDriftError = ({ detail }: SeedDrift): Error => new Error(detail)
+
+/** The drift of a lab's boot env, thrown through `LabRunner.startLabTarget`; the seed's lab port returns it again. */
 export class SeedApplyDriftError extends Error {
   static {
     brandAcrossModuleCopies(this, 'SeedApplyDriftError')
   }
 
-  readonly code = 'SEED_RECIPE_DRIFT' as const
-  readonly stage: SeedRecipeDriftStage
-  readonly reason: SeedApplyDriftReason
-  readonly path: string
-  constructor(
-    stage: SeedRecipeDriftStage,
-    reason: SeedApplyDriftReason,
-    path: string,
-    detail: string,
-  ) {
-    super(`${reason} at ${path}: ${detail}`)
+  readonly drift: SeedDrift
+  constructor(drift: SeedDrift) {
+    super(drift.detail)
     this.name = 'SeedApplyDriftError'
-    this.stage = stage
-    this.reason = reason
-    this.path = path
+    this.drift = drift
   }
 }
 
-export function seedDrift(
-  stage: SeedRecipeDriftStage,
-  reason: SeedApplyDriftReason,
-  path: string,
-  detail: string,
-): SeedApplyDriftError {
-  return new SeedApplyDriftError(stage, reason, path, detail)
+/** The value of every step, or the first drift; the steps after it do not run. */
+export function everyOk<I, T>(
+  items: Iterable<I>,
+  step: (item: I, index: number) => Result<T, SeedDrift>,
+): Result<T[], SeedDrift> {
+  const values: T[] = []
+  for (const item of items) {
+    const done = step(item, values.length)
+    if (isErr(done)) return done
+    values.push(done.value)
+  }
+  return ok(values)
 }
 
 export type JsonPointerRead = { found: true; value: unknown } | { found: false }
@@ -99,9 +112,9 @@ export function parseJsonBody(
   res: SeedJsonResponseFacts,
   path: string,
   stage: SeedRecipeDriftStage,
-): unknown {
+): Result<unknown, SeedDrift> {
   try {
-    return JSON.parse(res.text) as unknown
+    return ok(JSON.parse(res.text) as unknown)
   } catch {
     const contentType = res.headers['content-type']
     const facts = [
@@ -111,7 +124,7 @@ export function parseJsonBody(
       describeSentCarriers(res.sent),
     ]
     const detail = `response body is not JSON (${facts.join('; ')})`
-    throw seedDrift(stage, 'CAPTURE_UNRESOLVED', path, detail)
+    return seedDrift(stage, 'CAPTURE_UNRESOLVED', path, detail)
   }
 }
 
@@ -121,7 +134,7 @@ export function captureScalar(
   pointer: string,
   path: string,
   stage: SeedRecipeDriftStage,
-): string {
+): Result<string, SeedDrift> {
   const read = readJsonPointer(doc, pointer)
   if (
     read.found &&
@@ -129,8 +142,8 @@ export function captureScalar(
       typeof read.value === 'number' ||
       typeof read.value === 'boolean')
   )
-    return String(read.value)
-  throw seedDrift(stage, 'CAPTURE_UNRESOLVED', path, `no scalar at JSON pointer ${pointer}`)
+    return ok(String(read.value))
+  return seedDrift(stage, 'CAPTURE_UNRESOLVED', path, `no scalar at JSON pointer ${pointer}`)
 }
 
 /** Records `name -> scalar` captures; a capture name is defined exactly once per apply. */
@@ -140,10 +153,13 @@ export function recordCaptures(
   captures: Readonly<Record<string, string>>,
   path: string,
   stage: SeedRecipeDriftStage,
-): void {
+): Result<void, SeedDrift> {
   for (const [name, pointer] of Object.entries(captures)) {
-    if (target.has(name))
-      throw seedDrift(stage, 'CAPTURE_REDEFINED', `${path}.capture.${name}`, 'capture name reused')
-    target.set(name, captureScalar(doc, pointer, `${path}.capture.${name}`, stage))
+    const at = `${path}.capture.${name}`
+    if (target.has(name)) return seedDrift(stage, 'CAPTURE_REDEFINED', at, 'capture name reused')
+    const scalar = captureScalar(doc, pointer, at, stage)
+    if (isErr(scalar)) return scalar
+    target.set(name, scalar.value)
   }
+  return ok(undefined)
 }

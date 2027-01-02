@@ -1,12 +1,14 @@
 /** `$ref(…)` slot resolution + interpolation for the seed-recipe executor (split from `seed-apply.ts`). */
 import {
-  collectRecipeRefs,
+  readRecipeRefs,
+  seedDrift,
   type SeedRecipeDriftStage,
   type SeedRef,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { mapResult, ok, type Result } from '../../core/fx/result.ts'
 import type { SeedApplyState } from './seed-apply.ts'
-import { seedDrift } from './seed-apply-drift.ts'
+import { type SeedDrift, everyOk } from './seed-apply-drift.ts'
 
 // ------------------------------------------------------------------------------------------------ $ref resolution
 
@@ -55,7 +57,10 @@ function resolveRef(
   path: string,
   jar: SeedRefJar,
 ): RefResolution {
-  const [entry] = collectRecipeRefs(raw, path)
+  // A header an app issued may hold what only looks like a slot, so nobody checked `raw` before.
+  const refs = readRecipeRefs(raw, path)
+  if (!refs.ok) return { ok: false, detail: refs.error.detail }
+  const [entry] = refs.value
   if (!entry) return UNRESOLVED
   const { ref } = entry
   switch (ref.kind) {
@@ -110,10 +115,9 @@ export function interpolate(
   path: string,
   stage: SeedRecipeDriftStage,
   jar: SeedRefJar,
-): string {
+): Result<string, SeedDrift> {
   const out = interpolateSlots(state, value, path, jar)
-  if (!out.ok) throw seedDrift(stage, 'REF_UNRESOLVED', path, out.detail)
-  return out.value
+  return out.ok ? ok(out.value) : seedDrift(stage, 'REF_UNRESOLVED', path, out.detail)
 }
 
 export function interpolateJson(
@@ -122,17 +126,15 @@ export function interpolateJson(
   path: string,
   stage: SeedRecipeDriftStage,
   jar: SeedRefJar,
-): unknown {
+): Result<unknown, SeedDrift> {
   if (typeof node === 'string') return interpolate(state, node, path, stage, jar)
   if (Array.isArray(node))
-    return node.map((item, i) => interpolateJson(state, item, `${path}[${i}]`, stage, jar))
-  if (node === null || typeof node !== 'object') return node
-  return Object.fromEntries(
-    Object.entries(node).map(([k, v]) => [
-      k,
-      interpolateJson(state, v, `${path}.${k}`, stage, jar),
-    ]),
+    return everyOk(node, (item, i) => interpolateJson(state, item, `${path}[${i}]`, stage, jar))
+  if (node === null || typeof node !== 'object') return ok(node)
+  const entries = everyOk(Object.entries(node), ([k, v]) =>
+    mapResult(interpolateJson(state, v, `${path}.${k}`, stage, jar), value => [k, value] as const),
   )
+  return mapResult(entries, pairs => Object.fromEntries(pairs))
 }
 
 export function resolveSeedUrl(
@@ -140,14 +142,19 @@ export function resolveSeedUrl(
   target: string,
   path: string,
   stage: SeedRecipeDriftStage,
-): URL {
+): Result<URL, SeedDrift> {
   let url: URL
   try {
     url = new URL(target, state.baseOrigin)
   } catch {
-    throw seedDrift(stage, 'ORIGIN_NOT_ALLOWED', path, 'request target is not a valid URL')
+    return seedDrift(stage, 'ORIGIN_NOT_ALLOWED', path, 'request target is not a valid URL')
   }
   if (!state.allowedOrigins.has(url.origin))
-    throw seedDrift(stage, 'ORIGIN_NOT_ALLOWED', path, `${url.origin} is not a declared lab origin`)
-  return url
+    return seedDrift(
+      stage,
+      'ORIGIN_NOT_ALLOWED',
+      path,
+      `${url.origin} is not a declared lab origin`,
+    )
+  return ok(url)
 }

@@ -9,11 +9,11 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import { SeedRecipeDriftError } from '../src/domain/seed-recipe.ts'
 import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
-import { applySeedRecipe, SeedApplyDriftError } from '../src/server/runtime/lab/seed-apply.ts'
+import { applySeedRecipe } from '../src/server/runtime/lab/seed-apply.ts'
 import { verifySeededState } from '../src/server/runtime/lab/seed-verify.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -167,8 +167,8 @@ describe('C57 rung-3 $ref(cookie:…) binds double-submit CSRF cookies into form
   it('2/2 clean cold-boot replays echo the live _csrf cookie and verify both personas', async t => {
     for (const round of [1, 2]) {
       const app = await startApp(t)
-      const state = await apply(app.origin, RECIPE_STEPS)
-      const report = await verifySeededState(state)
+      const state = seedOk(await apply(app.origin, RECIPE_STEPS))
+      const report = seedOk(await verifySeededState(state))
       assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 2, `round ${round}`)
       const posts = app.seen.filter(s => s.method === 'POST')
       assert.equal(posts.length, 6, `round ${round}: sign-up + sign-in + item per persona`)
@@ -185,19 +185,17 @@ describe('C57 rung-3 $ref(cookie:…) binds double-submit CSRF cookies into form
 
   it('an absent cookie fails closed with a typed diagnostic naming the jar, before any request is sent', async t => {
     const app = await startApp(t)
-    const err = await apply(app.origin, csrfSteps('alice', '$ref(cookie:_csrf)').slice(1)).then(
-      () => assert.fail('expected REF_UNRESOLVED drift'),
-      (e: unknown) => e,
+    const err = seedDriftOf(
+      await apply(app.origin, csrfSteps('alice', '$ref(cookie:_csrf)').slice(1)),
     )
-    assert.ok(err instanceof SeedApplyDriftError)
     assert.equal(err.reason, 'REF_UNRESOLVED')
     assert.equal(err.stage, 'step')
     assert.equal(err.path, '$.steps[0].body._csrf')
     assert.ok(
-      err.message.includes(
+      err.detail.includes(
         "cookie _csrf is absent from the anonymous session's jar (holds: no cookies)",
       ),
-      err.message,
+      err.detail,
     )
     assert.equal(app.seen.length, 0, 'the unresolved request never reached the app')
   })
@@ -210,15 +208,11 @@ describe('C57 rung-3 $ref(cookie:…) binds double-submit CSRF cookies into form
         headers: { 'X-CSRF-Token': '$ref(cookie:alice:xsrf)' },
       }),
     ]
-    const err = await apply(app.origin, steps).then(
-      () => assert.fail('expected REF_UNRESOLVED drift'),
-      (e: unknown) => e,
-    )
-    assert.ok(err instanceof SeedApplyDriftError)
+    const err = seedDriftOf(await apply(app.origin, steps))
     assert.equal(err.path, '$.steps[4].headers.X-CSRF-Token')
     assert.ok(
-      err.message.includes("cookie xsrf is absent from persona alice's jar (holds: _csrf, sid)"),
-      err.message,
+      err.detail.includes("cookie xsrf is absent from persona alice's jar (holds: _csrf, sid)"),
+      err.detail,
     )
   })
 
@@ -229,11 +223,7 @@ describe('C57 rung-3 $ref(cookie:…) binds double-submit CSRF cookies into form
         headers: { 'X-CSRF-Token': '$ref(cookie:alice:_csrf:extra)' },
       }),
     ]
-    const err = await apply(app.origin, steps).then(
-      () => assert.fail('expected RECIPE_REF_MALFORMED'),
-      (e: unknown) => e,
-    )
-    assert.ok(err instanceof SeedRecipeDriftError)
+    const err = seedDriftOf(await apply(app.origin, steps))
     assert.equal(err.reason, 'RECIPE_REF_MALFORMED')
     assert.equal(app.seen.length, 0)
   })
