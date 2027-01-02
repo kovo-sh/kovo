@@ -395,10 +395,8 @@ describe('the holds of a round on several origins', () => {
     const r = twoOriginRound(t)
     await r.other(A)
     const state = { ...r.state, fork: { universe: { kind: 'live' } } } as unknown as RoundState
-    await assert.rejects(openDbBracketCursor(r.core, state, A, r.state.signal, UNPLANTED_HOP), {
-      name: 'OriginQuiesceError',
-      code: 'wait_timeout',
-    })
+    const cursor = await openDbBracketCursor(r.core, state, A, r.state.signal, UNPLANTED_HOP)
+    assert.equal(failureOf(cursor).code, 'wait_timeout')
   })
 })
 

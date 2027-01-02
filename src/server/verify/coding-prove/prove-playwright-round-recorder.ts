@@ -40,6 +40,7 @@
  * back, on the round's own origin admission. {@link pausedWriteSweepOf} bounds that wait.
  */
 import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OriginQuiesceError } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { noAnswerError } from './prove-transport-error.ts'
 import type {
   LiveRoundHop,
@@ -300,7 +301,11 @@ async function beforeProbePageHop(
   // sessions live: the claimed page itself rides its probe phase's fork), so its settlement never exits
   // `control_first_anon_missing` for want of them.
   const arms = (): Promise<void> => runPreProbeSpine(core, state, pre, lanes)
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.hop, UNPLANTED_HOP, dial)
+  // A page hop takes no refusal as a value yet: it is thrown, and the hop is withheld.
+  unwrapOrThrow(
+    await bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.hop, UNPLANTED_HOP, dial),
+    why => new OriginQuiesceError(why),
+  )
 }
 
 /** A page hop without an answer, as its phase's attribution reads it. */

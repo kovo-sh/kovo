@@ -27,6 +27,8 @@
  * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing. A
  * `read` tenancy round opens the read bracket instead (`prove-db-read-bracket.ts`).
  */
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   verifyHostDbRowSnapshotFact,
@@ -348,7 +350,8 @@ function supersededScopeOf(
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
  * planted, located or pre-seeded row (`resolveTargetBinding`), or one whose table gives no third-tenant peer a row
- * (`selectDischargingPeer`: the kernel's required outsider), only runs `arms`.
+ * (`selectDischargingPeer`: the kernel's required outsider), only runs `arms`. Refused the round's lease, no bracket opens
+ * and the hop must not be sent.
  */
 export async function bracketDbRowPreWindow(
   core: ProveHostCore,
@@ -359,11 +362,11 @@ export async function bracketDbRowPreWindow(
   dispatch: ArmDispatch<CausalArm>,
   plant: HopPlantProvenance,
   dial: HopDial,
-): Promise<DbWriteBracketOpening> {
+): Promise<Result<DbWriteBracketOpening, NoOriginTurn>> {
   const intent = hopSettlementIntentOf(core, state, hop)
   if (intent.kind === 'tenancy' && intent.mode === 'read') {
-    await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant, dial })
-    return 'not_opened'
+    const legs = { signal, arms, dispatch, plant, dial }
+    return mapResult(await bracketDbRowReadPreWindow(core, state, hop, legs), () => 'not_opened')
   }
   const opener = bracketOpenerOf(core, hop)
   // The open bracket is read only once a bound port can bracket the hop (an unbound round holds no DB ledger reads).
@@ -420,7 +423,7 @@ export async function bracketDbRowPreWindow(
     intent.kind !== 'tenancy'
   ) {
     await arms()
-    return 'not_opened'
+    return ok('not_opened')
   }
   const prior = state.dbRowSnapshots.scope
   const generation = prior === null ? 0 : prior.generation + 1
@@ -433,24 +436,25 @@ export async function bracketDbRowPreWindow(
     state.dbRowSnapshots.mutationWitness = null
     state.dbRowSnapshots.wholeScope = { kind: 'unproven' }
   }
-  core.onCounter?.('coding_prove.db_row_bracket.opened')
-  if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
+  if (isErr(cursor)) return cursor
+  core.onCounter?.('coding_prove.db_row_bracket.opened')
+  if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   const actor = hop.persona
   state.dbRowSnapshots.scope = {
     ...planted,
     ...address,
     targets,
     actor,
-    cursor,
+    cursor: cursor.value,
     opener,
     generation,
   }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
   await arms()
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
-  if (s0?.capture.kind !== 'complete') return 'opened_on_hop'
+  if (s0?.capture.kind !== 'complete') return ok('opened_on_hop')
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const decoded = decodeProtocolRequest({
     origin: hop.resolvedUrl.origin,
@@ -499,7 +503,7 @@ export async function bracketDbRowPreWindow(
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
   const s1 = await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
   if (s1?.capture.kind === 'complete') await openWholeScope(core, state, signal)
-  return 'opened_on_hop'
+  return ok('opened_on_hop')
 }
 
 /** The ONE snapshot of `phase` (`null`: missing or read twice). */

@@ -1,7 +1,7 @@
 /**
  * The ONE origin quiesce admission of every broker entry a coding prove round makes: `kovo.http` hops, `kovo.ws`
  * conversations and `kovo.browser` page subrequests alike resolve it here, so no round transport can enter the broker
- * on a foreign per-hop lease and park behind the round's own exclusive hold (`roundQuiesceLeaseOf`).
+ * on a foreign per-hop lease and park behind the round's own exclusive hold (`roundQuiesceHoldOf`).
  *
  * C100 M3: admission follows the hop's host-computed {@link IsolationWitness} (`hostIsolationOf` over the round's
  * armed claim and the hop's host plant provenance). The lock-free witnesses (`token_unique`, `twin_key_isolated`,
@@ -65,18 +65,20 @@ const UNARMED_WITNESS: IsolationWitness = Object.freeze({ kind: 'origin_subspan'
 
 type RoundView = Pick<RoundState, 'explore' | 'session' | 'clock' | 'caller'>
 
-/**
- * The admission of one broker entry the round makes on `origin` over the hop's own `dial`, with the hop's host `plant` provenance (see
- * {@link ProveHopQuiesce}): an origin the round already holds is re-entered whatever the witness (a round never
- * mixes leases on one origin); otherwise the hop's {@link IsolationWitness} decides. A refused hold is thrown.
- */
+/** {@link admitRoundHop} for a page subrequest, whose caller takes no refusal as a value yet: it is thrown. */
 export async function roundHopQuiesceOf(
   ...args: Parameters<typeof admitRoundHop>
 ): Promise<ProveHopQuiesce> {
   return unwrapOrThrow(await admitRoundHop(...args), why => new OriginQuiesceError(why))
 }
 
-async function admitRoundHop(
+/**
+ * The admission of one broker entry the round makes on `origin` over the hop's own `dial`, with the hop's host `plant`
+ * provenance (see {@link ProveHopQuiesce}): an origin the round already holds is re-entered whatever the witness (a round
+ * never mixes leases on one origin); otherwise the hop's {@link IsolationWitness} decides. After a refusal the hop must
+ * not be sent.
+ */
+export async function admitRoundHop(
   core: ProveHostCore,
   state: RoundView,
   origin: string,
@@ -143,7 +145,8 @@ async function heldPlaneLeaseOf(
   return refused ?? leases!.get(lane)!.pending
 }
 
-const heldAdmission = (leaseToken: string | null): ProveHopQuiesce =>
+/** The admission of a hop on a granted hold (`null`: the quiesce port is unbound). */
+export const heldAdmission = (leaseToken: string | null): ProveHopQuiesce =>
   leaseToken === null ? HOP_LEASE : { kind: 'round_lease', leaseToken }
 
 /**

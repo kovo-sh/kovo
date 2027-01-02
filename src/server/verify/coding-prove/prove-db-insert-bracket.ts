@@ -33,6 +33,7 @@ import {
 import type { MissingAuthnCausalRequest } from '../../kernel/causal/adapters/missing-authn-causal-adapter.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
+import { isErr } from '../../core/fx/result.ts'
 import type { DbScopeRead, DbSnapshotReadOutcome } from '../../runtime/lab/db-row-snapshot.ts'
 import type { evaluateDbRowInsertStage } from '../../kernel/causal/db-row-insert-stage.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
@@ -268,6 +269,7 @@ export async function armDbInsertBracket(
     guard.kind === 'refused' ? await send(tag, guard.exchange, persona) : NO_GUARD
   const served = await sendGuard('sibling_guard_served', control.actorPersona)
   const cursor = await openDbBracketCursor(core, state, probe.origin, signal, UNPLANTED_HOP)
+  if (isErr(cursor)) return { kind: 'unarmed', reason: 'db_insert_hold_refused' }
   const ownerBefore = await send('owner_before', readback, owner)
   if (served === null || ownerBefore === null || !(await read('sWarm0')))
     return { kind: 'unarmed', reason: 'db_insert_bracket_open_failed' }
@@ -288,7 +290,7 @@ export async function armDbInsertBracket(
   const outsiderRead = await send('outsider_readback', readback, outsider)
   if (ownerAfter === null || anonRead === null || outsiderRead === null)
     return { kind: 'unarmed', reason: 'db_insert_readback_failed' }
-  const sealed = sealedRoundLedgerOf(core, state, cursor)
+  const sealed = sealedRoundLedgerOf(core, state, cursor.value)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) onCounter('coding_prove.db_row_insert.quiesce_raced')
   const moved = movedPlantOf(SLOTS.map(slot => reads.get(slot)!.byPlant))
