@@ -15,6 +15,7 @@ import type { SurfaceMapTimeline } from '../../discovery/providers/phase0/surfac
 import { StepAttempt } from '../../observability/run-timeline-tracer.ts'
 import { redact } from '../../redact.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
+import { shownRunError } from '../run-secrets.ts'
 import {
   emitPreconditionUnmet,
   noteLifecycleWarning,
@@ -240,7 +241,9 @@ export async function runPhase0InWorker(
     } catch (err) {
       if (task.controller.signal.aborted) throw err
       // A Phase-0 failure never blocks the threat model: surface it and continue from the approved roots.
-      noteLifecycleWarning(host.storage, freshRun.id, 'phase0.recon', err)
+      // `secrets` is as old as the grant: a session renewed since then is only in what the run holds now.
+      const reason = shownRunError(host.storage, freshRun, err, 240)
+      noteLifecycleWarning(host.storage, freshRun.id, 'phase0.recon', reason)
     }
   }
   return { freshRun, grant, secrets, phase0RootExchanges }

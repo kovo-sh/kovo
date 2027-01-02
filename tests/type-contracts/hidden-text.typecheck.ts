@@ -9,6 +9,8 @@ import type {
   HiddenText,
   hideSecrets,
 } from '../../src/server/core/redact/hidden-text.ts'
+import type { noteLifecycleWarning } from '../../src/server/orchestration/planner/exec-recon-planner-state.ts'
+import type { recordVerificationOrRetestFailure } from '../../src/server/run-actor.ts'
 import type { agentTurn, UnansweredTurn } from '../../src/server/runtime/agent/agent-session.ts'
 import type { DbSession } from '../../src/server/storage/store-session-types.ts'
 import type { Assignment, Run, Store } from '../../src/server/store.ts'
@@ -27,6 +29,8 @@ declare const role: 'operator' | 'kovo'
 declare const verifier: ExecVerifyHost
 declare const worker: Assignment
 declare const run: Run
+declare const recordFailure: typeof recordVerificationOrRetestFailure
+declare const warn: typeof noteLifecycleWarning
 
 // --- The store takes an answer of the model only with its secrets hidden ---
 store.message('run', 'thread', 'coordinator', hidden, 'question')
@@ -63,6 +67,18 @@ store.message('run', 'thread', role, plain)
 verifier.completeWorker(worker, run, hidden, ['evidence'])
 // @ts-expect-error plain text may hold a secret
 verifier.completeWorker(worker, run, plain, ['evidence'])
+
+// --- So is the reason why a check or a hook of the planner failed ---
+recordFailure(store, run, worker, 'worker', hidden, hidden)
+// @ts-expect-error the reason may quote a secret
+recordFailure(store, run, worker, 'worker', hidden, plain)
+// @ts-expect-error nor is the label plain text
+recordFailure(store, run, worker, 'worker', plain, hidden)
+warn(store, 'run', 'hook', hidden)
+// @ts-expect-error the reason may quote a secret
+warn(store, 'run', 'hook', plain)
+// @ts-expect-error an error is not shown as it is
+warn(store, 'run', 'hook', new Error(plain))
 
 // --- Ways to make one ---
 store.message('run', 'thread', 'coordinator', hide(plain, []), 'question')

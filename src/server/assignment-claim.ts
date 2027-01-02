@@ -6,6 +6,7 @@
  * `storage/repos/runs-claim.ts` so `RunsRepository` reaches it without an upward import; this
  * module re-exports the SAME bindings for `Execution` (`execution.ts`) and adds the reaper.
  */
+import { hiddenText, type HiddenText } from './core/redact/hidden-text.ts'
 import { settleOrReport, type SettlementErrorReporter } from './run-disposers.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run } from './storage/store-session.ts'
@@ -32,7 +33,7 @@ export interface ReapOrphanedRunningOptions {
   claimRegistry?: AssignmentClaimRegistry
   now?: number
   reportError?: SettlementErrorReporter
-  onVerificationOrRetestExpired?: (assignment: Assignment, reason: string) => void
+  onVerificationOrRetestExpired?: (assignment: Assignment, reason: HiddenText) => void
 }
 
 export interface ReapOrphanedRunningResult {
@@ -78,8 +79,8 @@ export function reapOrphanedRunningAssignments(
     }
     const leaseExpired = w.leaseExpiresAt !== null && w.leaseExpiresAt <= now
     const reason = leaseExpired
-      ? 'Worker lease expired with no live owner handle.'
-      : 'Orphaned running assignment had no live owner handle.'
+      ? hiddenText`Worker lease expired with no live owner handle.`
+      : hiddenText`Orphaned running assignment had no live owner handle.`
     if ((w.phase === 'verification' || w.phase === 'retest') && options.onVerificationOrRetestExpired) {
       const res = settleOrReport(
         run.id,

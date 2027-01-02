@@ -28,6 +28,7 @@ import { RunContext, type RunDrainReport, type RunResourceRegistration } from '.
 import { sendAsHolder } from './assignment-claim.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run, Store } from './store.ts'
+import { hiddenText, type HiddenText } from './core/redact/hidden-text.ts'
 import { workerSubjectOf } from '../shared/worker-subject.ts'
 import { TaskSupervisor } from './orchestration/run-actor-state.ts'
 import {
@@ -298,8 +299,8 @@ export function recordVerificationOrRetestFailure(
   run: Run,
   claimed: Assignment,
   eventPrefix: 'worker' | 'retest',
-  failureLabel: string,
-  msg: string,
+  failureLabel: HiddenText,
+  msg: HiddenText,
 ): void {
   const isVerification = eventPrefix === 'worker' && claimed.phase === 'verification'
   const nextAttempt = (claimed.attempt ?? 0) + 1
@@ -307,20 +308,20 @@ export function recordVerificationOrRetestFailure(
     if (isVerification && nextAttempt < MAX_VERIFICATION_WORKER_ATTEMPTS) {
       const retried = sendAsHolder(storage, claimed, OnWorker.PutBack(), {
         attempt: nextAttempt,
-        outcome: `Attempt ${nextAttempt}/${MAX_VERIFICATION_WORKER_ATTEMPTS} failed (retrying): ${msg}`,
+        outcome: hiddenText`Attempt ${nextAttempt}/${MAX_VERIFICATION_WORKER_ATTEMPTS} failed (retrying): ${msg}`,
       })
       if (!retried.ok) return
       storage.event(
         run.id,
         'worker.retrying',
-        `${failureLabel} (attempt ${nextAttempt}/${MAX_VERIFICATION_WORKER_ATTEMPTS}); requeuing: ${msg}`,
+        hiddenText`${failureLabel} (attempt ${nextAttempt}/${MAX_VERIFICATION_WORKER_ATTEMPTS}); requeuing: ${msg}`,
         { assignmentId: claimed.id, attempt: nextAttempt, maxAttempts: MAX_VERIFICATION_WORKER_ATTEMPTS },
       )
       return
     }
     const failed = sendAsHolder(storage, claimed, OnWorker.Fail(), { attempt: nextAttempt, outcome: msg })
     if (!failed.ok) return
-    storage.event(run.id, `${eventPrefix}.failed`, `${failureLabel}: ${msg}`, {
+    storage.event(run.id, `${eventPrefix}.failed`, hiddenText`${failureLabel}: ${msg}`, {
       assignmentId: claimed.id,
       attempt: nextAttempt,
     })
@@ -339,7 +340,7 @@ export function recordVerificationOrRetestFailure(
           verificationTier: null,
           finding: {
             status: 'inconclusive',
-            reason: `Verification failed after ${nextAttempt} attempts: ${msg}`,
+            reason: hiddenText`Verification failed after ${nextAttempt} attempts: ${msg}`,
             confidence: 'low',
           },
         })
