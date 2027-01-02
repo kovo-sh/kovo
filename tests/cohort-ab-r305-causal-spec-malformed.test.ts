@@ -49,7 +49,7 @@ function malformed(r: CausalProofFacadeResult | AuthzCausalSettlement, reason: s
     { primitive: 'spec', reason, nextMove: 'cite_projected_arms' },
   )
   assert.equal(
-    causalMissRejection('/api/documents/:id', r).hint,
+    causalMissRejection('/api/notes/:id', r).hint,
     `causal causal_spec_malformed (primitive:${reason}); next move: cite_projected_arms`,
   )
 }
