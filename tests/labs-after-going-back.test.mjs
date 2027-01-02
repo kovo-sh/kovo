@@ -237,6 +237,28 @@ test('when Docker does not list the labs, neither --back nor a failed update say
   readyForOlder(pc, said)
 })
 
+test('when Docker does not show one lab, a failed update names --back first, which can still make that lab ready', async t => {
+  const pc = await sickUpdate(t)
+  const { runner } = pc.world
+  const ids = pc.labs.look(pc.rest.project).map(({ id }) => id)
+  let asked = 0
+  pc.world.runner = async (cmd, args, options) => {
+    if (!args.includes('inspect') || !args.some(word => ids.includes(word)))
+      return runner(cmd, args, options)
+    asked += 1
+    return { code: 1, stdout: '', stderr: 'the layer is locked' }
+  }
+  for (const refusal of [null, 'The disk is too full for that update.']) {
+    pc.data.refusal = refusal
+    const { envelope, said } = await pc.up()
+    assert.equal(envelope.status, 'error', said)
+    const [first] = commandsOf(envelope)
+    assert.match(first, /^kovo upgrade --back/, said)
+  }
+  assert.ok(asked > 0)
+  assert.deepEqual(stands(pc, pc.rest.project), HELD)
+})
+
 test('a failed update names the labs that stay held, also when --back has nothing to do', async t => {
   const pc = await sickUpdate(t)
   for (const project of [pc.shopProject, pc.rest.project]) pc.labs.remove(project)
@@ -249,6 +271,9 @@ test('a failed update names the labs that stay held, also when --back has nothin
   )
   assert.doesNotMatch(message, /needs no more/)
   namesHeld(pc, message)
+  const [install] = commandsOf(envelope)
+  assert.ok(install !== undefined && !install.includes('--back'), said)
+  assert.match(message, /Inspect `kovo logs/)
 
   // The same when the new server refused the update.
   pc.data.refusal = 'The disk is too full for that update.'
@@ -258,7 +283,7 @@ test('a failed update names the labs that stay held, also when --back has nothin
     /too full for that update\. Until .* nothing lost, .* To install/,
   )
   namesHeld(pc, refused.data.message)
-  const named = refused.remediation.map(({ command }) => command)
+  const named = commandsOf(refused)
   assert.ok(named.length > 0 && !named.some(line => line.includes('--back')), named.join('\n'))
 })
 

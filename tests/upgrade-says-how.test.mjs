@@ -586,6 +586,9 @@ test('a refusal names the version before only after an update that left the data
     [answer.said, answer.named],
     [`Kovo's server did not start. ${logged.message}`, []],
   )
+  const { message } = (await full.json({ back: true, yes: true })).data
+  assert.match(message, /cannot open the database either before its disk has room/)
+  assert.ok(!message.includes(EARLIER), message)
 
   const runs = await updated(t)
   Object.assign(runs.docker, { ...refuses, stopFails: true })
