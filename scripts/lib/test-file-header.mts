@@ -30,8 +30,6 @@ export function parseIsolatedHeader(source: string | null | undefined): HeaderMa
 export function parseWatchesFolderHeader(source: string, file: string): HeaderMark | null {
   const mark = parseHeaderMark(WATCHES_FOLDER_HEADER_RE, source)
   if (mark?.reason === '')
-    throw new Error(
-      `${file}: @watches-folder needs a reason (\`// @watches-folder: <reason>\`)`,
-    )
+    throw new Error(`${file}: @watches-folder needs a reason (\`// @watches-folder: <reason>\`)`)
   return mark
 }
