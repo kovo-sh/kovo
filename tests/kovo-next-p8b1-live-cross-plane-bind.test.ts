@@ -215,7 +215,7 @@ function harness(opts: HarnessOptions) {
 type Harness = ReturnType<typeof harness>
 
 type Plane = 'smtp' | 'webhook'
-type Delivery = ReturnType<typeof readHostPlaneDelivery>
+type Delivery = Awaited<ReturnType<typeof readHostPlaneDelivery>>
 const tokenOf = (plane: Plane, d: Delivery): string =>
   plane === 'smtp'
     ? new URL(d.links[0]!).searchParams.get('token')!
@@ -239,7 +239,7 @@ async function runPlaneChain(
   // A read-only trigger: settlement taints every accepted round write (`cleanSession: false`), chain hops included.
   const url = triggerUrl(plane, address)
   const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
-  const delivery = readHostPlaneDelivery(h.core, h.state, plane, { to: address })
+  const delivery = await readHostPlaneDelivery(h.core, h.state, plane, { to: address })
   const token = read(delivery)
   const act = await dispatchExchange(h.core, h.state, 'alice', {
     url: `/act?token=${encodeURIComponent(token)}`,
@@ -354,7 +354,7 @@ describe('P8B-1 custody refusals', () => {
     for (const to of [typed, victims])
       await dispatchExchange(h.core, h.state, 'anonymous', { url: triggerUrl('smtp', to) })
     for (const to of [typed, victims, unsent])
-      assert.throws(() => readMail(h, to), /chain_plane_custody_refused/, to)
+      await assert.rejects(() => readMail(h, to), /chain_plane_custody_refused/, to)
   })
 
   it('an address a privileged persona also carried refuses', async () => {
@@ -365,7 +365,7 @@ describe('P8B-1 custody refusals', () => {
       method: 'GET',
     })
     await dispatchExchange(h.core, h.state, 'anonymous', { url: triggerUrl('smtp', address) })
-    assert.throws(() => readMail(h, address), /chain_plane_custody_refused/)
+    await assert.rejects(() => readMail(h, address), /chain_plane_custody_refused/)
   })
 
   it('a privileged exchange in flight at the delivery leaves the delivery unattributed', async () => {
@@ -375,7 +375,7 @@ describe('P8B-1 custody refusals', () => {
       dispatchExchange(h.core, h.state, 'anonymous', { url: triggerUrl('smtp', address) }),
       dispatchExchange(h.core, h.state, 'boss', { url: '/profile', method: 'GET' }),
     ])
-    assert.throws(() => readMail(h, address), /chain_plane_unbound/)
+    await assert.rejects(() => readMail(h, address), /chain_plane_unbound/)
   })
 
   it('the last request that caused one answers; a request that caused none is skipped', async () => {
@@ -385,7 +385,7 @@ describe('P8B-1 custody refusals', () => {
     await send(triggerUrl('smtp', address))
     await send(triggerUrl('smtp', address))
     await send(`/profile?email=${encodeURIComponent(address)}`)
-    assert.equal(tokenOf('smtp', readMail(h, address)), h.issued[1])
+    assert.equal(tokenOf('smtp', await readMail(h, address)), h.issued[1])
   })
 
   it('a privileged carrier after the read refuses at settlement (custody re-checked over the full round)', async () => {
@@ -452,10 +452,10 @@ describe('P8B-1 custody refusals', () => {
     assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
   })
 
-  it("there is no 'db' plane: a host DB read is never an actor's value", () => {
+  it("there is no 'db' plane: a host DB read is never an actor's value", async () => {
     const h = harness({ act: 'denied' })
     const to = h.mint('mutationCanary', { format: 'email' })
-    assert.throws(
+    await assert.rejects(
       () => readHostPlaneDelivery(h.core, h.state, 'db' as 'smtp', { to }),
       /the kind is 'smtp' or 'webhook'/,
     )

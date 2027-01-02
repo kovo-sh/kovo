@@ -535,11 +535,10 @@ export const personaPrincipalIdentifierSchema = z.string().trim().min(1).max(320
 export const personaPrivilegeSchema = z.enum(personaPrivileges).nullable().optional()
 
 /**
- * Persona lifecycle: `shared` (the default) is one long-lived account every round signs in as; `round_owned_disposable`
- * is an operator pre-provisioned pool account for a closed-registration target, handed to exactly one proof round as
- * `kovo.users.disposableUser` and retired after it (never re-issued). Its credentials stay in vault custody either way.
+ * Persona lifecycle: `shared` is one long-lived account every round signs in as. An account of one round alone is none
+ * the operator stores: the round mints it (`kovo.users.disposable()`).
  */
-export const personaLifecycles = ['shared', 'round_owned_disposable'] as const
+export const personaLifecycles = ['shared'] as const
 export type PersonaLifecycle = (typeof personaLifecycles)[number]
 /** Omitted on create = `shared`; omitted on update = keep the stored lifecycle. */
 export const personaLifecycleSchema = z.enum(personaLifecycles).optional()
@@ -547,7 +546,7 @@ export const personaLifecycleSchema = z.enum(personaLifecycles).optional()
 /**
  * Persona custody policy (vault `.lifecycle` sidecar v2): which proof lane may sign in as the persona. `recon_only`
  * accounts feed navigation/recon and never a prove round; `prove_lane` accounts are the prove rounds' actors;
- * `round_disposable_pool` is a `round_owned_disposable` pool account; `shared_any` (every v1 / sidecar-less persona)
+ * `round_disposable_pool` accounts are the last a recon lane takes; `shared_any` (every v1 / sidecar-less persona)
  * may serve any lane. A recon and a prove persona sharing one `tenantRef` fail preflight closed
  * (`PERSONA_CUSTODY_TENANT_COLLISION`): a recon write would otherwise land inside the prove lane's tenant.
  */
@@ -565,13 +564,11 @@ export type PersonaCustodyPolicy = (typeof personaCustodyPolicies)[number]
  */
 export const personaCustodyPolicySchema = z.enum(personaCustodyPolicies).optional()
 
-/** The custody a lifecycle implies when no explicit policy was declared (a pool persona is pool custody). */
+/** The custody a lifecycle implies when no explicit policy was declared. */
 export function custodyPolicyOfLifecycle(lifecycle: PersonaLifecycle): PersonaCustodyPolicy {
   switch (lifecycle) {
     case 'shared':
       return 'shared_any'
-    case 'round_owned_disposable':
-      return 'round_disposable_pool'
     default: {
       const never: never = lifecycle
       throw new Error(`unknown persona lifecycle: ${String(never)}`)

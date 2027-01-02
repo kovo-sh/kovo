@@ -139,7 +139,7 @@ return [kovo.user('owner') === owner, kovo.user('outsider') === outsider, kovo.u
   it('an unfilled slot and a name that is no slot are refused', async () => {
     const got =
       (await valueOf(`const name = ref => { try { return kovo.user(ref).id } catch (e) { return e.message } }
-return [name('admin'), ...JSON.parse('["disposableUser","all","nobody"]').map(name)]`)) as string[]
+return [name('admin'), ...JSON.parse('["disposable","all","nobody"]').map(name)]`)) as string[]
     assert.match(got[0]!, /no persona of this run fills slot admin/)
     for (const why of got.slice(1)) assert.match(why, /^kovo\.user: /)
   })

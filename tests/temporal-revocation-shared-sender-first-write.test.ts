@@ -3,7 +3,7 @@
  * authenticated hop is a shared persona's own credential write (no prior read names a structural subject, so
  * `temporalSubjectPersonaOf` is `null`) is refused before the wire by `temporalSharedSubjectPreWireRefusal` (driven
  * through the round's real `scopeSessionEndingLogins` send view on a `CodingProveHost` over a 127.0.0.1 `app-a`).
- * Clean twin: the same first-hop write by the round's own `kovo.users.disposableUser` reaches the target.
+ * TP twin: the same write by an account the round itself signed up (`kovo.users.disposable()`) reaches the target.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -19,10 +19,6 @@ const TENANT = 'org-a'
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'owner', tenant: TENANT, role: 'admin', authenticated: true, routingHeaders: {} },
   { id: 'alice', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
-  {
-    ...{ id: 'sub', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
-    lifecycle: 'round_owned_disposable',
-  },
 ]
 let runSeq = 0
 
@@ -35,6 +31,11 @@ async function serveApp(t: TestContext): Promise<{ origin: string; writes: strin
       const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '')
       const method = req.method ?? 'GET'
       const path = new URL(req.url ?? '/', 'http://x').pathname
+      if (path === '/api/signup') {
+        res.writeHead(201, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ access_token: 'tok-signed-up-by-the-round' }))
+        return
+      }
       if (bearer === '') {
         res.writeHead(401, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: 'unauthenticated' }))
@@ -82,6 +83,13 @@ async function proveRound(t: TestContext, script: string) {
   return { out, counters, writes: app.writes, brief: JSON.stringify(out).slice(0, 2000) }
 }
 
+/** `S`: the account this round signs up. */
+const SIGN_UP = `
+const S = await kovo.users.anon.loginAs({ label: 'own', steps: [{
+  request: { method: 'POST', url: '/api/signup', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(kovo.users.disposable()) },
+  capture: { kind: 'json_leaf', path: ['access_token'], carrier: { kind: 'bearer' } } }] })`
+
 const RESET = "'/api/me/password', { method: 'POST', json: { password: 'rotated-canary-pw' } }"
 
 describe('first-hop shared-persona credential write in a temporal-revocation round', () => {
@@ -93,15 +101,14 @@ describe('first-hop shared-persona credential write in a temporal-revocation rou
     assert.deepEqual(r.writes, [], 'no shared-account credential mutation reached the target')
   })
 
-  test('clean twin: the round-owned disposable user re-keying its own password reaches the wire', async t => {
-    const r = await proveRound(t, `const S = kovo.users.disposableUser\nawait S.fetch(${RESET})`)
+  test('TP twin: an account the round signed up re-keys its own password on the wire', async t => {
+    const r = await proveRound(t, `${SIGN_UP}\nawait S.fetch(${RESET})`)
     assert.ok(
       !r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'),
       r.brief,
     )
     assert.doesNotMatch(r.brief, /temporal_subject_is_shared_persona/, r.brief)
     assert.equal(r.writes.length, 1, r.brief)
-    assert.match(r.writes[0]!, / POST \/api\/me\/password$/)
-    assert.doesNotMatch(r.writes[0]!, /tok-alice|tok-owner/)
+    assert.equal(r.writes[0], 'tok-signed-up-by-the-round POST /api/me/password')
   })
 })
