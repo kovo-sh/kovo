@@ -36,7 +36,7 @@ const count: Field<number> = {
   },
 }
 
-const Wait = states({
+const Wait = states('scripts.coord-backlog-drainer-wait.Wait', {
   /** No entry: it was never tried again, or its last try ended for good. */
   None: {},
   /** It is not planned before `notBefore`. The counts are the tries it got so far. */
@@ -57,7 +57,7 @@ const readWait = (stored: RequeueEntry | undefined): Wait => {
 export const hasGivenUp = (stored: RequeueEntry | undefined): boolean =>
   readWait(stored).kind === 'GivenUp'
 
-export const OnWait = events({
+export const OnWait = events('scripts.coord-backlog-drainer-wait.OnWait', {
   /** Its turn did not come in time. */
   TimedOut: { notBefore: count },
   /** The merge refused its branch for a passing reason. It starts again over that branch. */

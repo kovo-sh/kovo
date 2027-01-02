@@ -24,11 +24,11 @@ export interface RunCopies extends LabForkPort {
   readonly sweep: () => Promise<void>
 }
 
-export const CopiesFailure = failures({ NotGivenBack: { error: cause } })
+export const CopiesFailure = failures('runtime.lab.lab-copies.CopiesFailure', { NotGivenBack: { error: cause } })
 type NotGivenBack = AnyOf<typeof CopiesFailure>
 
 const copies = live<RunCopies>('giveBack')
-export const Copies = states({
+export const Copies = states('runtime.lab.lab-copies.Copies', {
   None: {},
   Serving: { copies },
   /** Every copy goes back to the gate. */
@@ -41,7 +41,7 @@ export const Copies = states({
 export type Copies = AnyOf<typeof Copies>
 type In<K extends Copies['kind']> = Extract<Copies, { kind: K }>
 
-export const On = events({ Use: { copies }, End: {} })
+export const On = events('runtime.lab.lab-copies.On', { Use: { copies }, End: {} })
 
 export const No = { Ending: 'The private copies of this run are being removed.' } as const
 type No = (typeof No)[keyof typeof No]
