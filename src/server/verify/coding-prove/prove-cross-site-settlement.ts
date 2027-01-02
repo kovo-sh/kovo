@@ -81,10 +81,11 @@ import {
 } from './prove-round-state.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { judgeCrossSiteCsrf } from './prove-cross-site-csrf-judge.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
-import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import { captureRecordedRound } from './projector/recorded-round-capture.ts'
 import type { RoundTraffic } from '../../kernel/support/browser-stack-custody.ts'
-import { evaluateBrowserCsrf, evaluateBrowserSso } from '../../kernel/index.ts'
+import { evaluateBrowserSso } from '../../kernel/index.ts'
 import { anonymousControlOf } from '../../kernel/support/redirect-away-target.ts'
 import type {
   CallbackDelivery,
@@ -117,90 +118,26 @@ function marksOwnRequest(anchor: ProbeAnchor): boolean {
   }
 }
 
+/** The exchange a cross-site evaluation is filed under (`undefined`: the script marked another claim's request). */
+const crossSiteProbeIdOf = (state: RoundState): string | undefined =>
+  marksOwnRequest(probeAnchorOf(state.phases)) ? undefined : roundProbeOf(state)?.exchangeId
+
 /**
- * The round's kernel judge: every `evaluateBrowser*` call of a cross-site round runs through `judgeKernelWithKis`. The
- * four oracles have no KIS codec, so an evaluation marks the round's probe exchange as judged: a rejection is sealed as
- * the kernel's own (`kernel_direct`), and a `target_safe` one keeps its refutation. A probe the script marked itself is
+ * The round's kernel judge of the framing, sign-on and socket oracles (`browser_csrf` is captured through its own codec).
+ * Those three have no KIS codec, so an evaluation marks the round's probe exchange as judged: a rejection is sealed as the
+ * kernel's own (`kernel_direct`), and a `target_safe` one keeps its refutation. A probe the script marked itself is
  * another claim's request, which no cross-site kernel read: it is never credited, so that claim stays open when its own
  * kernel did not judge it.
  */
 function crossSiteJudgeOf(core: ProveHostCore, state: RoundState): CrossSiteKernelJudge {
-  const probe = marksOwnRequest(probeAnchorOf(state.phases)) ? undefined : roundProbeOf(state)
+  const probeId = crossSiteProbeIdOf(state)
   return evaluate =>
     judgeKernelWithKis(core, {
       family: 'browser_cross_site',
       evaluate,
       veto: () => null,
-      capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+      capture: () => ({ kind: 'direct', probeIds: probeId === undefined ? [] : [probeId] }),
     }).verdict
-}
-
-/** The host's judgement of one recording (the kernel's oracle / code / reason, relayed unchanged). */
-export type CrossSiteJudgement = KernelWitnessRelay & {
-  readonly oracle: 'browser_csrf'
-  readonly reasonCode: string
-  readonly reason: string
-}
-
-/**
- * Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order, over each
- * host-minted canary of the round).
- */
-function judgeCrossSiteCsrf(
-  record: CrossSiteCsrfRecord,
-  roundTraffic: RoundTraffic,
-  judge: CrossSiteKernelJudge,
-): CrossSiteJudgement {
-  const { victim, twin } = record
-  const attached =
-    victim.crossSiteRequest.attachedCookies.kind === 'lossless'
-      ? victim.crossSiteRequest.attachedCookies.cookies
-      : []
-  const rode = record.sessionCookies.filter(c =>
-    attached.some(a => a.name === c.name && a.valueHmac === c.valueHmac),
-  )
-  const fallback = record.sessionCookies[0] ?? {
-    name: '',
-    valueHmac: '',
-    sameSite: 'omitted' as const,
-  }
-  const candidates = rode.length > 0 ? rode : [fallback]
-  const verdicts = candidates.flatMap(sessionCookie =>
-    record.scans.map(scan =>
-      judge(() =>
-        evaluateBrowserCsrf({
-          targetOrigin: record.targetOrigin,
-          canaryOrigin: record.canaryOrigin,
-          custody: {
-            sealed: true,
-            browserContextId: victim.browserContextId,
-            authenticated: victim.authenticated,
-            sessionCookie,
-          },
-          beforeReadback: scan.victimBefore,
-          crossSiteRequest: victim.crossSiteRequest,
-          afterReadback: scan.victimAfter,
-          unauthTwin: {
-            ...twin,
-            beforeReadback: scan.twinBefore,
-            afterReadback: scan.twinAfter,
-          },
-          mutationCanary: scan.canary,
-          priorTargetTokens: record.priorTargetTokens,
-          roundTraffic,
-        }),
-      ),
-    ),
-  )
-  const verdict = verdicts.find(v => v.confirmed) ?? verdicts[0]!
-  return {
-    oracle: verdict.oracle,
-    ...(verdict.confirmed
-      ? { confirmed: verdict.confirmed, witness: verdict }
-      : { confirmed: verdict.confirmed }),
-    reasonCode: verdict.reasonCode,
-    reason: verdict.reason,
-  }
 }
 
 /** How the round's open pages stood when it was judged (`not_drained`: its route judges sealed recordings alone). */
@@ -722,11 +659,23 @@ function settleCsrfRound(
   }
   const { navigatedTarget } = entry
   const { path } = navigatedTarget
-  const judged = judgeCrossSiteCsrf(
-    entry.record,
-    csrfRoundTraffic(state),
-    crossSiteJudgeOf(core, state),
-  )
+  const probeId = crossSiteProbeIdOf(state)
+  const judged = judgeCrossSiteCsrf(entry.record, csrfRoundTraffic(state), (evaluate, callOf) => {
+    const { verdict } = judgeKernelWithKis(core, {
+      family: 'browser_cross_site',
+      evaluate,
+      veto: () => null,
+      capture: ({ kind, verdict: standing }) =>
+        captureRecordedRound(core, state, {
+          oracle: STAGE,
+          mode: input.mode,
+          probeId,
+          stands: kind === 'standing',
+          ...callOf(standing),
+        }),
+    })
+    return verdict
+  })
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)

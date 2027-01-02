@@ -28,6 +28,7 @@ import {
   inferPathTemplate,
   roundProbeOf,
   type RoundExecutionResult,
+  type RoundState,
 } from '../../prove-round-state.ts'
 import { settleTemporalSameSurface } from '../../prove-temporal-revocation-settlement.ts'
 import { settleTerminalOracle } from '../../prove-terminal-evidence.ts'
@@ -36,6 +37,8 @@ import {
   type PreparedPersonaBounded,
 } from '../../prove-v8-adapter-wiring.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import { captureRecordedRound } from '../recorded-round-capture.ts'
+import { evaluateTerminalCall, terminalCallOf } from '../../../replay/kis-recorded-call-capsules.ts'
 import { settleOobCustodyRound } from '../oob-custody-settlement.ts'
 
 /** Which settlement the host prepared the round for; `terminal_receipt`: no richer arm and no OOB custody owns it. */
@@ -69,7 +72,10 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
         raceTwinsGapOf(input, state),
       )
     case 'terminal_receipt':
-      return withRejectFacts(settleFallback(core, envelope, input), raceTwinsGapOf(input, state))
+      return withRejectFacts(
+        settleFallback(core, state, envelope, input),
+        raceTwinsGapOf(input, state),
+      )
     default:
       return assertNever(prepared, 'TerminalEvidence')
   }
@@ -78,6 +84,7 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
 /** Settle a round no richer arm owns on the terminal oracle's receipt rule (the script's return value is never read). */
 function settleFallback(
   core: ProveHostCore,
+  state: RoundState,
   envelope: ProofRoundEnvelope,
   input: ProofScriptInput,
 ): RoundExecutionResult {
@@ -85,14 +92,24 @@ function settleFallback(
   const evaluateTerminalOracle: ProveHostCore['kernel']['evaluateTerminalOracle'] = (
     factLog,
     pointerRef,
-    policyContext = {},
-  ) =>
-    judgeKernelWithKis(core, {
+    policy = {},
+  ) => {
+    const call = { factLog, pointerRef, policy }
+    return judgeKernelWithKis(core, {
       family: 'terminal',
-      evaluate: () => core.kernel.evaluateTerminalOracle(factLog, pointerRef, policyContext),
+      evaluate: () => evaluateTerminalCall(core.kernel, call),
       veto: () => null,
-      capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
-    }).verdict
+      capture: ({ kind, verdict }) =>
+        captureRecordedRound(core, state, {
+          oracle: input.oracle,
+          mode: input.mode,
+          probeId: probe?.exchangeId,
+          stands: kind === 'standing',
+          call: () => terminalCallOf(call),
+          result: verdict.result,
+        }),
+    }).verdict.verdict
+  }
   const deps = {
     kernel: { ...core.kernel, evaluateTerminalOracle },
     evidence: core.evidence,

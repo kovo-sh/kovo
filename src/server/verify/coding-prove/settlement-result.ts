@@ -11,6 +11,7 @@ import {
 } from '../../core/ports/reject-reason-codes.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
+import type { TerminalOracleResult } from '../../terminal-oracle-registry.ts'
 import type { KernelWitness } from '../inline/kernel-witness-relay.ts'
 import type { NonAuthzObligationRelay } from '../inline/non-authz-dispatch.ts'
 
@@ -80,6 +81,21 @@ export function machineCode<const F extends string>(
     return isRejectReasonCode(c) ? c : (c as KernelReasonToken)
   }
   return fallback
+}
+
+/** The reject code of one terminal verdict: its evidence's own, else its reason's, else its receipt failure's. */
+export const terminalRejectCodeOf = (
+  res: Pick<TerminalOracleResult, 'evidence' | 'reason' | 'singleHop'>,
+  failedKernelStage: string | null,
+) => {
+  const failedStage = failedKernelStage ?? 'terminal_oracle'
+  const specific = [res.evidence?.['rejectedBy']].filter(c => c !== failedStage)
+  return machineCode(
+    `${failedStage}_rejected` as const,
+    ...specific,
+    res.reason,
+    res.singleHop?.failureCode,
+  )
 }
 
 /**

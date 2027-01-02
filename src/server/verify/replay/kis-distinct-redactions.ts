@@ -27,9 +27,7 @@ function mapLeaves(v: unknown, leaf: (text: string) => string): unknown {
 /** The rewrite of one text, and of every body of a round's exchanges. */
 export interface DistinctRedactions {
   readonly leaf: (text: string) => string
-  readonly exchangesOf: (
-    exchanges: readonly RawFactExchangeInput[],
-  ) => readonly RawFactExchangeInput[]
+  readonly exchangesOf: <E extends RawFactExchangeInput>(exchanges: readonly E[]) => readonly E[]
 }
 
 /** `shields`: host values kept as they are, and blanked before hashing so arms that differ only by one still agree. */
@@ -44,8 +42,8 @@ export function distinctRedactionsUnder(
     return scrubbed.replaceAll(REDACTED, fingerprintOf(blanked))
   }
   const json = (text: string): string => sealJsonTextFields(text, { field: () => null, leaf })
-  const exchangesOf: DistinctRedactions['exchangesOf'] = exchanges =>
-    exchanges.map((e): RawFactExchangeInput => {
+  const exchangesOf = <E extends RawFactExchangeInput>(exchanges: readonly E[]): readonly E[] =>
+    exchanges.map((e): E => {
       const { requestBody, requestJson, responseBody, responseJson } = e
       return {
         ...e,

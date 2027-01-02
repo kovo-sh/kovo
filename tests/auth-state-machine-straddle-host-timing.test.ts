@@ -140,6 +140,7 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
     canaries: [],
     bindings,
     seq: 100,
+    postReads: [],
   } as unknown as RoundState
   hops.forEach((h, i) => h.span && recordHostOrder(state, `asm-ex-${i + 1}`, h.span[0], h.span[1]))
   return { core, state }

@@ -9,9 +9,7 @@
  * params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
-import type { AuthStateMachineInput } from '../../../../kernel/oracles/auth-state-machine.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type {
   PreparedSettlementContext,
@@ -37,6 +35,13 @@ import {
 } from '../../prove-terminal-evidence.ts'
 import { settleAuthBypassRound } from '../auth-bypass-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import { captureRecordedRound } from '../recorded-round-capture.ts'
+import {
+  authStateMachineCallOf,
+  authStateMachineInputOf,
+  authStateMachineResultOf,
+  type AuthStateMachineRound,
+} from '../../../replay/kis-recorded-call-capsules.ts'
 
 /** The round as recorded (`transcript`: its multi-step arms), or a single hop with its host causal arms sent. */
 export type AuthRoundEvidence =
@@ -134,11 +139,9 @@ function settleStateMachine({
       'auth_state_machine',
     )
   }
-  const custody: AuthStateMachineInput = {
-    graph: buildEvidenceFactGraph({
-      exchanges: envelope.factExchanges,
-      mintedCanaries: envelope.mintedCanaries,
-    }),
+  const round: AuthStateMachineRound = {
+    exchanges: envelope.factExchanges,
+    mintedCanaries: envelope.mintedCanaries,
     claim: {
       attackerPrincipal: baseline.actorPersona,
       baselineExchangeId: baseline.exchangeId,
@@ -151,9 +154,17 @@ function settleStateMachine({
   const resolvedPath = normalizePathTemplate(transition.path)
   const { verdict } = judgeKernelWithKis(core, {
     family: 'auth_state_machine',
-    evaluate: () => evaluateAuthStateMachineOracle(custody),
+    evaluate: () => evaluateAuthStateMachineOracle(authStateMachineInputOf(round)),
     veto: () => null,
-    capture: () => ({ kind: 'direct', probeIds: [transition.exchangeId] }),
+    capture: judged =>
+      captureRecordedRound(core, state, {
+        oracle: input.oracle,
+        mode: input.mode,
+        probeId: transition.exchangeId,
+        stands: judged.kind === 'standing',
+        call: () => authStateMachineCallOf(round),
+        result: authStateMachineResultOf(judged.verdict),
+      }),
   })
   if (!verdict.confirmed) {
     const code = machineCode('auth_state_machine_rejected', verdict.rejectedBy)
