@@ -122,7 +122,6 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
       ...{ domSnippet: '<main></main>', links: [], forms: [], xhrRequests: [], blockedOrigins: [] },
       ...{ consoleMessages: [], cookieNames: [], localStorageKeys: [], sessionStorageKeys: [] },
       postMessageListeners: { count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-      canaryCheck: { token: null, triggered: false, detail: null },
       domSinkTraces: [],
     } as unknown as BrowserVisitResult
   }

@@ -102,7 +102,6 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
         pathAndQuery: '/home',
         persona: 'ada',
         runId: 'run-custody-ui',
-        assignmentId: 'w1',
       },
       requestGuard: UNGUARDED_REQUESTS,
     },

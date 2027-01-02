@@ -122,7 +122,6 @@ describe('interactive hover executor', () => {
     xhrRequests: [],
     xhrWaiters: [],
     secrets: [],
-    canaryToken: null,
   })
 
   test('drives page.hover(selector) bounded by the remaining step budget', async () => {

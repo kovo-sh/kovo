@@ -311,13 +311,8 @@ function fakeCdpChromium(
                   hasOnMessage: false,
                   handlers: [],
                   observedEvents: 0,
-                  canaryHandledWithoutOriginCheck: false,
                 },
-                canaryTriggered: false,
-                canaryDetail: null,
                 sinkTraces: [],
-                selectorResult: null,
-                fetchResult: null,
               },
       }
       return {

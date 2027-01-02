@@ -57,9 +57,7 @@ const SNAPSHOT = {
   ...{ localStorageKeys: [], sessionStorageKeys: [], sinkTraces: [] },
   postMessageListeners: {
     ...{ count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-    canaryHandledWithoutOriginCheck: false,
   },
-  ...{ canaryTriggered: false, canaryDetail: null, selectorResult: null, fetchResult: null },
 }
 
 interface PageLoad {

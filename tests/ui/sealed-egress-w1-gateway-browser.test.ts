@@ -702,7 +702,7 @@ function visit(
     tier: 3,
     isStateChangeApproved: () => STATE_CHANGE_APPROVED,
   }
-  const page = { requestGuard, origin, pathAndQuery: '/', runId: 'run-w1', readOnlyMode: false }
+  const page = { requestGuard, origin, pathAndQuery: '/', runId: 'run-w1' }
   const dwell = { actions, waitAfterLoadMs: 1_000, timeoutMs: 6_000 }
   return scoped.visitPage({ ...page, ...dwell }, grant, AbortSignal.timeout(30_000))
 }

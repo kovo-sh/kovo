@@ -541,7 +541,6 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
       runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: appOrigin,
       pathAndQuery: '/vuln',
-      canaryToken: canary,
       enableSinkHook: true,
       actions: [
         { type: 'dom_xss_sink_hook' },
@@ -567,7 +566,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
       ],
     )
     assert.ok(
-      visit.domSinkTraces.some(tr => tr.sink === 'innerHTML' && tr.containsCanary && tr.preview.includes(canary)),
+      visit.domSinkTraces.some(tr => tr.sink === 'innerHTML' && tr.preview.includes(canary)),
       `dom_xss_sink_hook must capture innerHTML canary trace: ${JSON.stringify(visit.domSinkTraces)}`,
     )
 
@@ -576,7 +575,6 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
       runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: appOrigin,
       pathAndQuery: '/safe',
-      canaryToken: canary,
       enableSinkHook: true,
       actions: [
         { type: 'fill', selector: '#note-input', value: canary },
@@ -585,7 +583,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
       ],
       timeoutMs: 20_000,
     }, grant, sig)
-    assert.equal(safeVisit.domSinkTraces.some(tr => tr.containsCanary), false, 'textContent must not trigger innerHTML sink hook')
+    assert.equal(safeVisit.domSinkTraces.some(tr => tr.preview.includes(canary)), false, 'textContent must not trigger innerHTML sink hook')
     assert.equal(thirdPartyHits, 0)
   })
 })

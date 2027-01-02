@@ -605,7 +605,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
               localStorageKeys: [],
               sessionStorageKeys: [],
               postMessageListeners: {
-                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false,
+                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0,
               },
             }) as never,
             close: async () => undefined,
@@ -742,7 +742,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
               localStorageKeys: [],
               sessionStorageKeys: [],
               postMessageListeners: {
-                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false,
+                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0,
               },
             }) as never,
             close: async () => undefined,

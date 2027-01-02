@@ -102,7 +102,6 @@ function harness(
               xhrRequests: [],
               xhrWaiters: [],
               secrets: [],
-              canaryToken: null,
             })
             return visitResult(actionResults)
           },
