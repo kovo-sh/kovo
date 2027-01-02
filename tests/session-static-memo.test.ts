@@ -60,6 +60,8 @@ function copyOf(src: string): string {
 interface Pass {
   readonly surface: SessionStaticSurface
   readonly memo: Record<string, unknown> | undefined
+  /** What the pass counted of the repo's declared GraphQL SDL. */
+  readonly sdlOperations: unknown
 }
 
 function pass(repoDir: string, opts: { deadlineMs?: number } = {}): Pass {
@@ -76,6 +78,7 @@ function pass(repoDir: string, opts: { deadlineMs?: number } = {}): Pass {
   return {
     surface,
     memo: events('session.static_surface.memo')[0]?.detail,
+    sdlOperations: events('session.static_surface.built')[0]?.detail.sdlOperations,
   }
 }
 
@@ -87,21 +90,19 @@ describe('session static-pass memo', () => {
       assert.equal(first.memo?.kind, 'miss')
       assert.equal(first.memo?.stored, true, JSON.stringify(first.memo))
       assert.ok(first.surface.routeIr.length > 0, 'fixture yields route IR')
-      assert.equal(
-        first.surface.diskSdlOperations.length,
-        1,
-        'fixture yields declared SDL operations',
-      )
+      assert.equal(first.sdlOperations, 1, 'fixture yields declared SDL operations')
       const snapshot = structuredClone(first.surface)
       // A caller mutating its own view never poisons the memo.
       ;(first.surface.routeIr as unknown[]).length = 0
       const second = pass(copyOf(src))
       assert.equal(second.memo?.kind, 'hit')
       assert.deepEqual(second.surface, snapshot)
-      ;(second.surface.diskSdlOperations as unknown[]).push('poison')
+      assert.equal(second.sdlOperations, 1)
+      ;(second.surface.routeIr as unknown[]).push('poison')
       const third = pass(copyOf(src))
       assert.equal(third.memo?.kind, 'hit')
       assert.deepEqual(third.surface, snapshot)
+      assert.equal(third.sdlOperations, 1)
     })
     // The uncached pass is structurally identical to the memoized one (and emits no memo event outside a scope).
     const plain = pass(copyOf(src))

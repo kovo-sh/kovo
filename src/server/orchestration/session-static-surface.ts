@@ -4,8 +4,8 @@
  *
  * Every workspace unit of the mounted repo(s) stays in scope (the host never guesses which sub-app an origin deploys).
  *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents);
- *   2. declared GraphQL SDL operations, from the file list of the same walk (`discovery/surface-topology.ts`);
- *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
+ *   2. declared GraphQL SDL operations, from the file list of the same walk (`discovery/surface-topology.ts`): counted
+ *      in telemetry only (the run's readers take them from `graphql-operations.jsonl`).
  *
  * Source reading (routes, guards, tenancy) is the LLM's job (bash over the warm repo plane).
  *
@@ -29,18 +29,12 @@ import {
 } from '../discovery/route-ir/graphql-sdl-groups.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
-import {
-  readLabProvisioning,
-  type LabProvisioningMetadata,
-} from '../runtime/lab/lab-persona-provisioner.ts'
 import { memoizedStaticPass } from './session-static-memo.ts'
 import type { Run } from '../store.ts'
 
 export interface SessionStaticSurface {
   /** Declared-spec (OpenAPI / Swagger) route IR of the mounted repo(s). */
   readonly routeIr: readonly RouteGuardIRRecord[]
-  /** Root operations of the repo's declared GraphQL SDL documents. */
-  readonly diskSdlOperations: readonly GroupedSdlOperation[]
 }
 
 export interface BuildSessionStaticSurfaceInput {
@@ -58,7 +52,7 @@ export interface BuildSessionStaticSurfaceInput {
 }
 
 function emptySurface(): SessionStaticSurface {
-  return { routeIr: [], diskSdlOperations: [] }
+  return { routeIr: [] }
 }
 
 /** `attempt` gated on the live run: a passed deadline / abort degrades the stage (`aborted`) without running it. */
@@ -138,12 +132,6 @@ export function buildSessionStaticSurface(
   reportDegradedStages([routeIrStage, sdlStage], (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
-  // Lab provisioning provenance, read ONCE (counts only; `undefined` off-lab or once the lab stopped).
-  const lab = readLabProvisioning(run.id)
-  const surface: SessionStaticSurface = {
-    routeIr,
-    diskSdlOperations: sdlStage.value?.operations ?? [],
-  }
   event('session.static_surface.built', 'Run session static surface built', {
     ...repoCoverage(input.mountedRepos, routeIr, sdlStage.value?.walkedRels ?? []),
     routeIrRecords: routeIr.length,
@@ -154,17 +142,11 @@ export function buildSessionStaticSurface(
     routeIrIncompleteBodies: routeIrStage.value?.diagnostics.incompleteBodies ?? null,
     routeIrServerMountGaps: routeIrStage.value?.diagnostics.serverMountGaps ?? null,
     routeIrRefusedPathKeys: routeIrStage.value?.diagnostics.refusedPathKeys ?? null,
-    sdlOperations: surface.diskSdlOperations.length,
+    sdlOperations: sdlStage.value?.operations.length ?? 0,
     sdlTruncated: sdlStage.value?.truncated ?? false,
     sdlGroupingConflicts: sdlStage.value?.groupingConflicts ?? 0,
-    ...labProvisioningCounts(lab),
   })
-  if (lab)
-    event('lab.provisioning.attested_tenants', 'Lab provisioning attested tenants', {
-      tenants: lab.tenants,
-      personas: lab.personas,
-    })
-  return surface
+  return { routeIr }
 }
 
 /** `AbortError`-named stop so `attempt` classifies the skipped stage as `aborted` (never a generic exception). */
@@ -172,16 +154,6 @@ function stageStop(message: string): Error {
   const err = new Error(message)
   err.name = 'AbortError'
   return err
-}
-
-/** C27-E14 counts-only lab provisioning provenance (persona topology + FS custody sentinels); `{}` off-lab. */
-function labProvisioningCounts(lab: LabProvisioningMetadata | undefined): Record<string, number> {
-  if (!lab) return {}
-  return {
-    labPersonas: lab.personas,
-    labTenants: lab.tenants,
-    labCustodySentinels: lab.fsCustodySentinels,
-  }
 }
 
 /** Counts-only coverage: host-mounted repos, and how many of them the session's walks (route IR, SDL) reached. */

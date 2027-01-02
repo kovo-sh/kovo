@@ -401,9 +401,14 @@ describe('what the run keeps', () => {
     )
   })
 
-  test('the session surface keeps roots and input arguments declared in other files', t => {
+  test('the session surface counts roots and input arguments declared in other files', t => {
+    const files = {
+      'schema.graphql': 'schema { mutation: RootMutation }',
+      'types/root.graphql': 'type RootMutation { pay(input: PayInput!): Boolean }',
+      'types/inputs.graphql': 'input PayInput { accountId: ID }',
+    }
     const events: Record<string, unknown>[] = []
-    const surface = buildSessionStaticSurface({
+    buildSessionStaticSurface({
       graph: {
         signal: new AbortController().signal,
         storage: {
@@ -412,20 +417,17 @@ describe('what the run keeps', () => {
       },
       run: { id: 'run-sdl-groups' },
       assignmentId: 'asg-1',
-      repoDir: repo(t, {
-        'schema.graphql': 'schema { mutation: RootMutation }',
-        'types/root.graphql': 'type RootMutation { pay(input: PayInput!): Boolean }',
-        'types/inputs.graphql': 'input PayInput { accountId: ID }',
-      }),
+      repoDir: repo(t, files),
       mountedRepos: ['acme/app-a'],
       deadlineMs: Date.now() + 60_000,
     } as unknown as Parameters<typeof buildSessionStaticSurface>[0])
-    assert.deepEqual(surface.diskSdlOperations, [
+    assert.deepEqual(group(files).operations, [
       {
         ...{ type: 'Mutation', field: 'pay', args: ['input', 'input.accountId'] },
         ...{ file: 'types/root.graphql', line: 1, schemaGroup: 'sdl-1' },
       },
     ])
+    assert.equal(events.at(-1)?.['sdlOperations'], 1)
     assert.equal(events.at(-1)?.['sdlGroupingConflicts'], 0)
   })
 })

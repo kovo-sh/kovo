@@ -47,6 +47,8 @@ import {
   type EbpfRequest,
 } from './lab-ebpf-sensor-wire.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { labSqliteDbPresenceOf } from './lab-sqlite-db-presence.ts'
+import type { LabSqliteDbPresence, LabSqliteDbPresenceRead } from './lab-sqlite-db-presence.ts'
 import { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type { TapDrain } from './lab-tap-statement-log.ts'
 import {
@@ -231,6 +233,14 @@ export class LabEbpfSensorCollector {
   /** `dev:inode@offset` of every entry hooked: a second uprobe there would report each statement twice. */
   readonly #hookedEntries = new Set<string>()
   #sqliteScan: Promise<void> | null = null
+  readonly #readSqliteDbs: LabSqliteDbPresenceRead
+  /** Whether lab DB discovery found a SQLite database in the targets; `reading` keeps what the last reading left open. */
+  #sqliteDb: LabSqliteDbPresence | { readonly kind: 'reading'; readonly detail: string } = {
+    kind: 'unsettled',
+    detail: 'not read yet',
+  }
+  /** Ends a discovery still running when the sensor stream is over. */
+  readonly #over = new AbortController()
   #state: { kind: 'streaming' } | { kind: 'closed' } | { kind: 'disconnected'; detail: string } = {
     kind: 'streaming',
   }
@@ -246,8 +256,10 @@ export class LabEbpfSensorCollector {
     targets: readonly TargetCgroup[],
     target: Pick<LabEbpfSensorTarget, 'fsSentinelRoots' | 'frameBudgetBytes'>,
     initial: Buffer,
+    readSqliteDbs: LabSqliteDbPresenceRead,
   ) {
     this.#journal = journal
+    this.#readSqliteDbs = readSqliteDbs
     this.#socket = socket
     this.#targets = targets
     this.#watched = new Set(targets.map(t => t.cgroupId))
@@ -265,7 +277,8 @@ export class LabEbpfSensorCollector {
   /**
    * Connect, `watch_add` exactly the `targets`' cgroups, and wait for the daemon's exact ack. A missing socket (or a daemon that
    * closes before acking) is `bpf_daemon_absent`; an ack naming any other cgroup set is a protocol fault and throws.
-   * The targets' SQLite uprobes then resolve and attach in the background (`status().sqliteUprobe`).
+   * The targets' SQLite uprobes then resolve and attach in the background (`status().sqliteUprobe`); once one is attached,
+   * `readSqliteDbs` says whether the targets hold a SQLite database.
    */
   static async subscribe(
     journal: LabPhysicalSensorJournal,
@@ -274,6 +287,7 @@ export class LabEbpfSensorCollector {
       'socketPath' | 'fsSentinelRoots' | 'frameBudgetBytes' | 'signal'
     >,
     targets: readonly TargetCgroup[],
+    readSqliteDbs: LabSqliteDbPresenceRead,
   ): Promise<LabEbpfAttachment> {
     const want = [...new Set(targets.map(t => t.cgroupId))].sort()
     const request: EbpfRequest = { op: 'watch_add', cgroupIds: want }
@@ -324,8 +338,16 @@ export class LabEbpfSensorCollector {
     })
     if (acked.kind === 'absent')
       return { kind: 'unavailable', reason: 'bpf_daemon_absent', detail: acked.detail }
-    const collector = new LabEbpfSensorCollector(journal, acked.socket, targets, target, acked.rest)
-    void collector.#scanSqlite()
+    const { socket, rest } = acked
+    const collector = new LabEbpfSensorCollector(
+      journal,
+      socket,
+      targets,
+      target,
+      rest,
+      readSqliteDbs,
+    )
+    void collector.#scanSqlite().then(() => collector.#settleSqliteDb())
     return { kind: 'attached', collector }
   }
 
@@ -351,14 +373,19 @@ export class LabEbpfSensorCollector {
   }
 
   /**
-   * The live target's SQLite statement log, once the target prepared a statement under an attached uprobe; `null` before
-   * that. A runtime loads its SQLite addon as late as its first query, so an unused log rescans for new mappings; a log
-   * in use rescans at each bracket's open and close.
+   * The live target's SQLite statement log under an attached uprobe, once the target prepared a statement or lab DB
+   * discovery found a SQLite database in it; `null` before that. Traffic that only ever ran on forks prepares nothing
+   * here, and a proof runs on the live target only once the log exists, so waiting for a statement alone would wait for
+   * good. A runtime that merely links SQLite in stays `null`. It loads its SQLite addon as late as its first query, so an
+   * unused log rescans for new mappings; a log in use rescans at each bracket's open and close.
    */
   sqliteStatementLog(): LabSqliteStatementLog | null {
     if (this.#state.kind !== 'streaming') return null
     if (!this.#sqlite.inUse) void this.#scanSqlite()
-    return this.#sqlite.inUse && this.#sqliteUprobe.kind === 'attached' ? this.#sqlite : null
+    if (this.#sqliteUprobe.kind !== 'attached') return null
+    if (this.#sqlite.inUse || this.#sqliteDb.kind === 'present') return this.#sqlite
+    this.#settleSqliteDb()
+    return null
   }
 
   /** Start watching more cgroups (a fork container joining the lab); their events follow the ack. */
@@ -397,9 +424,28 @@ export class LabEbpfSensorCollector {
   /** Ends the subscription; frames already received are journaled, nothing later is. */
   async close(): Promise<void> {
     if (this.#state.kind === 'streaming') this.#state = { kind: 'closed' }
+    this.#over.abort()
     this.#settleRequests('sensor stream closed')
     this.#socket.destroy()
     await this.#closed
+  }
+
+  /** Ask lab DB discovery in the background, one reading at a time, until it says `present` or `none`. */
+  #settleSqliteDb(): void {
+    if (this.#state.kind !== 'streaming' || this.#sqliteUprobe.kind !== 'attached') return
+    if (this.#sqliteDb.kind !== 'unsettled') return
+    const { detail } = this.#sqliteDb
+    this.#sqliteDb = { kind: 'reading', detail }
+    void this.#readSqliteDbs(this.#over.signal)
+      .catch((err: unknown) => ({ kind: 'unsettled', detail: errText(err) }) as const)
+      .then(read => {
+        this.#sqliteDb = read
+        // Said once per cause: an unsettled reading is asked again at every use of the log.
+        if (read.kind !== 'unsettled' || read.detail === detail || this.#over.signal.aborted) return
+        console.warn(
+          `[lab] sqlite sensor: whether the target holds a SQLite database is open: ${read.detail}`,
+        )
+      })
   }
 
   #request(request: EbpfRequest): Promise<ControlOutcome> {
@@ -516,6 +562,7 @@ export class LabEbpfSensorCollector {
   #disconnect(detail: string): void {
     if (this.#state.kind !== 'streaming') return
     this.#state = { kind: 'disconnected', detail }
+    this.#over.abort()
     this.#gap(1)
     this.#sqlite.gap('sqlite_sensor_disconnected')
     this.#settleRequests(detail)
@@ -709,5 +756,6 @@ export async function attachLabEbpfSensors(
       }
     cgroups.push(resolved)
   }
-  return LabEbpfSensorCollector.subscribe(journal, target, cgroups)
+  const readSqliteDbs = labSqliteDbPresenceOf(target.docker, target.containers)
+  return LabEbpfSensorCollector.subscribe(journal, target, cgroups, readSqliteDbs)
 }

@@ -21,12 +21,20 @@
  * byte already on a host stream is decoded); a fence that cannot settle makes the bracket `truncated`.
  */
 import type { DbWireEvent } from './lab-db-wire-codecs.ts'
-import type { DbWireObservation } from './lab-db-wire-ast.ts'
 import type {
   ForkStatement,
   ForkStatementKind,
   ForkStatementRead,
 } from './lab-fork-statement-journal.ts'
+import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
+
+/** One decoded tap event as observed: unredacted (host memory only), with its connection and attested peer. */
+export interface DbWireObservation {
+  readonly event: DbWireEvent
+  /** Host-unique id of the tapped client connection. */
+  readonly connectionId: string
+  readonly peer: LabNetworkPeerAttestation
+}
 
 /** The SQL dialects a tap decodes statements of (MariaDB speaks the MySQL protocol). */
 export type TapStatementEngine = 'postgres' | 'mysql'
