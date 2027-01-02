@@ -7,6 +7,7 @@
  * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -223,7 +224,7 @@ describe('structured mints', () => {
 describe('browser session and page C-8 options', () => {
   const APP = 'http://127.0.0.1:9'
   /** The real grant binder over a browser that records each visit request it is handed. */
-  function grantOver(t: TestContext, seen: BrowserVisitRequest[]) {
+  function grantOver(t: TestContext, seen: BrowserVisitRequest[], runId: string) {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
@@ -241,6 +242,7 @@ describe('browser session and page C-8 options', () => {
       }),
     })
     const { grant } = realGrant(t, {
+      runId,
       origins: [APP],
       personas: [
         { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' },
@@ -251,7 +253,7 @@ describe('browser session and page C-8 options', () => {
   /** One explore script on the real prove host; every page it opened lands in `opened`. */
   async function pageRound(t: TestContext, script: string) {
     const opened: { dialogNonces: readonly string[]; viewport: unknown }[] = []
-    const rendered = withRenderedLivePages(grantOver(t, []))
+    const rendered = withRenderedLivePages(grantOver(t, [], randomUUID()))
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'prove-sdk-ergonomics-page',
@@ -279,7 +281,8 @@ describe('browser session and page C-8 options', () => {
 
   test('session forwards attest / attestationNonce / timeoutMs exactly like visit', async t => {
     const seen: BrowserVisitRequest[] = []
-    const runtime = grantOver(t, seen)
+    const runId = randomUUID()
+    const runtime = grantOver(t, seen, runId)
     const base = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
     const attestationNonce = 'n0nce-'.padEnd(24, 'x')
     const armed = { ...base, attestationNonce, timeoutMs: 900 }
@@ -289,12 +292,12 @@ describe('browser session and page C-8 options', () => {
     const { actions, ...session } = seen[0]!
     assert.deepEqual(actions, [{ type: 'click', selector: '#go' }])
     assert.deepEqual(session, {
-      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
+      ...{ runId, origin: APP, pathAndQuery: '/app', persona: 'alice' },
       ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
     })
     assert.deepEqual(seen[1], session)
     assert.deepEqual(seen[2], {
-      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
+      ...{ runId, origin: APP, pathAndQuery: '/app', persona: 'alice' },
       ...{ requestGuard: UNGUARDED_REQUESTS, actions },
     })
   })
@@ -336,10 +339,15 @@ describe('browser session and page C-8 options', () => {
   test('invalid options fail closed: a weak nonce or page option opens nothing', async t => {
     const seen: BrowserVisitRequest[] = []
     await assert.rejects(
-      grantOver(t, seen).runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], {
-        ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
-        attestationNonce: 'short',
-      }),
+      grantOver(t, seen, randomUUID()).runSession(
+        'alice',
+        `${APP}/app`,
+        [{ kind: 'click', selector: '#go' }],
+        {
+          ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+          attestationNonce: 'short',
+        },
+      ),
       /attestationNonce/,
     )
     assert.equal(seen.length, 0)

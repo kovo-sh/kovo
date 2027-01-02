@@ -161,6 +161,7 @@ async function armedVisitHops(base: Grant) {
   try {
     await browser.visitPage(
       {
+        runId: null,
         requestGuard: UNGUARDED_REQUESTS,
         origin: APP,
         pathAndQuery: '/page',

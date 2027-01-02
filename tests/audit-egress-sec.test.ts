@@ -784,7 +784,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     t.after(() => scoped.close())
 
     await scoped.visitPage(
-      { requestGuard: UNGUARDED_REQUESTS, origin: 'https://target.example', pathAndQuery: '/app' },
+      { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: 'https://target.example', pathAndQuery: '/app' },
       grant,
       AbortSignal.timeout(10_000),
     )

@@ -654,7 +654,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
 
     // Direct ScopedBrowser.visitPage: fill -> click -> wait_for_selector -> dom_xss_sink_hook
     const visit = await browser.visitPage({
-      requestGuard: UNGUARDED_REQUESTS,
+      runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: appOrigin,
       pathAndQuery: '/vuln',
       canaryToken: canary,
@@ -689,7 +689,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
 
     // Safe page uses textContent: zero innerHTML canary traces
     const safeVisit = await browser.visitPage({
-      requestGuard: UNGUARDED_REQUESTS,
+      runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: appOrigin,
       pathAndQuery: '/safe',
       canaryToken: canary,

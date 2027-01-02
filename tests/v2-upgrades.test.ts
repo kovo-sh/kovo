@@ -461,7 +461,7 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
 
   // An isolated visit (dedicated Chromium + context) renders the sink page.
   const sinkVisit = await browser.visitPage(
-    { requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
     tier2Grant,
     AbortSignal.timeout(20_000),
   )
