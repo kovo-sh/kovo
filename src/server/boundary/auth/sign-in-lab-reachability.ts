@@ -119,8 +119,8 @@ export function unansweredNavigation(response: unknown): UnansweredNavigation | 
 }
 
 /**
- * The address of a plain-HTTP navigation that Kovo's egress proxy refused to let out, or null. Over https the proxy sees no
- * response, so what stands there is the app's own word.
+ * The address of a plain-HTTP navigation that Kovo's egress proxy refused to let out, or null. Over https the proxy answers
+ * nothing itself. An app that sets the header on its own answer only keeps its session from being judged.
  */
 export function refusedNavigation(response: unknown): URL | null {
   const answer = answerOf(response)
