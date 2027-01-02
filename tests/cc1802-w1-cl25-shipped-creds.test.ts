@@ -6,6 +6,7 @@
  *   - CLEAN: a deployment that overrides the default, a value somebody was handed or a persona holds, an anti-forgery token,
  *     and a literal that stands only in a test, an example, a comment or beside the value.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -316,7 +317,10 @@ describe('the open work of a signed-out request that a carrier let in', () => {
     })
     const answers: readonly SurfaceAnswer[] = ledger.snapshot().operations.flatMap(o => o.answers)
     return {
-      row: rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims.get('GET /records') ?? '',
+      row:
+        rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES).unproved_served_claims.get(
+          'GET /records',
+        ) ?? '',
       details: anomalies.map(a => a.detail).join('\n'),
       splits: anonymousCarrierSplitsOf(answers).length,
     }

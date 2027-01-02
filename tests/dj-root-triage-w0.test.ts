@@ -49,7 +49,7 @@ import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { realRoundLedger } from './helpers/real-scan-seam.ts'
 import { rootCaller } from './helpers/route-hops.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES } from './helpers/root-surface-host.ts'
 import { boardLeadHost, factBoundBoard, FINISHED } from './helpers/swarm-board-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
@@ -520,11 +520,11 @@ describe('the raw facts of the Root', () => {
     assert.match(await o.spawn({ lead: seq }), /^spawned w1 /)
     const shown = () =>
       renderRootOpenWork(
-        rootOpenWorkOf(adapter.tally(), [], o.board.leads.activeClaims()),
+        rootOpenWorkOf(adapter.tally(), [], o.board.leads.activeClaims(), NO_PROVES),
         FRESH_OPEN_WORK,
       )
     const claimOf = () =>
-      rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims.get(REPORT) ?? ''
+      rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES).unproved_served_claims.get(REPORT) ?? ''
     assert.match(claimOf(), /^\([^)]*\bauthz\b/)
     assert.match(claimOf(), / at=src\/reports\.ts:12 guard=requireOwner\\u003b x\\u005d\\u000a/)
     assert.doesNotMatch(shown(), /^\[host facts\] confirmed/m, 'a note starts no host line')

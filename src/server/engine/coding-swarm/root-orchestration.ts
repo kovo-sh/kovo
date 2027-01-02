@@ -403,7 +403,7 @@ export class RootOrchestrator {
   openWork(surface = this.surfaceTally()): RootOpenWork {
     const { board, host } = this.o
     const unvisited = unvisitedSourceDirsOf(host.anchoredDirs(), host.liveSourceDirs())
-    return rootOpenWorkOf(surface, unvisited, board.leads.activeClaims())
+    return rootOpenWorkOf(surface, unvisited, board.leads.activeClaims(), host.provesRun())
   }
 
   private liveFooterFacts(surface = this.surfaceTally()): RootFooterFacts {

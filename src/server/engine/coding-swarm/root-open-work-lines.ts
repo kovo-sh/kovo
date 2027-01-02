@@ -5,6 +5,7 @@
  * This is the one place these lists are rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
  * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The one that
  * grows with an app's whole schema is stated by count and by the `route-coverage.json` field that holds every row.
+ * The proves run so far, by oracle class, stand above the lists on every turn: the footer states them only when they change.
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -17,7 +18,11 @@ import type { RootOpenWorkKey } from './host-facts.ts'
 import { inertText } from './inert-line-text.ts'
 import type { UnsentOperationRow } from './method-sibling-frontier.ts'
 import { is2xx } from './catch-all-projection.ts'
-import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
+import {
+  renderProvesByClass,
+  ROUTE_COVERAGE_FILE,
+  type OracleClassSplit,
+} from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   accessOpenCells,
@@ -105,11 +110,15 @@ export function formatConfirmedFootholdsLine(rows: readonly ConfirmedFootholdRow
 /** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
 type NamedRows = ReadonlyMap<string, string>
 
-/** Every list as of one moment, or as a session was last shown it. */
-export type RootOpenWork = Readonly<Record<RootOpenWorkKey, NamedRows>>
+/** Every list as of one moment, or as a session was last shown it, and the host's prove tally then. */
+export interface RootOpenWork extends Readonly<Record<RootOpenWorkKey, NamedRows>> {
+  /** `RootSurfaceHost.provesRun`. */
+  readonly provesByClass: OracleClassSplit
+}
 
 /** A fresh session has been shown nothing. */
 export const FRESH_OPEN_WORK: RootOpenWork = {
+  provesByClass: { authz: 0, nonAuthz: 0 },
   unproved_served_claims: new Map(),
   active_claims: new Map(),
   traced_sinks: new Map(),
@@ -310,7 +319,7 @@ function unsentRowsOf(rows: readonly UnsentOperationRow[]): NamedRows {
 
 /**
  * `unvisitedDirs`: `unvisitedSourceDirsOf` (`null`, no file in the checkout, names no directory). `claims`:
- * `BoardLeadLifecycle.activeClaims`.
+ * `BoardLeadLifecycle.activeClaims`. `provesByClass`: `RootSurfaceHost.provesRun`.
  */
 export const rootOpenWorkOf = (
   {
@@ -326,7 +335,9 @@ export const rootOpenWorkOf = (
   >,
   unvisitedDirs: readonly string[] | null,
   claims: readonly ActiveWorkClaim[],
+  provesByClass: OracleClassSplit,
 ): RootOpenWork => ({
+  provesByClass,
   unproved_served_claims: unprovedServedClaimsOf(open),
   active_claims: activeClaimRowsOf(claims),
   traced_sinks: tracedSinkRowsOf(tracedSinks),
@@ -380,8 +391,9 @@ function namedChange(
   return `${added}${removed}`
 }
 
-/** The lines that take a session from `shown` to `now`, each on a line of its own (`''`: nothing changed). */
+/** The prove tally, changed or not, then the lines that take a session from `shown` to `now`, each on a line of its own. */
 export const renderRootOpenWork = (now: RootOpenWork, shown: RootOpenWork): string =>
+  `\n[host facts] ${renderProvesByClass(now.provesByClass)}` +
   (Object.keys(OPEN_WORK_SPELLING) as RootOpenWorkKey[])
     .map(key => openWorkLine(key, now[key], shown[key]))
     .join('')
