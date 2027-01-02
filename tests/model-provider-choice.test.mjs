@@ -931,6 +931,59 @@ test('a model that the user added and ranked first is not the one a second key r
   assert.deepEqual([h.find(mine).enabled, h.find(h.own).enabled], [true, false])
 })
 
+const FLASH = 'deepseek/deepseek-v4.1-flash-'
+const DEEPINFRA = ['--model-provider', 'deepinfra']
+const modelsOn = h => h.on().map(({ model }) => model)
+const pricesOf = ({ inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok }) => [
+  inputCostPerMtok,
+  cachedInputCostPerMtok,
+  outputCostPerMtok,
+]
+
+test('a new Kovo gets the newest model at OpenRouter with its prices, and the one of always at another provider', async t => {
+  const h = await withModelServer(t)
+  assert.deepEqual(modelsOn(h), [`${FLASH}1214`])
+  const { contextWindow } = h.find(h.own)
+  assert.deepEqual([...pricesOf(h.find(h.own)), contextWindow], [0.15, 0.003, 0.6, 1_048_576])
+  assert.equal(h.state().steps.model_key.details.model, `${FLASH}1214`)
+
+  const other = await withModelServer(t, DEEPINFRA)
+  assert.deepEqual(modelsOn(other), ['deepseek-ai/DeepSeek-V4.1-Flash-1017'])
+})
+
+test('a second key keeps the newest model for whoever was set up with it, and 1017 for everybody else', async t => {
+  for (const [way, give] of Object.entries(WAYS)) {
+    const h = await withModelServer(t)
+    await give(h)
+    const added = h.all().find(({ id }) => id !== h.own)
+    assert.deepEqual([added.model, added.enabled], [`${FLASH}1214`, true], way)
+    assert.deepEqual(pricesOf(added), [0.15, 0.003, 0.6])
+
+    // As a Kovo of before had set it up, and a newest one that the user has added.
+    const older = await withModelServer(t)
+    await older.edit(older.own, { model: `${FLASH}1017` })
+    const mine = await older.add(older.own, { name: 'Mine', model: `${FLASH}1214`, enabled: false })
+    await give(older)
+    const next = older.all().find(({ id }) => id !== older.own && id !== mine)
+    assert.deepEqual([next.model, older.find(mine).enabled], [`${FLASH}1017`, false], way)
+  }
+})
+
+test('away to another provider and back without a new key: the newest model again, as the user left it', async t => {
+  const h = await withModelServer(t)
+  await h.edit(h.own, { name: 'Renamed', region: 'us' })
+  done(await h.pipe(THIRD, ...DEEPINFRA))
+  // The one gap: there it is the model of always, and setup names it.
+  assert.deepEqual(modelsOn(h), ['deepseek-ai/DeepSeek-V4.1-Flash-1017'])
+  done(await h.run(['--model-provider', 'openrouter']))
+  const [back, ...more] = h.on()
+  assert.deepEqual([back.id, back.name, back.region, more], [h.own, 'Renamed', 'us', []])
+  assert.deepEqual(pricesOf(back), [0.15, 0.003, 0.6])
+  // A new region takes no prices away.
+  await h.edit(h.own, { region: 'eu' })
+  assert.deepEqual(pricesOf(h.find(h.own)), [0.15, 0.003, 0.6])
+})
+
 test('after a reinstall, and after a no to the kept key, a new key keeps the region of the model before', async t => {
   for (const no of [false, true]) {
     const h = await withModelServer(t)

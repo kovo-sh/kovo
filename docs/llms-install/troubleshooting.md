@@ -90,8 +90,8 @@ the user has the line, run `kovo wait --json`: it ends when they have typed the 
 - `start`: starts the Kovo server in containers. It then launches Chromium with its sandbox in the `kovo` container;
   if that fails, `kovo up` stops with the fix.
 - `model_key`: one-click OpenRouter sign-in, or a key of another provider (`--model-provider`, see "Another
-  provider than OpenRouter"). The default model is OpenRouter `deepseek/deepseek-v4.1-flash-1017`. The
-  sign-in continues in the background; `--skip-model-key` moves on without a key. A key without credit is saved with a
+  provider than OpenRouter"). A new Kovo with an OpenRouter key gets
+  `deepseek/deepseek-v4.1-flash-1214`; a model that Kovo has already stays as it is. The sign-in continues in the background; `--skip-model-key` moves on without a key. A key without credit is saved with a
   `model_credit_low` warning and setup continues.
 - `app`: picks the app to test.
 - `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code.

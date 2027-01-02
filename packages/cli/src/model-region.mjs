@@ -1,7 +1,7 @@
 // @ts-check
 // On which hosts an AI model may run, and whether they may store prompts: the user sets that at the saved model, in Kovo's server. A new
 // key keeps it. The CLI reads it there each time; the setup state only says which model that is, by its profile id.
-import { isOpenRouter, modelProfile, placeInUse, placeOfModel, providerAt, regionOf } from './model-providers.mjs'
+import { isOpenRouter, modelProfile, newestAt, placeInUse, placeOfModel, providerAt, regionOf } from './model-providers.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -55,6 +55,18 @@ export function modelInUse(saved, state) {
   const last = placeInUse(state)
   const atLast = (/** @type {readonly SavedModel[]} */ models) => (last === null ? undefined : modelAt(models, last, state))
   return atLast(on) ?? on.find(isOwn) ?? on[0] ?? atLast(saved)
+}
+
+/**
+ * What the server saves for a new key at `place`: the newest model when it has no other one yet, or when that is the model of the key
+ * before; else the one of always.
+ * @param {readonly SavedModel[]} saved @param {ModelPlace} place @param {KeyState} state
+ */
+export function profileForKey(saved, place, state) {
+  const newest = newestAt(place)
+  const isNewest = (/** @type {SavedModel | undefined} */ model) => model?.model === newest?.model
+  const known = saved.find(({ id }) => id === knownProfile(state, place.provider))
+  return { ...modelProfile(place), ...(newest !== null && (isNewest(known) || saved.every(isNewest)) ? newest : {}) }
 }
 
 /**
@@ -139,7 +151,7 @@ export function nextRegion(saved, there, place, state) {
 export function keptLimits(saved, place, state) {
   const there = modelAt(saved, place, state)
   const { region, said, lifted } = nextRegion(saved, there, place, state)
-  const { model } = modelProfile(place)
+  const { model } = profileForKey(saved, place, state)
   const hosts = there?.providerRouting ? there : null
   const isSameModel = hosts?.model === model
   const lostHosts = hosts !== null && !isSameModel
