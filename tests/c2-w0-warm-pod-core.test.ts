@@ -233,10 +233,10 @@ test('a fork whose live primary never mounted the sentinel gets its own private 
   ]
   assert.deepEqual(refusal(spec, half), { kind: 'not_carried', why: 'live_pair_incomplete' })
   assert.equal(readdirSync(spec.hostDir).length, before)
-  // No armed sentinel, or a pre-planted read-only one: nothing to mount.
+  // No armed sentinel: nothing to mount. A pre-planted read-only one: its read file alone, and no dir minted.
   assert.deepEqual(refusal(undefined, appMounts), { kind: 'not_armed' })
-  assert.deepEqual(refusal({ ...spec, readOnly: true }, appMounts), {
-    kind: 'not_carried',
-    why: 'pre_planted_read_only',
-  })
+  const readOnly = { ...spec, readOnly: true } as const
+  assert.deepEqual(refusal(readOnly, appMounts), { kind: 'read_only_mounted' })
+  assert.deepEqual(refusal(readOnly, covering), { kind: 'not_carried', why: 'target_occupied' })
+  assert.equal(readdirSync(spec.hostDir).length, before)
 })

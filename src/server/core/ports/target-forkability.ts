@@ -54,6 +54,8 @@ export type TransientForkFaultReason =
   | 'db_sibling_discovery_gap'
   | 'not_started'
   | 'run_disposed'
+  /** The lab never restarts a copy's app (an installed lab's gate owns it): every other checkout may still be served. */
+  | 'cold_restart_unsupported'
 
 /**
  * The target's own primary. It is the target, so its own facts need no membership proof (a booted lab's primary and a

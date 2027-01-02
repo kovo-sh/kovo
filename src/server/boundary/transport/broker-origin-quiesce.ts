@@ -12,13 +12,14 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import { isErr, ok, type Result } from '../../core/fx/result.ts'
+import { isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
   type LeaseGone,
   type NoOriginTurn,
   type OriginQuiesceBarrier,
   OriginQuiesceBarrierRegistry,
+  OriginQuiesceError,
   releaseHopLease,
   type OriginQuiesceHoldDeadline,
   type OriginQuiesceLeaseSnapshot,
@@ -82,13 +83,14 @@ export class BrokerOriginQuiesce {
   }
 
   /** {@link acquireHoldLease} of a standard `exclusive_prove` hold (foreign reads still pass). */
-  acquireLease(input: {
+  async acquireLease(input: {
     readonly runKey: string
     readonly origin: string
     readonly workerId: string
     readonly signal: AbortSignal | null
   }): Promise<string> {
-    return this.acquireHoldLease({ ...input, hold: 'exclusive_prove' })
+    const answer = await this.acquireHoldLease({ ...input, hold: 'exclusive_prove' })
+    return unwrapOrThrow(answer, why => new OriginQuiesceError(why))
   }
 
   /**
@@ -101,7 +103,7 @@ export class BrokerOriginQuiesce {
     readonly workerId: string
     readonly signal: AbortSignal | null
     readonly hold: QuiesceHoldKind
-  }): Promise<string> {
+  }): Promise<Result<string, NoOriginTurn>> {
     const workerId = input.workerId.trim()
     if (workerId.length === 0)
       throw new Error('origin quiesce lease requires a non-empty assignmentId owner')

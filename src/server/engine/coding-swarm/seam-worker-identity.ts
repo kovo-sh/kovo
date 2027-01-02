@@ -18,6 +18,8 @@ import type {
   RefusedWriteSink,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isOk, type Result } from '../../core/fx/result.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { ProveHopQuiesce } from '../../verify/coding-prove/prove-round-quiesce.ts'
 import type { V9QuiesceHold, V9WsQuiesce } from '../live-egress.ts'
@@ -130,11 +132,11 @@ function stampCaller(rt: MinimalSwarmRuntime, caller: RuntimeRoundCaller): Minim
 
 /** The seam's live round-lease attribution: lease token -> the barrier worker it was opened under. */
 export interface RoundLeaseAttribution {
-  /** Open a lease (`open`) under `caller`'s worker-scoped assignment; the granted token is attributed to it. */
+  /** Open a lease (`open`) under `caller`'s worker-scoped assignment; a granted token is attributed to it. */
   acquire(
     caller: RuntimeRoundCaller,
-    open: (assignmentId: string) => Promise<string>,
-  ): Promise<string>
+    open: (assignmentId: string) => Promise<Result<string, NoOriginTurn>>,
+  ): Promise<Result<string, NoOriginTurn>>
   /** The broker hold a hop presenting `leaseToken` re-enters: the worker that opened it. */
   holdOf(leaseToken: string): V9QuiesceHold
   /** Round end: the token's attribution is dropped with its lease (so bounded by live leases). */
@@ -149,9 +151,9 @@ export function createRoundLeaseAttribution(
   return {
     async acquire(caller, open) {
       const assignmentId = workerAssignmentIdOf(sessionAssignmentId, caller)
-      const leaseToken = await open(assignmentId)
-      workers.set(leaseToken, assignmentId)
-      return leaseToken
+      const answer = await open(assignmentId)
+      if (isOk(answer)) workers.set(answer.value, assignmentId)
+      return answer
     },
     holdOf(leaseToken) {
       const workerId = workers.get(leaseToken)

@@ -230,9 +230,13 @@ test('a current folder inside WSL does not stop setup for an app that is named o
   const h = harness(t, 'win32')
   const [cwd] = IN_UBUNTU
   h.setup.gitTopLevel = async () => cwd
-  h.setup.probeRunningApp = async () => ({ kind: 'reachable', status: 200 })
-  h.setup.registerRunningApp = async () => ({ kind: 'registered', projectId: 'project-1' })
-  const named = ['setup', '--json', '--skip-model-key', '--app-url', 'http://127.0.0.1:3000']
+  const named = [
+    'setup',
+    '--json',
+    '--skip-model-key',
+    '--app-github',
+    'https://github.com/acme/shop',
+  ]
   assert.equal((await h.cli(named, { cwd })).data.complete, true)
   assert.equal((await h.cli(['setup', '--json'], { cwd })).data.complete, true)
 })

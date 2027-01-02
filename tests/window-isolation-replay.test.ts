@@ -24,6 +24,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -157,9 +158,10 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
       kind: 'bound',
       acquire: async (o, signal, hold) => {
         const scope = { runId: RUN_ID, assignmentId: 'asg-prove', origin: o }
-        const token = await broker.acquireQuiesceHold(scope, signal, hold)
+        const answer = await broker.acquireQuiesceHold(scope, signal, hold)
+        valueOf(answer)
         events.push({ kind: 'hold', open: true })
-        return token
+        return answer
       },
       release: token => {
         events.push({ kind: 'hold', open: false })

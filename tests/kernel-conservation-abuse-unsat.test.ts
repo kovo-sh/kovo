@@ -1,9 +1,10 @@
 // @kernel
 /**
- * C85-W1-K3B: `economic_conservation`, `anti_abuse_parity`, `blind_exec_sentinel` and BoundaryWitness E1 carry the
+ * C85-W1-K3B: `economic_conservation`, `blind_exec_sentinel` and BoundaryWitness E1 carry the
  * frozen `ObligationUnsat` diff of the one sealed obligation that gates a host-order reject. Verdict-neutral: every
  * `confirmed` / reject code is unchanged; the diff rides along only where one obligation is the gate, never on a
- * confirm, a disjunctive order gate, or a non-order reject.
+ * confirm, a disjunctive order gate, or a non-order reject. The `anti_abuse_parity` evaluator is deleted since
+ * (FP41B-ANTI-ABUSE: a): its order rounds assert that none confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -14,10 +15,7 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { evaluateBoundaryWitness } from '../src/server/kernel/support/boundary-witness.ts'
 import {
   evaluateEconomicConservation,
@@ -35,6 +33,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 import { causalLedger, causalRound, causalSettle } from './helpers/blind-exec-causal-round.ts'
 
 const CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
@@ -116,7 +115,7 @@ describe('economic_conservation carries the gating obligation diff (@kernel)', (
   }
 })
 
-describe('anti_abuse_parity carries the gating Before diff (@kernel)', () => {
+describe('anti_abuse_parity order rounds are unconfirmable on Tier 1 (@kernel)', () => {
   const origin = 'https://auth.unsat-pin.test'
   const path = '/api/v1/auth/login'
   const baseTs = 1_796_400_000_000
@@ -162,46 +161,23 @@ describe('anti_abuse_parity carries the gating Before diff (@kernel)', () => {
     ...o,
   })
 
-  it('a confirm and a non-order reject carry no diff', () => {
-    const clean = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(),
-      validControl: mkCtrl(),
-      authCustody,
-    })
-    assert.equal(clean.confirmed, true)
-    assert.equal('unsat' in clean, false)
-    const unbound = evaluateAntiAbuseParity({
-      invalidBurst: mkBurst(),
-      validControl: mkCtrl(),
-      authCustody: null,
-    })
-    assert.equal(unbound.rejectedBy, 'anti_abuse_custody_unbound')
-    assert.equal('unsat' in unbound, false)
-  })
-
-  it('a control straddling the last guess rejects unchanged with the Before diff citing both arms', () => {
-    const v = evaluateAntiAbuseParity({
+  const rounds = {
+    'ordered control': { invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody },
+    'unbound custody': { invalidBurst: mkBurst(), validControl: mkCtrl(), authCustody: null },
+    'control straddling the last guess': {
       invalidBurst: mkBurst(i => (i === 14 ? { doneOrder: 31 } : {})),
       validControl: mkCtrl({ sentOrder: 31, doneOrder: 32 }),
       authCustody,
-    })
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'anti_abuse_control_not_after_burst')
-    assertBeforeUnsat(v.unsat, 'anti_abuse_arm_not_before', 'straddle')
-    assert.deepEqual([...v.unsat.citations.exchangeIds].sort(), ['unsat-b-15', 'unsat-ctrl'])
-    assert.ok(Object.isFrozen(v))
-  })
-
-  it('a control sequenced before a guess rejects unchanged with the Before diff', () => {
-    const v = evaluateAntiAbuseParity({
+    },
+    'control sequenced before a guess': {
       invalidBurst: mkBurst(i => (i === 14 ? { seq: 17, sentOrder: 33, doneOrder: 34 } : {})),
       validControl: mkCtrl(),
       authCustody,
-    })
-    assert.equal(v.rejectedBy, 'anti_abuse_control_not_after_burst')
-    assertBeforeUnsat(v.unsat, 'anti_abuse_arm_not_before', 'pre-burst control')
-    assert.ok(v.unsat.citations.exchangeIds.includes('unsat-ctrl'))
-  })
+    },
+  }
+  for (const [label, round] of Object.entries(rounds))
+    it(`${label}: left open for the policy review`, () =>
+      assertAntiAbuseUnconfirmable(round, label))
 })
 
 describe('blind_exec_sentinel out-of-order rejects always carry the diff (@kernel)', () => {

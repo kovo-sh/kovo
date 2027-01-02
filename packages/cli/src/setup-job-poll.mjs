@@ -179,8 +179,8 @@ export const labBootTask = (repo, options) => ({ kind: 'lab_boot', repo, source:
 export const bootSource = (home, repo, now, poll) =>
   (poll.kind === 'running' ? liveLabBoot(home, repo, now)?.source : poll.kind === 'finished' ? poll.result.source : null) ?? NOT_COPIED
 
-/** The folder of the app setup tests; null for a running URL, or before one is chosen. @param {SetupState} state */
-export const appRepo = state => (state.app === null || state.app.kind === 'url' ? null : state.app.path)
+/** The folder of the app setup tests; null before one is chosen. @param {SetupState} state */
+export const appRepo = state => state.app?.path ?? null
 
 /** The runtime job is blocked on the Windows permission (UAC) dialog: only the person at the computer can go on. */
 export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING

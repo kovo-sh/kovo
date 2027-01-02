@@ -92,6 +92,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { roundSettlementIntentOf } from './choreography/control-arm-builders.ts'
+import { declaredProofClaimOf } from './prove-cross-site-probe.ts'
 import {
   roundPersonaSessions,
   type RoundSessionPlan,
@@ -646,6 +647,7 @@ export function openRoundSandbox(
   // `kovo.setup` / `kovo.control` / `kovo.probe`: the ordered phases of the round's one proof.
   const blocks = createKovoPhaseBlocks({
     prove: {
+      claim: declaredProofClaimOf(input),
       diff: diffDeps,
       exchanges: () => state.exchanges,
       canaries: () => state.canaries.map(c => c.plaintext),

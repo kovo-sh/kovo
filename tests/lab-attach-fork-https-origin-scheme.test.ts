@@ -24,6 +24,7 @@ import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 /** Each attached origin, the only name its certificate holds, and the address its fork listens on. */
 const ATTACHED = [
@@ -105,7 +106,7 @@ async function forksOverTls(
   })
   const { docker } = ingress
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

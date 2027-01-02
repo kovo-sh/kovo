@@ -1,20 +1,21 @@
 // @kernel
 /**
- * Body-token readback provenance (@kernel, R3-05): a readback that addresses the fixed principal (or another control
- * leaf) names it merely because its request carried it, whatever the spelling (case-folded, glued into a longer path
- * segment, inside a header, query or body string, percent-escaped, base64, a `User:<id>` node id). Such a route ignores
- * the token, so it answers the host negative control (token swapped for an unissued stand-in) alike and body-token
- * liveness never credits. A `/me` readback carrying only the token confirms only when its route refuses the control.
+ * Body-token readbacks that address the fixed principal (or another control leaf) in any spelling: case-folded, glued into
+ * a longer path segment, inside a header, query or body string, percent-escaped, base64. No Tier-1 evaluator judges them
+ * any more: each, and the `/me` readbacks that used to confirm, is left open for the Tier-2 policy review.
  */
-import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import { evaluateAntiAbuseParity, type AntiAbuseExchange } from '../src/server/kernel/index.ts'
-import { readbackPair, type ReadbackRoute } from './helpers/anti-abuse-negative-control.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import {
+  assertAntiAbuseUnconfirmable,
+  readbackPair,
+  type ReadbackRoute,
+} from './helpers/anti-abuse-negative-control.ts'
 
 const ORIGIN = 'https://auth.example.test'
 const LOGIN = '/api/v1/auth/login'
@@ -73,27 +74,27 @@ const readback = (over: Partial<AntiAbuseExchange>) =>
     ...over,
   })
 /** `route`: how the readback route answers the host negative control (default: a token-ignoring bypass route). */
-const verdict = (
+const unconfirmable = (
   ctrl: AntiAbuseExchange,
   rb: AntiAbuseExchange,
   route: ReadbackRoute = 'token_ignoring',
   token = TOKEN,
 ) =>
-  evaluateAntiAbuseParity({
+  assertAntiAbuseUnconfirmable({
     invalidBurst: burst,
     validControl: ctrl,
     authCustody,
     tokenReadback: readbackPair(rb, token, route),
   })
-const FAILED = 'anti_abuse_valid_control_failed'
 const auth = { authorization: `Bearer ${TOKEN}` }
 
-describe('body-token readback provenance holds for every spelling of an echoed value (@kernel)', () => {
-  it('a /me readback carrying only the token (plus benign headers) still confirms', () => {
-    assert.equal(verdict(accessToken, readback({}), 'token_bound').confirmed, true)
+const ROUTES = ['token_bound', 'token_ignoring'] as const
+
+describe('spellings of an echoed principal are unconfirmable (@kernel)', () => {
+  it('the token-bound /me readbacks that used to confirm are left open', () => {
+    unconfirmable(accessToken, readback({}), 'token_bound')
     const accept = readback({ requestHeaders: { ...auth, accept: 'application/json' } })
-    assert.equal(verdict(accessToken, accept, 'token_bound').confirmed, true)
-    assert.equal(verdict(accessToken, accept).rejectedBy, FAILED) // token-ignoring: the control answers alike
+    for (const route of ROUTES) unconfirmable(accessToken, accept, route)
   })
 
   const principalSpellings: [string, Partial<AntiAbuseExchange>][] = [
@@ -130,31 +131,11 @@ describe('body-token readback provenance holds for every spelling of an echoed v
     ],
   ]
   for (const [name, over] of principalSpellings)
-    it(`rejects a token-ignoring readback addressing the principal: ${name}`, () => {
-      const v = verdict(accessToken, readback(over))
-      assert.equal(v.confirmed, false, `${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, FAILED)
+    it(`a readback addressing the principal: ${name}`, () => {
+      for (const route of ROUTES) unconfirmable(accessToken, readback(over), route)
     })
 
-  it('rejects a token-ignoring pending-MFA readback addressing the control user id in any spelling', () => {
-    const nodeId = Buffer.from('User:7').toString('base64')
-    for (const pathAndQuery of [
-      '/api/v1/users/7.json',
-      '/api/v1/users/u-7',
-      '/api/v1/users?id=7&x=1',
-      `/api/v1/node/${nodeId}`,
-    ]) {
-      const v = verdict(pendingMfa, readback({ pathAndQuery }))
-      assert.equal(v.rejectedBy, FAILED, pathAndQuery)
-    }
-  })
-
-  it('vetoes a token whose decoded claims carry the principal in another case', () => {
-    const seg = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
-    const jwt = `${seg({ alg: 'HS256' })}.${seg({ email: 'Alice@Example.Test' })}.${TOKEN}`
-    const ctrl = control(`{"access_token":"${jwt}"}`)
-    const rb = readback({ requestHeaders: { authorization: `Bearer ${jwt}` } })
-    const v = verdict(ctrl, rb, 'token_bound', jwt)
-    assert.equal(v.rejectedBy, FAILED)
+  it('a pending-MFA readback addressing the control user id', () => {
+    unconfirmable(pendingMfa, readback({ pathAndQuery: '/api/v1/users/User:7' }))
   })
 })

@@ -56,14 +56,19 @@ const loginPersona = (loginUrl: string | undefined): ResolvedPersona =>
 const adjudicate = (name: string, custody: ObservedAuthCustodyFacts | undefined) =>
   replayFixture(fixture(name), createKernel(), { authCustody: custody ?? null })
 
-test('vault login custody confirms the unthrottled login burst and rejects its throttled clean twin', () => {
+// FP41B-ANTI-ABUSE: a: no Tier-1 evaluator judges a login burst, so the unthrottled one and its throttled twin both stay open.
+test('vault login custody is derived, yet neither golden login burst confirms on Tier 1', () => {
   const custody = deriveVaultAuthCustodyFacts(
     new Map([['owner', loginPersona('http://127.0.0.1/api/v1/auth/login')]]),
   )
-  const tp = adjudicate('rate-limit-missing-login-attempts-tp', custody)
-  assert.equal(tp.confirmed, true, `${tp.rejectedBy}`)
-  const fp = adjudicate('rate-limit-missing-login-attempts-fp', custody)
-  assert.equal(fp.confirmed, false)
+  assert.deepEqual(custody.verifiedLoginTargets, [
+    { origin: 'http://127.0.0.1', method: 'POST', path: '/api/v1/auth/login' },
+  ])
+  for (const side of ['tp', 'fp']) {
+    const v = adjudicate(`rate-limit-missing-login-attempts-${side}`, custody)
+    assert.equal(v.confirmed, false, side)
+    assert.equal(v.rejectedBy, 'effect_policy_open', side)
+  }
 })
 
 test('a log without vault custody, or a persona without a configured login URL, never confirms', () => {

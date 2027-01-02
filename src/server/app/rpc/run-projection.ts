@@ -341,11 +341,7 @@ function readRunEventsPage(
     store(),
     data.runId,
     { tables, and, desc, eq, lt, sql },
-    {
-      beforeId: data.beforeId,
-      afterId: data.afterId,
-      limit: data.limit,
-    },
+    data,
   )
 }
 

@@ -35,9 +35,9 @@
  * never changes the CLI exit code.
  */
 import { foldedConvictionKeysOf, standingRootCausesOf } from './judged-root-causes.ts'
+import { createJudgedVerdicts, TIER2_JUDGED_EVENT, type JudgedVerdicts } from './judged-verdicts.ts'
 import { argueVerdict, invocationOf } from './verdict-conversation.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
-import { tier2CvssOf } from '../verify/tier2-cvss-facts.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import { JUDGING_SHORT_OF_MONEY_EVENT } from '../core/ports/llm-spend.ts'
@@ -46,7 +46,6 @@ import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
-import { judgedAttemptOf } from './judged-attempt.ts'
 import {
   settlingReadsOf,
   siblingFactReaderOf,
@@ -90,6 +89,8 @@ import {
   type ReviewPassWindow,
 } from './pinned-repo-reviewer.ts'
 import type { RunSession } from './run-session.ts'
+
+export { TIER2_JUDGED_EVENT } from './judged-verdicts.ts'
 
 /** Why no lead is left to argue: the run has none (`no_open_leads`), or a settlement fault hides them. */
 type EmptyLeadSetReason =
@@ -145,22 +146,6 @@ export interface Tier2AttorneyBindInput extends ReviewPassWindow {
 
 export type Tier2AttorneyBinder = (input: Tier2AttorneyBindInput) => Tier2AttorneyBinding
 
-/**
- * The pass's run event kinds. `started` carries `{ deadlineMs, maxWallMs }` (the pass wall) and is followed by
- * a `settled` or `failed` once the pass ends; outer pollers read the pair (`scripts/lib/tier2-poll-deadline.ts`).
- * Every `settled` / `failed` carries `spendUsd`, what the reviewer spent so far.
- */
-export const TIER2_JUDGED_EVENT = {
-  started: 'policy.tier2_judged.started',
-  settled: 'policy.tier2_judged.settled',
-  failed: 'policy.tier2_judged.failed',
-  skipped: 'policy.tier2_judged.skipped',
-  leadAbstained: 'policy.tier2_judged.lead_abstained',
-  leadJudged: 'policy.tier2_judged.lead_judged',
-  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review covers that probe exchange, or (`rootCause`) its defect. */
-  leadDeduplicated: 'policy.tier2_judged.lead_deduplicated',
-} as const
-
 type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
 
 /** The summary's counts, for the pass end event (each abstain has its own event). */
@@ -182,19 +167,24 @@ export function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
 
 /**
  * The keys of the convictions earlier closes of the run recorded on `lead_judged` events, each only while its lead's
- * assessment row is stored, and those of the leads folded into one that stands.
+ * assessment row is stored, and those of the leads folded into one that stands. `isProvisional`: the leads whose verdict the
+ * scan stored and this close has yet to settle, which no earlier close decided.
  */
-export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
+export function convictedKeysOf(
+  session: Tier2JudgedSession,
+  isProvisional: JudgedVerdicts['isProvisional'] = () => false,
+): ReadonlySet<string> {
   const rows = session.graph.storage.client
     .prepare(
-      `SELECT json_extract(e.detail, '$.convictionKey') AS key FROM events e
+      `SELECT json_extract(e.detail, '$.convictionKey') AS key, a.lead_id AS leadId FROM events e
        JOIN policy_corroborated_assessments a
          ON a.run_id = e.run_id AND a.lead_id = json_extract(e.detail, '$.leadId')
        WHERE e.run_id = ? AND e.kind = ? AND json_extract(e.detail, '$.convictionKey') IS NOT NULL`,
     )
     .all(session.run.id, TIER2_JUDGED_EVENT.leadJudged)
   const folded = foldedConvictionKeysOf(session, TIER2_JUDGED_EVENT.leadDeduplicated)
-  return new Set([...rows.map(({ key }) => String(key)), ...folded])
+  const decided = [...rows, ...folded].filter(({ leadId }) => !isProvisional(String(leadId)))
+  return new Set(decided.map(({ key }) => String(key)))
 }
 
 /** The leads of the run a conviction is stored for. */
@@ -451,10 +441,14 @@ const sourceFactsOf = (
   session: Tier2JudgedSession,
   { boardLeads }: Tier2JudgedPlan,
   routes: readonly GridRoute[],
+  isProvisional: JudgedVerdicts['isProvisional'],
 ): Tier2JudgedPass['source'] => ({
   ...{ boardLeads, routes },
-  ...{ acquitted: acquittedKeysOf(session), convicted: convictedKeysOf(session) },
-  rootCauses: standingRootCausesOf(session, TIER2_JUDGED_EVENT.leadJudged),
+  acquitted: acquittedKeysOf(session),
+  convicted: convictedKeysOf(session, isProvisional),
+  rootCauses: standingRootCausesOf(session, TIER2_JUDGED_EVENT.leadJudged).filter(
+    ({ leadId }) => !isProvisional(leadId),
+  ),
 })
 
 /**
@@ -470,6 +464,8 @@ export async function startTier2JudgedPass(
   binder: Tier2AttorneyBinder,
   /** The reviews the scan already started (`streaming-tier2-coordinator.ts`). */
   firstReviews: FirstReviews = NO_FIRST_REVIEWS,
+  /** Holds the verdicts of those reviews that are stored already. */
+  verdicts: JudgedVerdicts = createJudgedVerdicts(session),
 ): Promise<void> {
   const { leads, settledChoices, evidence, timeline, maxWallMs } = plan
   const caseCount = leads.length
@@ -569,53 +565,15 @@ export async function startTier2JudgedPass(
         denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
         return denialsOf(lead)
       }
-    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims, standing) => {
+    const record: Tier2JudgedPass['record'] = (...conviction) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
-      const { effect } = verdict
-      const { rootCause } = standing
-      if (standing.kind === 'folded') {
-        const { reviewedAs } = standing
-        const { probeExchangeId } = effect
-        reviewEvent(
-          session,
-          TIER2_JUDGED_EVENT.leadDeduplicated,
-          'The conviction of another lead has the same root cause.',
-          {
-            leadId: lead.id,
-            reviewedAs,
-            probeExchangeId,
-            convictionKey,
-            rootCause,
-            ciExitPolicy: 0,
-          },
-        )
-        return
-      }
-      const cvss = tier2CvssOf({
-        ...{ vulnClass: lead.vulnClass, method: lead.method, effect },
-        effectDataClass: verdict.effectDataClass,
-        snapshot: judgedAttemptOf(storage, session.run.id, lead, effect.probeExchangeId),
-      })
-      storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict, cvss)
-      // The conviction's confidence and reasoning, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
-      // same reply fields).
-      reviewEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
-        leadId: lead.id,
-        operation: verdict.operation,
-        packetSha256: verdict.packetSha256,
-        ...{ convictionKey, claims, rootCause },
-        confidence: verdict.confidence,
-        reasoning: verdict.reasoning,
-        effect: verdict.effect,
-        effectDataClass: verdict.effectDataClass,
-        verifiedCitedDefectClass: verdict.verifiedCitedDefectClass ?? null,
-        ciExitPolicy: verdict.ciExitPolicy,
-      })
+      verdicts.record(...conviction)
     }
     // Durable as each case settles: a crash later in the pass never costs a resumed run its acquittals.
     const onAbstain = ({ abstention }: AbstainedOutcome): void => {
       if (!recording) return
+      verdicts.withdraw(abstention.lead.id)
       const detail = sealedAbstainDetailOf(abstention)
       reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Post-loop review abstained.', detail)
     }
@@ -629,7 +587,7 @@ export async function startTier2JudgedPass(
           repo,
           leads,
           settledChoices,
-          source: sourceFactsOf(session, plan, routes),
+          source: sourceFactsOf(session, plan, routes, verdicts.isProvisional),
           snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
           authority: evidence.authority,
           observedDenialsOf: observedDenialsIn(routes),
@@ -650,7 +608,10 @@ export async function startTier2JudgedPass(
         releaseEvidence,
         caseFundingOf(money),
       )
-      return passEndOf(await settling)
+      const summary = await settling
+      // A pass that failed decided nothing, and leaves them.
+      verdicts.withdrawUnsettled()
+      return passEndOf(summary)
     }
     const releaseEvidence = (): void => {
       denialsOf = null

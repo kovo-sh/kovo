@@ -1,11 +1,10 @@
 // @kernel
 /**
- * FIX-C10V15-P1-4B-ANTI-ABUSE-BURST-ORDER: `anti_abuse_parity` reads the burst on host spans, never completion seq
- * (<1s, $0). A slow (bcrypt / PBKDF2) guess may land after a later-sent guess, so burst send stamps need not rise in
- * completion order: a control dispatched after every guess landed confirms. A control dispatched before or while any
- * guess was in flight (before the burst launched, overlapping a slow guess, straddling the last one) still rejects,
- * on host event-order stamps and on the untimed ms-clock fallback alike. Replays the `c60Pins` of
- * `tests/parity/corpus/r305-c10v15-anti-abuse-*.json`.
+ * `anti_abuse_parity` bursts on host spans: a slow (bcrypt / PBKDF2) guess may land after a later-sent one, and a control
+ * may be sent before, during or after the burst. No Tier-1 evaluator judges the order any more: the clean timelines that
+ * used to confirm, the straddles and every `c60Pins` entry of `tests/parity/corpus/r305-c10v15-anti-abuse-*.json` are
+ * left open for Tier 2. The prove host itself still refuses an overlapping control (`control_overlaps_burst`,
+ * `prove-anti-abuse-parity-settlement.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -16,10 +15,8 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 
 const ORIGIN = 'https://auth.example.test'
 const PATH = '/api/v1/auth/login'
@@ -99,7 +96,8 @@ function timeline(burst: readonly Arm[], ctrl: Arm, stamped = true): Arms {
   const all = arms.map(ex)
   return { invalidBurst: all.slice(0, -1), validControl: all[all.length - 1]! }
 }
-const run = (input: Arms) => evaluateAntiAbuseParity({ ...input, authCustody })
+const unconfirmable = (input: Arms, label?: string) =>
+  assertAntiAbuseUnconfirmable({ ...input, authCustody }, label)
 
 /** Guess 7 (sent at 2400 ms) is slow: it lands at 3150 ms, after guess 8 (sent 2800, landed 3100). */
 const SLOW_MID = { 6: { lat: 750 } }
@@ -124,94 +122,34 @@ const cases = readdirSync(CORPUS_DIR)
       },
   )
 
-describe('anti_abuse_parity burst on host spans, not completion seq (@kernel)', () => {
+describe('anti_abuse_parity burst timelines are unconfirmable (@kernel)', () => {
   it('fixture: the slow guess really lands out of completion order (send stamps fall in seq order)', () => {
     const { invalidBurst } = timeline(sends(SLOW_MID), CLEAN_CTRL)
     const bySeq = [...invalidBurst].sort((a, b) => a.seq - b.seq).map(e => e.exchangeId)
     assert.ok(bySeq.indexOf('burst-08') < bySeq.indexOf('burst-07'), bySeq.join(','))
   })
 
-  it('TP: a slow bcrypt guess landing late, control dispatched after every guess landed -> confirms', () => {
-    const r = run(timeline(sends(SLOW_MID), CLEAN_CTRL))
-    assert.equal(r.confirmed, true, `${r.rejectedBy}: ${r.reason}`)
+  it('a control sent after every guess landed, which used to confirm', () => {
+    unconfirmable(timeline(sends(SLOW_MID), CLEAN_CTRL))
+    const slow = { 2: { lat: 900 }, 6: { lat: 750 }, 10: { lat: 850 } }
+    unconfirmable(timeline(sends(slow), CLEAN_CTRL))
   })
 
-  it('TP: several overlapping slow guesses landing out of order still confirm once all landed', () => {
-    const r = run(
-      timeline(sends({ 2: { lat: 900 }, 6: { lat: 750 }, 10: { lat: 850 } }), CLEAN_CTRL),
-    )
-    assert.equal(r.confirmed, true, `${r.rejectedBy}: ${r.reason}`)
+  it('a control sent before or while a guess was in flight, timed or not', () => {
+    unconfirmable(timeline(sends({ 13: { lat: 1000 } }), CLEAN_CTRL))
+    unconfirmable(timeline(sends(SLOW_MID), { sent: -100, lat: 6500 }))
+    unconfirmable(timeline(sends(), { sent: 5500, lat: 1000 }, false))
   })
 
-  it('FP: control dispatched while the slow last-but-one guess is in flight (completes after it) rejects', () => {
-    // Guess 14 (sent 5200) lands at 6200; the control is sent at 6000 and lands at 6300 (seq still last).
-    const r = run(timeline(sends({ 13: { lat: 1000 } }), CLEAN_CTRL))
-    assert.equal(r.confirmed, false)
-    assert.equal(r.rejectedBy, 'anti_abuse_control_not_after_burst', r.reason)
-  })
-
-  it('FP: control dispatched while the slow guess is in flight and landing before it rejects', () => {
-    // Guess 14 lands at 6700, after the control (6300): completion seq already puts the control inside the burst.
-    const r = run(timeline(sends({ 13: { lat: 1500 } }), CLEAN_CTRL))
-    assert.equal(r.rejectedBy, 'anti_abuse_control_not_after_burst', r.reason)
-  })
-
-  it('FP: control dispatched BEFORE the burst launched (slow, so it lands last) rejects', () => {
-    const r = run(timeline(sends(SLOW_MID), { sent: -100, lat: 6500 }))
-    assert.equal(r.rejectedBy, 'anti_abuse_control_not_after_burst', r.reason)
-  })
-
-  it('FP: control straddling the last guess (sent before it landed) rejects', () => {
-    const r = run(timeline(sends(SLOW_MID), { sent: 5850, lat: 300 }))
-    assert.equal(r.rejectedBy, 'anti_abuse_control_not_after_burst', r.reason)
-  })
-
-  it('FP (untimed transcript): a control sent before a later burst send rejects on the ms clock', () => {
-    // Untimed: no latency / event order. Completion seq puts the control last, but it was sent before guess 15.
-    const r = run(timeline(sends(), { sent: 5500, lat: 1000 }, false))
-    assert.equal(r.rejectedBy, 'anti_abuse_control_not_after_burst', r.reason)
-  })
-
-  it('FP (no event order): a control sent while the slow guess was in flight rejects on the clock window', () => {
-    const input = timeline(sends({ 13: { lat: 1000 } }), CLEAN_CTRL)
-    const bare = (e: AntiAbuseExchange) => ({ ...e, sentOrder: undefined, doneOrder: undefined })
-    const r = run({
-      invalidBurst: input.invalidBurst.map(bare),
-      validControl: bare(input.validControl),
-    })
-    assert.equal(r.rejectedBy, 'anti_abuse_control_not_after_burst', r.reason)
-  })
-
-  it('fail closed: a missing burst or control send stamp rejects', () => {
-    const input = timeline(sends(SLOW_MID), CLEAN_CTRL)
-    const noStamp = input.invalidBurst.map((e, i) => (i === 4 ? { ...e, timestampMs: null } : e))
-    assert.equal(
-      run({ ...input, invalidBurst: noStamp }).rejectedBy,
-      'anti_abuse_control_not_after_burst',
-    )
-    assert.equal(
-      run({ ...input, validControl: { ...input.validControl, timestampMs: null } }).rejectedBy,
-      'anti_abuse_control_not_after_burst',
-    )
-  })
-
-  it('cadence still reads send order: a late control rejects even with an out-of-order burst', () => {
-    const r = run(timeline(sends(SLOW_MID), { sent: 6100, lat: 300 }))
-    assert.equal(r.rejectedBy, 'anti_abuse_control_cadence_mismatch', r.reason)
-  })
-
-  it('ships the rejecting FP corpus case with FP variants and a confirming clean twin', () => {
+  it('replays the c10v15 corpus pins: no side confirms', () => {
     assert.ok(cases.length >= 1)
     for (const c of cases) {
       assert.equal(c.side, 'fp', c.id)
-      assert.ok(c.c60Pins.some(p => p.side === 'fp') && c.c60Pins.some(p => p.side === 'tp'), c.id)
+      assert.deepEqual([...new Set(c.c60Pins.map(p => p.side))].sort(), ['fp', 'tp'], c.id)
+      for (const p of c.c60Pins) {
+        assert.equal(p.expected.confirmed, false, p.id)
+        unconfirmable(p.input, p.id)
+      }
     }
   })
-  for (const c of cases)
-    for (const p of c.c60Pins)
-      it(`${c.id} :: ${p.side.toUpperCase()} ${p.id}`, () => {
-        const v = run(p.input)
-        assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-        assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      })
 })

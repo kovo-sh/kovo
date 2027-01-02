@@ -381,8 +381,6 @@ async function selectionOf(pages: readonly (readonly ['control' | 'probe', numbe
   for (const [phase, calls] of pages) await openPage(state, nonce, phase, calls)
   return liveWitnessNavigationsOf(state, {
     unplantedClassOf: () => 'xss_stored',
-    prewrite: null,
-    isAttested: () => false,
     credentialOf: p => `fp-${p}`,
     emitCounter: () => undefined,
   })

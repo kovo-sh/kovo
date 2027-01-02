@@ -32,6 +32,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -130,7 +131,7 @@ async function routerHarness(
   })
   await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

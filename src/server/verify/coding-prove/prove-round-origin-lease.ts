@@ -2,8 +2,13 @@
  * Round origin-lease custody (`layer: verify`): the exclusive quiesce leases and the sentinel-lock hold a proof round
  * session acquires over the {@link ProveHostCore} ledgers, reads for its settlement clock and releases at round end.
  */
-import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
-import { isErr } from '../../core/fx/result.ts'
+import {
+  type NoOriginTurn,
+  OriginQuiesceError,
+  type QuiesceHoldKind,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { type Err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { assertNever } from '../../run-status.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore, RoundQuiesceHold } from './prove-host-core.ts'
 import type { QuiesceLeaseEnd } from './prove-host-port-seams.ts'
@@ -16,18 +21,19 @@ import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 /**
  * The proof round session's exclusive lease on `origin`, acquired on its first hop there (`null` when the port is
  * `unavailable`). Every later hop of the session on that origin re-enters the same hold, so a round never waits on
- * itself; a refused acquisition (`wait_timeout` / `aborted` / `barrier_disposed`) fails each of those hops closed.
+ * itself; a refused one (`wait_timeout` / `aborted` / `barrier_disposed`) is thrown at each of those hops.
  * The round `clock` is paused while the acquisition queues behind a foreign hold (credit bounded by the barrier's
  * `ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round queued behind another proof never fails as `sandbox_timeout`.
  */
-export function roundQuiesceLeaseOf(
+export async function roundQuiesceLeaseOf(
   core: ProveHostCore,
   round: Pick<RoundState, 'session' | 'clock' | 'caller'>,
   origin: string,
   signal: AbortSignal,
   dial: HopDial,
 ): Promise<string | null> {
-  return roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove', dial)
+  const answer = await roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove', dial)
+  return unwrapOrThrow(answer, why => new OriginQuiesceError(why))
 }
 
 /** The hold the round session has (granted or pending) on the lane of a hop to `origin` on `dial`. */
@@ -40,13 +46,30 @@ export const roundHoldOn = (
   core.roundLeases.get(session)?.get(roundPlaneLanesOf(core, origin, dial).lane)
 
 /**
+ * The lease that stands for a proof window on this hold. There is none while the barrier has not answered, or has refused:
+ * whoever judges the window must then treat it as not held.
+ */
+export function grantedTokensOf({ state }: RoundQuiesceHold): readonly string[] {
+  switch (state.kind) {
+    case 'held':
+      return [state.leaseToken]
+    case 'asked':
+    case 'refused':
+      return []
+    default:
+      return assertNever(state, 'RoundHoldState')
+  }
+}
+
+/**
  * {@link roundQuiesceLeaseOf} with the explicit `hold` the session acquires when it holds no lease there yet (an already
  * held lease is re-entered as is). W0-M2b: the lease key is the hop's {@link roundPlaneLanesOf} plane domain (a forked
  * hop: its fork's own lane; else every in-scope origin under the unattested shared plane, the window mint's own key):
  * the session acquires every domain
  * origin it does not hold yet, one after another in sorted order (one global order across rounds, so no two rounds
  * deadlock), and the hop proceeds only once the whole domain is held, so no foreign mutation lands on a sibling origin
- * of the same store inside the round's window. A refused acquisition refuses every later one of the chain.
+ * of the same store inside the round's window. Once one origin is refused the later ones are not asked: they get the same
+ * refusal, and so does every later hop there.
  */
 export async function roundQuiesceHoldOf(
   core: ProveHostCore,
@@ -55,13 +78,13 @@ export async function roundQuiesceHoldOf(
   signal: AbortSignal,
   hold: QuiesceHoldKind,
   dial: HopDial,
-): Promise<string | null> {
+): Promise<Result<string | null, NoOriginTurn>> {
   const { session } = round
   await awaitRoundFsSentinelHold(core, session, signal)
   const port = core.originQuiesce
   if (port.kind === 'unavailable') {
     core.onCounter?.('coding_prove.quiesce.unbound_hop')
-    return Promise.resolve(null)
+    return ok(null)
   }
   let origins = core.roundLeases.get(session)
   if (!origins) core.roundLeases.set(session, (origins = new Map()))
@@ -73,12 +96,16 @@ export async function roundQuiesceHoldOf(
     if (domain.length > 1)
       core.onCounter?.('coding_prove.quiesce.plane_domain_lease', missing.length)
     const queued = round.clock.holdForQueueWait()
-    let chain: Promise<unknown> = Promise.resolve()
+    let chain: Promise<Result<string | null, NoOriginTurn>> = Promise.resolve(ok(null))
     for (const o of missing) {
-      const pending = chain
-        .then(() => port.acquire(o, signal, hold, round.caller))
-        .then(token => (entry.settled = token))
-      const entry: RoundQuiesceHold = { pending, settled: null, forkId: lanes.forkId }
+      const pending = chain.then(async before => {
+        const answer = isErr(before) ? before : await port.acquire(o, signal, hold, round.caller)
+        entry.state = isErr(answer)
+          ? { kind: 'refused', why: answer.error }
+          : { kind: 'held', leaseToken: answer.value }
+        return answer
+      })
+      const entry: RoundQuiesceHold = { pending, state: { kind: 'asked' }, forkId: lanes.forkId }
       origins.set(o, entry)
       chain = pending
     }
@@ -89,8 +116,16 @@ export async function roundQuiesceHoldOf(
     )
   }
   const entries = domain.map(o => origins.get(o)!)
-  await Promise.all(entries.map(e => e.pending))
-  return entries[domain.indexOf(lanes.lane)]!.pending
+  const refused = await refusalAmong(entries)
+  return refused ?? entries[domain.indexOf(lanes.lane)]!.pending
+}
+
+/** Waits for the barrier's answer to every one of `holds`: the first refusal among them, `null` when all are granted. */
+export async function refusalAmong(
+  holds: readonly RoundQuiesceHold[],
+): Promise<Err<NoOriginTurn> | null> {
+  const answers = await Promise.all(holds.map(h => h.pending))
+  return answers.find(isErr) ?? null
 }
 
 /**
@@ -164,19 +199,31 @@ export function roundSettlementHoldsOf(
   const port = core.originQuiesce
   if (port.kind === 'unavailable') return []
   const reads: SettlementHoldRead[] = []
-  for (const hold of core.roundLeases.get(session)?.values() ?? []) {
-    if (hold.settled === null) continue
-    const onFork = hold.forkId !== null
-    const read = onFork ? port.renewHold(hold.settled) : port.holdDeadline(hold.settled)
-    reads.push(isErr(read) ? { kind: 'unreadable', code: read.error.code } : read.value)
-    if (onFork && !isErr(read)) core.onCounter?.('coding_prove.quiesce.fork_hold_renewed')
+  for (const { state, forkId } of core.roundLeases.get(session)?.values() ?? []) {
+    switch (state.kind) {
+      case 'asked':
+      case 'refused':
+        // No hold, so none that could run out: the clock is bound by the others alone.
+        continue
+      case 'held': {
+        const { leaseToken } = state
+        const onFork = forkId !== null
+        const read = onFork ? port.renewHold(leaseToken) : port.holdDeadline(leaseToken)
+        reads.push(isErr(read) ? { kind: 'unreadable', code: read.error.code } : read.value)
+        if (onFork && !isErr(read)) core.onCounter?.('coding_prove.quiesce.fork_hold_renewed')
+        continue
+      }
+      default:
+        return assertNever(state, 'RoundHoldState')
+    }
   }
   return reads
 }
 
 /**
  * Round end (after the round drained and its `afterEach` / sentinel-tree cleanups ran): release the session's
- * sentinel-lock hold (granted or still pending) and every origin lease it holds, its window telemetry counted.
+ * sentinel-lock hold (granted or still pending) and every origin lease it holds or is still granted, its window telemetry
+ * counted. A refused one holds nothing and is only counted.
  */
 export function releaseRoundQuiesce(core: ProveHostCore, session: string): void {
   const fsHold = core.fsSentinelHolds.get(session)
@@ -184,13 +231,24 @@ export function releaseRoundQuiesce(core: ProveHostCore, session: string): void 
   if (fsHold) void fsHold.then(release => release())
   const origins = core.roundLeases.get(session)
   core.roundLeases.delete(session)
-  for (const hold of origins?.values() ?? []) {
-    if (hold.settled !== null) settleRoundLease(core, hold.settled, 'round_end')
-    else {
-      void hold.pending.then(
-        token => settleRoundLease(core, token, 'round_end'),
-        () => core.onCounter?.('coding_prove.quiesce.lease_unacquired'),
-      )
+  const unacquired = () => core.onCounter?.('coding_prove.quiesce.lease_unacquired')
+  for (const { state, pending } of origins?.values() ?? []) {
+    switch (state.kind) {
+      case 'held':
+        settleRoundLease(core, state.leaseToken, 'round_end')
+        continue
+      case 'refused':
+        unacquired()
+        continue
+      case 'asked':
+        // It rejects on a fault of ours, which the hop that asked has thrown.
+        void pending.then(
+          late => (isErr(late) ? unacquired() : settleRoundLease(core, late.value, 'round_end')),
+          unacquired,
+        )
+        continue
+      default:
+        assertNever(state, 'RoundHoldState')
     }
   }
 }

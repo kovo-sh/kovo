@@ -10,6 +10,7 @@
  *    `CausalPrimitiveMiss`), never only as hint prose. Nothing here re-reads evidence or decides a verdict.
  */
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
+import { namesUncitedSlots } from '../../../kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
 import type { HostExchangeSpan } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { CausalPrimitiveMiss } from '../../../kernel/causal/evaluator-helpers.ts'
 import type { FactExchange, RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
@@ -215,6 +216,15 @@ export function withCausalUnsat<C extends string>(
   return unsat.kind === 'primitive' ? { ...rejection, primitiveMiss: unsat } : rejection
 }
 
+/** The hint's clause naming each request slot whose cited exchange the kernel could not bind (`''`: another miss). */
+function uncitedClause(unsat: CausalProofMiss['unsat']): string {
+  if (!namesUncitedSlots(unsat)) return ''
+  const named = unsat.uncited.map(
+    u => `${u.slot} cites ${JSON.stringify(u.exchangeId)} (${u.problem})`,
+  )
+  return `; uncited: ${named.join(', ')}`
+}
+
 /** The kernel's causal refusal as a settlement rejection: its reject code, UNSAT locus, worker move and typed UNSAT. */
 export function causalMissRejection(
   pathTemplate: string | undefined,
@@ -223,6 +233,6 @@ export function causalMissRejection(
 ): ReturnType<typeof withCausalUnsat<string>> {
   const u = miss.unsat
   const locus = 'cause' in u ? `obligation:${u.code}` : `${u.kind}:${u.reason}`
-  const hint = `causal ${miss.rejectCode} (${locus})${nextMoveClause([u.nextMove])}`
+  const hint = `causal ${miss.rejectCode} (${locus})${uncitedClause(u)}${nextMoveClause([u.nextMove])}`
   return withCausalUnsat(rejectedSettlement(pathTemplate, miss.rejectCode, hint, failedStage), u)
 }

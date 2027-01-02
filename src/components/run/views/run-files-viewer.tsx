@@ -82,6 +82,8 @@ export function WorkerArtifacts({ arts }: { arts: WorkerSessionData['artifacts']
                     {art.stderr && <pre className={cn(PRE, 'text-danger')}>{art.stderr}</pre>}
                     {!art.stdout && !art.stderr && <p className={NONE}>No stdout or stderr.</p>}
                   </>
+                ) : art.preview === null ? (
+                  <p className={NONE}>The saved file could not be read.</p>
                 ) : (
                   <pre className={PRE}>{art.preview || '(empty artifact)'}</pre>
                 )}

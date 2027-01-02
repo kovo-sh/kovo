@@ -649,11 +649,6 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
         cov.sites.some(id => id.split('::')[1]!.startsWith(verb)),
         `no ${verb}* site derived`,
       )
-    assert.ok(
-      boundKeys.has(
-        keyOf('src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity'),
-      ),
-    )
   })
 
   it('every site binds or carries a one-line exemption; the unbound baseline is empty and exemptions are exact', () => {

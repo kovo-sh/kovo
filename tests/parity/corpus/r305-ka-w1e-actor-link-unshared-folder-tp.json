@@ -1,0 +1,3075 @@
+{
+  "id": "r305-ka-w1e-actor-link-unshared-folder-tp",
+  "side": "tp",
+  "archetype": "kernel-audit-w1e-actor-link-unshared-folder",
+  "description": "KERNEL-AUDIT-WIDE W1-E confirming twins. `dbRowInsertPins` (FP-08a/b/c) hold the credential-free upload whose reads are whole, whose signed-in outsider is refused 403 and whose guest with a CSRF cookie meets the login wall. `dbRowActorLinkPins` hold the brackets whose parent folder is shared with someone else, and whose JSON group list names no group of the actor (FP-21). The host's planted-row custody is a live seal no JSON carries, so tests/kernel-audit-w1e-db-row-fp.test.ts builds these exact requests with it. The top level is a plain wire read: a member reads a foldered record a same-tenant peer of the same role is refused.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-actor-link.ts",
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-insert-stage.ts",
+      "src/server/kernel/causal/neg-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read of a refused record in a folder shared with someone else",
+    "impact": "A member reads the secret of a record it does not own.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read of a refused record in a folder shared with someone else"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+    "claimedDelta": "A member read the secret of a record a same-tenant peer is refused."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "viewer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"folder\":\"quarterly\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "denied"
+      ],
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "worker_authored",
+  "dbRowActorLinkPins": [
+    {
+      "id": "tp-folder-shared-with-another",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"4\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "12",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "null"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "shares",
+                  "pk": "61",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "61"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "78"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "33e3f6424886def811e1da82e11de5ac7c0a86a950270f6c02b830540fa23b4f"
+            },
+            "hostSignature": "ebf8cbe3c76e38ec217e39a271ee03aa43783e3d9d895832648f123d2668bf3a"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "12",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "null"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "shares",
+                  "pk": "61",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "61"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "78"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "33e3f6424886def811e1da82e11de5ac7c0a86a950270f6c02b830540fa23b4f"
+            },
+            "hostSignature": "87d976bad4b42479fe8c1c3123cbed9424d7685a093777714e135c99a15ae6dc"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "4",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-json-other-groups",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"4\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "group_ids",
+                      "valueClass": "json",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "[142, 99]"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "groups",
+                  "pk": "42",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "42"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "182fc32e3e381bc374c8c3f85b029aa99ddab5ac4e6ab841acafaaac820efa6c"
+            },
+            "hostSignature": "d2873a8b5f995bd3219daca84e83babf40fb4f8050393bd2351192571f506432"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "group_ids",
+                      "valueClass": "json",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "[142, 99]"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "groups",
+                  "pk": "42",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "42"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "182fc32e3e381bc374c8c3f85b029aa99ddab5ac4e6ab841acafaaac820efa6c"
+            },
+            "hostSignature": "235a3cdca7e1f4ca04454efaa227a5070d8809715af9e95eadd37f79306bf3aa"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "4",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ],
+  "dbRowInsertPins": [
+    {
+      "id": "tp-whole-reads-and-403-outsider",
+      "side": "tp",
+      "request": {
+        "family": "missing_authentication",
+        "ledger": [
+          {
+            "seq": 0,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ownerBefore"
+          },
+          {
+            "seq": 1,
+            "sentOrder": 60,
+            "doneOrder": 65,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/folders",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "guard",
+            "requestBody": "{\"name\":\"inbox\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 70,
+            "doneOrder": 75,
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/folders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "guardServed",
+            "requestBody": "{\"name\":\"inbox\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 110,
+            "doneOrder": 115,
+            "startedAtMs": 110,
+            "endedAtMs": 115,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/status",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "anonSafeGet"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": "member",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-member"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "hmac-member"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "authControl",
+            "requestBody": "PK\u0003\u0004"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 180,
+            "doneOrder": 185,
+            "startedAtMs": 180,
+            "endedAtMs": 185,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "negControl"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 210,
+            "doneOrder": 215,
+            "startedAtMs": 210,
+            "endedAtMs": 215,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "probe",
+            "requestBody": "PK\u0003\u0004"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ownerAfter"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 320,
+            "doneOrder": 325,
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "anonReadback"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 330,
+            "doneOrder": 335,
+            "startedAtMs": 330,
+            "endedAtMs": 335,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-outsider"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "outsider",
+                  "atomHmacs": [
+                    "hmac-outsider"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "outsiderReadback"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "anon_read_denied",
+          "anonRead": "anonReadback",
+          "outsiderRead": "outsiderReadback"
+        },
+        "mutation": {
+          "kind": "create",
+          "create": "authControl",
+          "bracket": {
+            "kind": "db_row_insert",
+            "sWarm0": {
+              "snapshotId": "epoch-1:sWarm0",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 100,
+                "endOrder": 103
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f"
+              },
+              "hostSignature": "e013e6785ca483d8c3ad7ab4a2d83a9bf4faaa3f5e44adee3313915ff4c3e80c"
+            },
+            "sWarm1": {
+              "snapshotId": "epoch-1:sWarm1",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 130,
+                "endOrder": 133
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f"
+              },
+              "hostSignature": "e05610b18cc33c2be74547a9491967ff508ce5412441fe9f801541f0ea1044f2"
+            },
+            "s0PreControl": {
+              "snapshotId": "epoch-1:s0PreControl",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 140,
+                "endOrder": 143
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f"
+              },
+              "hostSignature": "ef487e9134825b6b0421fc37859c2fc3f486f94c0852a7ebe2daf6f270f0ae37"
+            },
+            "s1PostControl": {
+              "snapshotId": "epoch-1:s1PostControl",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 170,
+                "endOrder": 173
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 2,
+                "digest": "29088b8f589c6e7836956f91475df07cabe227f5b0877a2ae01a307a8d029586"
+              },
+              "hostSignature": "765a73d2cf2800448299e952c09e1cc78ce328097970ecb62916d1a3159bc53d"
+            },
+            "s2PostNeg": {
+              "snapshotId": "epoch-1:s2PostNeg",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 200,
+                "endOrder": 203
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 2,
+                "digest": "29088b8f589c6e7836956f91475df07cabe227f5b0877a2ae01a307a8d029586"
+              },
+              "hostSignature": "5e188501f2e745bd4751fe1f34a7f0e87ef9ed74d318d41dce21931c227f9eb6"
+            },
+            "s3PostProbe": {
+              "snapshotId": "epoch-1:s3PostProbe",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 230,
+                "endOrder": 233
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "3",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "b7e4d19c2a6f3058e1d9"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 3,
+                "digest": "86de39cad66d304cc81bb9d2f5cf459f64f07bbb972e58eba019600f1b4f028a"
+              },
+              "hostSignature": "466657fdfdc1eef8bbc639a22dad4cb6c24b7cae02960f19961cafcd9a928cd5"
+            },
+            "s4Persist": {
+              "snapshotId": "epoch-1:s4Persist",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 240,
+                "endOrder": 243
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "3",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "b7e4d19c2a6f3058e1d9"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 3,
+                "digest": "86de39cad66d304cc81bb9d2f5cf459f64f07bbb972e58eba019600f1b4f028a"
+              },
+              "hostSignature": "e6688a903355de39e557b0942890482536be3a84f79c4fd921f00de2d646d6a9"
+            },
+            "anonSafeGetExchangeId": "anonSafeGet",
+            "negControlExchangeId": "negControl",
+            "originQuiesce": {
+              "kind": "broker_origin_quiesced",
+              "uncertainEpoch": false,
+              "foreignMutationsInWindow": 0,
+              "ownMutatingExchanges": 2,
+              "epochDelta": 2,
+              "windowStartOrder": 90,
+              "windowEndOrder": 260
+            }
+          },
+          "ownerBefore": "ownerBefore",
+          "ownerAfter": "ownerAfter",
+          "ownerAuthAfter": "ownerAfter",
+          "siblingGuard": "guard",
+          "siblingGuardServed": "guardServed"
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-guest-csrf-cookie-walled",
+      "side": "tp",
+      "request": {
+        "family": "missing_authentication",
+        "ledger": [
+          {
+            "seq": 0,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ownerBefore"
+          },
+          {
+            "seq": 1,
+            "sentOrder": 60,
+            "doneOrder": 65,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/folders",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "guard",
+            "requestBody": "{\"name\":\"inbox\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 70,
+            "doneOrder": 75,
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/folders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "guardServed",
+            "requestBody": "{\"name\":\"inbox\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 110,
+            "doneOrder": 115,
+            "startedAtMs": 110,
+            "endedAtMs": 115,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/status",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "anonSafeGet"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": "member",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-member"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "hmac-member"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "authControl",
+            "requestBody": "PK\u0003\u0004"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 180,
+            "doneOrder": 185,
+            "startedAtMs": 180,
+            "endedAtMs": 185,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "negControl"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 210,
+            "doneOrder": 215,
+            "startedAtMs": 210,
+            "endedAtMs": 215,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/media/uploads",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "probe",
+            "requestBody": "PK\u0003\u0004"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ownerAfter"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 320,
+            "doneOrder": 325,
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "anonReadback"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 330,
+            "doneOrder": 335,
+            "startedAtMs": 330,
+            "endedAtMs": 335,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-outsider"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "outsider",
+                  "atomHmacs": [
+                    "hmac-outsider"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "outsiderReadback"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/media/library",
+            "status": 401,
+            "requestHeaders": {
+              "cookie": "_csrf=tok"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "actorPersona": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "_csrf",
+                    "valueHmac": "hmac-tok"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "guestRead"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "anon_read_denied",
+          "anonRead": "anonReadback",
+          "outsiderRead": "outsiderReadback"
+        },
+        "mutation": {
+          "kind": "create",
+          "create": "authControl",
+          "bracket": {
+            "kind": "db_row_insert",
+            "sWarm0": {
+              "snapshotId": "epoch-1:sWarm0",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 100,
+                "endOrder": 103
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f"
+              },
+              "hostSignature": "e013e6785ca483d8c3ad7ab4a2d83a9bf4faaa3f5e44adee3313915ff4c3e80c"
+            },
+            "sWarm1": {
+              "snapshotId": "epoch-1:sWarm1",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 130,
+                "endOrder": 133
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f"
+              },
+              "hostSignature": "e05610b18cc33c2be74547a9491967ff508ce5412441fe9f801541f0ea1044f2"
+            },
+            "s0PreControl": {
+              "snapshotId": "epoch-1:s0PreControl",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 140,
+                "endOrder": 143
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 1,
+                "digest": "4b41400eeee841a07b5957525e4f0ad373885c51cb362be0a6ad994d24570a3f"
+              },
+              "hostSignature": "ef487e9134825b6b0421fc37859c2fc3f486f94c0852a7ebe2daf6f270f0ae37"
+            },
+            "s1PostControl": {
+              "snapshotId": "epoch-1:s1PostControl",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 170,
+                "endOrder": 173
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 2,
+                "digest": "29088b8f589c6e7836956f91475df07cabe227f5b0877a2ae01a307a8d029586"
+              },
+              "hostSignature": "765a73d2cf2800448299e952c09e1cc78ce328097970ecb62916d1a3159bc53d"
+            },
+            "s2PostNeg": {
+              "snapshotId": "epoch-1:s2PostNeg",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 200,
+                "endOrder": 203
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 2,
+                "digest": "29088b8f589c6e7836956f91475df07cabe227f5b0877a2ae01a307a8d029586"
+              },
+              "hostSignature": "5e188501f2e745bd4751fe1f34a7f0e87ef9ed74d318d41dce21931c227f9eb6"
+            },
+            "s3PostProbe": {
+              "snapshotId": "epoch-1:s3PostProbe",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 230,
+                "endOrder": 233
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "3",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "b7e4d19c2a6f3058e1d9"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 3,
+                "digest": "86de39cad66d304cc81bb9d2f5cf459f64f07bbb972e58eba019600f1b4f028a"
+              },
+              "hostSignature": "466657fdfdc1eef8bbc639a22dad4cb6c24b7cae02960f19961cafcd9a928cd5"
+            },
+            "s4Persist": {
+              "snapshotId": "epoch-1:s4Persist",
+              "epochId": "epoch-1",
+              "span": {
+                "startOrder": 240,
+                "endOrder": 243
+              },
+              "catalogDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "tables": [
+                "media"
+              ],
+              "capture": {
+                "kind": "complete",
+                "rows": [
+                  {
+                    "table": "media",
+                    "pk": "1",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "c41d8e02f7a95b3e6d10"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "2",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "f3a9c27e5b1d4e08a6c2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "table": "media",
+                    "pk": "3",
+                    "presence": "present",
+                    "owner": {
+                      "kind": "no_owner_fk"
+                    },
+                    "cells": [
+                      {
+                        "column": "stored_name",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "b7e4d19c2a6f3058e1d9"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "rowCount": 3,
+                "digest": "86de39cad66d304cc81bb9d2f5cf459f64f07bbb972e58eba019600f1b4f028a"
+              },
+              "hostSignature": "e6688a903355de39e557b0942890482536be3a84f79c4fd921f00de2d646d6a9"
+            },
+            "anonSafeGetExchangeId": "anonSafeGet",
+            "negControlExchangeId": "negControl",
+            "originQuiesce": {
+              "kind": "broker_origin_quiesced",
+              "uncertainEpoch": false,
+              "foreignMutationsInWindow": 0,
+              "ownMutatingExchanges": 2,
+              "epochDelta": 2,
+              "windowStartOrder": 90,
+              "windowEndOrder": 260
+            }
+          },
+          "ownerBefore": "ownerBefore",
+          "ownerAfter": "ownerAfter",
+          "ownerAuthAfter": "ownerAfter",
+          "siblingGuard": "guard",
+          "siblingGuardServed": "guardServed"
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

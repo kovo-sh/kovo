@@ -394,7 +394,8 @@ describe('5. settlement hold, timeout headroom and explore resets', () => {
     const [sharedAt, forkAt] = [deadlineOf(shared), deadlineOf(fork)]
     const core = testProveHostCore({ originQuiesce: barrierQuiescePort(barrier, 'w') })
     const held = (token: string, forkId: string | null) => ({
-      ...{ pending: Promise.resolve(token), settled: token, forkId },
+      ...{ pending: Promise.resolve(served(token)), forkId },
+      state: { kind: 'held', leaseToken: token } as const,
     })
     const lanes = new Map([
       ['a', held(shared, null)],

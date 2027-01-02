@@ -20,13 +20,9 @@ import {
   isStateRead,
   showsCounterpartyState,
 } from '../policy-corroboration/readback-delta.ts'
-import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { isAnonymousKisFact } from '../policy-corroboration/wire-facts.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isAccessControlCapsule } from './lead-claim.ts'
 
 /**
  * `refuted`: the write never persisted (the clean-twin no-op write decoy). `unsettled`: Stage E dropped the capsule
@@ -68,7 +64,7 @@ function isMarkupRead(f: KisFact): boolean {
 function hasReadbackDelta(s: KernelInputSnapshotV1, probe: KisFact): boolean {
   const isOwn = (f: KisFact): boolean => f.actorPersona === probe.actorPersona
   if (firstDeltaOf(s, probe, before => !isOwn(before)) !== null) return true
-  const isAccessClaim = factScopeOf(kisOracleIdentityOf(s)) === 'access_control'
+  const isAccessClaim = isAccessControlCapsule(s)
   const bears = (before: KisFact): boolean =>
     isOwn(before) &&
     !isMarkupRead(before) &&

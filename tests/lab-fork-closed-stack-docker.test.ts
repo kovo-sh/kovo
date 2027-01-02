@@ -51,6 +51,7 @@ import {
   provisionedCloningHost,
   published,
 } from './helpers/vm-host-artifacts.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const IMAGE = 'node:24-bookworm-slim'
 const POSTGRES = 'postgres:16-alpine'
@@ -211,7 +212,7 @@ async function forkWhole(
   const router = hostAttachForks({
     ...{ docker, exec: run, env, healthTimeoutMs: 60_000, s0: new S0Ledger(), snapshots },
     relayImage: { kind: 'lab_proxy_default' },
-    ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+    ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   })

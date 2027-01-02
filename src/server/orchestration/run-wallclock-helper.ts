@@ -6,7 +6,7 @@
  * bounded `seedInvariants` retry ledger each live behind one authoritative primitive.
  */
 import { isErr, unwrapOr, type Result } from '../core/fx/result.ts'
-import { resolveRunWallClockBudget } from '../run-safety-budgets.ts'
+import { resolveRunWallClockBudget, type RunWallClockBudgetInput } from '../run-safety-budgets.ts'
 import type { Run, StorePart } from '../store.ts'
 import type { ReposUnreadable } from './execution-grants.ts'
 
@@ -44,18 +44,20 @@ export interface RunWallClockHost {
 export class RunWallClockBudgets {
   /** Host-level default (explicit option > `KOVO_MAX_DURATION_MS` > base). */
   readonly defaultMs: number
-  private readonly explicitMs?: number
-  private readonly requestedMs?: number
+  /** The durations the host was given; one that was not given, or is no positive number, is absent. */
+  private readonly asked: Pick<RunWallClockBudgetInput, 'explicitMs' | 'requestedMaxDurationMs'>
   private readonly memo = new Map<string, number>()
   private readonly host: RunWallClockHost
 
   constructor(host: RunWallClockHost, optionMaxDurationMs?: unknown, optionRequestedMaxDurationMs?: unknown) {
     this.host = host
     const explicit = Number(optionMaxDurationMs)
-    this.explicitMs = Number.isFinite(explicit) && explicit > 0 ? explicit : undefined
     const requested = Number(optionRequestedMaxDurationMs)
-    this.requestedMs = Number.isFinite(requested) && requested > 0 ? requested : undefined
-    this.defaultMs = resolveRunWallClockBudget({ explicitMs: this.explicitMs, requestedMaxDurationMs: this.requestedMs }).ms
+    this.asked = {
+      ...(Number.isFinite(explicit) && explicit > 0 ? { explicitMs: explicit } : {}),
+      ...(Number.isFinite(requested) && requested > 0 ? { requestedMaxDurationMs: requested } : {}),
+    }
+    this.defaultMs = resolveRunWallClockBudget(this.asked).ms
   }
 
   resolve(run?: { id: string; maxDurationMs?: number } | null): number {
@@ -69,7 +71,7 @@ export class RunWallClockBudgets {
     const approvedHosts = this.host.approvedHostCount(full)
     const counted = this.host.mountedRepoCount(full.projectId)
     const mountedRepos = unwrapOr(counted, 0)
-    const resolved = resolveRunWallClockBudget({ budgetUsd: full.budgetUsd, approvedHosts, mountedRepos, explicitMs: this.explicitMs, requestedMaxDurationMs: this.requestedMs })
+    const resolved = resolveRunWallClockBudget({ budgetUsd: full.budgetUsd, approvedHosts, mountedRepos, ...this.asked })
     // Not settled while the source folder cannot be read: the next call counts its repos again.
     if (approvedHosts === 0 || isErr(counted)) return resolved.ms
     this.memo.set(run.id, resolved.ms)

@@ -284,14 +284,6 @@ test('persona commands outside the repo use the app setup chose; the current fol
   )
 })
 
-test('a running URL chosen in setup is found too, and has no lab', async t => {
-  const home = setupHome(t, { kind: 'url', url: 'http://127.0.0.1:3000' }, PROJECT)
-  const ctx = contextIn(home, tempDir(t, 'elsewhere'))
-  const project = await personaProject(ctx, { dir: home })
-  assert.deepEqual(project, { projectId: PROJECT, source: 'running_url' })
-  assert.equal(await personaLab(ctx, home, project), null)
-})
-
 test('without any project the advice lists the known projects instead of booting a lab', async t => {
   const home = join(tempDir(t, 'home'), '.kovo')
   let stdout = ''

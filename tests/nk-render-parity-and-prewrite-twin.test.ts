@@ -5,7 +5,7 @@
  *     client-side `replaceState` / `pushState` route is no drift, while a server redirect to `/login`, another route
  *     template, a stepped multi-page session and a firing clean twin still fail closed (0 FP);
  *   - a manual stored `probe` with no manual `control` pairs with the host's captured pre-write twin, a firing pre-write
- *     twin rejects as `clean_twin_fired`, and a manual `control` always keeps the twin slot;
+ *     twin rejects as `clean_twin_fired`, beside a silent manual `control` too;
  *   - a swept probe with no pre-write twin falls back to the manual `control`.
  * Only the Chromium page is a double (the external browser process edge).
  */
@@ -419,19 +419,24 @@ describe('manual stored probe pairs with the captured pre-write twin', () => {
     }
   })
 
-  it('a manual control keeps precedence over the pre-write twin, both ways', async () => {
-    const silent = await round({
+  it('clean twin: a pre-write twin or a manual control that fired rejects beside a silent other one', async () => {
+    const prewriteFired = await round({
       prewrite: { start: '/inbox', frames: ['/inbox'] },
       control: { start: '/inbox' },
     })
-    assert.equal(silent.out.confirmed, true, silent.out.hint ?? silent.out.reasonCode)
-    assert.deepEqual(silent.out.receipt?.['navigationIds'], ['r1:1:nav:2', 'r1:1:nav:1'])
+    assert.equal(prewriteFired.out.confirmed, false)
+    assert.equal(prewriteFired.out.reasonCode, 'clean_twin_fired')
     const fired = await round({
       prewrite: { start: '/inbox' },
       control: { start: '/inbox', frames: ['/inbox'] },
     })
     assert.equal(fired.out.confirmed, false)
     assert.equal(fired.out.reasonCode, 'clean_twin_fired')
+  })
+
+  it('TP twin: a pre-write twin and a manual control that both stayed silent confirm', async () => {
+    const { out } = await round({ prewrite: { start: '/inbox' }, control: { start: '/inbox' } })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
   it('a swept probe with no pre-write twin falls back to the manual control', async () => {

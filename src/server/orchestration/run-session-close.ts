@@ -15,6 +15,7 @@ import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import { inSlices } from '../core/async/sliced-steps.ts'
 import { OnWorker } from '../storage/assignment-machine.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
+import { recordClosingCounters } from './run-closing-counters.ts'
 import { reportDegradedSensors } from './run-sensor-health-summary.ts'
 import type { RunSession } from './run-session.ts'
 import {
@@ -70,6 +71,7 @@ type CloseStep =
   | 'read_run_ownership'
   | 'start_post_loop_review'
   | 'settle_post_loop_review'
+  | 'closing_counters_event'
   | 'session_closed_event'
   | 'close_unsettled_run'
   | 'force_stored_answers'
@@ -577,6 +579,7 @@ export function closeRunSession(
         )
       }
       graph.trace.count('seam.session.closed')
+      guard('closing_counters_event', () => recordClosingCounters(storage, run.id, graph.trace))
       guard('session_closed_event', () =>
         storage.event(
           run.id,

@@ -13,12 +13,15 @@ import {
   states,
   words,
 } from '../interlock/machine.ts'
-import type { BriefedCase } from '../verify/policy-corroboration/attorney-runner.ts'
+import type { ReviewedCase } from '../verify/policy-corroboration/conviction-cache.ts'
 import type { AnsweredFirstReview } from '../verify/policy-corroboration/first-review.ts'
 
 /** One conversation about a case. */
 export interface EarlyReview {
-  readonly sealed: BriefedCase
+  /** What its conversation needs beside it is let go of when that ends. */
+  sealed: ReviewedCase
+  /** The first request of its conversation. */
+  readonly requestBytes: number
   /** The sealed effect it argues (`canonicalSealedEffectKeyOf`): no other lead opens a review of it. */
   readonly canonicalEffectKey: string
   readonly cut: AbortController

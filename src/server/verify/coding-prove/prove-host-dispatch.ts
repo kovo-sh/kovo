@@ -62,6 +62,7 @@ import {
   type HopSecretPlane,
   type HopWireForm,
 } from './prove-hop-vault-secrets.ts'
+import { isCrossSiteProbe } from './prove-cross-site-probe.ts'
 import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
 import { KOVO_HTTP_USAGE } from './prove-fetch-init.ts'
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
@@ -81,10 +82,10 @@ import {
 } from './prove-recorded-wire-body.ts'
 import {
   roundHopQuiesceOf,
+  yieldRoundHoldOn,
   yieldRoundSubspanHold,
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
-import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { hopPlantOf } from './prove-quiet-window.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
@@ -378,8 +379,7 @@ async function prepareHop(
   // and its DB pre-window.
   const { origin } = resolvedUrl
   const secrets = await atUnspentFactorStep(core, state, signal, check, wait => {
-    const lease = roundHoldOn(core, state.session, origin, dial)?.settled
-    if (typeof lease === 'string') yieldRoundSubspanHold(core, state.session, origin, lease, dial)
+    yieldRoundHoldOn(core, state.session, origin, dial)
     return wait()
   })
   if (secretPlane.kind === 'substitute_vault' && secrets.kind === 'carried')
@@ -405,6 +405,7 @@ async function prepareHop(
   const rideFrozen = hostRideAutoReauthOf(core, persona) === 'disabled'
   if (rideFrozen) core.onCounter?.('coding_prove.persona_ride.auto_reauth_disabled')
   const lone = hopVaultAtomOf(state, { persona, method, path: resolvedUrl.pathname })
+  const isForged = isCrossSiteProbe(state, { ...pre, rawReq })
   return ok({
     ...{
       persona,
@@ -426,7 +427,7 @@ async function prepareHop(
     sessionKey: rateLimitHopSessionOf(state, persona, rawReq),
     hopRole: role,
     dbPreWindow,
-    hostCookieCustody: lone,
+    hostCookieCustody: isForged ? { kind: 'cookies_alone' } : lone,
   })
 }
 
@@ -441,7 +442,8 @@ function routeStampOf(
   state: RoundState,
   p: PreparedExchange,
 ): { readonly routeStamp?: RuntimeRouteStamp } {
-  if (p.wireArm !== 'hop' || p.hostCookieCustody.kind !== 'none') return {}
+  const { kind } = p.hostCookieCustody
+  if (p.wireArm !== 'hop' || (kind !== 'none' && kind !== 'cookies_alone')) return {}
   const { origin, pathname: path } = p.resolvedUrl
   const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
   return { routeStamp: { round: state.round, wireRoute } }

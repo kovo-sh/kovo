@@ -231,13 +231,8 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
     const clock = { holdForQueueWait: () => () => ({ creditedMs: 0, uncreditedMs: 0 }) }
     const round = { session: 'round-1', clock, caller: { kind: 'test' } } as never
     const signal = AbortSignal.timeout(5_000)
-    const leaseToken = await roundQuiesceHoldOf(
-      core,
-      round,
-      A,
-      signal,
-      'exclusive_prove',
-      CANONICAL_DIAL,
+    const leaseToken = valueOf(
+      await roundQuiesceHoldOf(core, round, A, signal, 'exclusive_prove', CANONICAL_DIAL),
     )
     assert.ok(leaseToken)
     const held = [...core.roundLeases.get('round-1')!.keys()].sort()

@@ -4,8 +4,9 @@
  * a property.
  *
  * Asking the checker is the whole cost, so the walk asks only where the answer can matter: a part that one plain access
- * and one plain literal settle is not followed, a file is skipped when it cannot hold a value of an open part's type
- * (it does not import it, directly or through others), and an argument is skipped when its parameter's type reaches none.
+ * and one plain literal settle is not followed, a file is skipped when it cannot hold a value of an open part (it neither
+ * declares nor imports a type that the value was handed on to), and an argument is skipped when its parameter's type
+ * reaches none.
  */
 import ts from 'typescript-v6'
 import { openValueGraph, type Uses, type ValueGraph } from './live-part-graph.ts'
@@ -112,13 +113,25 @@ function declarationOf(signature: ts.Signature): ts.SignatureDeclaration | undef
   return declaration && !ts.isJSDocSignature(declaration) ? declaration : undefined
 }
 
+/** The declarations of one part. */
+export type Part = readonly ts.Declaration[]
+export interface MissingHalves {
+  readonly unread: boolean
+  readonly unfilled: boolean
+}
+
 /** Who fills and who reads each of `parts` in `files`; a part counts as used once one of its declarations is. */
 export function followValues(input: {
   readonly program: ts.Program
   readonly files: readonly ts.SourceFile[]
-  readonly parts: readonly (readonly ts.Declaration[])[]
+  readonly parts: readonly Part[]
+  /** Those of the parts left open by the plain walk whose verdict still depends on following them. */
+  readonly undecided: (
+    open: readonly Part[],
+    missing: (part: Part) => MissingHalves,
+  ) => readonly Part[]
   readonly isOurs: (file: ts.SourceFile) => boolean
-  /** The code the parts belong to. Another file is walked when it imports a module of it. */
+  /** The code the parts belong to. Plain uses are looked for there and in the files that import a module of it. */
   readonly isHome: (file: ts.SourceFile) => boolean
 }): Pick<ValueGraph, 'filled' | 'read'> {
   const { program } = input
@@ -179,9 +192,8 @@ export function followValues(input: {
       return
     }
     const apparent = checker.getApparentType(callee)
-    const signatures = ts.isNewExpression(call)
-      ? apparent.getConstructSignatures()
-      : apparent.getCallSignatures()
+    const constructs = ts.isNewExpression(call) || call.expression.kind === SyntaxKind.SuperKeyword
+    const signatures = constructs ? apparent.getConstructSignatures() : apparent.getCallSignatures()
     const generic = signatures.filter(s => (s.typeParameters?.length ?? 0) > 0)
     // An inferred type may come from another argument, so a generic function of ours is looked at in full.
     const inferred =
@@ -192,7 +204,7 @@ export function followValues(input: {
       const wanted = signatures.flatMap(s => declaredFor(s, i) ?? [])
       const isCallback = ts.isArrowFunction(value) || ts.isFunctionExpression(value)
       const results = wanted.flatMap(t => t.getCallSignatures().map(c => c.getReturnType()))
-      if (isCallback && !inferred && !results.some(matters)) unusedResults.add(value)
+      if (isCallback && !value.type && !inferred && !results.some(matters)) unusedResults.add(value)
       if (!inferred && !wanted.some(matters)) return
       // A callback without parameter types takes them from the callee; its results are handed on by their own return.
       if (isCallback && value.parameters.every(p => !p.type) && results.length >= wanted.length)
@@ -498,7 +510,7 @@ export function followValues(input: {
     ts.forEachChild(node, child => visit(child, inner))
   }
   // First the plain uses: most parts are settled by one access and one literal, without following anything.
-  const partsByName = new Map<string, (readonly ts.Declaration[])[]>()
+  const partsByName = new Map<string, Part[]>()
   for (const part of input.parts)
     for (const name of new Set(part.flatMap(d => nameOf(d) ?? [])))
       partsByName.set(name, [...(partsByName.get(name) ?? []), part])
@@ -582,36 +594,83 @@ export function followValues(input: {
         current = file
         visitPlain(file)
       }
-  // Then the rest, along every edge that touches one of their names, in the files that can hold such a value. Parts that
-  // are settled on the way are dropped: an edge joins properties of one name, so the others lose nothing.
-  let open = input.parts.filter(
-    part => !part.some(d => readAt.has(d)) || !part.some(d => filledAt.has(d)),
-  )
-  let users: ReadonlySet<ts.SourceFile> = new Set()
-  const narrowTo = (parts: typeof open) => {
-    open = parts
+  // Then the rest, along every edge that touches one of their names. Parts that are settled on the way are dropped: an
+  // edge joins properties of one name, so the others lose nothing.
+  const missing = (part: Part): MissingHalves => ({
+    unread: !part.some(d => graph.read(d)),
+    unfilled: !part.some(d => graph.filled(d)),
+  })
+  const isUnsettled = (part: Part): boolean => {
+    const { unread: noReader, unfilled: noWriter } = missing(part)
+    return noReader || noWriter
+  }
+  /** The types a file gets from others, of values and of types. */
+  const importedTypes = (file: ts.SourceFile): readonly ts.Type[] =>
+    importsOf(file).flatMap(specifier => {
+      const { parent } = specifier
+      const clause = ts.isImportDeclaration(parent) ? parent.importClause : undefined
+      const named = clause && !clause.name ? clause.namedBindings : undefined
+      const module = checker.getSymbolAtLocation(specifier)
+      const symbols =
+        named && ts.isNamedImports(named)
+          ? named.elements.flatMap(e => checker.getSymbolAtLocation(e.name) ?? [])
+          : module
+            ? checker.getExportsOfModule(module)
+            : []
+      return symbols.flatMap(imported => {
+        const { Alias, Value, Type } = ts.SymbolFlags
+        const symbol = imported.flags & Alias ? checker.getAliasedSymbol(imported) : imported
+        return [
+          ...(symbol.flags & Value ? [checker.getTypeOfSymbol(symbol)] : []),
+          ...(symbol.flags & Type ? [checker.getDeclaredTypeOfSymbol(symbol)] : []),
+        ]
+      })
+    })
+  let open = input.parts
+  let rest = [...input.files]
+  const typesOf = new Map<ts.SourceFile, readonly ts.Type[]>()
+  /**
+   * The next files that can hold a value of an open part: they declare a property the value has reached so far, or
+   * import something whose type reaches one. Going by who imports the part's own file is not enough: a value is also
+   * handed down to a module that declares its own type for it.
+   */
+  const nextFiles = (): readonly ts.SourceFile[] => {
+    open = input.undecided(open.filter(isUnsettled), missing)
     graph.watch(new Set(open.flatMap(part => part.flatMap(d => nameOf(d) ?? []))))
-    const declaredIn = new Set(open.map(part => part[0]!.getSourceFile()))
-    users = new Set([...declaredIn].flatMap(file => [...usersOf(file)]))
+    const carriers = new Set(open.flatMap(part => part.flatMap(graph.chain)))
+    graph.aim(carriers)
+    // The files nearest to most of them come first, so that few parts are left open for the others.
+    const near = new Map<ts.SourceFile, number>()
+    const declaredIn = new Set<ts.SourceFile>()
+    for (const d of carriers) {
+      const home = d.getSourceFile()
+      declaredIn.add(home)
+      for (const file of [home, ...(importedBy.get(home) ?? [])])
+        near.set(file, (near.get(file) ?? 0) + 1)
+    }
+    rest.sort((a, b) => (near.get(b) ?? 0) - (near.get(a) ?? 0))
+    const next: ts.SourceFile[] = []
+    for (const file of rest) {
+      if (next.length === FILES_BETWEEN_CHECKS) break
+      if (!declaredIn.has(file)) {
+        if (!typesOf.has(file)) typesOf.set(file, importedTypes(file))
+        if (!typesOf.get(file)!.some(graph.reachesAim)) continue
+      }
+      next.push(file)
+    }
+    return next
   }
-  narrowTo(open)
-  const followed = input.files
-    .filter(file => walked.has(file))
-    .sort((a, b) => Number(declaring.has(b)) - Number(declaring.has(a)))
-  for (const file of followed) if (users.has(file)) noteNarrowings(file)
-  let sinceCheck = 0
-  for (const file of followed) {
-    if (!users.has(file)) continue
-    visit(file, null)
-    graph.drain()
-    sinceCheck += 1
-    if (sinceCheck < FILES_BETWEEN_CHECKS) continue
-    sinceCheck = 0
-    const left = open.filter(
-      part => !part.some(d => graph.read(d)) || !part.some(d => graph.filled(d)),
-    )
-    if (left.length < open.length) narrowTo(left)
-  }
+  graph.watch(new Set(partsByName.keys()))
+  for (const file of rest) noteNarrowings(file)
   graph.settle()
+  for (let next = nextFiles(); next.length > 0; next = nextFiles()) {
+    for (const file of next) {
+      visit(file, null)
+      graph.drain()
+    }
+    graph.settle()
+    const done = new Set(next)
+    rest = rest.filter(file => !done.has(file))
+  }
   return graph
 }

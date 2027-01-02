@@ -29,6 +29,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { isErr } from '../../core/fx/result.ts'
 import type { Result } from '../../core/fx/result.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type { ContainerHost } from './lab-container-processes.ts'
 import type { ReadLabCopy } from './lab-copy-rows.ts'
 import type { AppRootfs, AttachMount, ForkOwnMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { isClonedServerEngine } from './lab-fork-cloned-server-contracts.ts'
@@ -93,7 +94,7 @@ import type {
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
 import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
-import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
+import type { LabForkSensorWatch } from './lab-runner-sensors.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
@@ -119,8 +120,8 @@ export interface LaunchedForkUniverse {
   readonly fsSentinel: ForkFsSentinel
   /** What its own cloned servers attest they ran. */
   readonly statementJournal: ForkStatementJournalPort
-  /** What code that ran inside it left behind. */
-  readonly witness: ForkWitnessPort
+  /** Whether the run's eBPF sensors watch every container of it now: a restart of its app joins them anew. */
+  readonly sensorWatch: () => LabForkSensorWatch['kind']
   /** Its app container's launch boot, or the VM template it woke from. */
   readonly entropy: CheckedOutForkEntropy
   /** The app's in-place restart on a host-owned container, or an explicit refusal. */
@@ -183,7 +184,7 @@ export interface ForkRunInput {
   readonly ownMounts: readonly ForkOwnMount[]
   /** Fork-owned `--mount` values with no live counterpart. */
   readonly addedMounts: readonly string[]
-  /** Live mounts the fork launches without: a guest carries none of the run's sentinel binds. */
+  /** Live mounts the fork launches without: the run's sentinel binds, in a guest or a fork that has no pair of its own. */
   readonly droppedMounts: readonly AttachMount[]
   readonly owner: Record<string, string>
   /** The CPUs of the engine the fork runs on, which refuses a `--cpus` above them. */
@@ -247,12 +248,14 @@ export interface LabForkCoordinatorDeps extends ForkIo {
   readonly s0: S0Ledger
   /** Whether this host can clone a run's target from a VM snapshot, and with what. */
   readonly snapshots: ForkSnapshots
-  /** Join a fork's app container to the run's eBPF sensor watch (`lab-runner-sensors.ts`); resolves its release. */
+  /** How a freeze reads the processes of the live containers it pauses. */
+  readonly containerHost: ContainerHost
+  /** Join a fork's app container and its siblings' to the run's eBPF sensor watch (`lab-runner-sensors.ts`). */
   readonly watchForkSensors: (
     runId: string,
-    container: string,
+    containers: readonly [string, ...string[]],
     signal: AbortSignal,
-  ) => Promise<() => Promise<void>>
+  ) => Promise<LabForkSensorWatch>
 }
 
 /** One part of a run's `S_0` on the engine. */
@@ -470,6 +473,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const opaque = await freezeOpaqueS0(metered, {
       ...{ runId, stack: plan.stack, mounts, databases, hostOwnedMounts, primaryUser },
       ...{ externalBridgePeerIds, mountCache: this.#mountCache, helperImage, signal },
+      host: this.#deps.containerHost,
     })
     if (opaque.kind === 'unsettled') return opaque
     if (opaque.kind === 'refused') {

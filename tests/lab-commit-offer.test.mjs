@@ -56,7 +56,7 @@ test('only the files that are new to git are named, once, and a lab that is comm
   assert.deepEqual(await labCommitOffer(ctx, tempDir(t), repo), { kind: 'nothing' })
 })
 
-test('a folder without git, an app without a lab, a running URL and a git that fails get no question', async t => {
+test('a folder without git, an app without a lab, no app and a git that fails get no question', async t => {
   const [home, folder, bare] = [tempDir(t), tempDir(t), tempDir(t)]
   mkdirSync(join(folder, '.kovo'))
   mkdirSync(join(bare, '.git'))

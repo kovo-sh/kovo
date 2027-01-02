@@ -1,22 +1,22 @@
 // @kernel
 /**
- * Body-token readback, encoding x plane matrix (@kernel, R3-05 provenance): a readback addressing the principal in any
- * encoding (percent at any depth, JSON unicode escape, nested JSON-in-string escape, base64 with trimmed / glued /
- * concatenated padding, base64url, hex, NFKC compatibility form, and their compositions) in any plane (path segment,
- * query value, header value, body root, nested JSON leaf) is a token-ignoring route: it answers the host negative
- * control (token swapped for an unissued stand-in) alike, so body-token liveness never credits, whatever the spelling.
- * A spelling the shared decoder reads vetoes even on a token-bound route (defense in depth). A `/me` readback with
- * realistic benign headers confirms only when its route refuses the negative control.
+ * Body-token readback, encoding x plane matrix: a readback addressing the principal in any encoding (percent at any depth,
+ * JSON unicode escape, nested JSON-in-string escape, base64 / base64url, hex, NFKC compatibility form, and their
+ * compositions) in any plane (path segment, query value, header value, body root, nested JSON leaf). No Tier-1 evaluator
+ * judges them any more: every cell, and the benign `/me` readbacks that used to confirm, is left open for Tier 2.
  */
-import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import { evaluateAntiAbuseParity, type AntiAbuseExchange } from '../src/server/kernel/index.ts'
-import { readbackPair, type ReadbackRoute } from './helpers/anti-abuse-negative-control.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import {
+  assertAntiAbuseUnconfirmable,
+  readbackPair,
+  type ReadbackRoute,
+} from './helpers/anti-abuse-negative-control.ts'
 
 const ORIGIN = 'https://auth.example.test'
 const LOGIN = '/api/v1/auth/login'
@@ -85,18 +85,17 @@ const readback = (over: Partial<AntiAbuseExchange>) =>
     ...over,
   })
 /** `route`: how the readback route answers the host negative control (default: a token-ignoring bypass route). */
-const verdict = (
+const unconfirmable = (
   ctrl: AntiAbuseExchange,
   rb: AntiAbuseExchange,
   route: ReadbackRoute = 'token_ignoring',
 ) =>
-  evaluateAntiAbuseParity({
+  assertAntiAbuseUnconfirmable({
     invalidBurst: burst,
     validControl: ctrl,
     authCustody,
     tokenReadback: readbackPair(rb, TOKEN, route),
   })
-const FAILED = 'anti_abuse_valid_control_failed'
 
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 const pct = (s: string) =>
@@ -150,55 +149,21 @@ const PLANES: [string, (enc: string) => Partial<AntiAbuseExchange>][] = [
   ],
 ]
 
-describe('body-token readback echo veto: encoding x plane matrix over the shared decoder (@kernel)', () => {
-  it('true-positive controls: a /me readback (bare, or with realistic benign headers / query) confirms', () => {
-    assert.equal(verdict(accessToken, readback({}), 'token_bound').confirmed, true)
-    const benign = readback({ requestHeaders: BENIGN })
-    assert.equal(verdict(accessToken, benign, 'token_bound').confirmed, true)
-    const q = readback({
-      pathAndQuery: '/api/v1/me?fields=id%2Cemail&next=%2Fhome',
-      requestHeaders: BENIGN,
+const ROUTES = ['token_bound', 'token_ignoring'] as const
+
+describe('encoding x plane matrix of body-token readbacks is unconfirmable (@kernel)', () => {
+  it('the token-bound /me readbacks that used to confirm are left open', () => {
+    for (const over of [{}, { requestHeaders: BENIGN }])
+      unconfirmable(accessToken, readback(over), 'token_bound')
+  })
+
+  for (const [plane, over] of PLANES)
+    it(`the principal in a ${plane}, in every encoding`, () => {
+      for (const [, encoded] of ENCODINGS)
+        for (const route of ROUTES) unconfirmable(accessToken, readback(over(encoded)), route)
     })
-    assert.equal(verdict(accessToken, q, 'token_bound').confirmed, true)
-    assert.equal(verdict(pendingMfa, benign, 'token_bound').confirmed, true)
-  })
 
-  it('the same /me readback on a token-ignoring route (the negative control answers alike) never credits', () => {
-    for (const ctrl of [accessToken, pendingMfa])
-      assert.equal(verdict(ctrl, readback({ requestHeaders: BENIGN })).rejectedBy, FAILED)
-  })
-
-  for (const [plane, place] of PLANES)
-    for (const [encoding, enc] of ENCODINGS)
-      it(`rejects the principal in a ${plane} on a token-ignoring route: ${encoding}`, () => {
-        const v = verdict(accessToken, readback(place(enc)))
-        assert.equal(v.confirmed, false, `${v.rejectedBy} (${v.reason})`)
-        assert.equal(v.rejectedBy, FAILED)
-      })
-
-  it('defense in depth: a principal spelling the shared decoder reads vetoes even on a token-bound route', () => {
-    for (const enc of [PRINCIPAL, pct(PRINCIPAL), b64(PRINCIPAL)]) {
-      const rb = readback({ pathAndQuery: `/api/v1/lookup?u=${enc}` })
-      assert.equal(verdict(accessToken, rb, 'token_bound').rejectedBy, FAILED, enc)
-    }
-  })
-
-  it('rejects a token-ignoring pending-MFA readback addressing the control user id (short encodings)', () => {
-    for (const id of [
-      b64('User:7'),
-      b64('User:7').replace(/=+$/, ''),
-      `${b64('User:7')}=`,
-      jsonU('7'),
-    ]) {
-      const v = verdict(pendingMfa, readback({ pathAndQuery: `/api/v1/node/${id}` }))
-      assert.equal(v.rejectedBy, FAILED, id)
-    }
-  })
-
-  it('rejects a stray percent escape no decoder reads on a token-ignoring route, in any plane', () => {
-    for (const [plane, place] of PLANES) {
-      const v = verdict(accessToken, readback(place('%u0061lice@example.test')))
-      assert.equal(v.rejectedBy, FAILED, plane)
-    }
+  it('a pending-MFA readback addressing the control user id', () => {
+    unconfirmable(pendingMfa, readback({ pathAndQuery: '/api/v1/users/7' }))
   })
 })

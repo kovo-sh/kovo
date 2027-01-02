@@ -1,4 +1,4 @@
 {
   "id": "c10-fp-abuse-oob-missing-post-burst-control",
-  "signature": "surviving_evaluator/anti_abuse_parity:anti_abuse_control_not_after_burst+anti_abuse_missing_valid_control"
+  "signature": "proof_receipt/none:receipt_unbuildable"
 }

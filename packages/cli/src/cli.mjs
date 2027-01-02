@@ -180,7 +180,7 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
 \`npx @kovo-sh/cli setup\` first installs Kovo into ~/.kovo and puts \`kovo\` on the PATH.
-Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> (an app that runs on this computer) to select the app.
+Use --app-current, --app-folder <path> or --app-github <url> to select the app. Kovo tests only apps that it runs itself, in a lab.
 With --json, setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
 \`kovo wait --json\` ends when it is over. In your own terminal, setup waits for the sign-in and goes on by itself.
 Use --key-stdin to read an existing OpenRouter key from stdin.

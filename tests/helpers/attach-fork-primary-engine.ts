@@ -18,6 +18,7 @@ import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 import { hostAttachForks } from './fork-db-ports.ts'
+import { unwatchedForks } from './fork-sensor-watch.ts'
 
 export const ATTACH_RUN = 'run-owner'
 export const PRIMARY_IMAGE = `sha256:${'c'.repeat(64)}`
@@ -120,7 +121,7 @@ export async function attachedStack(
   const { docker } = ingress
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

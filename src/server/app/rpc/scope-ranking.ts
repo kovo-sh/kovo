@@ -3,7 +3,7 @@
  * pre-selected, and the order they are listed in. The client never derives either on its own.
  */
 import { isScanTargetOrigin } from '../../../domain/project-inputs.ts'
-import type { EndpointSource } from '../../../domain.ts'
+import type { EndpointSource, PersonaLoginConfig } from '../../../domain.ts'
 
 export interface ServerScopeRanking {
   /** Every candidate id: seeds, then hosts a repo / spec declares, then other first-party hosts, then third-party. */
@@ -30,7 +30,7 @@ const scopeOriginKeys = (origins: readonly string[]): Set<string> =>
 export interface ScopePersonaOrigins {
   id: string
   originAllowlist?: readonly string[] | null
-  loginConfig?: { loginUrl?: string | null; verifyOrigin?: string | null } | null
+  loginConfig?: Pick<PersonaLoginConfig, 'loginUrl' | 'verifyOrigin'> | null
 }
 
 /**

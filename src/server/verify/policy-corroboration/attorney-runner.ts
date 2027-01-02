@@ -56,7 +56,7 @@ import type {
   WithholdsPriorJudgment,
 } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
-import { convictionKeyOf, type ConvictionKey } from './conviction-cache.ts'
+import { convictionKeyOf, type ConvictionKey, type ReviewedCase } from './conviction-cache.ts'
 import {
   createRootCauses,
   disclosureRootCauseOf,
@@ -326,12 +326,13 @@ export type BriefedCase = ReviewPacket & {
   readonly shownDenials: readonly string[]
   /** The keys of its identity reads alone: a first review's conviction is argued again only when one is added. */
   readonly shownIdentityKeys: readonly string[]
-  /** How many observed denials and identity reads the case file shows. */
+  /** How many observed denials and identity reads the case file shows, and how many exchanges it leaves out. */
   readonly shown: {
     readonly denials: number
     readonly identityReads: number
     readonly ownerReads: number
     readonly suspectedGrants: number
+    readonly omittedExchanges: number
   }
   readonly effect: SealedEffectCase['effect']
   readonly bearing: SealedEffectCase['bearing']
@@ -350,19 +351,31 @@ type OpenPass = Tier2JudgedPass & {
  */
 const settle = (
   pass: OpenPass,
-  reviewed: BriefedCase,
+  reviewed: ReviewedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome =>
   pass.signal.aborted && settled.review.verdict.tier !== 'judged'
     ? WALL_EXHAUSTED
     : recordSettled(pass, reviewed, settled)
 
+/** All a conviction of `reviewed` is recorded with, beside the root causes that stand already. */
+export function convictionOf(
+  intakeHeadSha: string,
+  { lead, entry }: ReviewedCase,
+  verdict: JudgedAssessment,
+  rootCauses: Pick<RootCauses, 'standingOf'>,
+): Parameters<Tier2JudgedPass['record']> {
+  const standing = rootCauses.standingOf(disclosureRootCauseOf(entry, verdict), lead)
+  return [lead, verdict, convictionKeyOf(intakeHeadSha, entry), entry.claims, standing]
+}
+
 /** The one caller of `record`, and of `onAbstain` for an argued case. */
 function recordSettled(
   pass: OpenPass,
-  { lead, shown, entry, brief }: BriefedCase,
+  reviewed: ReviewedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
+  const { lead, shown, entry } = reviewed
   const { verdict, reply, retrievedExchangeIds } = settled.review
   if (reply !== null) pass.stated[reply.confidence] += 1
   switch (verdict.tier) {
@@ -374,7 +387,7 @@ function recordSettled(
           assessment: verdict,
           reply,
           observedDenialCount: shown.denials,
-          omittedExchangeCount: brief.omittedExchanges.length,
+          omittedExchangeCount: shown.omittedExchanges,
           retrievedExchangeIds,
           acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, entry, settled),
         },
@@ -383,14 +396,13 @@ function recordSettled(
       return outcome
     }
     case 'judged': {
-      const rootCause = disclosureRootCauseOf(entry, verdict)
-      const standing = pass.rootCauses.standingOf(rootCause, lead)
-      const key = convictionKeyOf(pass.repo.intakeHeadSha, entry)
-      pass.record(lead, verdict, key, entry.claims, standing)
+      const conviction = convictionOf(pass.repo.intakeHeadSha, reviewed, verdict, pass.rootCauses)
+      const [, , , , standing] = conviction
+      pass.record(...conviction)
       pass.surfaced[verdict.confidence] += 1
       if (standing.kind === 'folded')
         return { kind: 'same_root_cause', reviewedAs: standing.reviewedAs }
-      pass.rootCauses.recorded(rootCause, lead)
+      pass.rootCauses.recorded(standing.rootCause, lead)
       return { kind: 'judged' }
     }
     default:
@@ -403,7 +415,7 @@ interface HeldWaveOne {
   readonly kind: 'held'
   readonly first: WaveOneReviewOutcome
   /** The case as its reviewer was shown it: what its answer is recorded on. */
-  readonly reviewed: BriefedCase
+  readonly reviewed: ReviewedCase
   /** The case shows a sibling fact now that its reviewer never saw. */
   readonly factsAdded: boolean
   /** An early review already answered this lead, and the pass argued it again: this answer is its second. */
@@ -423,7 +435,7 @@ const UNPAID: WaveOneEnd = { kind: 'settled', outcome: NOT_PAID, inspected: [] }
 /** What an answered first review leaves. A decided one its resource may still reopen is held; every other settles at once. */
 function waveOneEndOf(
   pass: OpenPass,
-  reviewed: BriefedCase,
+  reviewed: ReviewedCase,
   review: WaveOneReviewOutcome['review'],
   {
     hasSiblings,
@@ -520,7 +532,7 @@ export async function runTier2JudgedPass(
   const { timeline } = pass
   const early = new Map<BriefedCase, EarlyFirstReview>()
   /** The packet the timeline knows a case by: the one its first reviewer read. */
-  const shownAs = (c: BriefedCase): BriefedCase => early.get(c)?.sealed ?? c
+  const shownAs = (c: BriefedCase): ReviewedCase => early.get(c)?.sealed ?? c
   function* planCases(): Generator<void, PreparedPass> {
     const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random), settlementFaulted)
     for (const c of prepared.briefed) {

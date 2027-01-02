@@ -37,6 +37,7 @@
   ],
   "baselinedExports": [
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+    "src/server/core/ports/guest-witness-ports.ts::appendWitnessCapture",
     "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
@@ -65,6 +66,12 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/ports/guest-witness-ports.ts::appendWitnessCapture",
+      "owner": "sensor-audit-w2-02",
+      "ticket": "SENSOR-AUDIT-W2-02-DEL2",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",

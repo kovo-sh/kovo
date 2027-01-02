@@ -14,14 +14,21 @@
  * so rounds on separate forks (and the live target) prove concurrently, each still exclusive on its own state.
  */
 import { assertNever } from '../../run-status.ts'
-import type { ProveHostCore, RoundQuietWindow } from './prove-host-core.ts'
+import {
+  type NoOriginTurn,
+  OriginQuiesceError,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isErr, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { ProveHostCore, RoundQuiesceHold, RoundQuietWindow } from './prove-host-core.ts'
 import {
   awaitRoundFsSentinelHold,
+  refusalAmong,
   roundHoldOn,
   roundQuiesceHoldOf,
   settleRoundLease,
 } from './prove-round-origin-lease.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
+import type { QuiesceLeaseEnd } from './prove-host-port-seams.ts'
 import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { hopCustodyOf, pageHopDialOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -61,26 +68,32 @@ type RoundView = Pick<RoundState, 'explore' | 'session' | 'clock' | 'caller'>
 /**
  * The admission of one broker entry the round makes on `origin` over the hop's own `dial`, with the hop's host `plant` provenance (see
  * {@link ProveHopQuiesce}): an origin the round already holds is re-entered whatever the witness (a round never
- * mixes leases on one origin); otherwise the hop's {@link IsolationWitness} decides.
+ * mixes leases on one origin); otherwise the hop's {@link IsolationWitness} decides. A refused hold is thrown.
  */
 export async function roundHopQuiesceOf(
+  ...args: Parameters<typeof admitRoundHop>
+): Promise<ProveHopQuiesce> {
+  return unwrapOrThrow(await admitRoundHop(...args), why => new OriginQuiesceError(why))
+}
+
+async function admitRoundHop(
   core: ProveHostCore,
   state: RoundView,
   origin: string,
   signal: AbortSignal,
   plant: HopPlantProvenance,
   dial: HopDial,
-): Promise<ProveHopQuiesce> {
-  if (!core.allowedOrigins.has(origin)) return HOP_LEASE
+): Promise<Result<ProveHopQuiesce, NoOriginTurn>> {
+  if (!core.allowedOrigins.has(origin)) return ok(HOP_LEASE)
   // A held origin first: an explore session holds one only across the host's refused-then-done replay window.
   if (roundHoldOn(core, state.session, origin, dial))
-    return { kind: 'round_lease', leaseToken: await heldPlaneLeaseOf(core, state, origin, dial) }
-  if (state.explore) return HOP_LEASE
+    return mapResult(await heldPlaneLeaseOf(core, state, origin, dial), heldAdmission)
+  if (state.explore) return ok(HOP_LEASE)
   const isolation = core.roundIsolation.get(state.session)
   if (isolation?.phase === 'settled') {
     // Settled round (verdict fixed): its `afterEach` cleanups never re-take an exclusive origin hold.
     core.onCounter?.('coding_prove.quiesce.cleanup_hop_unleased')
-    return lockFreeAdmission(core, state, signal)
+    return ok(await lockFreeAdmission(core, state, signal))
   }
   const witness =
     isolation === undefined ? UNARMED_WITNESS : hostIsolationOf(isolation.claim, plant)
@@ -90,15 +103,17 @@ export async function roundHopQuiesceOf(
     case 'fresh_jar_generation':
       core.onCounter?.('coding_prove.quiesce.lock_free_admitted')
       core.onCounter?.(`coding_prove.quiesce.lock_free_admitted.${witness.kind}`)
-      return lockFreeAdmission(core, state, signal)
+      return ok(await lockFreeAdmission(core, state, signal))
     case 'quiet_window':
-      return heldAdmission(
+      return mapResult(
         await quietWindowLeaseOf(core, state, origin, signal, witness.hold, dial),
+        heldAdmission,
       )
     case 'origin_subspan':
       core.onCounter?.('coding_prove.quiesce.origin_subspan_requested')
-      return heldAdmission(
+      return mapResult(
         await roundQuiesceHoldOf(core, state, origin, signal, 'exclusive_prove', dial),
+        heldAdmission,
       )
     default:
       return assertNever(witness, 'IsolationWitness')
@@ -121,11 +136,11 @@ async function heldPlaneLeaseOf(
   state: RoundView,
   origin: string,
   dial: HopDial,
-): Promise<string> {
+): Promise<Result<string, NoOriginTurn>> {
   const leases = core.roundLeases.get(state.session)
   const { lane, domain } = roundPlaneLanesOf(core, origin, dial)
-  await Promise.all(domain.map(o => leases?.get(o)?.pending))
-  return leases!.get(lane)!.pending
+  const refused = await refusalAmong(domain.flatMap(o => leases?.get(o) ?? []))
+  return refused ?? leases!.get(lane)!.pending
 }
 
 const heldAdmission = (leaseToken: string | null): ProveHopQuiesce =>
@@ -146,7 +161,7 @@ function quietWindowLeaseOf(
   signal: AbortSignal,
   hold: RoundQuietWindow['hold'],
   dial: HopDial,
-): Promise<string | null> {
+): Promise<Result<string | null, NoOriginTurn>> {
   const { lane } = roundPlaneLanesOf(core, origin, dial)
   const targetPlane = roundPlaneLanesOf(core, core.targetOrigin, dial).domain.includes(lane)
   const window = targetPlane ? core.roundQuietWindows.get(state.session) : undefined
@@ -158,7 +173,7 @@ function quietWindowLeaseOf(
 
 /**
  * The armed quiet window's acquisition on the round's first target-origin hop. A refusal is recorded on the window
- * (the prove host rejects the round `quiesce_lease_contested`) and rethrown: the hop fails closed, and every later hop
+ * (the prove host rejects the round `quiesce_lease_contested`) and handed on: the hop fails closed, and every later hop
  * there re-enters the same refused hold, so nothing of the round reaches the origin unleased.
  */
 async function acquireLazyQuietWindow(
@@ -168,19 +183,16 @@ async function acquireLazyQuietWindow(
   window: RoundQuietWindow,
   signal: AbortSignal,
   dial: HopDial,
-): Promise<string | null> {
+): Promise<Result<string | null, NoOriginTurn>> {
   window.outcome = { kind: 'requested' }
   core.onCounter?.('coding_prove.quiesce.lease_at_round_open')
-  try {
-    return await roundQuiesceHoldOf(core, state, origin, signal, window.hold, dial)
-  } catch (err) {
-    const raw = (err as { code?: unknown } | null)?.code
-    const code = typeof raw === 'string' ? raw : 'error'
-    core.onCounter?.(`coding_prove.quiesce.lease_at_round_open_refused.${code}`)
-    const message = err instanceof Error ? err.message : String(err)
-    window.outcome = { kind: 'refused', code, message, aborted: signal.aborted }
-    throw err
+  const answer = await roundQuiesceHoldOf(core, state, origin, signal, window.hold, dial)
+  if (isErr(answer)) {
+    const why = answer.error
+    core.onCounter?.(`coding_prove.quiesce.lease_at_round_open_refused.${why.code}`)
+    window.outcome = { kind: 'refused', why, aborted: signal.aborted }
   }
+  return answer
 }
 
 /** Whether the round may yield its granted holds: an armed, non-quiet-window round still proving. */
@@ -207,18 +219,63 @@ export function yieldRoundSubspanHold(
   if (!yieldsHolds(core, session)) return false
   const origins = core.roundLeases.get(session)
   const { lane, domain } = roundPlaneLanesOf(core, origin, dial)
-  const held = origins?.get(lane)
+  const held = origins?.get(lane)?.state
   // Only the hold this hop was admitted on: a sibling hop of the round that already yielded it re-acquired a new one.
-  if (origins === undefined || held === undefined || held.settled !== leaseToken) return false
+  if (origins === undefined || held?.kind !== 'held' || held.leaseToken !== leaseToken) return false
   // W0-M2b: the lease key is the plane domain: every granted hold of the domain yields together (never a partial one).
-  for (const o of domain) {
-    const sibling = origins.get(o)
-    if (sibling?.settled === null || sibling === undefined) continue
-    origins.delete(o)
-    settleRoundLease(core, sibling.settled, 'throttle_yield')
-  }
+  giveBackGranted(core, origins, domain, 'throttle_yield')
   core.onCounter?.('coding_prove.quiesce.lease_yielded.throttle')
   return true
+}
+
+/** {@link yieldRoundSubspanHold} of whatever hold the round has on `origin`: a hop waits before it was admitted on one. */
+export function yieldRoundHoldOn(
+  core: ProveHostCore,
+  session: string,
+  origin: string,
+  dial: HopDial,
+): void {
+  const state = roundHoldOn(core, session, origin, dial)?.state
+  if (state === undefined) return
+  switch (state.kind) {
+    case 'held':
+      yieldRoundSubspanHold(core, session, origin, state.leaseToken, dial)
+      return
+    case 'asked':
+    case 'refused':
+      // The wait keeps nobody out: there is no hold to give back.
+      return
+    default:
+      assertNever(state, 'RoundHoldState')
+  }
+}
+
+/** Give back the granted holds on `lanes`; returns how many. */
+function giveBackGranted(
+  core: ProveHostCore,
+  holds: Map<string, RoundQuiesceHold>,
+  lanes: readonly string[],
+  end: QuiesceLeaseEnd,
+): number {
+  let given = 0
+  for (const lane of lanes) {
+    const state = holds.get(lane)?.state
+    if (state === undefined) continue
+    switch (state.kind) {
+      case 'held':
+        holds.delete(lane)
+        settleRoundLease(core, state.leaseToken, end)
+        given += 1
+        continue
+      case 'asked':
+      case 'refused':
+        // Nothing to give back. The record stays: round end takes a late grant, a later hop meets the same refusal.
+        continue
+      default:
+        return assertNever(state, 'RoundHoldState')
+    }
+  }
+  return given
 }
 
 /**
@@ -231,12 +288,9 @@ export function settleRoundIsolation(core: ProveHostCore, session: string): void
   if (!yieldsHolds(core, session)) return
   core.roundIsolation.set(session, { phase: 'settled' })
   const origins = core.roundLeases.get(session)
-  for (const [origin, held] of origins ?? []) {
-    if (held.settled === null) continue
-    origins?.delete(origin)
-    settleRoundLease(core, held.settled, 'round_end')
-    core.onCounter?.('coding_prove.quiesce.lease_yielded.cleanup')
-  }
+  if (origins === undefined) return
+  const given = giveBackGranted(core, origins, [...origins.keys()], 'round_end')
+  if (given > 0) core.onCounter?.('coding_prove.quiesce.lease_yielded.cleanup', given)
 }
 
 /** Per-subrequest admission of a page living on `page`: {@link roundHopQuiesceOf} under the round's effective signal. */

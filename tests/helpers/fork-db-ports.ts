@@ -24,6 +24,8 @@ import type {
   ForkVitality,
   PoolLaunchOutcome,
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
+import { LOCAL_CONTAINER_HOST } from '../../src/server/runtime/lab/lab-container-processes.ts'
+import type { ContainerHost } from '../../src/server/runtime/lab/lab-container-processes.ts'
 import { AttachLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type { AttachLabForkDeps } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { bootedLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -55,12 +57,12 @@ export const OWN_BOOT = independentBootOf(
   'boot_only',
 )
 
-/** What a fake fork's own sensors attest: it holds no database server and no witness, and no host sink names its senders. */
+/** What a fake fork's own sensors attest: it holds no database server, no sensor watches it, and no host sink names its senders. */
 export const NO_FORK_SENSORS = Object.freeze({
   oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
   statementJournal: { kind: 'unavailable', reason: 'test_fork_db_unbound' },
-  witness: { kind: 'unavailable', reason: 'no_lab' },
-} satisfies Pick<LaunchedForkUniverse, 'oobPeers' | 'statementJournal' | 'witness'>)
+  sensorWatch: () => 'refused',
+} satisfies Pick<LaunchedForkUniverse, 'oobPeers' | 'statementJournal' | 'sensorWatch'>)
 
 /** A fake fork's pod facts: it booted on the host's engine and nobody dialed it. */
 export const FRESH_FORK_POD = Object.freeze({
@@ -119,15 +121,24 @@ export const COLD_DOCKER_ONLY: ForkSnapshots = Object.freeze({
 /** A router's deps as a test spells them: one host engine, and no VM snapshots unless the test names some. */
 type HostDeps<D extends BootedLabForkDeps | AttachLabForkDeps> = Omit<
   D,
-  'live' | 'pod' | 'snapshots'
+  'live' | 'pod' | 'snapshots' | 'containerHost'
 > &
-  Parameters<typeof hostForkIo>[0] & { readonly snapshots?: ForkSnapshots }
+  Parameters<typeof hostForkIo>[0] & {
+    readonly snapshots?: ForkSnapshots
+    /** Default: this host, which has no process of a scripted container. */
+    readonly containerHost?: ContainerHost
+  }
 
-export const hostBootedForks = ({ snapshots, ...deps }: HostDeps<BootedLabForkDeps>) =>
-  bootedLabForks({ ...deps, ...hostForkIo(deps), snapshots: snapshots ?? COLD_DOCKER_ONLY })
+const onThisHost = <D extends BootedLabForkDeps | AttachLabForkDeps>(deps: HostDeps<D>) => ({
+  ...{ snapshots: COLD_DOCKER_ONLY, containerHost: LOCAL_CONTAINER_HOST, ...deps },
+  ...hostForkIo(deps),
+})
 
-export const hostAttachForks = ({ snapshots, ...deps }: HostDeps<AttachLabForkDeps>) =>
-  new AttachLabForks({ ...deps, ...hostForkIo(deps), snapshots: snapshots ?? COLD_DOCKER_ONLY })
+export const hostBootedForks = (deps: HostDeps<BootedLabForkDeps>) =>
+  bootedLabForks(onThisHost(deps))
+
+export const hostAttachForks = (deps: HostDeps<AttachLabForkDeps>) =>
+  new AttachLabForks(onThisHost(deps))
 
 const GIB = 1024 ** 3
 

@@ -10,8 +10,7 @@ import { labProjectId, loadSetupState } from './setup-state.mjs'
 
 /**
  * @typedef {{ repo: string, name: string }} ProjectLab `name`: the lab's compose project
- * @typedef {{ kind: 'lab', projectId: string, lab: ProjectLab } | { kind: 'running_url', projectId: string }
- *   | { kind: 'none' }} ResolvedProject
+ * @typedef {{ kind: 'lab', projectId: string, lab: ProjectLab } | { kind: 'none' }} ResolvedProject
  */
 
 /** The lab booted from exactly this folder, by the path Kovo knows it by. @param {string} home @param {string} path */
@@ -47,12 +46,6 @@ export async function resolveProject(ctx, home) {
   const near = nearestLab(home, ctx.cwd)
   if (near !== null) return { kind: 'lab', projectId: near.record.projectId, lab: near.lab }
   const state = loadSetupState(home, ctx.now())
-  if (state.app?.kind === 'url') {
-    // A running app has no lab: setup's lab step recorded the project it registered instead.
-    const rec = state.steps.lab_boot
-    const projectId = rec.status === 'done' ? rec.details.projectId : undefined
-    return typeof projectId === 'string' ? { kind: 'running_url', projectId } : { kind: 'none' }
-  }
   const found = await findLabRepo(ctx, home, {}, { gitTopLevel }, state)
   if (found === null) return { kind: 'none' }
   const projectId = labAt(home, found.repo)?.record.projectId ?? labProjectId(state, found.repo)

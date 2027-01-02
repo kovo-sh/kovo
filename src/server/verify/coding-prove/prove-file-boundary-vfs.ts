@@ -125,7 +125,10 @@ export async function runVfsReadArms(
   const { orderEpochId, status } = sensors.envelopeFor('vfs_access')
   if (orderEpochId !== clock.orderEpochId) return notRun('sensor_epoch_mismatch')
   if (status !== 'complete') return notRun('sensor_capture_truncated')
-  if (sentinelOpens().length === 0) return notRun('sentinel_unopened')
+  if (sentinelOpens().length === 0) {
+    const unwatched = universe.kind === 'fork_settling' && universe.fork.sensorWatch() === 'refused'
+    return notRun(unwatched ? 'fork_sensor_unwatched' : 'sentinel_unopened')
+  }
 
   if (mounted.forkId !== null) core.onCounter?.('coding_prove.fs_sentinel.fork_mounted')
   const recordedBefore = new Set(state.exchanges)

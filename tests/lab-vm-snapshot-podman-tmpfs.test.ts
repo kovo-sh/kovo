@@ -35,6 +35,7 @@ import {
 import { strangerOwned } from './helpers/owner-labels.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 /** What rootless Podman 6.2 `inspect` reports for `--tmpfs /tmp:size=64m,mode=1777`. */
 const PODMAN_TMPFS = 'size=64m,mode=1777,rprivate,nosuid,nodev,tmpcopyup'
@@ -178,7 +179,7 @@ test(
     const router = hostAttachForks({
       ...{ docker: engine, exec: run, env: process.env, healthTimeoutMs: 60_000 },
       ...{ s0: new S0Ledger(), relayImage: { kind: 'lab_proxy_default' } },
-      ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+      ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
       discover: (at, signal, peers) => discoverAttachLiveDbs(run, at, signal, peers),
       supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
       snapshots: hostForkSnapshots(VM_CACHE)(NO_RUN_RELAYS),

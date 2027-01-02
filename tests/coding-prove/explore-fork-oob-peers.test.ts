@@ -38,6 +38,7 @@ import { HERMETIC_READS, noSqliteSearch } from '../helpers/hermetic-db-reads.ts'
 import { idOf, pgForkEngine } from '../helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from '../helpers/pg-fork-server-engine.ts'
 import { HEALTHY, runOver, scripted } from '../helpers/scripted-qemu.ts'
+import { unwatchedForks } from '../helpers/fork-sensor-watch.ts'
 
 const RUN = 'run-oob-peers'
 const NETWORK = 'kovo-lab-runoob-0011aabb'
@@ -125,7 +126,7 @@ async function bootedFork(t: TestContext, peers: readonly PgForkEngineHost[]) {
     dbFronts: () => () => [],
     forkResolverFor: () => ({ kind: 'engine_internal' }),
     fsSentinelFor: () => undefined,
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
   })
   t.after(() => router.disposeAll())
   const fork = forked(await router.portFor(RUN).fork(signal(), FRESH_STATE))

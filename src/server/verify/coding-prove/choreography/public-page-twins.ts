@@ -324,11 +324,11 @@ async function walkEntryPage(
   for (let followed = 0; ; followed += 1) {
     visited.add(url)
     opened.add(url)
-    let page: Awaited<ReturnType<typeof sendWarmUp>>
+    let answer: Awaited<ReturnType<typeof sendWarmUp>>
     try {
-      page = await sendWithOriginDownResend(
+      answer = await sendWithOriginDownResend(
         () => sendWarmUp(core, state, { url, dial, session, headers }),
-        e => classifyTargetLoadStatus(e.status) === 'origin_down',
+        e => !isErr(e) && classifyTargetLoadStatus(e.value.status) === 'origin_down',
         () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
       )
     } catch (cause) {
@@ -337,6 +337,11 @@ async function walkEntryPage(
       if (hasCookie) return { kind: 'warmed' }
       return unansweredEntry(proveSendFailureOf(cause, 'http').reasonCode)
     }
+    if (isErr(answer)) {
+      effectiveRoundSignal(state.signal).throwIfAborted()
+      return hasCookie ? { kind: 'warmed' } : unansweredEntry(answer.error.code)
+    }
+    const page = answer.value
     const { status } = page
     const given = storedCookiesOf(page.headers ?? {}, new URL(url), Date.now()).filter(cookie =>
       reachesHost([cookie.domain], hostname),

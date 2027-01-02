@@ -1,5 +1,5 @@
 // `kovo setup` app step: list the apps Kovo could test and resolve the one the agent or user confirmed.
-// No framework guessing: a candidate is only a location (git repo, folder, GitHub URL, running URL); the agent or
+// No framework guessing: a candidate is only a location (git repo, folder, GitHub URL); the agent or
 // user picks it, and `resolveChoice` checks that it exists (or fetches it) before setup moves on.
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
@@ -8,7 +8,6 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
 import { folderPlace, placeRefusal } from './folder-place.mjs'
-import { isLabOrigin } from './lab-origin.mjs'
 import { REPO_BYTES } from './line-endings.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -20,19 +19,16 @@ export const APPS_DIR = 'apps'
 
 /**
  * @typedef {{ kind: 'repo', path: string, name: string }
- *   | { kind: 'folder', path: string, name: string }
- *   | { kind: 'url', origin: string }} AppPick
- * A resolved app: a local source tree (`repo` / `folder`, lab-capable) or a running origin (black-box, no lab).
+ *   | { kind: 'folder', path: string, name: string }} AppPick
+ * A resolved app: a local source tree, which Kovo runs in a lab.
  *
  * @typedef {{ kind: 'cwd_repo', pick: AppPick }
  *   | { kind: 'recent', pick: AppPick }
  *   | { kind: 'ask_folder' }
- *   | { kind: 'ask_github_url' }
- *   | { kind: 'ask_running_url' }} AppCandidate
+ *   | { kind: 'ask_github_url' }} AppCandidate
  *
  * @typedef {{ kind: 'folder', path: string }
  *   | { kind: 'github', url: string }
- *   | { kind: 'running_url', url: string }
  *   | { kind: 'pick', pick: AppPick }} AppChoice
  *
  * @typedef {{ kind: 'resolved', app: AppPick }
@@ -88,21 +84,14 @@ function isAppPick(value) {
     case 'repo':
     case 'folder':
       return typeof v.path === 'string' && isAbsolute(v.path) && typeof v.name === 'string'
-    case 'url':
-      return typeof v.origin === 'string'
     default:
       return false
   }
 }
 
-/** @param {AppPick} pick */
-function pickKey(pick) {
-  return pick.kind === 'url' ? `url:${pick.origin}` : `path:${pick.path}`
-}
-
 /**
  * App candidates in offer order: the app of the current folder, {@link appFolderHere} (unless {@link resolveChoice} would refuse it), then recent picks
- * (deduped), then the three "other" choices.
+ * (deduped), then the two "other" choices.
  * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @returns {Promise<AppCandidate[]>}
  */
@@ -115,14 +104,14 @@ export async function listCandidates(ctx) {
     const kind = here === (await gitTopLevel(ctx)) ? 'repo' : 'folder'
     const pick = /** @type {AppPick} */ ({ kind, path: here, name: basename(here) })
     out.push({ kind: 'cwd_repo', pick })
-    seen.add(pickKey(pick))
+    seen.add(pick.path)
   }
   for (const pick of readRecentPicks(ctx)) {
-    if (seen.has(pickKey(pick))) continue
-    seen.add(pickKey(pick))
+    if (seen.has(pick.path)) continue
+    seen.add(pick.path)
     out.push({ kind: 'recent', pick })
   }
-  out.push({ kind: 'ask_folder' }, { kind: 'ask_github_url' }, { kind: 'ask_running_url' })
+  out.push({ kind: 'ask_folder' }, { kind: 'ask_github_url' })
   return out
 }
 
@@ -203,8 +192,8 @@ async function hasGit(ctx) {
 }
 
 /**
- * Resolve a confirmed choice into an {@link AppPick}: verify a folder, fetch a GitHub URL into `<home>/apps/<name>`
- * (shallow git clone, or the source archive when git is missing), or accept the URL of an app that runs on this computer.
+ * Resolve a confirmed choice into an {@link AppPick}: verify a folder, or fetch a GitHub URL into `<home>/apps/<name>`
+ * (shallow git clone, or the source archive when git is missing).
  * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @param {AppChoice} choice
  * @returns {Promise<ResolveResult>}
@@ -240,24 +229,8 @@ export async function resolveChoice(ctx, choice) {
       }
       return { kind: 'resolved', app: { kind: 'repo', path: dest, name: parsed.name } }
     }
-    case 'running_url': {
-      if (!URL.canParse(choice.url)) {
-        return { kind: 'invalid', reason: 'Not a URL.', hint: 'Use e.g. http://localhost:3000.' }
-      }
-      const url = new URL(choice.url)
-      if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
-        return { kind: 'invalid', reason: 'The URL must be http(s) without credentials.', hint: 'Use e.g. http://localhost:3000.' }
-      }
-      if (!isLabOrigin(url.origin)) {
-        const hint = 'Name its folder or its GitHub repository, and Kovo runs it in a lab.'
-        return { kind: 'invalid', reason: `${url.origin} is not on this computer, and Kovo tests no live app.`, hint }
-      }
-      return { kind: 'resolved', app: { kind: 'url', origin: url.origin } }
-    }
     case 'pick':
-      return choice.pick.kind === 'url'
-        ? resolveChoice(ctx, { kind: 'running_url', url: choice.pick.origin })
-        : resolveChoice(ctx, { kind: 'folder', path: choice.pick.path })
+      return resolveChoice(ctx, { kind: 'folder', path: choice.pick.path })
     default:
       throw new Error(`Unknown app choice kind: ${JSON.stringify(/** @type {{kind?: unknown}} */ (choice).kind)}`)
   }

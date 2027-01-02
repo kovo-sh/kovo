@@ -28,7 +28,7 @@ export interface Phase0SurfaceFinalizeInput {
   /** Repository root for the route IR (`code-routes`): walked under the declared-spec budget (one selection path). */
   readonly repoRoot?: string
   readonly storage: Phase0SurfaceStore
-  readonly scopeRevision?: number
+  readonly scopeRevision: number
   /** Mounted repos (`owner/repo`) used to make `codeLocation.file` repo-relative. */
   readonly mountedRepos?: readonly string[]
 }

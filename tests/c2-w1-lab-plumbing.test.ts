@@ -245,7 +245,8 @@ test('E5: a fork app container joins the run collector by watch_add and leaves i
     { containers: ['app-a'], docker, fsSentinelRoots: [], attachDbWireJournal: () => () => {} },
   )
   const { watchAdd } = await daemon.client
-  const release = await sensors.watchFork('fork-app-1', t.signal)
+  const { kind, release } = await sensors.watchFork(['fork-app-1'], t.signal)
+  assert.equal(kind, 'watched')
   assert.deepEqual(
     pids,
     ['app-a', 'app-a', 'fork-app-1', 'fork-app-1'],
@@ -264,8 +265,9 @@ test('E5: a fork app container joins the run collector by watch_add and leaves i
   assert.deepEqual(report.forkCgroups, { watched: 1, unwatched: 1, refused: 0, lastRefusal: null })
   assert.equal(report.ebpf.kind, 'closed')
   // A closed run (or one with no collector) watches nothing and counts the refusal: the fork still serves.
-  const after = await sensors.watchFork('fork-app-2', t.signal)
-  await after()
+  const after = await sensors.watchFork(['fork-app-2'], t.signal)
+  assert.equal(after.kind, 'refused')
+  await after.release()
   assert.equal(daemon.requests.filter(r => r.op === 'watch_add').length, 2)
 })
 
@@ -276,7 +278,8 @@ test('E5: a run whose collector is unavailable refuses fork watches, counted, ne
     fsSentinelRoots: [],
     attachDbWireJournal: () => () => {},
   })
-  const release = await sensors.watchFork('fork-app', t.signal)
+  const { kind, release } = await sensors.watchFork(['fork-app'], t.signal)
+  assert.equal(kind, 'refused')
   await release()
   const report = await sensors.close()
   assert.equal(report.ebpf.kind, 'unavailable')

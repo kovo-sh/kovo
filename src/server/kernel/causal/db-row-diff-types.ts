@@ -235,8 +235,6 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_public_or_shared'
   | 'db_row_diff_small_int_slot_unbound'
   | 'db_row_diff_counter_not_idempotent'
-  | 'db_row_diff_target_not_fresh'
-  | 'db_row_diff_concurrent_row'
 
 /**
  * Which credit path confirmed the victim row's change, or (read bracket) the canary-located row the probe disclosed

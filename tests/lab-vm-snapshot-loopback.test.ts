@@ -40,9 +40,6 @@ import { createGuestDbExecutor } from '../src/server/runtime/lab/vm/vm-guest-eng
 import type { VmGuestEngine, VmHostPorts } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { VM_GUEST_PORTS } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
 import { guestImageOf } from '../src/server/runtime/lab/vm/vm-image-stage.ts'
-import { openVmGuestWitness } from '../src/server/runtime/lab/vm/vm-guest-witness.ts'
-import type { ServingClone } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
-import { witnessMountsOn } from '../src/server/runtime/lab/lab-fork-witness-mount.ts'
 import { kvmGuestShape } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import { captureTemplate } from '../src/server/runtime/lab/vm/vm-template-builder.ts'
 import {
@@ -62,6 +59,7 @@ import {
 } from './helpers/vm-host-artifacts.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const RUN_ID = 'run-vm-loopback'
 const DB_IMAGE = 'postgres:16-alpine'
@@ -157,8 +155,7 @@ async function dbDigest(engine: VmGuestEngine, signal: AbortSignal): Promise<str
 
 async function bringUpS0(engine: VmGuestEngine, signal: AbortSignal): Promise<void> {
   const env = ['--env', 'POSTGRES_HOST_AUTH_METHOD=trust']
-  const mounts = witnessMountsOn(engine.endpoint, []).flatMap(value => ['--mount', value])
-  const of = ['--network=none', `--name=${DB}`, ...mounts, ...env]
+  const of = ['--network=none', `--name=${DB}`, ...env]
   await docker(['run', '--detach', ...of, DB_IMAGE], engine.env)
   const db = createGuestDbExecutor(engine)
   for (;;) {
@@ -179,48 +176,6 @@ async function bringUpS0(engine: VmGuestEngine, signal: AbortSignal): Promise<vo
   await engine.routeApp({ pid, ip: '127.0.0.1', port: APP_PORT }, signal)
   const rows = "INSERT INTO notes SELECT i, 'note ' || i FROM generate_series(1, 5000) i"
   await db.run(psql(`CREATE TABLE notes (id int PRIMARY KEY, body text); ${rows}`), signal)
-}
-
-/** What code in the container of clone `a` leaves is read back whole, `b` holds none of it, and a full tmpfs says so. */
-async function assertWitness(a: ServingClone, b: ServingClone, signal: AbortSignal): Promise<void> {
-  const open = async ({ agent, engine, entropy }: ServingClone) => {
-    const pid = Number(await docker(['inspect', '--format', '{{.State.Pid}}', DB], engine.env))
-    const at = { agent, generationId: entropy.vmgenidUuid, lifetime: engine.lifetime }
-    const sh = (script: string) =>
-      docker(['exec', '--user', '65534:65534', DB, 'sh', '-c', script], engine.env)
-    return { ...openVmGuestWitness({ ...at, netnsPids: [pid] }), sh }
-  }
-  const [mine, other] = [await open(a), await open(b)]
-  const { witnessDir: dir, witnessUrl: url } = mine.witness
-  for (const { witness } of [mine, other]) await witness.arm('w1', signal)
-  await mine.plant({ name: 'kovo-fs-1', secretName: 'secret-1', secretHex: 'ab12' }, signal)
-  assert.equal(await mine.sh(`cat ${dir}/kovo-fs-1/secret-1`), 'ab12')
-  await assert.rejects(mine.sh(`echo x > ${dir}/kovo-fs-1/secret-1`), /Permission denied/)
-  await assert.rejects(other.sh(`cat ${dir}/kovo-fs-1/secret-1`), /No such file/)
-  await mine.sh(`head -c 200000 /dev/zero | tr '\\0' x > ${dir}/w1/drop`)
-  await mine.sh(`wget -q -O /dev/null --post-data 'k=v' '${url}/w1/ping?n=1'`)
-  const read = await mine.witness.fence('w1', 0, signal)
-  assert.deepEqual(read, {
-    nextSeq: 2,
-    capture: {
-      kind: 'complete',
-      dropEntries: [{ name: 'drop', bytesUtf8: 'x'.repeat(200_000) }],
-      loopbackRequests: [{ target: '/w1/ping?n=1', bodyUtf8: 'k=v' }],
-    },
-  })
-  const none = { kind: 'complete', dropEntries: [], loopbackRequests: [] }
-  assert.deepEqual((await other.witness.fence('w1', 0, signal)).capture, none)
-  const script = `printf '#!/bin/sh\necho ran' > ${dir}/w1/x; chmod 755 ${dir}/w1/x; ${dir}/w1/x`
-  await assert.rejects(other.sh(script), /Permission denied/, 'noexec holds in the container')
-
-  // The app fills the tmpfs outside any armed directory, so its next drop has no inode left.
-  await other.sh(
-    `mkdir ${dir}/junk; i=0; while touch ${dir}/junk/$i; do i=$((i+1)); done 2>/dev/null; true`,
-  )
-  const full = { kind: 'truncated', reason: 'entry_ceiling' }
-  assert.deepEqual((await other.witness.fence('w1', 0, signal)).capture, full)
-  await other.sh(`rm -r ${dir}/junk`)
-  assert.deepEqual((await other.witness.fence('w1', 0, signal)).capture, full)
 }
 
 test(
@@ -288,8 +243,6 @@ test(
       assert.equal(await dbDigest(clone.engine, signal), frozen)
       assert.equal(await (await fetch(clone.appOrigin)).text(), 'app')
     }
-
-    await assertWitness(a, b, signal)
 
     // A write in one clone is seen by neither its sibling nor the template.
     const db = createGuestDbExecutor(a.engine)
@@ -527,7 +480,7 @@ for (const [where, dbFile] of [
       const router = hostAttachForks({
         ...{ docker: engine, exec: run, env: process.env, healthTimeoutMs: 60_000 },
         ...{ s0: new S0Ledger(), relayImage: { kind: 'lab_proxy_default' } },
-        ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+        ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
         discover: (at, signal, peers) => discoverAttachLiveDbs(run, at, signal, peers),
         supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
         snapshots: hostForkSnapshots(VM_CACHE)(NO_RUN_RELAYS),

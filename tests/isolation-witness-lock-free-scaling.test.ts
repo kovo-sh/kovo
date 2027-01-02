@@ -345,7 +345,7 @@ const foreignExclusive = (barrier: OriginQuiesceBarrier): Promise<number> =>
       signal: null,
       hold: 'exclusive_prove',
     })
-    .then(token => (barrier.releaseLease(token), performance.now()))
+    .then(answer => (barrier.releaseLease(valueOf(answer)), performance.now()))
 
 describe('origin_subspan releases its hold across non-burst waits', () => {
   const SCRIPT = `await kovo.user('alice').fetch('/api/items', { method: 'POST', json: {} })`

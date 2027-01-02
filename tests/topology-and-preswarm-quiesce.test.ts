@@ -173,9 +173,9 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   if (quiesce.kind !== 'bound') return
   const signal = AbortSignal.timeout(4_000)
   const custody = cast<ProveExchangeStamper>(() => undefined)
-  const leaseToken = await quiesce.acquire(ORIGIN, signal, 'exclusive_prove', {
-    kind: 'run_session',
-  })
+  const leaseToken = valueOf(
+    await quiesce.acquire(ORIGIN, signal, 'exclusive_prove', { kind: 'run_session' }),
+  )
   const post = {
     method: 'POST',
     url: `${ORIGIN}/api/items`,

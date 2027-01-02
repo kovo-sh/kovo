@@ -165,7 +165,7 @@ async function askForServer(local, home) {
   }
 }
 
-/** The repo setup booted a lab from (not a running URL), so reviving it probes the lab through the engine. @param {SetupState} state */
+/** The repo setup booted a lab from, so reviving it probes the lab through the engine. @param {SetupState} state */
 export const labRecorded = state => (isPassed(state.steps.lab_boot) ? appRepo(state) : null)
 
 /** The per-lab job (a boot or a restore) is at work. @param {string} home @param {string} repo @param {number} now */

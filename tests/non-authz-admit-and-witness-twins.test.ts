@@ -45,6 +45,12 @@ interface AttemptShape {
   readonly causal?: { readonly family: string; readonly leaf: string }
 }
 
+/** The sealed request of a causal family; the decoder refuses a script execution that names no source. */
+const sealedRequestOf = (family: string) =>
+  family === 'browser_exec'
+    ? { family, sinkCustody: { execution: { kind: 'reflected' } } }
+    : { family }
+
 /** SYNTHETIC: one kernel-rejected attempt on `GET /api/items/7`. */
 function attempt({ oracle, code, status = 200, persona = 'member_a', causal }: AttemptShape) {
   const rejected = { confirmed: false, reasonCode: code, rejectedBy: code, reason: 'rejected' }
@@ -62,7 +68,7 @@ function attempt({ oracle, code, status = 200, persona = 'member_a', causal }: A
     personas: [],
     claims: { probe: 'p', anonControls: [], controls: [], transcript: ['p'] },
     ...{ canaries: [], policyPremise: null, verdict: rejected },
-    ...(causal === undefined ? {} : { causal: { family: causal.family } }),
+    ...(causal === undefined ? {} : { causal: sealedRequestOf(causal.family) }),
   } as unknown as KernelInputSnapshotV1
   return code === CANARY_ABSENT ? ownerSighted(sealed) : sealed
 }

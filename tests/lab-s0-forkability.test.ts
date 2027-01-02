@@ -71,6 +71,7 @@ import { searchedRoots, sqliteFiles } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -736,7 +737,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const shim = dockerShim(t, stack(['web']))
     let asked = 0
     const router = hostBootedForks({
-      watchForkSensors: async () => async () => undefined,
+      watchForkSensors: unwatchedForks,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
@@ -767,7 +768,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   ) {
     const shim = dockerShim(t, topology)
     const router = hostAttachForks({
-      watchForkSensors: async () => async () => undefined,
+      watchForkSensors: unwatchedForks,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
@@ -995,7 +996,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const [{ name, id }] = topology.containers as [ShimContainer]
     let discoveries = 0
     const router = hostBootedForks({
-      watchForkSensors: async () => async () => undefined,
+      watchForkSensors: unwatchedForks,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },

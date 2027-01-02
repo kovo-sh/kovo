@@ -16,7 +16,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { ForkNeed, ForkServing } from '../src/server/core/ports/fork-entropy.ts'
-import type { ForkWitnessPort } from '../src/server/core/ports/guest-witness-ports.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import '../src/server/storage/oob-relay.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -87,16 +86,6 @@ async function serveUniverse(t: TestContext, twin: Twin, container: string) {
   return { origin, previews }
 }
 
-/** A clone's own witness: no round plants or lists an FS sentinel in it. */
-const UNUSED_WITNESS: Extract<ForkWitnessPort, { readonly kind: 'bound' }> = {
-  kind: 'bound',
-  backend: 'kvm_guest',
-  witnessDir: '/run/kovo-witness',
-  witnessUrl: 'http://127.0.0.1:27204',
-  arm: () => assert.fail('no round arms the witness of a clone'),
-  fence: () => assert.fail('no round fences the witness of a clone'),
-}
-
 /** A lab that serves a template clone wherever one may serve, and an independent boot unless `boots` are out. */
 function labOf(t: TestContext, twin: Twin, boots: Boots, sentinelRoot: string) {
   const needs: ForkNeed[] = []
@@ -109,7 +98,7 @@ function labOf(t: TestContext, twin: Twin, boots: Boots, sentinelRoot: string) {
     const universe = {
       ...{ forkId, origin, ...FRESH_FORK_POD, ...FORK_IDLE, dbSnapshots: NO_FORK_DB },
       fsSentinel: cloned
-        ? { kind: 'guest_witness', witness: UNUSED_WITNESS }
+        ? { kind: 'template_clone' }
         : { kind: 'private_write_dir', hostDir: mkdtempSync(join(sentinelRoot, 'fork-')) },
       entropy: cloned
         ? { kind: 'template_clone', templateId: 'tpl-a', cloneId: forkId, vmgenidUuid: forkId }

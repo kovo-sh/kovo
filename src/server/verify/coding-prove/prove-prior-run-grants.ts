@@ -44,6 +44,7 @@ import {
   statePlaneDomainOf,
   statePlaneDomainOrigins,
 } from './prove-state-plane-domain.ts'
+import { grantedTokensOf } from './prove-round-origin-lease.ts'
 import { recordedExchangeOfFact } from './support/host-tenancy-helpers.ts'
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
@@ -645,9 +646,10 @@ export function proveOriginQuiesceBySeqSpan(
 /**
  * The round's exclusive quiesce leases on one plane domain's origins, and on the lanes of the window's own lab forks, as
  * the window mint reads them: `round_lease`
- * carries the OR of the lease snapshots' `uncertainEpoch` (a stalled drain retired an in-flight hop inside one);
- * `hop_lease` = the round holds no granted lease on any of them (per-hop admission, or an unbound quiesce port), so only
- * the fact-log counts speak.
+ * carries the OR of the lease snapshots' `uncertainEpoch` (a stalled drain retired an in-flight hop inside one), and is
+ * uncertain when the round asked for a hold on one of them and has none;
+ * `hop_lease` = the round never asked for one (per-hop admission, or an unbound quiesce port), so only the fact-log counts
+ * speak.
  */
 export type RoundLeaseWindow =
   | {
@@ -687,7 +689,8 @@ const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 /**
  * The {@link RoundQuiesceScope} of one round session: every granted round lease on a domain origin, or on the own lane
  * of a fork the window's state lives in (a forked round holds that lane, never the target origin's), is snapshotted on
- * the bound quiesce port. A lease that is gone (a torn-down run disposed its barrier) is uncertain (fail closed).
+ * the bound quiesce port. A lease that is gone (a torn-down run disposed its barrier) is uncertain (fail closed), and so
+ * is a hold the barrier refused or has not answered: others could write meanwhile, whatever the script made of it.
  */
 export function roundQuiesceScopeOf(
   core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
@@ -698,19 +701,19 @@ export function roundQuiesceScopeOf(
     const port = core.originQuiesce
     if (port.kind !== 'bound') return HOP_LEASE_WINDOW
     const domain = new Set(domainOrigins)
-    const tokens = [...(core.roundLeases.get(session) ?? [])].flatMap(([lane, held]) => {
-      const inWindow =
-        held.forkId === null ? domain.has(lane) : includesUniverse(universes, held.forkId)
-      return inWindow && held.settled !== null ? [held.settled] : []
-    })
-    if (tokens.length === 0) return HOP_LEASE_WINDOW
-    const uncertainEpoch = tokens.some(t => {
+    const asked = [...(core.roundLeases.get(session) ?? [])].filter(([lane, { forkId }]) =>
+      forkId === null ? domain.has(lane) : includesUniverse(universes, forkId),
+    )
+    if (asked.length === 0) return HOP_LEASE_WINDOW
+    const tokens = asked.flatMap(([, hold]) => grantedTokensOf(hold))
+    const isUnheld = tokens.length < asked.length
+    const isLeaseUncertain = tokens.some(t => {
       const window = port.snapshot(t)
       if (isErr(window))
         core.onCounter?.(`coding_prove.quiesce.snapshot_failed.${window.error.code}`)
       return isErr(window) || window.value.uncertainEpoch
     })
-    return { kind: 'round_lease', uncertainEpoch, heldTokens: tokens }
+    return { kind: 'round_lease', uncertainEpoch: isLeaseUncertain || isUnheld, heldTokens: tokens }
   }
   const signInCredit = credit === 'own' ? { kind: credit, session } : NO_SIGN_IN_CREDIT
   return { inScopeOrigins: core.allowedOrigins, leaseWindowOf, signInCredit }

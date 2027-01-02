@@ -5,6 +5,8 @@
  *   - The guest matches nothing: a fence answers the raw bytes and request targets that came after `sinceSeq`, and the host
  *     judges them. A request goes to every armed directory, since the listener cannot tell whom it is for.
  *   - What cannot be read whole latches its directory `truncated` for good, with the first reason, and frees what it held.
+ *   - No host code arms or reads it, and no container mounts its directory. It stays only because its text is part of the
+ *     image recipe's id: without it every provisioned host would clone nothing until it builds its guest image again.
  *   - The state belongs to one generation id: an operation names the one its clone was given, a guest that sees another
  *     refuses it, and whatever was armed before the restore is forgotten.
  */
@@ -15,7 +17,7 @@ import {
 } from '../../../core/budgets/run-safety-budgets-lab.ts'
 
 /** The guest's witness directory, at the same path in each of its containers, and its listener as they dial it. */
-export const VM_GUEST_WITNESS = { dir: '/run/kovo-witness', port: 27204 } as const
+const VM_GUEST_WITNESS = { dir: '/run/kovo-witness', port: 27204 } as const
 
 const MOUNT_OPTIONS =
   `size=${VM_GUEST_WITNESS_BYTES / 1024 ** 2}M,nr_inodes=${VM_GUEST_WITNESS_INODES},mode=1777,` +
