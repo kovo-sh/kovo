@@ -163,9 +163,22 @@ test('FP pin: a raw-labelled JSON body beside a URL GraphQL read is no proven wr
     assert.equal(effectAt('/graphql?query={b}', raw, body), 'unknown')
   // Past the document bound alone (no URL carrier), the value still types the body.
   assert.equal(effectAt('/graphql', raw, LONG_QUERY_BODY.filter_past_document_bound()), 'write')
-  const v = replayCase(byId('r305-raw-graphql-label-url-read-serial-pair-fp'))
+  const pinned = byId('r305-raw-graphql-label-url-read-serial-pair-fp')
+  const v = replayCase(pinned)
   assert.equal(v.confirmed, false)
   assert.match(v.reason, /economic_conservation/)
-  const twin = replayCase(byId('tp-backfill-econ-race-prg-coupon-double-redeem-tp'))
+  // The same pair sent as plain JSON writes: only the request's state effect differs.
+  const twin = replayCase({
+    ...pinned,
+    exchanges: pinned.exchanges.map(ex =>
+      ex.method === 'POST'
+        ? {
+            ...ex,
+            pathAndQuery: '/api/v1/coupons/redeem',
+            requestHeaders: { 'content-type': 'application/json' },
+          }
+        : ex,
+    ),
+  })
   assert.equal(twin.confirmed, true, twin.reason)
 })

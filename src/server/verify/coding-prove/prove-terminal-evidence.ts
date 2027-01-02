@@ -78,7 +78,7 @@ const READBACK_ROLE_TAG = 'afterRead'
  * single-hop settlement forwards them under the kernel's non-probe arms instead of the transcript's default `probe`
  * (a 2xx mutating `setup` would otherwise be read as the mutating probe and mismatch the receipt target route).
  * The `economic_conservation` control-window readbacks (`controlBaselineReadback` / `controlFinalReadback`) ride the
- * kernel's `control` arm, the arm its calibration operand requires of them (`hydrate-5.ts`); the arm is exactly the one
+ * kernel's `control` arm (no kernel equation reads them today); the arm is exactly the one
  * a literal `role:'control'` tag already grants, but never enters `negativeControlIds` (a 2xx read is no denied control).
  */
 const AUX_ARM_OF_TAG: ReadonlyMap<string, ImpactStep['arm']> = new Map([
