@@ -12,16 +12,17 @@
  *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, a page opened on a
  *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`), or `user.loginAs`
  *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
- *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
- *     admission knows the live target's containers alone) or a boolean pair / operand mint while a live DB statement
+ *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (no fork is
+ *     checked out yet to name its senders) or a boolean pair / operand mint while a live DB statement
  *     journal is attached. A fork brings its own journal, but may bring a weaker one: none for SQLite or an installed
  *     lab, and an incomplete one when the app connects to Postgres as a superuser, all of which a live tap or sensor
- *     reads. No fork is there to ask before the first hop, so the live journal wins where there is one. Minted, by the
- *     script or by host settlement, before the first hop it pins the round live; minted after the auto-fork, the next
- *     hop refuses.
+ *     reads. So the live journal wins where there is one. Minted, by the script or by host settlement, before the first
+ *     hop it pins the round live; minted after the auto-fork, the next hop refuses, unless it is a callback canary that
+ *     fork can answer for ({@link forkedSensorOf}).
  * Such a hop, page, login or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
- * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
+ * pinned to the live target. A forked round of a `direct` target that heard no callback asks for the same
+ * ({@link replaySilentDrainLive}). A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
  * A mint the host witnesses from outside the fork (an FS sentinel, a blind exec) needs an independent boot
  * (`prove-sensor-clone-reach.ts`). Minted before the first hop it grades the checkout; minted on a template clone, the
@@ -47,10 +48,17 @@ import {
   unforkableWitnessOf,
 } from './prove-fork-checkout.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
+import { peerAttestationAdmits } from './oob/custody-snapshot.ts'
+import { creditsForkCallbacks, roundTargetScopeOf } from './oob/fork-target-scope.ts'
+import { carriedMints } from './oob/trigger-lineage.ts'
 import { enterForkSentinels } from './prove-fork-sentinel.ts'
 import { forkHopDialOf, type ForkHopDial, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
+import {
+  evidenceFactLog,
+  type ProveForkRoleWitnesses,
+  type ProveForkUniverse,
+} from './prove-host-ports.ts'
 import { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { CANONICAL_FORK_PLAN, On } from './prove-round-universe-machine.ts'
@@ -90,15 +98,16 @@ type AutoForkRound = Pick<
   RoundState,
   'fork' | 'signal' | 'clock' | 'explore' | 'hostClock' | 'round' | 'mints' | 'oobMints'
 >
-type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
+type LiveSensorCore = Pick<ProveHostCore, 'statementJournal' | 'oobCustody'>
 type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs' | 'booleanOperands'>
 
-/** The live-bound sensor a mint of the round needs (`null`: none): on a fork its witness may be foreign or absent. */
-function liveSensorOf(
+type LiveSensor = 'oob_peer' | 'statement_journal'
+
+/** The live DB statement journal, when a boolean mint of the round needs one that is attached. */
+function journalSensorOf(
   { statementJournal }: LiveSensorCore,
-  { oobMints, booleanPairs, booleanOperands }: LiveSensorRound,
-): 'oob_peer' | 'statement_journal' | null {
-  if (oobMints.length > 0) return 'oob_peer'
+  { booleanPairs, booleanOperands }: LiveSensorRound,
+): LiveSensor | null {
   if (booleanPairs.length === 0 && booleanOperands.length === 0) return null
   switch (statementJournal.kind) {
     case 'bound':
@@ -108,6 +117,30 @@ function liveSensorOf(
     default:
       return assertNever(statementJournal, 'ProveStatementJournalPort')
   }
+}
+
+/** The live-bound sensor a mint of an unforked round needs (`null`: none): on a fork its witness may be foreign or absent. */
+const liveSensorOf = (core: LiveSensorCore, round: LiveSensorRound): LiveSensor | null =>
+  round.oobMints.length > 0 ? 'oob_peer' : journalSensorOf(core, round)
+
+/** Whether the round's checked-out fork can answer for its own callbacks (a checkout in flight is waited for). */
+async function forkHearsCallbacks(
+  { oobCustody }: LiveSensorCore,
+  { universe: { plan } }: RoundForkLedger,
+): Promise<boolean> {
+  if (oobCustody.kind !== 'bound' || plan.kind !== 'fork_checkout') return false
+  const out = await plan.checkout
+  return out.kind === 'forked' && creditsForkCallbacks(oobCustody.targetScope, out.fork.oobPeers)
+}
+
+/** The sensor a mint of a round the host forked needs and its fork lacks (`null`: none). */
+async function forkedSensorOf(
+  core: LiveSensorCore,
+  state: LiveSensorRound & Pick<RoundState, 'fork'>,
+): Promise<LiveSensor | null> {
+  const sensor = liveSensorOf(core, state)
+  if (sensor !== 'oob_peer' || !(await forkHearsCallbacks(core, state.fork))) return sensor
+  return journalSensorOf(core, state)
 }
 
 /** Whether the round sent a request to an approved origin beside the target, whose state no fork copies. */
@@ -168,10 +201,38 @@ function refuseOffTarget(ledger: RoundForkLedger): never {
 }
 
 /** Refuse a hop whose witness an auto-forked round cannot read; the runner replays the round on the live target. */
-function refuseLiveSensor(core: Pick<ProveHostCore, 'onCounter'>, ledger: RoundForkLedger): never {
+function refuseLiveSensor(
+  core: Pick<ProveHostCore, 'onCounter'>,
+  ledger: RoundForkLedger,
+  sensor: LiveSensor,
+): never {
   ledger.send(On.LiveRefused())
-  core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_sensor_refused`)
+  core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_sensor_refused.${sensor}`)
   throw forkMisuse('user.fetch', LIVE_SENSOR_HOP, PROVE_FORK_USAGE, 'fork_scope_unsupported')
+}
+
+/**
+ * Asks for the round's one live replay when its drain on a fork of a `direct` target heard no admitted callback on any
+ * live canary it sent: no host sink attests that such a fork reaches the broker, so its silence is no answer.
+ */
+export function replaySilentDrainLive(
+  core: Pick<ProveHostCore, 'oobCustody' | 'evidence' | 'onCounter'>,
+  state: Pick<RoundState, 'fork' | 'oobMints' | 'exchanges'>,
+): void {
+  const { oobCustody } = core
+  const factLog = evidenceFactLog(core.evidence)
+  if (oobCustody.kind !== 'bound' || oobCustody.targetScope.kind !== 'direct') return
+  if (!factLog || !hostForked(state.fork)) return
+  const facts = factLog.orderedExchanges(state.exchanges.map(e => e.exchangeId))
+  const live = state.oobMints.filter(m => m.carrier !== 'inert')
+  const sent = new Set(facts.flatMap(f => carriedMints(live, f)).map(m => m.token))
+  if (sent.size === 0) return
+  const { runId, callbacksOn } = oobCustody.snapshot([...sent], facts)
+  const scope = roundTargetScopeOf(oobCustody.targetScope, state.fork.universe)
+  if (callbacksOn([...sent]).some(c => peerAttestationAdmits(c.peerAttestation, runId, scope)))
+    return
+  state.fork.send(On.LiveRefused())
+  core.onCounter?.(`${FORK_COUNTER}.prove_auto_silent_drain`)
 }
 
 const unavailable = (entry: string, problem: string, usage: string) =>
@@ -212,7 +273,7 @@ export function installProveFork(
   enterForkSentinels(ledger.sentinels, fork)
   ledger.send(
     On.ProofForkInstalled({
-      ...{ entry, fork, dial, installedAt: hostClock.tick },
+      ...{ entry, fork, dial, installedAt: hostClock.tick, peers: fork.oobPeers },
       roles: openForkRoles(core, fork.forkId),
       epochs: new OriginStateEpochLedger(n => core.onCounter?.(n)),
     }),
@@ -252,7 +313,10 @@ export async function proveAutoForkDialOf(
 ): Promise<ForkHopDial | null> {
   const ledger = state.fork
   const onTarget = origin === new URL(core.targetOrigin).origin
-  if (hostForked(ledger) && liveSensorOf(core, state) !== null) refuseLiveSensor(core, ledger)
+  if (hostForked(ledger)) {
+    const sensor = await forkedSensorOf(core, state)
+    if (sensor !== null) refuseLiveSensor(core, ledger, sensor)
+  }
   if (onTarget && ledger.raceTwins.kind === 'off_target') {
     core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
     // Only the second origin kept this round live: twins on forks can race the target, unless a live sensor must see it.

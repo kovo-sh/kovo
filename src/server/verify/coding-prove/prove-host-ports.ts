@@ -461,7 +461,7 @@ export interface ProveForkUniverse {
   readonly dbSnapshots: ProveDbSnapshotPort
   /** What THIS fork's own database servers say they ran (`roundStatementJournalOf`), or why it has no such log. */
   readonly statementJournal: ProveStatementJournalPort
-  /** Whose out-of-band callbacks are THIS fork's own (an explore round's sensors read it). */
+  /** Whose out-of-band callbacks are THIS fork's own (the sensors and the settlement of its round read it). */
   readonly oobPeers: ForkOobPeers
   /** Proof that no round dialed THIS fork: no fork ever serves a second one. */
   readonly heap: AttestedCleanS0Heap

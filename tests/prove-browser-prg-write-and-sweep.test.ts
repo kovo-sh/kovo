@@ -101,6 +101,7 @@ function fakePort(clock: { now: number }) {
       return {
         kind: 'loaded',
         hydration: QUIESCED_HYDRATION,
+        subresources: null,
         documentLoad: { finalUrl: url, status: 200 },
         startedAtMs,
         endedAtMs: (clock.now += 5),

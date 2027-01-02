@@ -3,6 +3,7 @@
  * files back (perf digest `conflictHotspots`, strategic-meta-pulse contention hubs). A leaf module (no imports).
  *
  *   mainConflictMessage      sibling rebase   `conflicts with main <sha>: a.ts b.ts`
+ *                            pre-enqueue      the same, closing the refusal line of a head that conflicts
  *   recheckConflictMessage   queued recheck   `conflicts with <sha> in a.ts, b.ts`
  *   batchConflictMessage     batch preflight  `conflicts with <onto> (<reason>); re-queue after this batch`
  *   composeConflictMessage   batch compose    `conflicts on <sha>: <reason>`

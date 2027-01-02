@@ -269,7 +269,7 @@ const TITLES = Object.freeze({
   debt: k =>
     k === 'simplification-pass'
       ? 'Simplification pass over the last 3 councils'
-      : `Systemic refactor of repeat-patched ${k}`,
+      : `Structural repair of often repaired ${k}`,
   runway: () => 'Pipeline the next recall blueprint from the latest death-map',
 })
 

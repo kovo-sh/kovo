@@ -32,6 +32,7 @@ import { dirname, join } from 'node:path'
 import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { redact } from './log-redact.mts'
+import { mainConflictMessage } from './merge-conflict-message.mts'
 import type { InfraFault } from './merge-infra-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
@@ -566,14 +567,21 @@ export function preEnqueueStanding(
   const main = trainMainAnchor(queueDir)
   const log = row.verdict.log ? ` ${row.verdict.log}` : ''
   const at = `branch=${branch} sha=${sha.slice(0, 12)} reason=${row.verdict.reason} at=${row.at}${log}`
-  if (sameMain(row.main, main))
+  if (sameMain(row.main, main)) {
+    // A conflict names its files in the train's own wording, last on the line: every conflict reader parses them back.
+    const conflict =
+      row.verdict.reason === 'conflict'
+        ? `: ${mainConflictMessage(anchorText(main), row.verdict.failedFiles)}`
+        : ''
     return {
       kind: 'refused',
       cause: 'failed',
       line:
         `${FAIL_REFUSAL} ${at} main=${anchorText(main)} ` +
-        '(the head failed its pre-enqueue check against this main; push a fix, or main moving re-arms it)',
+        '(the head failed its pre-enqueue check against this main; push a fix, or main moving re-arms it)' +
+        conflict,
     }
+  }
   process.stderr.write(
     `merge-train-queue: PRE_ENQUEUE_FAIL_REARMED ${at} failed_main=${anchorText(row.main)} main=${anchorText(main)}\n`,
   )

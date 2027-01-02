@@ -33,7 +33,10 @@
  * untouched kernel. The production port (`scopedRenderSweepPort`) rides `ScopedBrowserRuntime` with a pre-send WireTap
  * request guard (`BrowserRequestGuard`), so a refused request never reaches the target.
  */
-import type { RuntimeBrowserHydration } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserHydration,
+  RuntimeBrowserSubresources,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type {
   BrowserRequestGuard,
@@ -49,7 +52,6 @@ import {
 } from './prove-run-render-targets.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { assertNever } from '../../run-status.ts'
-import { PAUSED_PAGE_WRITE_CAPTURE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
 import {
   bindPlantingWriteViewer,
@@ -64,6 +66,18 @@ import {
 } from './prove-browser-principal.ts'
 import { storedTwinParityDrift } from './prove-browser-exec-twin-controls.ts'
 import { unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
+import {
+  countDroppedTwin,
+  countReusedTwin,
+  thrownVisitCauseOf,
+  type VisitFailureCause,
+} from './prove-browser-sweep-telemetry.ts'
+import {
+  hangAllowanceMs,
+  twinVisitRoomOf,
+  type TwinCaptureKind,
+  type TwinCaptureSpend,
+} from './prove-browser-twin-capture-room.ts'
 import type { StoredTwinParityDrift } from './prove-reject-facts-types.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
@@ -91,6 +105,8 @@ export type RenderSweepVisit =
        * (zero callbacks) evidence of absence. Consumers switch on it before reading `attestation.callbackCount`.
        */
       readonly hydration: RuntimeBrowserHydration
+      /** The page's passive subresources (`null`: the port reported none). */
+      readonly subresources: RuntimeBrowserSubresources | null
     }
   | {
       readonly kind: 'aborted'
@@ -98,7 +114,7 @@ export type RenderSweepVisit =
       readonly startedAtMs: number
       readonly endedAtMs: number
     }
-  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'failed'; readonly cause: VisitFailureCause; readonly reason: string }
 
 /**
  * Who judges a visit's requests before they leave. `consult`: the caller's own verdict on each request, on a lease that
@@ -143,6 +159,7 @@ export interface SweptRender {
   /** The page's own current URL when the visit ended (page script can rewrite it). */
   readonly finalPageUrl: string
   readonly attestation: ArmedVisitFacts
+  readonly subresources: RuntimeBrowserSubresources | null
   /** `exchanges.length` when the visit started: only these exchanges completed before it. */
   readonly priorExchangeCount: number
 }
@@ -194,6 +211,16 @@ export type RenderSweepResult =
   | { readonly kind: 'no_distinct_principal' }
   | { readonly kind: 'write_not_observed' }
 
+/** The render answered `2xx` on its own URL. */
+const servedOwnPage = ({ url, documentLoad }: SweptRender): boolean =>
+  isHttp2xx(documentLoad.status) && withoutFragment(documentLoad.finalUrl) === withoutFragment(url)
+
+/** A later capture need not repeat this render: its own page, seen settled, and no call of an older payload refused. */
+const standsForLater = (r: SweptRender | undefined): boolean =>
+  r?.attestation.hydration?.kind === 'quiesced' &&
+  r.attestation.rejectedAttempts === 0 &&
+  servedOwnPage(r)
+
 /**
  * Which of two pre-write renders of one URL speaks for it: one whose binding call was accepted, whichever came first; else
  * the later one, unless it is silent and only the earlier was served its own page (the round has since deleted it). A
@@ -202,12 +229,9 @@ export type RenderSweepResult =
 function telling(earlier: SweptRender, later: SweptRender): SweptRender {
   const accepted = (r: SweptRender) => r.attestation.callbackCount > 0
   const refused = (r: SweptRender) => r.attestation.rejectedAttempts > 0
-  const served = ({ url, documentLoad }: SweptRender) =>
-    isHttp2xx(documentLoad.status) &&
-    withoutFragment(documentLoad.finalUrl) === withoutFragment(url)
   const fired = [later, earlier].find(accepted)
   if (fired !== undefined) return fired
-  return !refused(later) && served(earlier) && !served(later) ? earlier : later
+  return !refused(later) && servedOwnPage(earlier) && !servedOwnPage(later) ? earlier : later
 }
 
 /**
@@ -284,7 +308,7 @@ function isSafeMethod(method: string): boolean {
 }
 
 /** Wire safety of one sweep request: a safe method decoding to a read operation. */
-function wireViolation(event: RenderSweepWireEvent): RenderSweepInconclusive | null {
+function wireViolation(event: RenderSweepWireEvent): 'wire_unsafe_method' | null {
   if (!isSafeMethod(event.method) || !URL.canParse(event.url)) return 'wire_unsafe_method'
   const u = new URL(event.url)
   const decoded = decodeProtocolRequest({
@@ -325,7 +349,15 @@ const distinctViewersOf = (
 
 export type VisitSettlement =
   | { readonly kind: 'rendered'; readonly render: SweptRender }
-  | { readonly kind: 'inconclusive'; readonly reason: RenderSweepInconclusive }
+  | {
+      readonly kind: 'inconclusive'
+      readonly reason: Exclude<RenderSweepInconclusive, 'visit_failed'>
+    }
+  | {
+      readonly kind: 'inconclusive'
+      readonly reason: 'visit_failed'
+      readonly cause: VisitFailureCause
+    }
   | { readonly kind: 'halted'; readonly halt: Exclude<RenderSweepHalt, 'complete'> }
 
 /** One guarded render of `url` as `persona`, with the sweep's nonce armed: a request that is no read ends the visit. */
@@ -350,21 +382,21 @@ export async function visitSafely(
   })
   switch (visit.kind) {
     case 'failed':
-      return { kind: 'inconclusive', reason: 'visit_failed' }
+      return { kind: 'inconclusive', reason: 'visit_failed', cause: visit.cause }
     case 'aborted':
-      return { kind: 'inconclusive', reason: wireViolation(visit.event) ?? 'visit_failed' }
+      return wireViolation(visit.event) === null
+        ? { kind: 'inconclusive', reason: 'visit_failed', cause: 'guard_refused' }
+        : { kind: 'inconclusive', reason: 'wire_unsafe_method' }
     case 'loaded': {
       // A port that let an unsafe request through without aborting still fails the candidate closed.
       for (const event of visit.wire) {
         const violation = wireViolation(event)
         if (violation !== null) return { kind: 'inconclusive', reason: violation }
       }
-      const { documentLoad, startedAtMs, endedAtMs, attestation } = visit
-      const render = { persona, url, documentLoad, startedAtMs, endedAtMs, attestationNonce }
-      return {
-        kind: 'rendered',
-        render: { ...render, finalPageUrl: visit.finalUrl, attestation, priorExchangeCount },
-      }
+      const { documentLoad, startedAtMs, endedAtMs, attestation, subresources } = visit
+      const at = { persona, url, documentLoad, startedAtMs, endedAtMs, attestationNonce }
+      const render = { ...at, attestation, subresources, priorExchangeCount }
+      return { kind: 'rendered', render: { ...render, finalPageUrl: visit.finalUrl } }
     }
     default:
       return assertNever(visit, 'RenderSweepVisit')
@@ -388,68 +420,13 @@ export interface RenderSweepHost {
   readonly emitCounter: (name: string) => void
 }
 
-/** A pre-write twin visit that gave no render, by why (a halt ends the capture: it counts once, for every URL left). */
-const countDroppedTwin = (
-  host: RenderSweepHost,
-  reason: RenderSweepInconclusive | Exclude<RenderSweepHalt, 'complete'> | 'left_to_write',
-): void => host.emitCounter(`coding_prove.browser_render_sweep.prewrite_twin_dropped.${reason}`)
-
-/** What a pre-write capture has taken of its budget so far, read on that budget. */
-interface TwinCaptureSpend {
-  /** Budget left when the capture began. */
-  readonly startedWithMs: number
-  /** The longest visit whose page settled: what one more page may cost. */
-  readonly longestSettledMs: number
-  /** Time taken by visits that gave no settled page: a page that hangs, or a visit that failed. */
-  readonly unsettledMs: number
-  /** A visit took all the time it was given without a settled page. */
-  readonly clockRanOut: boolean
-}
-
-/**
- * What holds the write while its twins render. `script_hop`: a hop of the script, whose budget is the round's own and must
- * still pay for the write. `paused_page_write`: a page's own write, whose budget is already the capture's alone; the paused
- * page keeps its browser slot, so a visit may have to wait for another one and gets all that is left.
- */
-export type TwinCaptureKind = 'script_hop' | 'paused_page_write'
-
-/** Longest that pages which never settle may hold the write, together. */
-function hangAllowanceMs(kind: TwinCaptureKind, startedWithMs: number): number {
-  switch (kind) {
-    case 'script_hop':
-      return Math.min(PAUSED_PAGE_WRITE_CAPTURE_MS, startedWithMs / 2)
-    case 'paused_page_write':
-      return startedWithMs
-    default:
-      return assertNever(kind, 'TwinCaptureKind')
-  }
-}
-
-/**
- * How much of `remainingMs` the next twin visit may take; `0` leaves the rest to the write. No visit may take more than
- * `hangRoomMs`, its share of the {@link hangAllowanceMs} earlier hung pages left. A page the run merely loaded is unlikely
- * to show the write, so it gets a twin only while the capture has taken less of the budget than it leaves. A likely page
- * is skipped once the pages before it show there is no room for its visit and as much again for the write.
- */
-function twinVisitRoomOf(
-  likely: boolean,
-  remainingMs: number,
-  hangRoomMs: number,
-  spend: TwinCaptureSpend,
-): number {
-  if (likely)
-    return remainingMs < 2 * spend.longestSettledMs ? 0 : Math.min(remainingMs, hangRoomMs)
-  if (spend.clockRanOut) return 0
-  const spentMs = spend.startedWithMs - remainingMs
-  return Math.max(0, Math.min(hangRoomMs, (remainingMs - spentMs) / 2))
-}
-
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
  * any), only on pages whose exact URL the run shows that viewer fetched 2xx before the write
  * (`RunRenderPlan.twinUrls`): the twin renders a page that viewer already renders, whatever its path parameters. A page
  * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason (`left_to_write`: the
- * rest of the clock is the write's, `twinVisitRoomOf`).
+ * rest of the clock is the write's, `twinVisitRoomOf`). Pages the run merely loaded end with the first one that has less
+ * room than this target's longest settled visit took. One of them that `earlier` saw settle is not opened again.
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
@@ -457,6 +434,8 @@ export async function capturePrewriteTwins(
   /** Canonical operation of the write about to leave. */
   operationKey: string,
   kind: TwinCaptureKind = 'script_hop',
+  /** The round's earlier capture on this state universe under the same nonce, over which this one is merged. */
+  earlier: PrewriteTwinSet | null = null,
 ): Promise<PrewriteTwinSet | null> {
   const principal = browserPrincipalOf(writer, host.credentialOf, null)
   const viewers = distinctViewersOf({ persona: writer, principal }, host)
@@ -469,11 +448,18 @@ export async function capturePrewriteTwins(
     const twins = new Map<string, SweptRender>()
     return { viewer, plan, standInUrls, twins, standIns: new Array<SweptRender>() }
   })
+  const reused = (viewer: string, url: string): boolean => {
+    if (earlier?.writer !== writer || !standsForLater(earlier.of(viewer).get(url))) return false
+    countReusedTwin(host)
+    return true
+  }
   // Every viewer's likely pages first: only what they leave of the clock goes to pages the run merely loaded.
   const queue = [
     ...own.flatMap(o => o.plan.standInUrls.map(url => ({ ...o, url }))),
     ...own.flatMap(o =>
-      o.plan.twinUrls.filter(url => !o.standInUrls.has(url)).map(url => ({ ...o, url })),
+      o.plan.twinUrls
+        .filter(url => !o.standInUrls.has(url) && !reused(o.viewer, url))
+        .map(url => ({ ...o, url })),
     ),
   ]
   const remainingMs = (): number => host.budget.remainingMs() ?? 0
@@ -493,9 +479,11 @@ export async function capturePrewriteTwins(
     const hangRoomMs = Math.max(0, allowanceMs - spend.unsettledMs) / shares
     const roomMs = twinVisitRoomOf(likely, beforeMs, hangRoomMs, spend)
     // A spent or unarmed clock is `visitSafely`'s to report: it ends the capture.
-    if (beforeMs > 0 && roomMs === 0) {
-      countDroppedTwin(host, 'left_to_write')
-      continue
+    if (beforeMs > 0 && (roomMs === 0 || (!likely && roomMs < spend.longestSettledMs))) {
+      countDroppedTwin(host, likely ? 'left_to_write.likely' : 'left_to_write.loaded_only')
+      if (likely) continue
+      // The room of a merely loaded page only shrinks: none after this one fits either.
+      break
     }
     const settled = await visitSafely(host, viewer, url, roomMs)
     const tookMs = beforeMs - remainingMs()
@@ -509,7 +497,10 @@ export async function capturePrewriteTwins(
             : { ...spend, longestSettledMs: Math.max(spend.longestSettledMs, tookMs) }
         break
       case 'inconclusive':
-        countDroppedTwin(host, settled.reason)
+        countDroppedTwin(
+          host,
+          settled.reason === 'visit_failed' ? `visit_failed.${settled.cause}` : settled.reason,
+        )
         spend = {
           ...spend,
           unsettledMs: spend.unsettledMs + tookMs,
@@ -809,12 +800,16 @@ export function scopedRenderSweepPort(
       if (refused.event !== null) return aborted(refused.event)
       if (!outcome.ok) {
         const reason = outcome.err instanceof Error ? outcome.err.message : String(outcome.err)
-        return { kind: 'failed', reason }
+        const tookMs = Date.now() - startedAtMs
+        const visit = { roundEnded: roundSignal.aborted, tookMs, timeoutMs: req.timeoutMs }
+        return { kind: 'failed', cause: thrownVisitCauseOf(outcome.err, visit), reason }
       }
       const { result } = outcome
       // No WireTap-brokered document load: the render cannot be placed, never guessed from the requested URL.
-      if (result.documentLoad === undefined)
-        return { kind: 'failed', reason: 'document_load_unrecorded' }
+      if (result.documentLoad === undefined) {
+        const cause = 'document_load_unrecorded'
+        return { kind: 'failed', cause, reason: cause }
+      }
       return {
         kind: 'loaded',
         documentLoad: {
@@ -827,6 +822,7 @@ export function scopedRenderSweepPort(
         finalUrl: result.finalUrl,
         attestation: armedVisitFactsOf(result, req.attestationNonce, emitCounter),
         hydration: result.hydration,
+        subresources: result.subresources ?? null,
       }
     },
   })
