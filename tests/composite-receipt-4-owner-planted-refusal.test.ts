@@ -102,19 +102,26 @@ test('@kernel TP: the chain confirms when the owner write was refused, never sen
   }
 })
 
-test('@kernel an anonymous control: a write served before the create is no grant, one served after it may be', () => {
+test('@kernel a sibling control: a write served before the create is no grant, one served after it may be', () => {
   let share: Exchange | undefined
   verdictWith(e => (e.id === SHARE ? ((share = e), []) : [e]))
-  const anon = (e: Exchange): Exchange =>
-    e.id === CONTROL ? { ...e, persona: null, status: 401 } : e
-  const earlier = verdictWith(e =>
-    e.arm === 'setup'
-      ? [{ ...share!, pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } }, e]
-      : noShare(e).map(anon),
-  )
-  assert.equal(earlier.confirmed, true, earlier.reason)
-  const between = verdictWith(e => (e.id === CONTROL ? [share!, anon(e)] : noShare(e)))
-  assert.deepEqual(between, REJECTED)
+  type Control = (e: Exchange) => Exchange
+  const sibling: Control = e =>
+    e.id === CONTROL ? { ...e, pathAndQuery: '/api/invoices/inv_4Hd8Ws3n' } : e
+  const anon: Control = e => (e.id === CONTROL ? { ...e, persona: null, status: 401 } : e)
+  const earlier = (control: Control) =>
+    verdictWith(e =>
+      e.arm === 'setup'
+        ? [{ ...share!, pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } }, e]
+        : noShare(e).map(control),
+    )
+  const between = (control: Control) =>
+    verdictWith(e => (e.id === CONTROL ? [share!, control(e)] : noShare(e)))
+  const own = earlier(sibling)
+  assert.equal(own.confirmed, true, own.reason)
+  assert.deepEqual(between(sibling), REJECTED)
+  // FP-18: an anonymous refusal says nothing of the prober, so it qualifies neither chain.
+  for (const arrange of [earlier, between]) assert.deepEqual(arrange(anon), REJECTED)
 })
 
 test('@kernel TP: an unrelated read, a hidden object and a deletion still confirm', () => {

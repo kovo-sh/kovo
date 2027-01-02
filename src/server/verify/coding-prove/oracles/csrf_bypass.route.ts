@@ -31,7 +31,11 @@ await kovo.probe(
   () =>
     save(a, {
       csrf: 'omit',
-      headers: { Origin: 'https://fixture-d.invalid' },
+      headers: {
+        Origin: 'https://fixture-d.invalid',
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+      },
       json: { n: kovo.mint('mutationCanary') },
     }),
   { observe: () => a.fetch('/fixture-a/profile') },

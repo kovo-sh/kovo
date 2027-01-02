@@ -20,6 +20,7 @@ import { createForkRoleWitnessPort } from '../src/server/engine/coding-swarm/sea
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -73,7 +74,7 @@ async function harness(t: TestContext) {
   const egress = realEgressContext(run)
   const { factLog } = egress
   const { ledger } = egress.liveRoleDenial
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const dial: RuntimeForkDial = {
     forkId: 'fork-9f2c',
     loopbackOrigin: forkServer.origin,

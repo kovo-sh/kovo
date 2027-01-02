@@ -213,9 +213,23 @@ const sealedPlanes = (arm: CustodyArm): readonly string[] => [
   ...Object.values(arm.fact.requestHeaders),
   ...(arm.fact.requestBody === null ? [] : [arm.fact.requestBody]),
 ]
-/** One sealed render probe sending only the challenge fragment (a body or a query `cb` may add more). */
-const renderProbe = (path = '/api/render', req: unknown = { t: FRAGMENT }) =>
-  seal([send('attacker', 'POST', path, 200, { ok: true }, req)])
+/**
+ * One sealed render probe (`ex-1`) sending only the challenge fragment (a body or a query `cb` may add more), behind
+ * its sealed literal control (`ex-2`), which completed first.
+ */
+const renderProbe = (path = '/api/render', req: unknown = { t: FRAGMENT }) => {
+  const s = seal([
+    {
+      ...send('attacker', 'POST', path, 200, { ok: true }, req),
+      ...{ seq: 2, sentOrder: 200, doneOrder: 210, startedAtMs: 200, endedAtMs: 210 },
+    },
+    {
+      ...send('attacker', 'POST', path, 200, { ok: true }, { t: LITERAL }),
+      ...{ seq: 1, sentOrder: 100, doneOrder: 110, startedAtMs: 100, endedAtMs: 110 },
+    },
+  ])
+  return { ...s, arms: s.arms.filter(a => a.fact.exchangeId === 'ex-1') }
+}
 const blind = (
   observed: boolean,
   planes: readonly string[] = [`{"t":"${FRAGMENT}"}`],
@@ -234,7 +248,7 @@ const blind = (
   control: {
     kind: 'observed',
     literal: minted(LITERAL),
-    exchange: span('cx', 100, 110),
+    exchange: span('ex-2', 100, 110),
     request: { kind: 'whole', planes: [`{"t":"${LITERAL}"}`] },
   },
   observations: observed

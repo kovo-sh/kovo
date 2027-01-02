@@ -35,6 +35,7 @@ import { startJsonFixture, type LoopbackPersona } from './helpers/universal-prov
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -185,7 +186,7 @@ test('the live seam of a run shares its requests with a retest until the run end
       const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
       assert.ok(seam.v9Transport && seam.swarmRuntime?.factLog)
       scans.push(seam.swarmRuntime.factLog)
-      const { status } = await seam.v9Transport({
+      const { status } = await answering(seam.v9Transport)({
         ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },
         ...{ origin, method: 'GET', path: '/api/notes/none', headers: {} },
       })

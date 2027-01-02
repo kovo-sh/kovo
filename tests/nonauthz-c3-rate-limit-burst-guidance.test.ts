@@ -21,6 +21,7 @@ import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 const PATH = '/api/search?q=kovo'
 const PROXIES = '198.51.99.1, 198.51.99.2, 198.51.99.3'
@@ -58,7 +59,7 @@ function scripted(
 async function settle(t: TestContext, app: RequestListener, baselineCount: number) {
   const { origin } = await listenDisposable(t, app)
   const egress = realEgressContext(realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 }))
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const roles = [
     ...Array.from({ length: baselineCount }, () => ['baseline', BASE_IP] as const),
     ['spoofed', SPOOF_IP] as const,

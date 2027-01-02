@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { firstSight, type SightingExchange } from '../src/server/kernel/support/first-sight.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { carriesIntKey } from '../src/server/kernel/support/int-key-plane.ts'
@@ -91,7 +90,6 @@ function seal(arms: readonly Arm[]) {
       ref: ref as AttestedExchangeRef,
       principal: a.who,
       credentialFingerprint: a.who,
-      tenant: hostTenantHandle(a.tenant),
       roleTier: { kind: 'host_attested', tier: 'member' } as const,
       origin: ORIGIN,
       generation: 'current' as const,

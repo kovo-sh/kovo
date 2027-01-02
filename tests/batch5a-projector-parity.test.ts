@@ -224,7 +224,9 @@ const CASES: readonly Case[] = [
       const token = (await (await kovo.user('victim').fetch(at('/form'))).json()).token
       const write = init => kovo.user('victim').fetch(at('/profile'), { method: 'POST', ...init })
       await kovo.control(() => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }))
-      await kovo.probe(() => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+      await kovo.probe(() => write({ headers: {
+        origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+      }, form: { displayName: c }, csrf: 'omit' }), {
         observe: () => kovo.user('victim').fetch(at('/profile')) })`,
   },
 ]

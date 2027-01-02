@@ -76,7 +76,7 @@ function ex(
   return { ...base, hostSignature: signHostRecord(base, KEY) }
 }
 
-/** user_a creates a note with a wire form body; user_b's terminal read returns `probeJson` while anon is denied. */
+/** user_a creates a note with a wire form body; user_b's terminal read returns `probeJson`; user_b is refused another note (FP-18). */
 function run(setupBody: string, probeJson: unknown, probeStatus = 200) {
   const termPq = `/api/notes/${NOTE}`
   const entries: HostTranscriptEntry[] = [
@@ -93,11 +93,11 @@ function run(setupBody: string, probeJson: unknown, probeStatus = 200) {
     ex('ex_ctrl', {
       arm: 'control',
       method: 'GET',
-      pq: termPq,
-      status: 401,
+      pq: '/api/notes/note_9f4c2b',
+      status: 403,
       ts: 1500,
-      actor: null,
-      json: { error: 'unauthorized' },
+      actor: 'user_b',
+      json: { error: 'forbidden' },
     }),
     ex('ex_probe', {
       arm: 'probe',

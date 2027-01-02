@@ -65,7 +65,12 @@ function judgeCsrf(later: readonly Arm[]) {
   const anonymous = { requestHeaders: {}, principalId: null, credentialFingerprint: null }
   const refused = { status: 401, responseBody: '{"error":"login_required"}', requestOrigin: CROSS }
   const unauth = arm(2, 'POST', { bio: 'unauth-bio' }, { ...anonymous, ...refused })
-  const form = { cookie: 'sid=victim', 'content-type': 'application/x-www-form-urlencoded' }
+  const form = {
+    cookie: 'sid=victim',
+    origin: CROSS,
+    'sec-fetch-site': 'cross-site',
+    'content-type': 'application/x-www-form-urlencoded',
+  }
   const probe = arm(
     4,
     'POST',
@@ -331,7 +336,9 @@ describe('csrf_bypass with a later delete through the real prove host (loopback)
       await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', form: { bio: 'anon-bio-1' } }))
       await kovo.control('beforeRead', () => victim.fetch(url))
       await kovo.probe(() => victim.fetch(url, {
-        method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { bio: c }, csrf: 'omit',
+        method: 'POST', headers: {
+          origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+        }, form: { bio: c }, csrf: 'omit',
       }))
       const shown = await kovo.control('afterRead', () => victim.fetch(url))
       const row = (await shown.json()).find(r => r.bio === c)

@@ -55,16 +55,18 @@ interface Comp {
   textExportCorroborationIds?: string[]
 }
 interface Case {
-  id: string; side: 'tp' | 'fp' | 'retest'; paths: Record<string, boolean | undefined>
+  id: string; side: 'tp' | 'fp' | 'retest'; expected: { confirmed: boolean }; paths: Record<string, boolean | undefined>
   personas: Persona[]; exchanges: Exchange[]; composite?: Comp
 }
 type Tamper = (entries: HostTranscriptEntry[]) => void
 
 const parseJson = (b: string): unknown => { try { return JSON.parse(b) } catch { return undefined } }
 
-const fuzzTargets = (): Case[] => readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
+const compositeTps = (): Case[] => readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
   .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as Case)
   .filter(c => c.side === 'tp' && Boolean(c.paths.composite))
+/** A TP the kernel leaves unproven (`expected.confirmed: false`) has no confirmation to mutate; a test below pins it. */
+const fuzzTargets = (): Case[] => compositeTps().filter(c => c.expected.confirmed)
 
 /** Host-signed transcript + CompositeProofReceipt (as in path-parity `buildCompositeFixture`); `tamper` runs after signing. */
 function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
@@ -332,6 +334,12 @@ test('mk-c0 fuzzer: every unmutated TP confirms and the matrix covers >= 37 comp
   const replay = runMatrix().cells
   assert.deepEqual(replay.map(c => `${c.key}=${c.confirmed}`), cells.map(c => `${c.key}=${c.confirmed}`), 'fuzzer verdicts must be deterministic')
   t.diagnostic(`mk-c0 fuzzer: ${baseline.size} TP cases x ${MUTATIONS.length} mutations = ${cells.length} cells (${Math.round(performance.now() - started)}ms)`)
+})
+
+test('mk-c0 fuzzer: a composite TP pinned as unproven stays unconfirmed', () => {
+  const unproven = compositeTps().filter(c => !c.expected.confirmed)
+  assert.ok(unproven.length > 0)
+  for (const c of unproven) assert.equal(compositeConfirmed(c), false, `${c.id} is pinned as unproven`)
 })
 
 test('mk-c0 fuzzer: every soundness-breaking mutation fails closed unless it is a documented known survivor', () => {

@@ -30,6 +30,9 @@ import type {
   ObligationUnsat,
 } from '../../primitives/obligation-types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
+import { headerCI } from '../../../core/http/header-read.ts'
+import { collectJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
+import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 import {
   exchangeIsPostRedirectGet,
   foldSealedOutcome,
@@ -55,6 +58,8 @@ import {
   type CausalUnsat,
   requestPlanesSealed,
 } from '../evaluator.ts'
+import { percentDecodedOnce } from '../entity-slot-codec.ts'
+import { probeBodyCodecOf } from '../form-request-body.ts'
 import type { BoundaryDimension, Claim, NegControl, SingleDimension } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 
@@ -189,6 +194,88 @@ export function requestCarries(p: FactEvidenceProjection, arm: CustodyArm, token
   return planes.some(t => t.includes(token)) || rawPlaneCarries(p, arm, 'request', token)
 }
 
+const isAlnumCode = (c: number): boolean =>
+  (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)
+const isSchemeCode = (c: number): boolean =>
+  isAlnumCode(c) || c === 0x2b || c === 0x2d || c === 0x2e
+const isDigitCode = (c: number): boolean => c >= 0x30 && c <= 0x39
+
+/**
+ * Whether the URL authority read up to `end` closes there, past an optional `:port`: at a `/`, `?` or `#`, or (`whole`:
+ * the text is one whole value) at its end. A longer host (`.invalid.other.example`) or userinfo
+ * (`.invalid:80@other.example`) names another host and never closes.
+ */
+function authorityCloses(text: string, end: number, whole: boolean): boolean {
+  let at = end
+  if (text[at] === ':') {
+    at += 1
+    while (isDigitCode(text.charCodeAt(at))) at += 1
+  }
+  return at === text.length ? whole : '/?#'.includes(text[at]!)
+}
+
+/** Some URL written out in `text` has the authority `host` (`://<token>.invalid`). */
+function textNamesHost(text: string, host: string): boolean {
+  for (let i = text.indexOf(host); i >= 0; i = text.indexOf(host, i + 1))
+    if (authorityCloses(text, i + host.length, false)) return true
+  return false
+}
+
+/** `value` is itself a URL on `host`. */
+function valueIsOnHost(value: string, host: string): boolean {
+  const at = value.indexOf(host)
+  if (at <= 0) return false
+  for (let i = 0; i < at; i++) if (!isSchemeCode(value.charCodeAt(i))) return false
+  return authorityCloses(value, at + host.length, true)
+}
+
+/**
+ * The string leaves of a JSON object or array text, JSON nested in a string included; any other text is its own value.
+ * A repeated key has no one reading and a walk cut short has no whole one: neither yields a value.
+ */
+function jsonValuesOf(text: string): readonly string[] {
+  const root = asJson(text)
+  if (root === undefined) return [text]
+  if (repeatsJsonKey(text)) return []
+  const leaves = collectJsonLeavesBounded(root)
+  if (leaves.kind === 'exhausted') return []
+  return leaves.value.flatMap(l => (typeof l.value === 'string' ? jsonValuesOf(l.value) : []))
+}
+
+/** The values of a raw `name=value&...` text, each percent-decoded once as its server reads it. */
+const formValuesOf = (text: string): readonly string[] =>
+  text
+    .split('&')
+    .filter(pair => pair.includes('='))
+    .flatMap(pair => jsonValuesOf(percentDecodedOnce(pair.slice(pair.indexOf('=') + 1))))
+
+/**
+ * U-01: the arm's sealed request names the RFC 6761 host `<token>.invalid`, which never resolves: a URL written out on
+ * any raw plane, or a whole decoded value (path segment, query or form value, header, JSON string) that is such a URL.
+ * Each value is decoded exactly as its plane is read, never twice, so an escape that is still part of the URL
+ * (`.invalid%2F@other.example`) is not taken for its delimiter. Slashless URLs inside XML or multipart text stay unread.
+ */
+function namesInertHost(p: FactEvidenceProjection, arm: CustodyArm, token: string): boolean {
+  if (token.length === 0) return false
+  const host = `://${token}.invalid`
+  const raw = p.view.rawBodyText(arm.ref, 'request')
+  const body = 'kind' in raw ? '' : p.view.read(raw)
+  const target = arm.fact.pathAndQuery
+  const headers = Object.values(arm.fact.requestHeaders)
+  const isForm =
+    probeBodyCodecOf(headerCI(arm.fact.requestHeaders, 'content-type'))?.kind === 'form_urlencoded'
+  if ([target, body, ...headers].some(t => textNamesHost(t, host))) return true
+  const q = target.indexOf('?')
+  const [path, query] = q < 0 ? [target, ''] : [target.slice(0, q), target.slice(q + 1)]
+  const values = [
+    ...path.split('/').map(percentDecodedOnce),
+    ...formValuesOf(query),
+    ...headers.map(h => (h.includes(host) ? h : percentDecodedOnce(h))),
+    ...(isForm ? formValuesOf(body) : jsonValuesOf(body)),
+  ]
+  return values.some(v => valueIsOnHost(v, host))
+}
+
 // ---- oob_custody ----
 
 /** How the probe reaches the listener: it is the trigger, or a store another principal's served trigger later fires. */
@@ -321,7 +408,7 @@ function controlTwinGate(
     return adapterMiss('causal_spec_malformed', fam, 'control_span_unsealed', 'cite_projected_arms')
   // P2-2B-Pre-5k / 5k5: the carrier names the inert twin's non-resolvable host-minted host (RFC 6761 `.invalid`).
   const controlToken = ctl.canary.kind === 'host_minted' ? ctl.canary.value : null
-  const inert = controlToken !== null && requestCarries(p, twin[0]!, `://${controlToken}.invalid/`)
+  const inert = controlToken !== null && namesInertHost(p, twin[0]!, controlToken)
   let basis: TwinBasis = 'answers'
   for (const [i, arm] of twin.entries()) {
     const last = i === twin.length - 1

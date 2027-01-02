@@ -137,7 +137,9 @@ await kovo.control(() =>
   kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }))
 await kovo.probe(() =>
   kovo.user('victim').fetch(url, {
-  method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+  method: 'POST', headers: {
+    origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+  }, form: { displayName: c }, csrf: 'omit' }), {
   observe: () => kovo.user('victim').fetch(url) })`
 
 describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a real loopback host', () => {

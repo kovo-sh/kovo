@@ -44,7 +44,7 @@ import {
   evaluatePrerequisiteOmission,
   type PrerequisiteOmissionInput,
 } from '../support/protocol-state-prerequisite.ts'
-import { CSRF_REJECTS, csrfBrowserGate } from '../support/csrf-browser-delivery.ts'
+import { CSRF_REJECTS, csrfBrowserGate, isCrossSite } from '../support/csrf-browser-delivery.ts'
 import {
   evaluateMixedOpRace,
   evaluateSerialTwinRace,
@@ -219,7 +219,7 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
     return fail('probe_token_not_bypassed')
   if (valid.csrfToken !== 'valid') return fail('control_token_not_valid')
   const probeOrigin = H.normalizeProtocolOrigin(probe.requestOrigin)
-  if (!probeOrigin || probeOrigin === t.origin) return fail('probe_not_cross_origin')
+  if (!probeOrigin || !isCrossSite(probeOrigin, t.origin)) return fail('probe_not_cross_origin')
   if (valid.requestOrigin != null && H.normalizeProtocolOrigin(valid.requestOrigin) !== t.origin) {
     return fail('control_not_same_origin')
   }

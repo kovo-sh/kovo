@@ -15,10 +15,7 @@ import {
   type RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import {
-  HostQuarantinedError,
-  sendThroughHostBreaker,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { sendThroughHostBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import {
   OriginRecoveryGate,
   originRecoveryGates,
@@ -90,7 +87,7 @@ async function scan(t: TestContext, limit: number) {
       ...{ origin, method: 'GET', path, headers: {}, hopCustody: 'isolated_prove' },
       round: { kind: 'no_round', reason: 'test' },
     })
-    return res.status
+    return res.ok ? res.value.status : res.error.kind
   }
   const own = (path: string, signal?: AbortSignal) =>
     brokerGet(of.broker, of.grant, { origin, runId: of.run.id }, path, signal)
@@ -123,7 +120,7 @@ test('the tenth timeout gives the site up, once, and the report knows it', async
   assert.equal(more.length, 0)
   assert.equal(event?.detail.consecutiveTimeouts, 10)
   assert.deepEqual([s.row()?.quarantined, s.row()?.timeouts], [true, 10])
-  await assert.rejects(s.get('/ok'), HostQuarantinedError)
+  assert.equal(await s.get('/ok'), 'quarantined')
   assert.equal(s.hits.length, 10, 'nothing is sent to a site that is given up')
   assert.equal(s.said().length, 1)
 })
@@ -161,15 +158,15 @@ test('a trial that times out goes on with the same pause', async t => {
   await s.hang(1)
   assert.equal(s.hits.length, 2, 'the trial was sent')
   assert.equal(s.said().length, 1)
-  await assert.rejects(s.get('/ok'), HostQuarantinedError)
+  assert.equal(await s.get('/ok'), 'quarantined')
 })
 
 test('timeouts outside the engine count too, and the engine says the pause', async t => {
   const s = await scan(t, 2)
   await s.hang(2, s.own)
   assert.equal(s.row()?.quarantined, true)
-  await assert.rejects(s.get('/ok'), HostQuarantinedError)
-  await assert.rejects(s.get('/ok'), HostQuarantinedError)
+  assert.equal(await s.get('/ok'), 'quarantined')
+  assert.equal(await s.get('/ok'), 'quarantined')
   assert.equal(s.said().length, 1)
   await assert.rejects(s.own('/ok'), BrokerCircuitOpen)
   assert.equal(s.hits.length, 2)
@@ -256,6 +253,8 @@ test('a site found dead before the session stays closed, and that is said once',
       s.storage.flushNow()
       const said = s.storage.eventsAfter(s.runId, 0).filter(e => e.kind === 'host.quarantined')
       assert.equal(said.length, 1)
+      assert.equal(said[0]?.detail.source, 'phase0_dead_host', 'and why')
+      assert.equal(said[0]?.detail.consecutiveTimeouts, 4, 'the first timeouts count')
     })
   }
 })

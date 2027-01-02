@@ -41,7 +41,7 @@ import {
   resolveBinding,
 } from '../lib/ts-lexical-binding.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
-import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import type { FileScan, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
 const SCRIPT_FILE = /\.(mjs|mts|js|ts)$/
 const DECL_FILE = /\.d\.m?ts$/
@@ -283,56 +283,101 @@ function fileWrappers(
   return { local, exported }
 }
 
+/** One name a file binds by an import or hands on by a re-export, as written (`from` is the specifier). */
+type ModuleBinding =
+  | { readonly kind: 'namespace'; readonly from: string; readonly local: string }
+  | {
+      readonly kind: 'import' | 'reexport'
+      readonly from: string
+      readonly name: string
+      readonly local: string
+    }
+
+const moduleBindings: FileScan<ModuleBinding[]> = (_rel, _text, sourceFile) =>
+  sourceFile().statements.flatMap((s): ModuleBinding[] => {
+    if (ts.isImportDeclaration(s) && s.importClause && !s.importClause.isTypeOnly) {
+      const bindings = s.importClause.namedBindings
+      if (!bindings || !ts.isStringLiteralLike(s.moduleSpecifier)) return []
+      const from = s.moduleSpecifier.text
+      if (ts.isNamespaceImport(bindings))
+        return [{ kind: 'namespace', from, local: bindings.name.text }]
+      return bindings.elements
+        .filter(el => !el.isTypeOnly)
+        .map(el => ({
+          kind: 'import',
+          from,
+          name: (el.propertyName ?? el.name).text,
+          local: el.name.text,
+        }))
+    }
+    if (
+      ts.isExportDeclaration(s) &&
+      s.moduleSpecifier &&
+      ts.isStringLiteralLike(s.moduleSpecifier) &&
+      s.exportClause &&
+      ts.isNamedExports(s.exportClause)
+    ) {
+      const from = s.moduleSpecifier.text
+      return s.exportClause.elements.map(el => ({
+        kind: 'reexport',
+        from,
+        name: (el.propertyName ?? el.name).text,
+        local: el.name.text,
+      }))
+    }
+    return []
+  })
+
+/** What a file takes from the modules it imports: all a scan of it reads of other files, as JSON for the scan's id. */
+interface ImportFacts<T> {
+  readonly named: readonly (readonly [string, T])[]
+  readonly namespaces: readonly (readonly [string, readonly (readonly [string, T])[]])[]
+  readonly reexported: readonly (readonly [string, T])[]
+  readonly legacy: readonly string[]
+}
+const NO_IMPORTS: ImportFacts<never> = { named: [], namespaces: [], reexported: [], legacy: [] }
+const importedOf = <T,>({ named, namespaces }: ImportFacts<T>): Imported<T> => ({
+  named: new Map(named),
+  namespaces: new Map(namespaces.map(([name, mod]) => [name, new Map(mod)])),
+})
+
 /** Import bindings of `rel` naming an export of the module they come from (`exportsOf`), and its re-exports. */
 function importedFrom<T>(
   ctx: RepoInvariantContext,
   rel: string,
   exportsOf: ReadonlyMap<string, Named<T>>,
-): { imported: Imported<T>; reexported: Named<T>; legacy: Set<string> } {
-  const imported: Imported<T> = { named: new Map(), namespaces: new Map() }
-  const reexported: Named<T> = new Map()
+): ImportFacts<T> {
+  const named = new Map<string, T>()
+  const namespaces = new Map<string, readonly (readonly [string, T])[]>()
+  const reexported = new Map<string, T>()
   const legacy = new Set<string>()
-  const sf = ctx.sourceFile(rel)
-  let resolvedBySpec: Map<string, string | null> | null = null
-  const resolved = (spec: ts.Expression): string | null => {
-    if (!ts.isStringLiteralLike(spec)) return null
-    resolvedBySpec ??= new Map(ctx.imports(rel).map(e => [e.specifier, e.resolved]))
-    return resolvedBySpec.get(spec.text) ?? null
-  }
-  for (const s of sf.statements) {
-    if (ts.isImportDeclaration(s) && s.importClause && !s.importClause.isTypeOnly) {
-      const bindings = s.importClause.namedBindings
-      const to = bindings ? resolved(s.moduleSpecifier) : null
-      const mod = to === null ? undefined : exportsOf.get(to)
-      if (!bindings || to === null) continue
-      if (ts.isNamespaceImport(bindings)) {
-        if (mod) imported.namespaces.set(bindings.name.text, mod)
-        if (to === BOOT_SAFE_LOCK) legacy.add(`${bindings.name.text}.${LEGACY_PID_PROBE}`)
-        continue
-      }
-      for (const el of bindings.elements) {
-        if (el.isTypeOnly) continue
-        const name = (el.propertyName ?? el.name).text
-        if (to === BOOT_SAFE_LOCK && name === LEGACY_PID_PROBE) legacy.add(el.name.text)
-        const v = mod?.get(name)
-        if (v !== undefined) imported.named.set(el.name.text, v)
-      }
-    } else if (
-      ts.isExportDeclaration(s) &&
-      s.moduleSpecifier &&
-      s.exportClause &&
-      ts.isNamedExports(s.exportClause)
-    ) {
-      const to = resolved(s.moduleSpecifier)
-      const mod = to === null ? undefined : exportsOf.get(to)
-      if (!mod) continue
-      for (const el of s.exportClause.elements) {
-        const v = mod.get((el.propertyName ?? el.name).text)
-        if (v !== undefined) reexported.set(el.name.text, v)
-      }
+  const bindings = ctx.scan(import.meta.url, 'bindings', rel, moduleBindings)
+  const resolved = new Map(
+    bindings.length === 0 ? [] : ctx.imports(rel).map(e => [e.specifier, e.resolved]),
+  )
+  for (const b of bindings) {
+    const to = resolved.get(b.from) ?? null
+    if (to === null) continue
+    const mod = exportsOf.get(to)
+    if (b.kind === 'namespace') {
+      if (mod) namespaces.set(b.local, [...mod])
+      if (to === BOOT_SAFE_LOCK) legacy.add(`${b.local}.${LEGACY_PID_PROBE}`)
+      continue
     }
+    const v = mod?.get(b.name)
+    if (b.kind === 'reexport') {
+      if (v !== undefined) reexported.set(b.local, v)
+      continue
+    }
+    if (to === BOOT_SAFE_LOCK && b.name === LEGACY_PID_PROBE) legacy.add(b.local)
+    if (v !== undefined) named.set(b.local, v)
   }
-  return { imported, reexported, legacy }
+  return {
+    named: [...named],
+    namespaces: [...namespaces],
+    reexported: [...reexported],
+    legacy: [...legacy],
+  }
 }
 
 function sameMap<T>(a: Named<T> | undefined, b: Named<T>, eq: (x: T, y: T) => boolean): boolean {
@@ -467,7 +512,7 @@ function crossFile<T>(
   files: readonly string[],
   relevant: (src: string, names: ReadonlySet<string>) => boolean,
   ctx: RepoInvariantContext,
-  judge: (rel: string, from: ReturnType<typeof importedFrom<T>>) => Named<T>,
+  judge: (rel: string, from: ImportFacts<T>) => Named<T>,
   same: (a: Named<T> | undefined, b: Named<T>) => boolean,
 ): Map<string, Named<T>> {
   const exportsOf = new Map<string, Named<T>>()
@@ -489,84 +534,105 @@ function crossFile<T>(
 
 const mentions = (src: string, names: ReadonlySet<string>) => [...names].some(n => src.includes(n))
 
+/** The functions `rel` exports that are sinks, by exported name. */
+function exportedSinks(
+  sf: ts.SourceFile,
+  from: ImportFacts<readonly Sink[]>,
+): [string, readonly Sink[]][] {
+  const byFn = fileSinks(sf, importedOf(from))
+  const exported: Named<readonly Sink[]> = new Map(from.reexported)
+  for (const [as, fn] of exportedFns(sf)) {
+    const list = byFn.get(fn)
+    if (list) exported.set(as, list)
+  }
+  return [...exported]
+}
+
+/** The violations of one file; `probes` / `sinks` are what it imports (`null`: it can hold none of that kind). */
+function judgeFile(
+  rel: string,
+  sf: ts.SourceFile,
+  probes: ImportFacts<ProbeSig> | null,
+  sinks: ImportFacts<readonly Sink[]> | null,
+): string[] {
+  const out: string[] = []
+  const imported = importedOf(probes ?? NO_IMPORTS)
+  const view: FileView = {
+    ...(probes === null
+      ? { local: new Map(), exported: new Map() }
+      : fileWrappers(rel, sf, imported, new Map(probes.reexported))),
+    imported,
+    legacy: new Set(probes?.legacy),
+  }
+  const sinkImports = importedOf(sinks ?? NO_IMPORTS)
+  const own = sinks === null ? null : { byFn: fileSinks(sf, sinkImports), imported: sinkImports }
+  const at = (n: ts.Node, what: string) => {
+    const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+    out.push(`${rel}:${line}: ${n.getText(sf)} ${what}`)
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const sig = isBareKillProbe(n) ? KILL_PROBE : probeOf(n.expression, view)
+      const args = n.arguments.map(a => argKind(a, sf))
+      if (sig !== null && bareRecordProbe(args, sig) && !view.legacy.has(n.expression.getText(sf)))
+        at(
+          n,
+          `[pid read: ${recordPidRead(n.arguments[sig.slot], sf)}] (a persisted pid judged by a bare PID probe: record owner: bootIdentity(pid) and judge it with ownerAlive(pid, owner))`,
+        )
+      for (const s of own ? calleeSinks(n, own.byFn, own.imported) : []) {
+        const value = injectedAt(n, s)
+        const injected = probeOf(value, view)
+        if (injected !== null && bareRecordProbe(s.args, injected))
+          at(
+            n,
+            `[injected probe: ${value!.getText(sf)} -> pid read: ${s.read}] (a PID-only probe handed in where a record pid is judged: inject ownerAlive and pass the record's owner identity)`,
+          )
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
 function violations(ctx: RepoInvariantContext): string[] {
   const files = ctx.files('scripts').filter(rel => SCRIPT_FILE.test(rel) && !DECL_FILE.test(rel))
-  const views = new Map<string, FileView>()
+  const probes = new Map<string, ImportFacts<ProbeSig>>()
   crossFile<ProbeSig>(
     files,
     (src, names) => src.includes('process.kill(') || mentions(src, names),
     ctx,
-    (rel, { imported, reexported, legacy }) => {
-      const view = fileWrappers(rel, ctx.sourceFile(rel), imported, reexported)
-      views.set(rel, { ...view, imported, legacy })
-      return view.exported
+    (rel, from) => {
+      probes.set(rel, from)
+      const id = `wrappers:${JSON.stringify(from)}`
+      return new Map(
+        ctx.scan(import.meta.url, id, rel, (_rel, _text, sf) => [
+          ...fileWrappers(rel, sf(), importedOf(from), new Map(from.reexported)).exported,
+        ]),
+      )
     },
     (a, b) => sameMap(a, b, sameSig),
   )
-  const sinks = new Map<
-    string,
-    { byFn: Map<FunctionLike, Sink[]>; imported: Imported<readonly Sink[]> }
-  >()
+  const sinks = new Map<string, ImportFacts<readonly Sink[]>>()
   crossFile<readonly Sink[]>(
     files,
     (src, names) => src.includes('pid') || mentions(src, names),
     ctx,
-    (rel, { imported, reexported }) => {
-      const sf = ctx.sourceFile(rel)
-      const byFn = fileSinks(sf, imported)
-      sinks.set(rel, { byFn, imported })
-      const exported: Named<readonly Sink[]> = new Map(reexported)
-      for (const [as, fn] of exportedFns(sf)) {
-        const list = byFn.get(fn)
-        if (list) exported.set(as, list)
-      }
-      return exported
+    (rel, from) => {
+      sinks.set(rel, from)
+      const id = `sinks:${JSON.stringify(from)}`
+      return new Map(
+        ctx.scan(import.meta.url, id, rel, (_rel, _text, sf) => exportedSinks(sf(), from)),
+      )
     },
     (a, b) => sameMap(a, b, sameSinks),
   )
-  const none: FileView = {
-    local: new Map(),
-    exported: new Map(),
-    imported: { named: new Map(), namespaces: new Map() },
-    legacy: new Set(),
-  }
-  const out: string[] = []
-  for (const rel of new Set([...views.keys(), ...sinks.keys()])) {
-    const sf = ctx.sourceFile(rel)
-    const view = views.get(rel) ?? none
-    const own = sinks.get(rel)
-    const at = (n: ts.Node, what: string) => {
-      const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-      out.push(`${rel}:${line}: ${n.getText(sf)} ${what}`)
-    }
-    const visit = (n: ts.Node): void => {
-      if (ts.isCallExpression(n)) {
-        const sig = isBareKillProbe(n) ? KILL_PROBE : probeOf(n.expression, view)
-        const args = n.arguments.map(a => argKind(a, sf))
-        if (
-          sig !== null &&
-          bareRecordProbe(args, sig) &&
-          !view.legacy.has(n.expression.getText(sf))
-        )
-          at(
-            n,
-            `[pid read: ${recordPidRead(n.arguments[sig.slot], sf)}] (a persisted pid judged by a bare PID probe: record owner: bootIdentity(pid) and judge it with ownerAlive(pid, owner))`,
-          )
-        for (const s of own ? calleeSinks(n, own.byFn, own.imported) : []) {
-          const value = injectedAt(n, s)
-          const injected = probeOf(value, view)
-          if (injected !== null && bareRecordProbe(s.args, injected))
-            at(
-              n,
-              `[injected probe: ${value!.getText(sf)} -> pid read: ${s.read}] (a PID-only probe handed in where a record pid is judged: inject ownerAlive and pass the record's owner identity)`,
-            )
-        }
-      }
-      ts.forEachChild(n, visit)
-    }
-    visit(sf)
-  }
-  return out
+  return [...new Set([...probes.keys(), ...sinks.keys()])].flatMap(rel => {
+    const from = [probes.get(rel) ?? null, sinks.get(rel) ?? null] as const
+    return ctx.scan(import.meta.url, `judge:${JSON.stringify(from)}`, rel, (_rel, _text, sf) =>
+      judgeFile(rel, sf(), ...from),
+    )
+  })
 }
 
 export const invariant: RepoInvariant = {
