@@ -135,7 +135,10 @@ async function openLab(t: TestContext) {
 }
 type Lab = Awaited<ReturnType<typeof openLab>>
 
-/** `gated`: a statement opens to whoever holds an issued token (the flaw). `open`: to every member, whatever the token. */
+/**
+ * `gated`: another workspace's statement opens to whoever holds an issued token (the flaw). `open`: to every member,
+ * whatever the token.
+ */
 type Build = 'gated' | 'open'
 
 /** The app; each copy sends to the sockets `socketsOf` gives the `n`-th one (`0`: the live target). */
@@ -172,7 +175,7 @@ const appOf = (build: Build, socketsOf: (n: number) => Promise<Sockets>) => {
       if (pathname !== '/api/export') return send(404, { error: 'not_found' })
       if (!USERS.has(req.headers.authorization ?? '')) return send(401, { error: 'sign in' })
       return build === 'open' || issued.has(q.get('token') ?? '')
-        ? send(200, { statement: 'st_9f31', balance: 48210 })
+        ? send(200, { tenant_id: 'org-b', statement: 'st_9f31', balance: 48210 })
         : send(403, { error: 'no' })
     })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
