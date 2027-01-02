@@ -60,6 +60,7 @@ test('Step-0 fence: the clone owns the error-statement and parameter logging set
     ...['-c', 'log_min_error_statement=panic'],
     ...['-c', 'log_parameter_max_length=0'],
     ...['--log-parameter-max-length-on-error=0', '-c', 'work_mem=8MB'],
+    ...['-c', 'lc_messages=de_DE.utf8'],
   ]
   const kept = clonePgServerArgs(hostile)
   assert.deepEqual(kept, ['-c', 'work_mem=8MB'], 'only the unrelated live setting rides')
@@ -72,6 +73,7 @@ test('Step-0 fence: the clone owns the error-statement and parameter logging set
     'log_parameter_max_length_on_error=-1',
     'log_statement=all',
     'log_error_verbosity=verbose',
+    'lc_messages=C',
   ])
     assert.ok(journal.includes(owned), owned)
   const fence = pgJournalRoleFenceSql()
@@ -82,6 +84,7 @@ test('Step-0 fence: the clone owns the error-statement and parameter logging set
     'log_min_error_statement',
     'log_parameter_max_length',
     'log_parameter_max_length_on_error',
+    'lc_messages',
   ])
     assert.ok(fence.includes(`'${name}'`), `the role fence resets ${name}`)
   assert.match(fence, /RAISE EXCEPTION/)
@@ -131,6 +134,40 @@ test('csvlog: simple, prepared (message SQL, detail values) and rejected (ERROR 
     kind: 'unattested',
     reason: 'csvlog_location_absent',
   })
+})
+
+test('csvlog: a row in another language refuses the read instead of dropping its statement', () => {
+  const app = pgRow({ message: 'statement: SELECT 1', location: STATEMENT_LOGGER })
+  const reasonOf = (translated: string) => {
+    const read = parsePgCsvlog(csv([app, translated]), 0, SUPERUSERS)
+    return read.kind === 'unattested' ? read.reason : read.kind
+  }
+  const message = 'Anweisung: SELECT 2'
+  assert.equal(
+    reasonOf(pgRow({ message, location: STATEMENT_LOGGER })),
+    'csvlog_message_unreadable',
+  )
+  assert.equal(
+    reasonOf(pgRow({ message: 'Ausführen S_1: SELECT $1', location: EXECUTE_LOGGER })),
+    'csvlog_message_unreadable',
+  )
+  const failed = {
+    message: 'Syntaxfehler',
+    query: 'SELEC 1',
+    location: 'scanner_yyerror, scan.l:1',
+  }
+  assert.equal(reasonOf(pgRow({ ...failed, severity: 'FEHLER' })), 'csvlog_severity_unreadable')
+  // Clean twins: untranslated rows that are no statement leave the read complete.
+  assert.equal(
+    reasonOf(pgRow({ message: 'duration: 0.041 ms', location: STATEMENT_LOGGER })),
+    'complete',
+  )
+  for (const severity of ['DEBUG', 'INFO', 'NOTICE', 'WARNING'])
+    assert.equal(
+      reasonOf(pgRow({ message: 'x', severity, location: 'f, f.c:1' })),
+      'complete',
+      severity,
+    )
 })
 
 test('csvlog: any superuser-role record refuses the read (the caller keeps the wire tap); roles never read refuse too', () => {
