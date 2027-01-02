@@ -19,6 +19,7 @@ import {
 } from '../packages/cli/src/version.mjs'
 import { encodePayload } from '../packages/cli/src/wire.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { SYSTEMS } from './helpers/kovo-machines.mjs'
 
 const OLD_TAG = 'v0.0.7-rc.3'
 const OLD = {
@@ -69,8 +70,6 @@ async function updated(t) {
     /** Another program at a port: what it answers. */
     others: {},
     silent: false,
-    /** What the server wrote to stdout since its start. */
-    log: '',
     ups: 0,
     replaced: [],
     onImageLook: () => {},
@@ -127,7 +126,6 @@ async function updated(t) {
         }),
       )
     }
-    if (args[0] === 'logs') return ok(world.log)
     if (args[0] === 'image') {
       world.onImageLook()
       return ok(`${world.pinnedId}\n`)
@@ -231,38 +229,85 @@ test('kovo up goes on the same way with an ended session', async t => {
   assert.equal((await up({})).status, 'ok')
 })
 
-test('an older server that was never healthy since its start holds nothing up, also once Docker calls it unhealthy', async t => {
-  for (const Status of ['starting', 'unhealthy']) {
-    const { world, cli } = await updated(t)
-    world.silent = true
-    world.server.state.Health = {
-      Status,
-      FailingStreak: 40,
-      Log: [{ ExitCode: 1, Output: 'ECONNREFUSED' }],
-    }
-    const { envelope, stdout } = await cli(['setup', '--json'])
-    assert.equal(envelope.status, 'lab_file_needed', `${Status}: ${stdout}`)
-    assert.equal(world.ups, 1)
-  }
-})
-
-test('a server that took requests and then went silent can have a scan, so setup asks', async t => {
+test('an older server that is still at its start holds nothing up', async t => {
   const { world, cli } = await updated(t)
   world.silent = true
-  world.server.state.Health = { Status: 'unhealthy' }
-  world.log = 'Kovo listening on http://0.0.0.0:8000\n'
+  world.server.state.Health = { Status: 'starting' }
+  const { envelope, stdout } = await cli(['setup', '--json'])
+  assert.equal(envelope.status, 'lab_file_needed', stdout)
+  assert.equal(world.ups, 1)
+})
+
+/** A server that runs and gives no answer: nobody can say whether it has a scan, and here it does. */
+async function silentWithScan(t) {
+  const made = await updated(t)
+  made.world.runs = AT_WORK
+  made.world.silent = true
+  made.world.server.state.Health = { Status: 'unhealthy', FailingStreak: 4 }
+  return made
+}
+
+test('a server that runs and gives no answer may have a scan: setup stops, and names the command that goes on', async t => {
+  const { world, cli } = await silentWithScan(t)
   const { envelope, stdout } = await cli(['setup', '--json'])
   assert.equal(envelope.status, 'needs_human', stdout)
   assert.match(envelope.data.message, /could not check whether a scan is at work/)
   assert.equal(world.ups, 0)
+  const { command } = envelope.remediation.at(-1)
+  assert.match(command, /^kovo setup .*--force/)
+  const forced = await cli(command.split(' ').slice(1))
+  assert.equal(forced.envelope.status, 'lab_file_needed', forced.stdout)
+  assert.equal(world.ups, 1)
 })
 
-test('kovo up too goes on past an older server that was never healthy and that Docker calls unhealthy', async t => {
-  const { world, up } = await updated(t)
-  world.silent = true
-  world.server.state.Health = { Status: 'unhealthy', FailingStreak: 40 }
-  assert.equal((await up({})).status, 'ok')
+test('kovo up and kovo lab boot stop the same way, and kovo up --force goes on', async t => {
+  const { world, cli, up } = await silentWithScan(t)
+  await assert.rejects(up({}), { status: 'needs_human' })
+  const { envelope, stdout } = await cli(['lab', 'boot', '--json'])
+  assert.equal(envelope.status, 'needs_human', stdout)
+  assert.deepEqual([world.ups, world.replaced], [0, []])
+  assert.equal((await up({ force: true })).status, 'ok')
+  assert.equal(world.ups, 1)
 })
+
+for (const [system, { make, skip }] of Object.entries(SYSTEMS))
+  test(
+    `${system}: after kovo down and an update, kovo setup leaves the start of the machine to its background job`,
+    { skip },
+    async t => {
+      const pc = make(t)
+      const { home, world } = pc
+      await world.ready?.()
+      const revision = OLD['org.opencontainers.image.revision']
+      writeState(home, {
+        ...{ tag: OLD_TAG, port: 8000, bind: '127.0.0.1', project: 'kovo' },
+        server: {
+          pinned: { kind: 'release', tag: OLD_TAG },
+          running: { kind: 'labeled', version: OLD_TAG, revision },
+        },
+      })
+      writeSession(home, { url: OLD_URL, origin: OLD_URL, token: TOKEN })
+      const down = await pc.cli('down', '--json')
+      assert.equal(world.on, false, down.said)
+      world.did.length = 0
+      const atSpawn = []
+      world.setup = {
+        browserSignIn: async () => ({
+          ...{ kind: 'needs_human', reason: 'Waiting for the sign-in.', action: 'Sign in.' },
+          url: 'https://openrouter.ai/auth',
+        }),
+        spawnJob: () => async (_home, name) => {
+          atSpawn.push({ name, did: [...world.did], on: world.on })
+          // The job takes longer than a call waits for it.
+          const { now } = Date
+          t.mock.method(Date, 'now', () => now() + 60_000)
+          return process.pid
+        },
+      }
+      const { said } = await pc.cli('setup', '--json')
+      assert.deepEqual(atSpawn, [{ name: 'start', did: [], on: false }], said)
+    },
+  )
 
 test('kovo up repairs a session.json that nobody can read, as before, and --force gets past it', async t => {
   for (const flags of [{}, { force: true }]) {

@@ -47,7 +47,7 @@ const HERE = {
 }
 
 /** The container of the server, as the CLI has Docker print it. */
-const serverRow = (home, image) => ({
+const serverRow = (home, image, Restarting) => ({
   ...{
     Id: 'kovoid',
     Name: '/kovo-kovo-1',
@@ -60,7 +60,7 @@ const serverRow = (home, image) => ({
     StartedAt: '2027-01-01T00:00:00Z',
     Restarts: 0,
     Running: true,
-    Restarting: false,
+    Restarting,
   },
   ...{ Mounts: [], Networks: {} },
 })
@@ -94,6 +94,8 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
     hash: 'older',
   }
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+  /** The older server refuses the database and ends, and Docker starts it again and again. */
+  const fails = () => docker.oldFails && docker.image !== DEFAULT_KOVO_IMAGE
   const labels = image =>
     JSON.stringify(image === pin.image && !docker.mislabeled ? pin.labels : before.labels)
   const runner = async (_command, args, options) => {
@@ -118,9 +120,14 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
     if (args[0] === 'ps' && args.includes(`label=com.docker.compose.service=kovo`))
       return ok('kovoid\n')
     if (args[0] === 'container' && args.at(-1) === 'kovoid')
-      return ok(JSON.stringify(serverRow(h.home, docker.image)))
+      return ok(JSON.stringify(serverRow(h.home, docker.image, fails())))
     if (args.includes('{{json .State}}'))
-      return ok('{"Running":true,"Restarting":false,"StartedAt":"2027-01-01T00:00:00Z"}\n')
+      return ok(
+        JSON.stringify({
+          ...{ Running: true, Restarting: fails() },
+          StartedAt: '2027-01-01T00:00:00Z',
+        }),
+      )
     if (args[0] === 'inspect')
       return ok(labels(args.at(-1) === 'kovoid' ? docker.image : args.at(-1)))
     return ok()
@@ -128,8 +135,7 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
   const host = {
     runner,
     request: async url => {
-      if (docker.oldFails && docker.image !== DEFAULT_KOVO_IMAGE)
-        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+      if (fails()) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
       return serverWith(() => docker.runs)(url)
     },
     readTextFile: path => {

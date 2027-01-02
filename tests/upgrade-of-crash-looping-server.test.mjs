@@ -65,7 +65,7 @@ for (const restarting of [true, false])
     await (restarting ? goesOn : isRefused)(commands)
   })
 
-test('setup asks about a silent server that runs, and about none that ends at each start or that has never been healthy since its start', async t => {
+test('setup asks about a silent server that runs, and about none that ends at each start or that is still at its start', async t => {
   const home = tempHome(t)
   const lines = { again: 'kovo setup --json', now: 'kovo setup --force --json' }
   const ask = (state, flags = {}) => {
@@ -73,18 +73,18 @@ test('setup asks about a silent server that runs, and about none that ends at ea
     return askBeforeNewServer(ctx, config, { json: true, ...flags }, lines)
   }
   const healthy = { ...RUNS, Health: { Status: 'healthy' } }
-  await assert.rejects(ask(healthy), error => {
-    assert.equal(error.status, 'needs_human')
-    assert.match(
-      error.message,
-      /could not check whether a scan .* runs since .*setup --force --json/,
-    )
-    return true
-  })
+  for (const state of [healthy, { ...RUNS, Health: { Status: 'unhealthy' } }])
+    await assert.rejects(ask(state), error => {
+      assert.equal(error.status, 'needs_human')
+      assert.match(
+        error.message,
+        /could not check whether a scan .* runs since .*setup --force --json/,
+      )
+      return true
+    })
   assert.deepEqual(await ask(healthy, { force: true }), [])
   // Right after a restart of the computer.
-  for (const Status of ['starting', 'unhealthy'])
-    assert.deepEqual(await ask({ ...RUNS, Health: { Status } }), [])
+  assert.deepEqual(await ask({ ...RUNS, Health: { Status: 'starting' } }), [])
   for (const state of [WAITS, NEVER_RAN]) assert.deepEqual(await ask(state), [])
   // The start repairs the Docker first, and then it looks again.
   const broken = () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' })

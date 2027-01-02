@@ -2,7 +2,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
-import { databaseWork, hasNotListened } from './server-refusal.mjs'
+import { databaseWork, isStillStarting } from './server-refusal.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { isScanAtWork } from './scan-record.mjs'
 import {
@@ -252,22 +252,27 @@ const changesDatabase = async (ctx, config) => ['at_work', 'tries_again'].includ
 
 /**
  * Does Docker show that a server which did not name its scans has none to cut off? It has no container that runs, and then another program
- * answers at its address; or the server has not begun its work. When Docker does not answer either, the start brings that back first,
- * and then it looks again. @param {StackConfig} config @param {Extract<ScansSeen, { checked: false }>} seen
+ * answers at its address; or the server is still at its start. Any other one that runs may have a scan, as for `kovo upgrade`. When
+ * Docker does not answer either, the start brings that back first, and then it looks again.
+ * @param {StackConfig} config @param {Extract<ScansSeen, { checked: false }>} seen
  */
-const hasNoScan = async (ctx, config, seen) =>
-  (await lookAtServer(ctx, config)).kind !== 'up' || (seen.look !== null && (await hasNotListened(ctx, config)))
+async function hasNoScan(ctx, config, seen) {
+  if ((await lookAtServer(ctx, config)).kind !== 'up') return true
+  return (await changesDatabase(ctx, config)) || (seen.look !== null && (await isStillStarting(ctx, config)))
+}
 
 /**
  * Before a start of Kovo puts a new server in the place of the one that runs: ask the user when that would cut off a scan, unless
  * `--force`. It asks as {@link refuseWhileScanning}, but a paused scan of an older server, which does not say whether its last work is
- * over, is kept: after a restart of the computer every scan is paused. The session in its container is the one that holds.
+ * over, is kept: after a restart of the computer every scan is paused. The session in its container is the one that holds. Where Kovo's
+ * own Docker is off, no server runs: the start brings that Docker back, and this call does not wait for it.
  * @param {object} ctx @param {StackConfig} config @param {{ dir?: string, json?: boolean, force?: boolean }} flags
  * @param {StartLines} lines @returns {Promise<import('./lab-news.mjs').LabNews[]>} what the answer says of the scans that stay
  * @typedef {{ again: string, now: string }} StartLines `again`: the command that goes on once the scan is over; `now`: the one that does
  *   not wait for that, and ends the scan
  */
 export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
+  if (await ownDockerOff(ctx, config.home)) return []
   const { bind, port } = readState(config.home)
   // The new server can get another address than the one that runs.
   const running = port ? { ...config, ...stackConnection({ bind, port }) } : config
