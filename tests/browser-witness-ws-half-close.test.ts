@@ -222,6 +222,7 @@ function judged(recorder: CrossSiteWireRecorder) {
   const deps: CrossSiteCswshDeps = {
     judge: evaluate => evaluate(),
     readbackOf: () => null,
+    mutationCanaries: [],
     windowBreach: () => null,
     roundTraffic: () => ({ kind: 'lossless', requests: [] }),
   }

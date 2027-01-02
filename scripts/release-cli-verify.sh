@@ -2,7 +2,8 @@
 # Everything a release checks about @kovo-sh/cli before `npm publish`. Shared by release.yml (`publish-cli`) and
 # release-rehearsal.yml (`cli-rehearsal`), so the rehearsal cannot drift from the release. Publishes nothing.
 #
-# It stamps the version into packages/cli/package.json of this checkout, as the release does.
+# It stamps the version and the commit of this checkout (`releaseCommit`) into packages/cli/package.json, as the release does. A final
+# release reuses the images of its last prerelease, so the CLI tells its own server from an earlier prerelease's by that commit.
 #
 # Usage: RELEASE_TAG=v0.8.0 IS_PRERELEASE=false PUBLISH_LATEST=true MINOR_TAG=0.8 bash scripts/release-cli-verify.sh --suite <test file>
 #   --suite <file>    required: the CLI contract suite to run first with `node --test` (no installed packages)
@@ -55,14 +56,21 @@ if ! node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(
   exit 1
 fi
 (cd packages/cli && npm version "$VERSION_NO_V" --no-git-tag-version --allow-same-version >/dev/null)
-RELEASE_TAG="$RELEASE_TAG" node --input-type=module -e '
+RELEASE_COMMIT="$(git rev-parse HEAD)"
+# Not `npm pkg set`, which also takes the empty `dependencies` out.
+node -e 'const fs=require("node:fs"),f="packages/cli/package.json",pkg=JSON.parse(fs.readFileSync(f,"utf8"))
+fs.writeFileSync(f,JSON.stringify({...pkg,releaseCommit:process.argv[1]},null,2)+"\n")' "$RELEASE_COMMIT"
+RELEASE_TAG="$RELEASE_TAG" RELEASE_COMMIT="$RELEASE_COMMIT" node --input-type=module -e '
   import { readFileSync } from "node:fs"
-  const { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE } = await import("./packages/cli/src/version.mjs")
+  const { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, PACKAGE_COMMIT } = await import("./packages/cli/src/version.mjs")
   const pkg = JSON.parse(readFileSync("packages/cli/package.json", "utf8"))
   const tag = process.env.RELEASE_TAG
   const fail = msg => { console.error(`::error::${msg}`); process.exit(1) }
   if (DEFAULT_IMAGE_TAG !== tag) fail(`DEFAULT_IMAGE_TAG ${DEFAULT_IMAGE_TAG} !== ${tag}`)
   if (CLI_VERSION !== pkg.version) fail("CLI_VERSION drifted from package.json")
+  const { RELEASE_COMMIT } = process.env
+  if (PACKAGE_COMMIT.kind !== "recorded") fail("package.json has no releaseCommit")
+  if (PACKAGE_COMMIT.commit !== RELEASE_COMMIT) fail(`releaseCommit ${PACKAGE_COMMIT.commit} is not the checkout ${RELEASE_COMMIT}`)
   if (DEFAULT_KOVO_IMAGE !== `ghcr.io/kovo-sh/kovo:${tag}`) fail("kovo image pin drifted")
   if (DEFAULT_WORKER_IMAGE !== `ghcr.io/kovo-sh/kovo-worker:${tag}`) fail("kovo-worker image pin drifted")
   for (const key of ["dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"]) {

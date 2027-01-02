@@ -229,7 +229,7 @@ describe('Root and worker doctrine', () => {
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
   test('both session heads carry the scoring objective as its own exact line', async t => {
     const { rt } = await realSwarmRuntime(t)
-    for (const kind of ['root', 'child_prover'] as const)
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const)
       assert.ok(buildWorkerSystemPrompt(rt, TARGET, kind).split('\n').includes(OBJECTIVE), kind)
   })
 

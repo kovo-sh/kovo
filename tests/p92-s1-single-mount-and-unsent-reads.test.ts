@@ -2,6 +2,7 @@
  * A route the source spells without its mount is no open work once it was sent under that mount, and the reads still unsent
  * are named to the Root (Rung 1, hermetic, `$0`). Each case where the two spellings may be separate routes keeps the row.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -29,7 +30,7 @@ function app() {
     onAnomaly: () => {},
   })
   let sent = 0
-  const openWork = () => rootOpenWorkOf(adapter.tally(), [], [])
+  const openWork = () => rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES)
   return {
     ledger,
     source: (op: string, handler: string) => {

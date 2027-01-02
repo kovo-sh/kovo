@@ -372,6 +372,14 @@ function planeMediaType(
   return (p.view.read(values[0]!).split(';', 1)[0] ?? '').trim().toLowerCase()
 }
 
+/** A wire-credited `403` (never a `401` login wall, an auth-sink redirect, a `404` or an envelope guess). */
+export function isCreditedForbidden(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return (
+    o.kind === 'denied' && o.outcome.kind === 'forbidden' && outcomeAdmits(o, 'denied', 'credit')
+  )
+}
+
 /** Response media type ({@link planeMediaType}). */
 export const responseMediaType = (p: FactEvidenceProjection, arm: CustodyArm): string | null =>
   planeMediaType(p, arm, 'response')

@@ -4,8 +4,8 @@
  * coding-prove wiring (registry route -> `settleRound` -> `projector/builders/field-scope-rls.ts` -> untouched kernel).
  *
  * TP: an objectId-free projection (suggestion list, GraphQL stats) of the host-minted canary `c` on an operation
- * distinct from the canonical read, bracketed by 2xx field redactions; a named cross-tenant `p_low` bracketed by
- * same-media 404 / 403 masks. A same-tenant 404 hides the record, not the field, and never confirms (c60-845739f7ed).
+ * distinct from the canonical read, bracketed by 2xx field redactions, for a peer or a named cross-tenant `p_low`. A 404 / 403
+ * refuses the record, not the field, and never confirms (c60-845739f7ed; FP-05 for another tenant).
  * R3-05 rejecting pins (0 FP): an unbracketed 404 (the canonical read turns 200 with `c` after a publish), a
  * cross-media-type edge 404, an alternate op that echoes `c`, a foreign-id attributed projection, a same-operation
  * projection, a delete between the privileged read and the 404 masks, a 410 mask and an undecoded JSON body.
@@ -189,8 +189,9 @@ describe('field_scope_rls W3B-1 kernel generalization', () => {
     assert.deepEqual(v.evidence.maskExchangeIds, ['x3', 'x5'])
   })
 
-  test('TP: a record hidden (404) from another tenant leaks c to it through a suggestion projection', () => {
-    const v = run(bracketed(hidden, 'carol'))
+  test('FP-05: a record hidden (404) from another tenant leaves the policy open; a nulled field confirms', () => {
+    assertRejected(run(bracketed(hidden, 'carol')), 'effect_policy_open')
+    const v = run(bracketed(redacted, 'carol'))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     assert.deepEqual(v.evidence.maskExchangeIds, ['x3', 'x5'])
   })
@@ -218,7 +219,7 @@ describe('field_scope_rls W3B-1 kernel generalization', () => {
     assertRejected(run([mint(), priv(), hidden(3), stats, hidden(5)]), 'mask_not_policy')
   })
 
-  test('TP: a named cross-tenant p_low whose own canonical replays stay denied reads c via an alternate op', () => {
+  test('TP: a named cross-tenant p_low whose canonical replays null the field reads c via an alternate op', () => {
     const denied = (seq: number) => arm(seq, 'carol', 'GET', DOC, 403, { error: 'forbidden' })
     const exp = arm(
       4,
@@ -229,7 +230,8 @@ describe('field_scope_rls W3B-1 kernel generalization', () => {
       { rows: [{ id: OBJ, notes: C }] },
       { id: 'bypass' },
     )
-    const v = run([mint(), priv(), denied(3), exp, denied(5)])
+    assertRejected(run([mint(), priv(), denied(3), exp, denied(5)]), 'effect_policy_open')
+    const v = run([mint(), priv(), redacted(3, 'carol'), exp, redacted(5, 'carol')])
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     assert.equal(v.evidence.lowActor, 'carol')
   })

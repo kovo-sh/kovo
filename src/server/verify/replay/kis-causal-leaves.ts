@@ -1,6 +1,6 @@
 /**
  * The leaf evidence a causal request carries beside its ledger, sanitized. A leaf that repeats a wire plane (a race slot's
- * request, a readback's document, a subscription target, a blind-exec plane) is a copy the kernel compares with the sealed
+ * request, a readback's document, a blind-exec plane) is a copy the kernel compares with the sealed
  * exchange, so an exact copy becomes that exchange's own sanitized plane, and a text that was no exact copy never becomes
  * one: replay may neither break an equality the live kernel read nor mint one it refused.
  *
@@ -13,10 +13,7 @@ import type {
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { MessageReceipt } from '../../kernel/causal/adapters/browser-message-parity.ts'
 import type {
-  EventPlaneEffectInput,
   MixedOpRaceEffectInput,
-  PlaneUnit,
-  PlaneWrite,
   RaceReadback,
   RaceRun,
   RaceSlot,
@@ -82,11 +79,6 @@ function requestPairsOf(arm: ArmPair | undefined): readonly PlanePair[] {
     [raw[0], sealed[0]],
     [raw[1], sealed[1]],
   ]
-}
-
-function targetPairsOf(arm: ArmPair | undefined): readonly PlanePair[] {
-  const [raw, sealed] = [arm?.raw.pathAndQuery, arm?.sealed.pathAndQuery]
-  return typeof raw === 'string' && typeof sealed === 'string' ? [[raw, sealed]] : []
 }
 
 /** A leaf record's `requestText`, copied off the exchange its `id` names. */
@@ -180,55 +172,6 @@ function sealInvariant(
       }
     default:
       return assertNever(inv, 'RaceInvariant')
-  }
-}
-
-// ---- stream_wire_event ----
-
-function sealUnit(u: PlaneUnit, seal: CausalLeafSeal): PlaneUnit {
-  switch (u.kind) {
-    case 'ws_frame':
-      return { ...u, data: seal.body(u.data) }
-    case 'sse_event':
-      return {
-        ...u,
-        data: seal.body(u.data),
-        eventType: seal.text(u.eventType),
-        eventId: u.eventId === null ? null : seal.text(u.eventId),
-      }
-    default:
-      return assertNever(u, 'PlaneUnit')
-  }
-}
-
-function sealStreamLeaves(
-  c: Family<'stream_wire_event'>,
-  arms: ArmsById,
-  seal: CausalLeafSeal,
-): Family<'stream_wire_event'> {
-  switch (c.kind) {
-    case 'async_poll':
-      return c
-    case 'event_plane': {
-      // The two targets are compared with each other too, so each is read against both subscriptions.
-      const targets = [c.controlCarrier, c.carrier].flatMap(id => targetPairsOf(arms.get(id)))
-      const stream = (s: EventPlaneEffectInput['probe']): EventPlaneEffectInput['probe'] => ({
-        ...s,
-        target: sealedCopy(s.target, targets, seal.url),
-        units: s.units.map(u => sealUnit(u, seal)),
-      })
-      const write = (w: PlaneWrite): PlaneWrite => sealRequestText(w, arms, seal)
-      const event = {
-        ...c.event,
-        victimWrite: write(c.event.victimWrite),
-        otherWrites: c.event.otherWrites.map(write),
-        probe: stream(c.event.probe),
-        control: stream(c.event.control),
-      }
-      return { ...c, event }
-    }
-    default:
-      return assertNever(c, 'StreamWireEventCausalRequest')
   }
 }
 
@@ -340,8 +283,7 @@ function sealBlindExec(
  * rewrites the copies, so no value in them is one the capsule keeps as it is.
  */
 export function wireCopyRecordsOf(c: KisCausalProofInput): readonly object[] {
-  if (c.family === 'mixed_op_race') return [c.race]
-  return c.family === 'stream_wire_event' && c.kind === 'event_plane' ? [c.event] : []
+  return c.family === 'mixed_op_race' ? [c.race] : []
 }
 
 /** What the leaves of one request are sanitized against. */
@@ -369,7 +311,6 @@ const LEAVES: {
       otherWrites: c.race.otherWrites.map(w => sealRequestText(w, arms, seal)),
     },
   }),
-  stream_wire_event: (c, { arms, seal }) => sealStreamLeaves(c, arms, seal),
   browser_exec: (c, { seal }) => ({
     ...c,
     sinkCustody: sanitizeSinkCustody(c.sinkCustody, seal.text),

@@ -69,16 +69,23 @@ test('maskField200To403 turns the same-tenant redaction TP into a round that nei
   assert.equal(isKernelRefutation(v.rejectedBy), false)
 })
 
-test('TP twin: a same-tenant 2xx redaction and a cross-tenant 403 beside the leaking list confirm', () => {
+test('TP twin: a 2xx redaction beside the leaking list confirms in either tenant; a cross-tenant 403 does not', () => {
   for (const id of [
     'fs403-same-tenant-field-null-summary-tp',
-    'fs403-cross-tenant-denied-summary-tp',
+    'fs403-cross-tenant-denied-summary-field-mask-tp',
   ]) {
     const pin = fieldScopePins.find(p => p.id === id)
     assert.ok(pin, id)
     const v = judge(pin.input)
     assert.equal(v.confirmed, true, `${id}: ${v.rejectedBy}`)
   }
+  const denied = fieldScopePins.find(
+    p => p.id === 'fs403-cross-tenant-denied-summary-record-denied-fp',
+  )
+  assert.ok(denied)
+  const v = judge(denied.input)
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 const SCRIPT = `const doc = id => '/api/records/' + id

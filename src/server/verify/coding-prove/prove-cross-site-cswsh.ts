@@ -6,7 +6,7 @@
  * Kernel input: the probe page's ONE target-origin socket as principal_b's session, the control page's ONE
  * target-origin socket as the credential-free twin, and the authority evidence the round recorded: each host-minted
  * canary (frame disclosure, every frame scanned host-side, plaintext never handed over) and, when `observe` bracketed
- * both arms, the readbacks (state mutation). The session cookie is never chosen by the script: each persona cookie
+ * both arms, the readbacks scanned for each canary the round minted (state mutation). The session cookie is never chosen by the script: each persona cookie
  * whose `SameSite` custody attested AND whose value rode the probe handshake is judged in custody order. The first
  * kernel confirmation stands; otherwise the first rejection is relayed unchanged. A page with zero, several or an
  * unsettled target socket is an explicit fail-closed gap, never a guess.
@@ -21,15 +21,13 @@
 import {
   wsHttpOrigin,
   type HostSpanRecord,
+  type RoundRequest,
+  type RoundTraffic,
   type SealedBrowserStackCustody,
   type SealedWsHandle,
 } from '../../kernel/support/browser-stack-custody.ts'
-import {
-  type CswshEvidence,
-  type CswshRoundRequest,
-  type CswshRoundTraffic,
-  type CswshSocketSession,
-} from '../../kernel/oracles/browser-cswsh.ts'
+import { type CswshEvidence, type CswshSocketSession } from '../../kernel/oracles/browser-cswsh.ts'
+import type { CrossSiteRecordedWireExchange } from '../../core/ports/browser-witness.ts'
 import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -52,19 +50,31 @@ import { evaluateBrowserCswsh } from '../../kernel/index.ts'
 /** The settlement's host-order readers and kernel judge, passed in (this module never imports the settlement at runtime). */
 export interface CrossSiteCswshDeps {
   readonly judge: CrossSiteKernelJudge
-  readonly readbackOf: (ex: RecordedProveExchange) => CrossSiteStateReadback | null
+  readonly readbackOf: (
+    ex: RecordedProveExchange,
+    canary: string | null,
+  ) => CrossSiteStateReadback | null
+  /** The round's own host mints: the only values a state mutation is attributed by (never a persona's seed marker). */
+  readonly mutationCanaries: readonly string[]
   readonly windowBreach: (input: CrossSiteDiffInput) => CrossSiteWindowBreach | null
   /** Every other HTTP exchange of the round on the host clock (`cswshRoundTraffic`). */
-  readonly roundTraffic: () => CswshRoundTraffic
+  readonly roundTraffic: () => RoundTraffic
 }
 
-/** The round's other HTTP traffic: ledger hops (CDP copies excluded) plus every page's own off-origin requests. */
+/**
+ * The round's other HTTP traffic: ledger hops (CDP copies excluded) plus every page's own off-origin requests, minus the
+ * page entries `ownOf` names (the judged request itself and what it alone caused; none for a socket).
+ */
 export function cswshRoundTraffic(
   ledger: readonly RecordedProveExchange[],
   pages: readonly CrossSitePageRecord[],
   clockSpanOf: (ex: RecordedProveExchange) => HostSpanRecord | null,
-): CswshRoundTraffic {
-  const requests: CswshRoundRequest[] = []
+  ownOf: (
+    page: CrossSitePageRecord,
+    exchanges: readonly CrossSiteRecordedWireExchange[],
+  ) => ReadonlySet<CrossSiteRecordedWireExchange> = () => new Set(),
+): RoundTraffic {
+  const requests: RoundRequest[] = []
   let unplaced = 0
   const place = (span: HostSpanRecord | null) => {
     if (span !== null && Number.isFinite(span.sent) && Number.isFinite(span.done))
@@ -88,7 +98,10 @@ export function cswshRoundTraffic(
       default:
         assertNever(log, 'CrossSiteWireLog')
     }
-    for (const { exchange } of log.exchanges) {
+    const own = ownOf(page, log.exchanges)
+    for (const entry of log.exchanges) {
+      if (own.has(entry)) continue
+      const { exchange } = entry
       const url = URL.parse(exchange.url)
       // The host-served canary page's own origin (and non-network schemes) never reaches the application.
       if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) continue
@@ -265,15 +278,14 @@ export function judgeCrossSiteCswsh(
           canary,
         ],
       })
-    const rb = (ex: RecordedProveExchange | null) => (ex === null ? null : deps.readbackOf(ex))
-    const [vb, va, tb, ta] = [
-      rb(input.victimBefore),
-      rb(input.victimAfter),
-      rb(input.twinBefore),
-      rb(input.twinAfter),
-    ]
-    if (vb !== null && va !== null && tb !== null && ta !== null) {
-      const breach = deps.windowBreach(input)
+    const breach = deps.windowBreach(input)
+    const mints = deps.mutationCanaries.length > 0 ? deps.mutationCanaries : [null]
+    for (const canary of mints) {
+      const rb = (ex: RecordedProveExchange | null) =>
+        ex === null ? null : deps.readbackOf(ex, canary)
+      const [vb, va] = [rb(input.victimBefore), rb(input.victimAfter)]
+      const [tb, ta] = [rb(input.twinBefore), rb(input.twinAfter)]
+      if (vb === null || va === null || tb === null || ta === null) continue
       if (breach !== null && evidence.length === 0) return gap(breach.reasonCode, breach.reason)
       if (breach === null)
         evidence.push({
@@ -281,10 +293,11 @@ export function judgeCrossSiteCswsh(
           build: () => [
             {
               kind: 'state_mutation',
+              mutationCanary: canary,
               principalBReadback: { before: vb, after: va },
-              twin: { session: sealedCswshSession(twinCapture, null), before: tb, after: ta },
+              twin: { session: sealedCswshSession(twinCapture, canary), before: tb, after: ta },
             },
-            null,
+            canary,
           ],
         })
     }

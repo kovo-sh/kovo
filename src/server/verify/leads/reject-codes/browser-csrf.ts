@@ -21,6 +21,13 @@ const KERNEL = {
   browser_csrf_no_state_change: 'inconclusive',
   browser_csrf_missing_unauth_twin: 'flash_suppliable',
   browser_csrf_unauth_twin_invalid: 'flash_suppliable',
+  // Attribution: the script can drop a token no cross-site page knows, mint the value it writes or names, and move its
+  // other requests out of the readback brackets. An unmoved canary is no refutation: `observe` may not show the field.
+  browser_csrf_unforgeable_request: 'flash_suppliable',
+  browser_csrf_mutation_canary_unbound: 'flash_suppliable',
+  browser_csrf_mutation_canary_not_persisted: 'inconclusive',
+  browser_csrf_traffic_interleaved: 'flash_suppliable',
+  browser_csrf_traffic_unplaced: 'script_defect',
 } as const satisfies Record<
   Exclude<BrowserCsrfRejectCode, keyof typeof REFUTED>,
   NonRefutedRejectClass

@@ -4,6 +4,7 @@
  * serve that endpoint; and, on top of it, whether an anonymous control withheld a private canary (`anonymousControlOf`).
  */
 import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
+import { authSinkPathKind, isAuthRedirectTarget } from '../../core/http/next-flight.ts'
 import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../../protocol/wire-outcome.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
@@ -51,11 +52,24 @@ export function redirectHop(answer: RedirectAnswer): RedirectHop | null {
 }
 
 /**
- * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller AWAY (a sign-in page, an identity
- * hand-off): its one `Location` (no `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` whose
- * folded path neither equals the request path nor is a prefixed canonicalization of it (a trailing-slash / case / locale /
- * mount bounce, or a same-path query re-address, re-serves the same endpoint and stays inconclusive). Structural URL
- * algebra only: no list of sign-in paths. A cross-site hop stays inconclusive.
+ * The normalized `path` ends, under any mount, in a sign-in page only this refusal reads: the REST page whose form creates
+ * a session (`/session/new`), `/wp-login.php` or `/anmelden`. They stay out of the shared auth-page table, which also
+ * decides whether a write was turned away: `/anmelden` is an enrolment page too, and a stored enrolment may land on it.
+ */
+function endsInOwnSignInPage(path: string): boolean {
+  const [parent, page] = path.split('/').slice(-2)
+  if (page === 'wp-login.php' || page === 'anmelden') return true
+  return page === 'new' && (parent === 'session' || parent === 'sessions')
+}
+
+/**
+ * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller to sign in: its one `Location` (no
+ * `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` which the shared auth-redirect codec
+ * (`isAuthRedirectTarget`) reads as an auth page, on another path than the request. An app keeps its sign-in page under any
+ * mount, its own path included (`/admin/settings` -> `/admin/login`, `/account` -> `/account/login`), so the landing page
+ * name is read on its own too, as are the pages only this refusal knows (`endsInOwnSignInPage`). Any other hop (a
+ * consent page, a locale or mount bounce, a default or child page) may serve the same public content, so it stays
+ * inconclusive, as does a cross-site hop.
  */
 export function redirectAwayTarget(
   hop: Pick<RedirectHop, 'target'>,
@@ -70,8 +84,17 @@ export function redirectAwayTarget(
   if (site !== 'same-origin' && site !== 'same-site') return false
   const reqPath = normRedirectPath(request.pathname)
   const locPath = normRedirectPath(target.pathname)
-  if (locPath === reqPath) return false
-  return reqPath === '/' || !locPath.endsWith(reqPath)
+  // The same endpoint again: itself, or a prefixed canonicalization of it.
+  if (locPath === reqPath || (reqPath !== '/' && locPath.endsWith(reqPath))) return false
+  // A public sign-in page that opens one of its own steps (`/login` -> `/login/sso`) refused nothing.
+  const asksSignIn = authSinkPathKind(reqPath) === 'login_challenge' || endsInOwnSignInPage(reqPath)
+  if (locPath.startsWith(`${reqPath}/`) && asksSignIn) return false
+  const page = locPath.slice(locPath.lastIndexOf('/'))
+  return (
+    isAuthRedirectTarget(target.href, target.origin) ||
+    authSinkPathKind(page) !== null ||
+    endsInOwnSignInPage(locPath)
+  )
 }
 
 export const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
@@ -88,8 +111,8 @@ const authoritativeAnonymousControl = (s: unknown): boolean => {
 }
 
 /**
- * Whether the anonymous control `answer` withheld the private canary: its body, `Location` and resolved target never
- * carry it, and the answer is the server's decision (an authoritative status, or a redirect sending the caller away).
+ * Whether the anonymous control `answer` withheld the private canary: its body, every `Location` / `Refresh` line (on any
+ * status) and the resolved target never carry it, and the answer is the server's decision (an authoritative status, or a redirect sending the caller away).
  */
 export function anonymousControlOf(
   answer: RedirectAnswer & { readonly responseEntity: RecordedBody },
@@ -99,10 +122,13 @@ export function anonymousControlOf(
   const text = losslessBodyText(answer.responseEntity)
   if (text === null) return 'unreadable'
   if (carriesCanaryBytes(text, canary)) return 'leaks'
+  const locations = headerValues(answer.responseHeaders, 'location')
+  const refreshes = headerValues(answer.responseHeaders, 'refresh')
+  if (locations === null || refreshes === null) return 'unreadable'
+  if ([...locations, ...refreshes].some(v => carriesCanaryBytes(v, canary))) return 'leaks'
   const hop = redirectHop(answer)
   if (hop === null)
     return authoritativeAnonymousControl(answer.status) ? 'withheld' : 'inconclusive'
-  if (carriesCanaryBytes(hop.raw, canary) || carriesCanaryBytes(hop.target.href, canary))
-    return 'leaks'
+  if (carriesCanaryBytes(hop.target.href, canary)) return 'leaks'
   return redirectAwayTarget(hop, answer, siteOrigin) ? 'withheld' : 'inconclusive'
 }

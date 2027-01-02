@@ -34,6 +34,7 @@ import type { PersonaTenancy } from '../../src/server/kernel/causal/neg-control.
 import type { SmallFieldDomain } from '../../src/server/kernel/causal/transition-value.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type {
+  BrowserCsrfInput,
   CsrfStateReadback,
   SealedBrowserStackCustody,
   SealedCdpWireExchange,
@@ -158,8 +159,8 @@ export interface BrowserCsrfRoundFacts {
     SealedCdpWireExchange,
     'sealed' | 'browserContextId' | 'initiatorOrigin' | 'requestHeaders' | 'attachedCookies'
   >
-  readonly beforeReadback: Omit<CsrfStateReadback, 'hostSpan'>
-  readonly afterReadback: Omit<CsrfStateReadback, 'hostSpan'>
+  readonly beforeReadback: Omit<CsrfStateReadback, 'hostSpan' | 'status'>
+  readonly afterReadback: Omit<CsrfStateReadback, 'hostSpan' | 'status'>
 }
 export interface BrowserCsrfWireFacts {
   readonly family: 'browser_csrf'
@@ -167,6 +168,11 @@ export interface BrowserCsrfWireFacts {
   readonly canaryOrigin: string
   readonly custody: SealedBrowserStackCustody
   readonly round: BrowserCsrfRoundFacts
+  /** What ties the state change to the request: the host's mint, its token scan and the round's other traffic. */
+  readonly attribution: Pick<
+    BrowserCsrfInput,
+    'mutationCanary' | 'priorTargetTokens' | 'roundTraffic'
+  >
   /** The identical request from a context holding no credential (`null`: the host ran no twin). */
   readonly unauthTwin: (BrowserCsrfRoundFacts & { readonly authenticated: boolean }) | null
 }

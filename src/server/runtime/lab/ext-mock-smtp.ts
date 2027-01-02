@@ -211,8 +211,14 @@ export class MockSmtpInbox {
     return { ring: this.#ring.snapshot(), protocolErrors: { ...this.#errors } }
   }
 
+  /** Counts a rejection. A mail refused for its size (`552`) is also a sensor gap: the target sent one that no record shows. */
   recordError(code: SmtpProtocolErrorCode): void {
     this.#errors[code] += 1
+    if (code === 'message_too_large') this.#recordLostDelivery()
+  }
+
+  #recordLostDelivery(): void {
+    this.#sensors.recordSensorGap(1, ['smtp_delivery'])
   }
 
   /** Host-only: {@link capture}s a mail of Kovo's own service. No client delivers it, so there is no peer. */
@@ -236,7 +242,9 @@ export class MockSmtpInbox {
     const bytes = Buffer.from(data.join(CRLF), 'utf8')
     const envelopeBytes = Buffer.byteLength(from) + Buffer.byteLength(to)
     const envelope = { mailFrom: from, rcptTo: [to] }
-    return this.capture(envelope, bytes, envelopeBytes, { kind: 'host_observer' })
+    const seq = this.capture(envelope, bytes, envelopeBytes, { kind: 'host_observer' })
+    if (seq === null) this.#recordLostDelivery()
+    return seq
   }
 
   /**

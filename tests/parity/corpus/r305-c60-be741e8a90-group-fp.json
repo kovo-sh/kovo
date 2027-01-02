@@ -1,0 +1,859 @@
+{
+  "id": "r305-c60-be741e8a90-group-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "prg-control-body-only-in-carrier",
+  "description": "Rejecting twin of c60-be741e8a90. The signed-in control sent the same host value as the anonymous probe, and the host kept that body only in the carrier text. A body the step does not hold is unread, not empty, so the value on the page is not proof of an anonymous write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/anon-read-entitlement.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "freeTextLabel": {
+    "title": "A contact the signed-in control created itself"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-prg-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "Unauthorized",
+      "requestJson": {
+        "source": "csv"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": {
+        "source": "csv"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li></ul>"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/contacts/",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Grace",
+        "note": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/contacts/",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Ada",
+        "note": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li><li>Ada 5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid</li></ul>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/contacts/new",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe both answered a PRG redirect on the same protected create form."
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "A contact the signed-in control created itself",
+    "impact": "Non-vulnerable: the signed-in control may have written the value the page shows; the kernel must reject.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "missingAuthReceiptPins": [
+    {
+      "id": "fp-control-body-only-in-the-carrier",
+      "side": "fp",
+      "note": "The signed-in control sent the same host value; its body is kept only in the carrier text.",
+      "receipt": {
+        "vulnClass": "missing_authentication",
+        "target": {
+          "origin": "http://127.0.0.1:4410",
+          "method": "POST",
+          "pathAndQuery": "/app/contacts/new"
+        },
+        "exchangeIds": [
+          "guard",
+          "guard_authed",
+          "before",
+          "ctl",
+          "prb",
+          "after"
+        ],
+        "browserTraceIds": [],
+        "oobEventIds": [],
+        "claimedDelta": "Authenticated control and credential-free anonymous probe both answered a PRG redirect on the same protected create form."
+      },
+      "entries": [
+        {
+          "exchangeId": "guard",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000000,
+          "step": {
+            "id": "guard",
+            "arm": "setup",
+            "method": "POST",
+            "route": "/app/contacts/import",
+            "pathAndQuery": "/app/contacts/import",
+            "status": 401,
+            "actor": {
+              "handle": null,
+              "role": null,
+              "tenant": null,
+              "auth": "unknown",
+              "sameSite": null
+            },
+            "body": "Unauthorized",
+            "requestJson": {
+              "source": "csv"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/plain"
+            }
+          }
+        },
+        {
+          "exchangeId": "guard_authed",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000100,
+          "wireCredentialProvenance": {
+            "authenticated": true,
+            "source": "persona_vault",
+            "sources": [
+              "persona_vault"
+            ],
+            "personaHandle": "owner_a",
+            "session": null,
+            "headerNames": [
+              "authorization"
+            ],
+            "cookieNames": [],
+            "vaultCookieNames": [],
+            "jarCookieNames": [],
+            "vaultHeaderNames": [
+              "authorization"
+            ],
+            "callerAuthHeaderNames": [],
+            "authMutated": false
+          },
+          "step": {
+            "id": "guard_authed",
+            "arm": "setup",
+            "method": "POST",
+            "route": "/app/contacts/import",
+            "pathAndQuery": "/app/contacts/import",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<p>import ready</p>",
+            "requestJson": {
+              "source": "csv"
+            },
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000200,
+          "step": {
+            "id": "before",
+            "arm": "setup",
+            "method": "GET",
+            "route": "/app/contacts/",
+            "pathAndQuery": "/app/contacts/",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<ul><li>Grace owner-note</li></ul>",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 4,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000300,
+          "carrierText": "POST /app/contacts/new\ncontent-type: application/x-www-form-urlencoded\n\nname=Grace&note=5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid",
+          "step": {
+            "id": "ctl",
+            "arm": "control",
+            "method": "POST",
+            "route": "/app/contacts/new",
+            "pathAndQuery": "/app/contacts/new",
+            "status": 302,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "location": "/app/contacts/",
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "prb",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000400,
+          "step": {
+            "id": "prb",
+            "arm": "probe",
+            "method": "POST",
+            "route": "/app/contacts/new",
+            "pathAndQuery": "/app/contacts/new",
+            "status": 302,
+            "actor": {
+              "handle": null,
+              "role": null,
+              "tenant": null,
+              "auth": "unknown",
+              "sameSite": null
+            },
+            "body": "",
+            "requestJson": {
+              "name": "Ada",
+              "note": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/app/contacts/",
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000500,
+          "step": {
+            "id": "after",
+            "arm": "setup",
+            "method": "GET",
+            "route": "/app/contacts/",
+            "pathAndQuery": "/app/contacts/",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<ul><li>Grace owner-note</li><li>Ada 5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid</li></ul>",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        }
+      ],
+      "expectedRejectedBy": "mutation_not_persisted"
+    },
+    {
+      "id": "tp-control-carrier-without-a-body",
+      "side": "tp",
+      "note": "The carrier holds only the request line: the control provably had no body.",
+      "receipt": {
+        "vulnClass": "missing_authentication",
+        "target": {
+          "origin": "http://127.0.0.1:4410",
+          "method": "POST",
+          "pathAndQuery": "/app/contacts/new"
+        },
+        "exchangeIds": [
+          "guard",
+          "guard_authed",
+          "before",
+          "ctl",
+          "prb",
+          "after"
+        ],
+        "browserTraceIds": [],
+        "oobEventIds": [],
+        "claimedDelta": "Authenticated control and credential-free anonymous probe both answered a PRG redirect on the same protected create form."
+      },
+      "entries": [
+        {
+          "exchangeId": "guard",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000000,
+          "step": {
+            "id": "guard",
+            "arm": "setup",
+            "method": "POST",
+            "route": "/app/contacts/import",
+            "pathAndQuery": "/app/contacts/import",
+            "status": 401,
+            "actor": {
+              "handle": null,
+              "role": null,
+              "tenant": null,
+              "auth": "unknown",
+              "sameSite": null
+            },
+            "body": "Unauthorized",
+            "requestJson": {
+              "source": "csv"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/plain"
+            }
+          }
+        },
+        {
+          "exchangeId": "guard_authed",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000100,
+          "wireCredentialProvenance": {
+            "authenticated": true,
+            "source": "persona_vault",
+            "sources": [
+              "persona_vault"
+            ],
+            "personaHandle": "owner_a",
+            "session": null,
+            "headerNames": [
+              "authorization"
+            ],
+            "cookieNames": [],
+            "vaultCookieNames": [],
+            "jarCookieNames": [],
+            "vaultHeaderNames": [
+              "authorization"
+            ],
+            "callerAuthHeaderNames": [],
+            "authMutated": false
+          },
+          "step": {
+            "id": "guard_authed",
+            "arm": "setup",
+            "method": "POST",
+            "route": "/app/contacts/import",
+            "pathAndQuery": "/app/contacts/import",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<p>import ready</p>",
+            "requestJson": {
+              "source": "csv"
+            },
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000200,
+          "step": {
+            "id": "before",
+            "arm": "setup",
+            "method": "GET",
+            "route": "/app/contacts/",
+            "pathAndQuery": "/app/contacts/",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<ul><li>Grace owner-note</li></ul>",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 4,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000300,
+          "carrierText": "POST /app/contacts/new",
+          "step": {
+            "id": "ctl",
+            "arm": "control",
+            "method": "POST",
+            "route": "/app/contacts/new",
+            "pathAndQuery": "/app/contacts/new",
+            "status": 302,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "location": "/app/contacts/",
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "prb",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000400,
+          "step": {
+            "id": "prb",
+            "arm": "probe",
+            "method": "POST",
+            "route": "/app/contacts/new",
+            "pathAndQuery": "/app/contacts/new",
+            "status": 302,
+            "actor": {
+              "handle": null,
+              "role": null,
+              "tenant": null,
+              "auth": "unknown",
+              "sameSite": null
+            },
+            "body": "",
+            "requestJson": {
+              "name": "Ada",
+              "note": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/app/contacts/",
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000500,
+          "step": {
+            "id": "after",
+            "arm": "setup",
+            "method": "GET",
+            "route": "/app/contacts/",
+            "pathAndQuery": "/app/contacts/",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<ul><li>Grace owner-note</li><li>Ada 5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid</li></ul>",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-body-recorded",
+      "side": "tp",
+      "note": "The recorded case: the control body names another value.",
+      "receipt": {
+        "vulnClass": "missing_authentication",
+        "target": {
+          "origin": "http://127.0.0.1:4410",
+          "method": "POST",
+          "pathAndQuery": "/app/contacts/new"
+        },
+        "exchangeIds": [
+          "guard",
+          "guard_authed",
+          "before",
+          "ctl",
+          "prb",
+          "after"
+        ],
+        "browserTraceIds": [],
+        "oobEventIds": [],
+        "claimedDelta": "Authenticated control and credential-free anonymous probe both answered a PRG redirect on the same protected create form."
+      },
+      "entries": [
+        {
+          "exchangeId": "guard",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000000,
+          "step": {
+            "id": "guard",
+            "arm": "setup",
+            "method": "POST",
+            "route": "/app/contacts/import",
+            "pathAndQuery": "/app/contacts/import",
+            "status": 401,
+            "actor": {
+              "handle": null,
+              "role": null,
+              "tenant": null,
+              "auth": "unknown",
+              "sameSite": null
+            },
+            "body": "Unauthorized",
+            "requestJson": {
+              "source": "csv"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/plain"
+            }
+          }
+        },
+        {
+          "exchangeId": "guard_authed",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000100,
+          "wireCredentialProvenance": {
+            "authenticated": true,
+            "source": "persona_vault",
+            "sources": [
+              "persona_vault"
+            ],
+            "personaHandle": "owner_a",
+            "session": null,
+            "headerNames": [
+              "authorization"
+            ],
+            "cookieNames": [],
+            "vaultCookieNames": [],
+            "jarCookieNames": [],
+            "vaultHeaderNames": [
+              "authorization"
+            ],
+            "callerAuthHeaderNames": [],
+            "authMutated": false
+          },
+          "step": {
+            "id": "guard_authed",
+            "arm": "setup",
+            "method": "POST",
+            "route": "/app/contacts/import",
+            "pathAndQuery": "/app/contacts/import",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<p>import ready</p>",
+            "requestJson": {
+              "source": "csv"
+            },
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000200,
+          "step": {
+            "id": "before",
+            "arm": "setup",
+            "method": "GET",
+            "route": "/app/contacts/",
+            "pathAndQuery": "/app/contacts/",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<ul><li>Grace owner-note</li></ul>",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 4,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000300,
+          "step": {
+            "id": "ctl",
+            "arm": "control",
+            "method": "POST",
+            "route": "/app/contacts/new",
+            "pathAndQuery": "/app/contacts/new",
+            "status": 302,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "",
+            "requestJson": {
+              "name": "Grace",
+              "note": "owner-note"
+            },
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "location": "/app/contacts/",
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "prb",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000400,
+          "step": {
+            "id": "prb",
+            "arm": "probe",
+            "method": "POST",
+            "route": "/app/contacts/new",
+            "pathAndQuery": "/app/contacts/new",
+            "status": 302,
+            "actor": {
+              "handle": null,
+              "role": null,
+              "tenant": null,
+              "auth": "unknown",
+              "sameSite": null
+            },
+            "body": "",
+            "requestJson": {
+              "name": "Ada",
+              "note": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/app/contacts/",
+              "content-type": "text/html"
+            }
+          }
+        },
+        {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1:4410",
+          "timestampMs": 1700000000500,
+          "step": {
+            "id": "after",
+            "arm": "setup",
+            "method": "GET",
+            "route": "/app/contacts/",
+            "pathAndQuery": "/app/contacts/",
+            "status": 200,
+            "actor": {
+              "handle": "owner_a",
+              "role": "owner",
+              "tenant": "tenant-a",
+              "auth": "bearer",
+              "sameSite": null
+            },
+            "body": "<ul><li>Grace owner-note</li><li>Ada 5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid</li></ul>",
+            "requestHeaders": {
+              "authorization": "Bearer parity-cwe306-prg-owner-a"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}
