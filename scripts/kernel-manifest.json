@@ -6715,6 +6715,7 @@
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
         "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt"
