@@ -19,10 +19,7 @@ import {
   CROSS_OP_FACTOR_GUARD_GAP,
 } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-import {
-  CROSS_USER_STORED_BROWSER_RECIPE,
-  QUEUED_JOB_RECIPE,
-} from '../src/server/verify/coding-prove/sdk-docs-recipes.ts'
+import { QUEUED_JOB_RECIPE } from '../src/server/verify/coding-prove/sdk-docs-recipes.ts'
 import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../src/server/run-safety-budgets.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -105,7 +102,20 @@ async function proveJob(t: TestContext, build: Build, script: string) {
 }
 
 const JOB = QUEUED_JOB_RECIPE.join('\n')
-const PROFILE = CROSS_USER_STORED_BROWSER_RECIPE.join('\n')
+/** The taught idiom as one script: the write in `kovo.probe`, the viewer's page opened in `{ observe }`. */
+const PROFILE = `const { owner: writer, peer: viewer } = kovo.users
+if (!writer || !viewer) throw new Error('needs two users')
+const nonce = kovo.mint('browserExecNonce')
+const bio = '<img src=x onerror="__kovoAttestExecution(\\'' + nonce + '\\')">'
+const view = async () => {
+  const page = await viewer.newPage() // opened inside the callback, so its requests belong to it
+  await page.goto('/profile')
+}
+await kovo.setup(async () => {
+  await writer.fetch('/profile') // both users read the clean page before the write
+  await viewer.fetch('/profile')
+})
+await kovo.probe(() => writer.fetch('/profile', { method: 'POST', json: { bio } }), { observe: view })`
 /** `script` with `from` (which must be there) replaced by `to`. */
 const swap = (script: string, from: string, to: string): string => {
   assert.ok(script.includes(from), from)
@@ -170,7 +180,7 @@ describe('1. cross-user stored browser execution', () => {
 
   const witnessed = "{ observe: view, witness: 'browser_exec' }"
   for (const [name, script] of [
-    ['the documented recipe', PROFILE],
+    ['the taught idiom', PROFILE],
     ['with its witness named', swap(PROFILE, '{ observe: view }', witnessed)],
   ] as const) {
     it(`${name} confirms on the vulnerable build`, async t => {
@@ -186,15 +196,13 @@ describe('1. cross-user stored browser execution', () => {
     })
   }
 
-  it('the mint page prints the recipe, and the browser page teaches it and points there', () => {
-    const mints = docOf('03-mint-and-handles.md')
-    assert.ok(mints.includes(PROFILE))
-    assert.match(flat(mints), /Never send `browserExecNonce` in `kovo\.setup`/)
+  it('the browser page teaches it and points to the one whole script', () => {
     const browser = flat(docOf('07-browser-playwright.md'))
     assert.match(browser, /carries `browserExecNonce` stays in `kovo\.probe`/)
     assert.match(browser, /\{ observe: view \}\)`, where `view` awaits `viewer\.newPage\(\)`/)
     assert.match(browser, /in `kovo\.setup` first; never send `browserExecNonce` there/)
-    assert.match(browser, /`03-mint-and-handles\.md`, "Stored payload, another user views it"/)
+    assert.match(browser, /`\/kovo-sdk\/oracles\/xss_stored\.md` \(`attested_visit`\)/)
+    assert.ok(!docOf('03-mint-and-handles.md').includes('xss_stored'), 'no second recipe')
   })
 })
 

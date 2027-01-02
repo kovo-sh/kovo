@@ -237,7 +237,11 @@ interface KovoSettleResult<R> {
 
 /** One \`loginAs\` external-flow step: a request the host sends (redirects followed in scope) and what it captures. */
 interface KovoLoginStep {
-  request: { method: string; url: string; headers?: Record<string, string>; body?: string }
+  request: {
+    method: string; url: string; headers?: Record<string, string>; query?: KovoHttpOptions['query']
+    /** One body carrier, encoded as in \`user.fetch\` with its Content-Type (\`body\`: text, URLSearchParams or JSON). */
+    json?: unknown; form?: KovoHttpOptions['form']; body?: KovoHttpOptions['body']
+  }
   capture?: KovoAuthCapture | readonly KovoAuthCapture[]
 }
 type KovoAuthCapture =

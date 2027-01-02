@@ -9,6 +9,7 @@ import { test } from 'node:test'
 
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { type SequentialDenialExchange, pairSequential } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -22,7 +23,10 @@ const owner = (over: Partial<SequentialDenialExchange> = {}): SequentialDenialEx
   status: 204,
   credKey: 'owner',
   tenant: 'acme',
-  requestHeaders: { 'content-type': 'application/json', authorization: 'Bearer owner-token' },
+  requestHeaders: sentHeadersOf({
+    'content-type': 'application/json',
+    authorization: 'Bearer owner-token',
+  }),
   requestBody: WRITE_BODY,
   responseHeaders: {},
   responseBody: '',
@@ -32,7 +36,10 @@ const member = (over: Partial<SequentialDenialExchange> = {}): SequentialDenialE
   owner({
     credKey: 'member',
     status: 403,
-    requestHeaders: { 'content-type': 'application/json', authorization: 'Bearer member-token' },
+    requestHeaders: sentHeadersOf({
+      'content-type': 'application/json',
+      authorization: 'Bearer member-token',
+    }),
     responseHeaders: JSON_HDR,
     responseBody: JSON.stringify({ error: 'forbidden' }),
     ...over,

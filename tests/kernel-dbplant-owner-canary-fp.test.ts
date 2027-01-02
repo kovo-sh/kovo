@@ -40,6 +40,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { custodyOrigin, custodySeedsOf } from './helpers/planted-seed-custody.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -168,7 +169,7 @@ function plantHost(origin: string, ids: readonly PersonaId[], custody = true) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `dbplant-owner:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex))
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

@@ -135,5 +135,5 @@ async function prepareExportedArtifactDownload(
     probe: at('probe'),
   }
   const arming = await armExportedArtifactCausal(core, state, claim)
-  return { kind: 'claimed', mode, probePath: claim.probe.path, arming }
+  return { kind: 'claimed', mode, probe: claim.probe, arming }
 }

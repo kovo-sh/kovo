@@ -31,6 +31,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { custodySeedRowsOf } from './helpers/planted-seed-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -472,7 +473,9 @@ function brokeredDeleteProveHost(t: TestContext, origin: string) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `seed-delete:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, { armIdentity: ex.armIdentity })
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), {
+        armIdentity: ex.armIdentity,
+      })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

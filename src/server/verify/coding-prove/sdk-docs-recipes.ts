@@ -4,23 +4,6 @@
  * confirms on the vulnerable build and rejects on the clean twin.
  */
 
-/** One user stores the payload, another user's page renders it (`xss_stored`). */
-export const CROSS_USER_STORED_BROWSER_RECIPE: readonly string[] = [
-  'const { owner: writer, peer: viewer } = kovo.users',
-  "if (!writer || !viewer) throw new Error('needs two users')",
-  "const nonce = kovo.mint('browserExecNonce')",
-  "const bio = '<img src=x onerror=\"__kovoAttestExecution(\\'' + nonce + '\\')\">'",
-  'const view = async () => {',
-  '  const page = await viewer.newPage() // opened inside the callback, so its requests belong to it',
-  "  await page.goto('/profile')",
-  '}',
-  'await kovo.setup(async () => {',
-  "  await writer.fetch('/profile') // both users read the clean page before the write",
-  "  await viewer.fetch('/profile')",
-  '})',
-  "await kovo.probe(() => writer.fetch('/profile', { method: 'POST', json: { bio } }), { observe: view })",
-]
-
 /** A list or search route has no object id: compare two roles of one tenant (`intra_tenant_rbac`). */
 export const LIST_ROLE_PROBE_RECIPE = `const { admin, anon } = kovo.users
 const lowest = kovo.users.all.find(u => u.tenant === admin?.tenant && u.id !== admin?.id)
@@ -52,6 +35,23 @@ export const QUEUED_JOB_RECIPE: readonly string[] = [
   '}',
   'await kovo.control(() => create(m.benign))',
   'await kovo.probe(() => create(m.expr), { observe: poll })',
+]
+
+/** One write through the app's own form, as two users, with the page's selector shorthands. */
+export const PAGE_FORM_WRITE_RECIPE: readonly string[] = [
+  'const viewer = outsider // the user under test',
+  'const save = async (page: KovoPage, title: string) => {',
+  "  await page.goto('/items/42/edit')",
+  "  await page.fill('input[name=title]', title)",
+  '  const [res] = await Promise.all([',
+  "    page.waitForResponse(r => r.request().method() === 'POST'),",
+  "    page.click('button[type=submit]'),",
+  '  ])',
+  '  return res',
+  '}',
+  "const observe = () => owner.fetch('/api/items/42')",
+  "await kovo.control(async () => save(await owner.newPage(), 'plain'), { observe })",
+  "await kovo.probe(async () => save(await viewer.newPage(), kovo.mint('mutationCanary')), { observe })",
 ]
 
 /** A form or CSRF-protected write: prerequisites in `kovo.setup`, one state-changing request per arm (`tenancy_canary`). */

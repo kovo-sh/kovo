@@ -16,6 +16,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const TENANT = 'org-a'
@@ -37,7 +38,7 @@ const hop = (
   status,
   credKey: who,
   tenant: TENANT,
-  requestHeaders: { accept: 'application/json', cookie: COOKIE[who] },
+  requestHeaders: sentHeadersOf({ accept: 'application/json', cookie: COOKIE[who] }),
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify(status === 200 ? { name: 'settings', plan: 'pro' } : { error: 'x' }),
   factLogSeq: seq,

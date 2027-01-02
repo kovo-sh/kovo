@@ -26,7 +26,8 @@ const PRE_KERNEL = { kind: 'pre_kernel', stage: 'oracle_unroutable' } as const
 const UNATTRIBUTED = { kind: 'unattributed', gap: 'no_recorded_exchange' } as const
 const verdictOf = (confirmed: boolean, reasonCode: string | null) => ({
   ...{ confirmed, oracle: 'tenancy_canary', reasonCode, failedStage: 'kernel_prove' },
-  ...{ findingId: confirmed ? 'finding' : null, witnessKind: null },
+  findingId: confirmed ? 'finding' : null,
+  reject: { witnessKind: null, factKind: null, errorClass: null, errorLine: null },
 })
 
 /** A run whose live seam settles one kernel verdict per attempt, then one rejection no kernel judged. */

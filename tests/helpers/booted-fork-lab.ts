@@ -169,12 +169,14 @@ interface BootedForkLabOptions {
   readonly liveJournal?: 'empty' | 'shows_input'
   /** `unreadable`: the engine fails every read of a copy's log. */
   readonly logs?: 'readable' | 'unreadable'
+  /** The test makes a sensor fail on purpose, so a degraded one does not fail it. */
+  readonly sensorFaults?: 'injected' | undefined
 }
 
 /** A booted lab over the scripted engine, and a prove host bound to its forks. */
 export async function bootedForkLab(t: TestContext, options: BootedForkLabOptions = {}) {
   const { swap = () => ({}), app: appSql = 'interpolated', liveJournal = 'empty' } = options
-  const { logs: logState = 'readable' } = options
+  const { logs: logState = 'readable', sensorFaults } = options
   const scratch = (): string => {
     const dir = mkdtempSync(join(tmpdir(), 'kfsm-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -328,6 +330,7 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
       ...{ kind: 'lab', origins: new Set([live.origin]), relay: 'bound' },
       targetContainers: () => new Set([PRIMARY.id]),
     }),
+    ...(sensorFaults && { sensorFaults }),
   })
   const count = (name: string): number => counters.get(name) ?? 0
   return { host, count, forks, liveHops }

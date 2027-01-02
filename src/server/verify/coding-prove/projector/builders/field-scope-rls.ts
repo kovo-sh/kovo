@@ -60,6 +60,7 @@ import {
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { type FieldScopeClaimGapFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { withSettledProbe } from '../../prove-receipt-probe.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { roundMembershipDecoys } from '../../prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from '../../oracle-spec-registry.ts'
@@ -95,7 +96,10 @@ export const settle: ProjectorSettle<FieldScopeEvidence> = ctx =>
 
 function settleFieldScope(ctx: ProjectorSettlementContext): RoundExecutionResult {
   const round = fieldScopeRoundOf(ctx)
-  return round.kind === 'settled' ? round.result : round.judge()
+  if (round.kind === 'settled') return round.result
+  const { state } = ctx
+  adjudicateRoundProbe(state, round.anonProbe, state.exchanges)
+  return round.judge()
 }
 
 /**

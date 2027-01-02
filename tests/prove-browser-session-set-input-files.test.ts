@@ -182,7 +182,8 @@ describe('live page setInputFiles (C107 W1)', () => {
   })
 
   it('malformed files fail closed as sandbox misuse before any browser step runs', async () => {
-    for (const files of [[], [{ name: 'a.txt', mimeType: 'text/plain', content: 'x' }], 'a.txt']) {
+    const legacy = { name: 'a.txt', mimeType: 'text/plain', content: 'x' }
+    for (const files of [[], [legacy], [{ ...legacy, encoding: 'utf8' }], 'a.txt']) {
       const { host, seen } = app()
       const out = await host.runProofScript({
         oracle: 'xss_stored',

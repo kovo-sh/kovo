@@ -59,6 +59,7 @@ import {
   wasSent,
   type SiblingPersona,
 } from './method-sibling-frontier.ts'
+import { sentPathOf } from './lead-wire-answer.ts'
 import { openWorkRowsOf } from './open-work-rows.ts'
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
@@ -700,7 +701,8 @@ export class RunSurfaceAdapter {
       authenticated,
       liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
     }
-    const out = this.ledger.recordExchange(sighting, hop?.formPairs)
+    const sentPath = hop === undefined ? null : sentPathOf(hop.wireRoute)
+    const out = this.ledger.recordExchange(sighting, hop?.formPairs, sentPath)
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     const { origin, operation } = identity
     this.sighted.set(s.exchangeId, {

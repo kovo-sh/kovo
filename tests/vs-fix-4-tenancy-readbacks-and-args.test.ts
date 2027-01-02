@@ -13,7 +13,7 @@ import { toAuthenticatedPersona } from '../src/server/verify/coding-prove/person
 import { resolveQueryDifferentialArms } from '../src/server/verify/coding-prove/prove-query-diff-arms.ts'
 import { selectPrivilegedControl } from '../src/server/verify/coding-prove/support/rbac-privileged-control.ts'
 import {
-  expectedRolesOf,
+  rejectedProofOutcome,
   type RecordedProveExchange,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { requestTargetsOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
@@ -272,7 +272,17 @@ describe('VS-FIX-4 compute_expr expected roles', () => {
       console: [],
       scrub: (t: string) => t,
     }
-    assert.deepEqual(expectedRolesOf('compute_expr', empty, undefined).missing, [])
-    assert.deepEqual(expectedRolesOf('compute_expr', empty, 'stored').missing, ['afterRead'])
+    const missingOf = (mode: { readonly mode?: string }) =>
+      rejectedProofOutcome({
+        round: 1,
+        round1: empty,
+        input: { oracle: 'compute_expr', script: '', ...mode },
+        result: { reasonCode: 'x' },
+        notes: new Map(),
+        onCounter: undefined,
+        detail: [],
+      }).expectedRoles?.missing
+    assert.deepEqual(missingOf({}), [])
+    assert.deepEqual(missingOf({ mode: 'stored' }), ['afterRead'])
   })
 })

@@ -19,6 +19,7 @@ import {
   startHttpFixture,
   withEnv,
 } from './v4-tier-helpers.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 type Ask = Pick<BrokerHttpRequest, 'origin' | 'pathAndQuery'> & Partial<BrokerHttpRequest>
 
@@ -209,7 +210,9 @@ test('a recorded exchange holds no cookie value, not even one the target echoes'
     pathAndQuery: '/1',
     session: 'scrub-jar',
   })
-  storage.recordExchange({ ...ex, runId, assignmentId, scopeRevision: 1, extent: 'whole' })
+  const reqHeaders = sentHeaderFields(ex.reqHeaders)
+  const ids = { runId, assignmentId, scopeRevision: 1 }
+  storage.recordExchange({ ...ex, reqHeaders, ...ids, extent: 'whole' })
   storage.flushNow()
   const rows = storage.client
     .prepare(

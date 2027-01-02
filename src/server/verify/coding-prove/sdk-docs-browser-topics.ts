@@ -4,7 +4,7 @@
  */
 import { REJECT_EXAMPLES } from './prove-reject-plain-text.ts'
 import { fence, memberOf, prose, routeOf } from './sdk-docs-page-kit.ts'
-import { CSRF_WRITE_SECTION } from './sdk-docs-recipes.ts'
+import { CSRF_WRITE_SECTION, PAGE_FORM_WRITE_RECIPE } from './sdk-docs-recipes.ts'
 
 export const domAndForms = (): readonly string[] =>
   prose(
@@ -51,7 +51,8 @@ export const browserPlaywright = (): readonly string[] =>
     "`keyboard.press`, `on('dialog' | 'console' | 'pageerror')` and `route(glob, handler)`. A response reads",
     '`status()`, `headers()`, `text()`,',
     '`json()` and `request()` (`url()`, `method()`, `postData()`, `postDataBuffer()`). Every page closes on round exit;',
-    '`user.pages()` lists the open ones.',
+    '`user.pages()` lists the open ones. The selector shorthands `page.fill(css, value)`, `click`, `textContent`,',
+    '`innerText`, `getAttribute` and `waitForSelector` act on the first match, as in Playwright.',
     '',
     ...fence(
       'const page = await owner.newPage()',
@@ -137,7 +138,7 @@ export const browserPlaywright = (): readonly string[] =>
     "inside `{ observe }`, optionally beside `{ witness: 'browser_exec' }`:",
     '`kovo.probe(() => writer.fetch(url, init), { observe: view })`, where `view` awaits `viewer.newPage()`, then',
     '`page.goto(url)`. Both users read the clean page in `kovo.setup` first; never send `browserExecNonce` there. Whole',
-    'script: `03-mint-and-handles.md`, "Stored payload, another user views it".',
+    'script: `/kovo-sdk/oracles/xss_stored.md` (`attested_visit`).',
     '',
     'When the write is an HTML form with a CSRF token, read the form in `kovo.setup`: a token read inside `kovo.probe`',
     'before the write rejects the round. This needs no `kovo.crossSite`. Whole script: `04-dom-and-forms.md`, "Stored',
@@ -188,6 +189,12 @@ export const browserPlaywright = (): readonly string[] =>
     '`route.fulfill` (`route_fulfill_forbidden`); a callback that sets no session rejects as `sso_no_session_swap`.',
     '',
     'Worked scripts: `/kovo-sdk/oracles/browser_sso.md`.',
+    '',
+    '## Minimal proof script: one form, two users',
+    '',
+    'The app renders the form and its hidden fields for each user; `owner` and `outsider` are bound as above:',
+    '',
+    ...fence(...PAGE_FORM_WRITE_RECIPE),
   )
 
 export const websockets = (): readonly string[] =>

@@ -25,6 +25,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -188,7 +189,7 @@ async function prove(
             ),
           }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), custody)
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

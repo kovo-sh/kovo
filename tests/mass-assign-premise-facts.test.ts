@@ -125,7 +125,7 @@ const brief = (o: ProofScriptOutcome) => JSON.stringify(o)
 
 const typedFactOf = (o: ProofScriptOutcome) => {
   const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
-  return witness === null || witness.kind === 'contract_slot' ? null : witness.fact
+  return witness !== null && 'fact' in witness ? witness.fact : null
 }
 
 /** The refused round names the slot with exactly these source states, in its typed facts and its hint. */

@@ -10,6 +10,7 @@ import {
   asRawCallerHeaders,
   type RawCallerHeaders,
   type ScrubbedOutboundHeaders,
+  sentHeaderFields,
 } from '../../core/http/header-planes.ts'
 import { headerCI, hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
 import type { WireRequestBody } from '../../core/http/wire-contracts.ts'
@@ -224,15 +225,12 @@ export function factWireRequestHeaders(
   callerHeaders: RawCallerHeaders,
   plane: ScrubbedOutboundHeaders<PersonaRoutingAttestation>,
 ): RawCallerHeaders {
-  const out = factRequestHeadersWithDeclaredRouting(
-    callerHeaders,
-    plane.headers,
-    plane.routingHeaders,
-  )
-  if (!hasParts(req) || wireMultipartBoundary(plane.headers) === null) return out
+  const sent = sentHeaderFields(plane.headers)
+  const out = factRequestHeadersWithDeclaredRouting(callerHeaders, sent, plane.routingHeaders)
+  if (!hasParts(req) || wireMultipartBoundary(sent) === null) return out
   const unframed = Object.entries(out).filter(([k]) => k.toLowerCase() !== 'content-type')
   return asRawCallerHeaders({
     ...Object.fromEntries(unframed),
-    'content-type': headerCI(plane.headers, 'content-type'),
+    'content-type': headerCI(sent, 'content-type'),
   })
 }

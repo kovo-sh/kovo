@@ -34,6 +34,7 @@ import { formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backen
 import { BoundedDockerStderr } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import type { Assignment, Run } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
 const executionSource = readFileSync(join(repoRoot, 'src/server/execution.ts'), 'utf8')
@@ -216,7 +217,7 @@ function makeExchange(): BrokerExchangeResult {
     personaHandle: 'user_a',
     status: 302,
     mediaType: 'text/html',
-    reqHeaders: brokerHeaderFields({}),
+    reqHeaders: sentHeadersOf({}),
     respHeaders: brokerHeaderFields({
       'content-type': 'text/html; charset=utf-8',
       location: '/login?next=%2Faccount',

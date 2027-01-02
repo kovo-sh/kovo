@@ -199,8 +199,13 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
 } satisfies { readonly [K in ForkSensorKey]: SeamCaseOf<K> }
 
 /** Run `seam`'s round on forks with `swap`'s ports; every hop of it must have stayed off the live target. */
-async function answerOf(t: TestContext, { round }: ForkSensorSeamCase, swap: Swap) {
-  const lab = await bootedForkLab(t, { swap })
+async function answerOf(
+  t: TestContext,
+  { round }: ForkSensorSeamCase,
+  swap: Swap,
+  sensorFaults?: 'injected',
+) {
+  const lab = await bootedForkLab(t, { swap, sensorFaults })
   const answers = await round(lab)
   assert.ok(lab.forks.length >= 1, 'the round ran on a fork')
   assert.deepEqual(lab.liveHops, [], 'no hop reached the live target')
@@ -214,7 +219,8 @@ describe('every sensor port of a launched fork, through a real forked round', ()
         test(`${key}: the prove host reads the fork's own port`, async t => {
           const own = await answerOf(t, seam, () => ({}))
           assert.equal(own.answers, seam.answers)
-          const swapped = await answerOf(t, seam, () => seam.swapped.port)
+          // The port carried instead may be one that cannot answer.
+          const swapped = await answerOf(t, seam, () => seam.swapped.port, 'injected')
           assert.equal(swapped.answers, seam.swapped.answers)
         })
         break
