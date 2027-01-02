@@ -29,6 +29,7 @@ import type { ConversationId, EntryId, StorageWrite } from '@earendil-works/pi-d
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { type HostRuntime, type HostTimer, liveHostRuntime } from '../core/fx/host-runtime.ts'
 import { type Option7TurnUsage } from '../core/usage/turn-usage.ts'
+import { clipHidden, hiddenText, type HiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher, type NamedSecret, type SecretMatcher } from '../redact.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { SQLITE_DEFAULT_BUSY_TIMEOUT_MS } from '../storage/store-session.ts'
@@ -148,8 +149,8 @@ export interface V9DurableTranscriptWriterOptions {
   readonly sessionId: string
   /** Named run secrets (persona tokens, vaulted keys) scrubbed from every persisted string. */
   readonly secrets?: readonly NamedSecret[]
-  /** Called at most once with a concise diagnostic when opening or writing the transcript fails. */
-  readonly onError?: (message: string) => void
+  /** Called at most once with a concise diagnostic, `secrets` hidden, when opening or writing the transcript fails. */
+  readonly onError?: (message: HiddenText) => void
   /** Clock + timer source of the batch window, the busy backoff and row stamps (default: `liveHostRuntime`). */
   readonly runtime?: HostRuntime
 }
@@ -196,8 +197,6 @@ function capJson(value: unknown, depth: number): unknown {
   return out
 }
 
-const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 240)
-
 /** The busy backoff is bounded by its own deadline, never cancelled. */
 const NEVER_ABORTED = new AbortController().signal
 
@@ -241,11 +240,14 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   const secrets = options.secrets ?? []
   // Compiled per use (cached while the list is unchanged): a login made during the run adds its secrets to the list.
   const matcher = (): SecretMatcher | undefined => secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
+  /** Hidden before it is cut: a secret cut in two is no longer recognized. Without a list only what looks like one is hidden. */
+  const errorMessage = (err: unknown): HiddenText =>
+    clipHidden(hideSecrets(err instanceof Error ? err.message : String(err), secrets), 240)
   let written = 0
   let recorded = 0
   let dropped = 0
   let state: WriterState = { phase: 'idle', failure: null }
-  const fail = (message: string): void => {
+  const fail = (message: HiddenText): void => {
     if (state.failure !== null) return
     state = { ...state, failure: message }
     try {
@@ -273,7 +275,10 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
       throw err
     }
   }
-  const opened: Promise<Opened | null> = open().catch(err => { fail(`could not open durable transcript: ${errorMessage(err)}`); return null })
+  const opened: Promise<Opened | null> = open().catch(err => {
+    fail(hiddenText`could not open durable transcript: ${errorMessage(err)}`)
+    return null
+  })
   let queue: Promise<unknown> = opened
 
   const clean = (value: string): string => capString(redactWithMatcher(value, matcher()))
@@ -333,8 +338,8 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
       if (res.stored < rows.length) throw new Error(`commit refused ${rows.length - res.stored} of ${rows.length} turns`)
     }).catch(err => {
       dropped += rows.length - stored
-      const span = `${rows[0]!.turnsExecuted}..${rows[rows.length - 1]!.turnsExecuted}`
-      fail(`could not persist turns ${span}: ${errorMessage(err)}`)
+      const span = hiddenText`${rows[0]!.turnsExecuted}..${rows[rows.length - 1]!.turnsExecuted}`
+      fail(hiddenText`could not persist turns ${span}: ${errorMessage(err)}`)
     })
   }
 
@@ -350,7 +355,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     try { model = buildMessages(record) } catch (err) {
       recorded += 1
       dropped += 1
-      fail(`could not encode turn ${record.turnsExecuted}: ${errorMessage(err)}`)
+      fail(hiddenText`could not encode turn ${record.turnsExecuted}: ${errorMessage(err)}`)
       return
     }
     if (!model) return
@@ -389,7 +394,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
       const done = flush().then(async () => {
         const handle = await opened
         await handle?.storage.close(BACKGROUND_CONTEXT)
-      }).catch(err => fail(`could not close durable transcript: ${errorMessage(err)}`))
+      }).catch(err => fail(hiddenText`could not close durable transcript: ${errorMessage(err)}`))
       state = { phase: 'closed', failure: state.failure, done }
       return done
     },

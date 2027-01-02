@@ -3,6 +3,7 @@
  * the backoff before a lone profile is sent the turn again, and the origins its cassette recorder may name.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { isRetryableErrorFrame } from '../runtime/llm/failure-policy.ts'
 import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
 import { defaultTransportRetryBaseMs } from '../runtime/llm/provider-core-options.ts'
@@ -59,7 +60,8 @@ export async function waitSingleProfileRetry(
   const waitMs = Math.max(0, Math.min(Math.max(backoffMs, hintedMs), deps.horizon.remainingMs()))
   if (retryAfterMs !== null) {
     try {
-      const message = `Option 7 v9 honoring Retry-After ${waitMs}ms on ${req.asset.assetId} turn ${req.turn}.`
+      const asset = hideSecrets(req.asset.assetId, [])
+      const message = hiddenText`Option 7 v9 honoring Retry-After ${waitMs}ms on ${asset} turn ${req.turn}.`
       deps.storage.event(deps.run.id, 'v9.option7.provider_retry_after', message, {
         assetId: req.asset.assetId,
         turn: req.turn,

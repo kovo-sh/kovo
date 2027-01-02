@@ -11,6 +11,7 @@
  */
 import { z } from 'zod'
 import { personaAuthKinds, personaPrivileges } from '../../../domain/persona.ts'
+import { hiddenText, type RunEventWriter } from '../../core/redact/hidden-text.ts'
 import type { SeedManifest as LabSeedManifest } from '../../runtime/lab/lab-seed-orchestrator.ts'
 import type { Store } from '../../store.ts'
 import {
@@ -91,16 +92,16 @@ export function projectSeedManifestIntake(manifest: LabSeedManifest): SeedManife
 
 /** Durably stamp the run's projected, canary-free seed manifest as a run event (before the run starts). */
 export function stampSeedManifestIntake(
-  storage: Pick<Store, 'event'>,
+  storage: RunEventWriter,
   runId: string,
   plane: SeedManifest,
 ): void {
   assertSeedManifestCanaryFree(JSON.stringify(plane), 'nothing stamped')
+  const counts = hiddenText`${plane.personas.length} personas, ${plane.objects.length} objects`
   storage.event(
     runId,
     SEED_MANIFEST_INTAKE_EVENT,
-    `Seed manifest intake (${plane.personas.length} personas, ${plane.objects.length} objects) at ` +
-      '/kovo-shared/seed-manifest.json',
+    hiddenText`Seed manifest intake (${counts}) at /kovo-shared/seed-manifest.json`,
     { manifest: plane },
   )
 }

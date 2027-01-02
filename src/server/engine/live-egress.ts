@@ -2,6 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
+import { hideSecrets } from '../core/redact/hidden-text.ts'
 import { tryStore } from '../core/fx/try-store.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
@@ -396,7 +397,7 @@ const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
   aborted: () => e.host.signal.aborted,
   emitQuarantined: (msg, detail) => {
     try {
-      e.host.storage.event(e.run.id, 'host.quarantined', msg, {
+      e.host.storage.event(e.run.id, 'host.quarantined', hideSecrets(msg, e.secrets), {
         assignmentId: e.assignmentId,
         ...detail,
       })

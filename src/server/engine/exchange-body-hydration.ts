@@ -14,6 +14,7 @@ import {
   type SealedBodyTruncationReason,
   type SealedStoredBodyRow,
 } from '../core/http/sealed-stored-body.ts'
+import { hiddenText, type HiddenText } from '../core/redact/hidden-text.ts'
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 
 /** One backfill row's catalog body input: the body text plus the response headers it rides with. */
@@ -52,11 +53,11 @@ export class BackfillBodyHydration {
     }
   }
 
-  emit(event: (kind: string, message: string, detail: Record<string, unknown>) => void): void {
+  emit(event: (kind: string, message: HiddenText, detail: Record<string, unknown>) => void): void {
     if (this.hydrated > 0) {
       event(
         'v9.worldstate.sealed_blob_hydrated',
-        `Backfill hydrated ${this.hydrated} hash-verified stored body blob(s).`,
+        hiddenText`Backfill hydrated ${this.hydrated} hash-verified stored body blob(s).`,
         { rows: this.hydrated, chars: this.hydratedChars },
       )
     }
@@ -65,7 +66,7 @@ export class BackfillBodyHydration {
       const rows = [...this.truncated.values()].reduce((a, b) => a + b, 0)
       event(
         'v9.worldstate.backfill_body_truncated',
-        `Backfill fed ${rows} stored body preview(s) marked ${BROKER_CUT_MARK_HEADER}: no verified whole body stored.`,
+        hiddenText`Backfill fed ${rows} stored body preview(s) marked ${BROKER_CUT_MARK_HEADER}: no verified whole body stored.`,
         { rows, reasons },
       )
     }

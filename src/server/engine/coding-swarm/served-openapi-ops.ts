@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import type { RunEventWriter } from '../../core/redact/hidden-text.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
   placeDeclaredRoute,
@@ -193,11 +194,10 @@ function admitServedSpec(
 }
 
 /** The two `Store` reads `projectSpecOpenapiRowsOf` needs (the project's stored specs + the run event log). */
-interface ProjectSpecOpenapiStore {
+interface ProjectSpecOpenapiStore extends RunEventWriter {
   listProjectSpecsFull(
     projectId: string,
   ): readonly Pick<ProjectSpec, 'id' | 'kind' | 'origin' | 'content'>[]
-  event(runId: string, kind: string, message: string, detail: Record<string, unknown>): unknown
 }
 
 /**

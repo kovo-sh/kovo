@@ -63,7 +63,8 @@ import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, PLANE_PERSONAS_FILE, publishPlanePersonas } from './seam-surface.ts'
-import { hideSecrets } from '../../core/redact/hidden-text.ts'
+import { clipHidden, hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
+import type { NamedSecret } from '../../redact.ts'
 import type { SavedResults } from '../../observability/loop-end.ts'
 import { openLoopTimeline, type LoopTimeline } from '../../observability/loop-timeline.ts'
 import {
@@ -368,7 +369,11 @@ function openSurfaceLedger({ seam, bump }: SeamBridgeState): RunSurfaceLedger {
 }
 
 /** Close-time hand-off: the ledger onto the run's durable store, BEFORE `closeRunSession` reads it. */
-function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): SavedResults {
+function saveSurfaceCheckpoint(
+  st: SeamBridgeState,
+  ledger: RunSurfaceLedger,
+  secrets: () => readonly NamedSecret[],
+): SavedResults {
   const { frontierStore } = st.seam
   if (frontierStore.kind === 'unbound') return { kind: 'unbound' }
   try {
@@ -379,10 +384,12 @@ function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): S
   } catch (err) {
     // Surfaced, never silent: the report then summarizes the run without this session's ledger.
     st.bump('surface.checkpoint_failed')
+    const text = err instanceof Error ? err.message : String(err)
+    const why = clipHidden(hideSecrets(text, secrets()), TURN_ERROR_REASON_MAX_CHARS)
     st.seam.storage.event(
       st.runId,
       'v9.option7.surface_checkpoint_failed',
-      `Surface ledger could not be persisted: ${seamFailureMessage(err)}`,
+      hiddenText`Surface ledger could not be persisted: ${why}`,
       { errorName: err instanceof Error ? err.name : typeof err },
     )
     return { kind: 'failed', error: err }
@@ -636,7 +643,9 @@ export function buildCodingSwarmRuntimeFromSeam(
         await transcript.close()
       } finally {
         // Durable run facts before any teardown join: a slow join (or a SIGTERM during it) never costs them.
-        loopTimeline.end.results(() => saveSurfaceCheckpoint(st, surfaceLedger))
+        loopTimeline.end.results(() =>
+          saveSurfaceCheckpoint(st, surfaceLedger, hostFacts.vaultSecrets),
+        )
         flushLlmTelemetry(st)
         await surface.drainCodeGraph() // aborts, then joins: no code-graph build writes into a plane being cleaned
         await disposeSeamWorkspace(workspace)

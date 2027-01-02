@@ -21,6 +21,7 @@ import {
 import {
   NOT_DISPOSABLE_TARGET, type DisposableTargetAttestation, type RunDisposableObjectPort,
 } from '../boundary/transport/run-disposable-objects.ts'
+import { clipHidden, hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
@@ -78,20 +79,21 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
     context: c ? { ...c, disposableTarget } : null, localLabAutoApproval: isLocalLabAutoApprovalOrigin(origin),
   })
   if (verdict.approved && !verdict.refusal && disposableTarget.kind === 'disposable_run_created') {
-    const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+    const preview = clipHidden(hideSecrets(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets), 400)
     host.storage.event(f.id, 'v9.local_lab_disposable_write_admitted',
-      `v9 local-lab explore write admitted on a run-created object: ${preview}`,
+      hiddenText`v9 local-lab explore write admitted on a run-created object: ${preview}`,
       { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
         collectionPath: redact(disposableTarget.collectionPath, secrets).slice(0, 512),
         createdByExchangeId: disposableTarget.createdByExchangeId })
   }
   if (!verdict.refusal) return verdict.approved ? STATE_CHANGE_APPROVED : tier3ApprovalRequired(origin, method, pathAndQuery, c)
   const worker = host.storage.worker(assignmentId)
-  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+  const preview = clipHidden(hideSecrets(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets), 400)
   if (worker) host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null,
     rationale: 'v9 local-lab shared explore hop state change', decision: 'denied', decidedBy: 'auto-review:local-lab',
     riskLevel: 'high', policyNote: `${verdict.refusal.code}: ${verdict.refusal.reason}`, secrets })
-  else host.storage.event(f.id, 'v9.state_change_denied', `v9 local-lab recon state change refused (${verdict.refusal.code}): ${preview}`,
+  else host.storage.event(f.id, 'v9.state_change_denied',
+    hiddenText`v9 local-lab recon state change refused (${verdict.refusal.code}): ${preview}`,
     { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
       reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode,
       detail: verdict.refusal.reason })
@@ -361,6 +363,8 @@ function sweepProofGap(
 
 export function createV9CoverageLedger(
   host: Pick<LiveRunGraph, 'storage' | 'recordCoverage'>, run: Run, assignmentId: string,
+  /** Read for each refused cell: the list of the session, which is kept current. */
+  secrets: readonly NamedSecret[],
 ): V9CoverageLedger {
   // Run-scoped (dropped with the session): bounded by approved origins x the finding-category taxonomy.
   const tallies = new Map<string, V9CandidateTally>()
@@ -383,7 +387,12 @@ export function createV9CoverageLedger(
       host.recordCoverage(run, assignmentId, entry)
       tallyOf(entry.origin, entry.category).cellRecorded = true
     } catch (err) {
-      try { host.storage.event(run.id, 'v9.option7.coverage_error', `v9 coverage cell rejected for ${entry.origin}: ${(err instanceof Error ? err.message : String(err)).slice(0, 240)}`, { origin: entry.origin, category: entry.category, status: entry.status }) } catch { /* ignore if closed */ }
+      const why = clipHidden(hideSecrets(err instanceof Error ? err.message : String(err), secrets), 240)
+      const message = hiddenText`v9 coverage cell rejected for ${hideSecrets(entry.origin, [])}: ${why}`
+      const { origin, category, status } = entry
+      try {
+        host.storage.event(run.id, 'v9.option7.coverage_error', message, { origin, category, status })
+      } catch { /* ignore if closed */ }
     }
   }
   return {

@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 
 export function failFs(
-  method: 'openSync' | 'lstatSync',
+  method: 'openSync' | 'lstatSync' | 'rmSync',
   code: 'EMFILE' | 'EIO',
   when: (path: string) => boolean,
 ): Disposable {

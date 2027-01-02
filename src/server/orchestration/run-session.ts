@@ -490,7 +490,7 @@ export function openRunSession(
     emit: (kind, outcome) =>
       storage.event(run.id, kind, 'Phase-0 captures joined the same-origin transcript.', outcome),
   })
-  const coverage = createV9CoverageLedger(graph, run, assignment.id)
+  const coverage = createV9CoverageLedger(graph, run, assignment.id, secrets)
   // Tier 2: committed Tier 1 confirmations suppress the pre-close wire selector's leads on their operation.
   // A resumed run's earlier sessions confirmed theirs too: read back from committed receipts and superseded leads.
   const priorConfirmed = priorConfirmedOperationsOf(storage, run.id)

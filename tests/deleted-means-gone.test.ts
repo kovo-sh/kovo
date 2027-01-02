@@ -29,6 +29,7 @@ import {
   projectReposDir,
   unlinkProjectMountedRepoLocked,
 } from '../src/server/remediation/github-repo-sync.ts'
+import { shownRunError } from '../src/server/orchestration/run-secrets.ts'
 import { syncLinkedReposAtScanStart } from '../src/server/remediation/scan-start-repo-sync.ts'
 import {
   Store,
@@ -249,6 +250,7 @@ test('a checkout that can be neither replaced nor put back is kept, until a late
         { id: run.id, projectId: project.id },
         {
           env: {},
+          shownError: (error, max) => shownRunError(store, store.run(run.id), error, max),
           hasCredential: () => true,
           syncOptions: options,
         },
@@ -312,7 +314,10 @@ test('a backup that could not be put back is named also when the run stops meanw
       syncLinkedReposAtScanStart(
         store,
         { id: run.id, projectId: project.id },
-        { env: {}, hasCredential: () => true, syncOptions: options, signal: stop.signal },
+        {
+          ...{ env: {}, hasCredential: () => true, syncOptions: options, signal: stop.signal },
+          shownError: (error, max) => shownRunError(store, store.run(run.id), error, max),
+        },
       ),
   )
   await assert.rejects(stopped, /run paused/)

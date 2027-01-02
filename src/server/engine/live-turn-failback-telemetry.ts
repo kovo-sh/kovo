@@ -6,7 +6,13 @@
  * turns those transitions into run events and trace counters; it holds no routing state and never touches prompt
  * messages or the KV prefix.
  */
-import type { Run, StorePart } from '../store.ts'
+import {
+  hiddenText,
+  type HiddenText,
+  hideSecrets,
+  type RunEventWriter,
+} from '../core/redact/hidden-text.ts'
+import type { Run } from '../store.ts'
 import { assertNever } from './coding-swarm/seam-contracts.ts'
 import type {
   ProviderFailbackDemotedLead,
@@ -29,8 +35,11 @@ interface FailbackTurnRef {
   readonly turn: number
 }
 
+const turnName = ({ asset, turn }: FailbackTurnRef): HiddenText =>
+  hiddenText`${hideSecrets(asset.assetId, [])} turn ${turn}`
+
 export interface FailbackTelemetrySink {
-  readonly storage: StorePart<'event'>
+  readonly storage: RunEventWriter
   readonly run: Pick<Run, 'id'>
   readonly bumpCounter: (key: string, detail: Readonly<Record<string, unknown>>) => void
 }
@@ -73,12 +82,14 @@ export function noteFailbackPinReleased(
   release: ProviderFailbackRelease | null,
 ): void {
   if (release === null) return
+  const from = hideSecrets(release.fromProfileId, [])
+  const to = hideSecrets(release.toProfileId, [])
+  const turn = turnName(ref)
   try {
     sink.storage.event(
       sink.run.id,
       RELEASED_EVENT,
-      `Option 7 v9 released the ${release.reason} fallback pin ${release.fromProfileId} -> ${release.toProfileId} ` +
-        `at ${ref.asset.assetId} turn ${ref.turn} (pinned ${release.pinAgeMs}ms).`,
+      hiddenText`Option 7 v9 released the ${release.reason} fallback pin ${from} -> ${to} at ${turn} (pinned ${release.pinAgeMs}ms).`,
       {
         assetId: ref.asset.assetId,
         turn: ref.turn,
@@ -102,12 +113,15 @@ export function notePinSaturationShift(
   shift: ProviderSaturationShift | null,
 ): void {
   if (shift === null) return
+  const from = hideSecrets(shift.fromProfileId, [])
+  const to = hideSecrets(shift.toProfileId, [])
+  const waited = hiddenText`waited ${shift.lastPermitWaitMs}ms, cold prefill ~${shift.estimatedColdPrefillMs}ms`
+  const turn = turnName(ref)
   try {
     sink.storage.event(
       sink.run.id,
       SATURATED_PIN_SHIFT_EVENT,
-      `Option 7 v9 moved ${ref.asset.assetId} turn ${ref.turn} off saturated ${shift.fromProfileId} -> ` +
-        `${shift.toProfileId} (waited ${shift.lastPermitWaitMs}ms, cold prefill ~${shift.estimatedColdPrefillMs}ms).`,
+      hiddenText`Option 7 v9 moved ${turn} off saturated ${from} -> ${to} (${waited}).`,
       { assetId: ref.asset.assetId, turn: ref.turn, ...shift },
     )
   } catch {
@@ -118,17 +132,17 @@ export function notePinSaturationShift(
 function describe(
   ev: ProviderFailbackEvent,
   ref: FailbackTurnRef,
-): readonly [string, string, Readonly<Record<string, unknown>>] {
+): readonly [string, HiddenText, Readonly<Record<string, unknown>>] {
+  const profile = hideSecrets(ev.profileId, [])
   const at = { assetId: ref.asset.assetId, turn: ref.turn, profileId: ev.profileId }
   switch (ev.kind) {
-    case 'demoted':
+    case 'demoted': {
+      const hold = hiddenText`${profile} (${ev.fault}) for ${ev.cooldownMs}ms (${ev.consecutiveFaults}`
       return [
         BACKOFF_EVENT,
         ev.sticky
-          ? `Option 7 v9 sticky-demoted flapping profile ${ev.profileId} (${ev.fault}) for ${ev.cooldownMs}ms ` +
-            `(${ev.consecutiveFaults} consecutive faults).`
-          : `Option 7 v9 demoted failing profile ${ev.profileId} (${ev.fault}) for ${ev.cooldownMs}ms ` +
-            `(${ev.consecutiveFaults} consecutive fault(s)).`,
+          ? hiddenText`Option 7 v9 sticky-demoted flapping profile ${hold} consecutive faults).`
+          : hiddenText`Option 7 v9 demoted failing profile ${hold} consecutive fault(s)).`,
         {
           ...at,
           failureKind: ev.fault,
@@ -138,10 +152,11 @@ function describe(
           stickyConsecutiveStalls: ev.stickyConsecutiveFaults,
         },
       ]
+    }
     case 'recovered':
       return [
         RECOVERED_EVENT,
-        `Option 7 v9 reset the failback backoff of recovered profile ${ev.profileId}.`,
+        hiddenText`Option 7 v9 reset the failback backoff of recovered profile ${profile}.`,
         {
           ...at,
           consecutiveStalls: 0,

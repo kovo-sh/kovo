@@ -35,6 +35,7 @@ import { roundCancelOf } from './seam-worker-identity.ts'
 import { grantProvePersonaAttestationsOf } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
+import { hiddenText } from '../../core/redact/hidden-text.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { isErr } from '../../core/fx/result.ts'
@@ -703,7 +704,7 @@ export function openSeamTranscriptWriter(
       seam.storage.event(
         runId,
         'v9.option7.transcript_error',
-        `Durable transcript degraded: ${message}`,
+        hiddenText`Durable transcript degraded: ${message}`,
         {
           sessionId: t.sessionId,
         },

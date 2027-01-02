@@ -4,6 +4,7 @@
  */
 import { and, eq, ne } from 'drizzle-orm'
 import { assetOriginForProject } from '../../../domain.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import {
   listProjectMountedRepos,
@@ -50,7 +51,7 @@ export function unlinkProjectRepoInStore(
   }
   const removedSpecsCount = purgeRepoDerivedSpecs(db, projectId, result.fullName)
   if (result.unlinked || removedSpecsCount > 0) {
-    db.event(null, 'repo.unlinked', `Unlinked repository ${result.fullName}.`, {
+    db.event(null, 'repo.unlinked', hiddenText`Unlinked repository ${hideSecrets(result.fullName, [])}.`, {
       projectId,
       repoSlug: result.fullName,
       removedSpecsCount,
@@ -119,7 +120,7 @@ export function updateProjectSpecInStore(
       throw new Error('Project spec not found.')
     }
 
-    db.event(null, 'spec.updated', `Updated project spec ${updated.name}.`, {
+    db.event(null, 'spec.updated', hiddenText`Updated project spec ${hideSecrets(updated.name, [])}.`, {
       projectId: project.id,
       specId: updated.id,
       kind: updated.kind,

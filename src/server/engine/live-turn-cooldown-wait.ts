@@ -15,12 +15,13 @@ import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { ProviderCircuitBreakerRouter } from '../runtime/llm/provider-circuit.ts'
 import { planSiblingCooldownWait } from '../runtime/llm/retry-backoff.ts'
-import type { Run, Store } from '../store.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
+import type { Run } from '../store.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
 import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 
 export interface CoolingSiblingWaitInput<T extends { readonly id: string }> {
-  readonly storage: Store
+  readonly storage: RunEventWriter
   readonly runtime: HostRuntime
   readonly run: Run
   readonly signal: AbortSignal
@@ -61,11 +62,13 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
   })
   if (plan === null) return null
   const { profileId, recoversInMs, waitMs } = plan
+  const cooling = hideSecrets(profileId, [])
+  const asset = hideSecrets(req.asset.assetId, [])
   try {
     input.storage.event(
       input.run.id,
       'v9.option7.provider_cooldown_wait',
-      `Option 7 v9 waiting ${waitMs}ms for cooling profile ${profileId} on ${req.asset.assetId} turn ${req.turn}.`,
+      hiddenText`Option 7 v9 waiting ${waitMs}ms for cooling profile ${cooling} on ${asset} turn ${req.turn}.`,
       {
         assetId: req.asset.assetId,
         turn: req.turn,

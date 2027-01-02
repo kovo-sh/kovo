@@ -21,7 +21,8 @@ import { registerRunDisposer } from '../run-disposers.ts'
 import { resolveRunWorkerConcurrency } from '../run-safety-budgets.ts'
 import { syncLinkedReposAtScanStart } from '../remediation/scan-start-repo-sync.ts'
 import type { ScanStartRepoSyncOutcome } from '../remediation/scan-start-repo-sync.ts'
-import type { Run, StorePart } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
+import { shownRunError } from './run-secrets.ts'
 import { parseEnvPhaseBConcurrencyOverride } from './assignments/exec-dispatch.ts'
 
 export {
@@ -33,8 +34,11 @@ export {
 } from '../run-safety-budgets.ts'
 export type { BoundedSettled, ResolvedRunWorkerConcurrency } from '../run-safety-budgets.ts'
 
-type ScanStartStore = Parameters<typeof syncLinkedReposAtScanStart>[0]
-type ScanStartRun = Parameters<typeof syncLinkedReposAtScanStart>[1]
+
+/** The sync of a run's linked repos, whose warnings never show what the run holds. */
+const syncLinkedRepos = (store: Store, run: Run, signal: AbortSignal): Promise<ScanStartRepoSyncOutcome> =>
+  syncLinkedReposAtScanStart(store, run, { signal, shownError: (error, max) => shownRunError(store, run, error, max) })
+
 /** Supervised spawner (`RunActor.spawn(...).promise`): resolves `undefined` when aborted, failed, or never started. */
 export type SpawnRepoSyncTask = (fn: (signal: AbortSignal) => Promise<ScanStartRepoSyncOutcome>) => Promise<ScanStartRepoSyncOutcome | undefined>
 
@@ -42,9 +46,9 @@ const prefetchedRepoSyncsByRun = new Map<string, Promise<ScanStartRepoSyncOutcom
 registerRunDisposer('startup-parallel:scan-start-repo-sync', runId => { prefetchedRepoSyncsByRun.delete(runId) })
 
 /** Start the scan-start linked-repo sync in the background (idempotent per run) so it overlaps persona auth. */
-export function prefetchScanStartRepoSync(store: ScanStartStore, run: ScanStartRun, spawn: SpawnRepoSyncTask): void {
+export function prefetchScanStartRepoSync(store: Store, run: Run, spawn: SpawnRepoSyncTask): void {
   if (prefetchedRepoSyncsByRun.has(run.id)) return
-  prefetchedRepoSyncsByRun.set(run.id, spawn(signal => syncLinkedReposAtScanStart(store, run, { signal })))
+  prefetchedRepoSyncsByRun.set(run.id, spawn(signal => syncLinkedRepos(store, run, signal)))
 }
 
 /**
@@ -53,14 +57,14 @@ export function prefetchScanStartRepoSync(store: ScanStartStore, run: ScanStartR
  * run never skips the sync.
  */
 export async function joinScanStartRepoSync(
-  store: ScanStartStore,
-  run: ScanStartRun,
+  store: Store,
+  run: Run,
   signal: AbortSignal,
 ): Promise<ScanStartRepoSyncOutcome> {
   const prefetched = prefetchedRepoSyncsByRun.get(run.id)
   prefetchedRepoSyncsByRun.delete(run.id)
   const outcome = prefetched ? await prefetched : undefined
-  return outcome ?? await syncLinkedReposAtScanStart(store, run, { signal })
+  return outcome ?? await syncLinkedRepos(store, run, signal)
 }
 
 /** Per-run memo: scope revision last resolved + the value this module persisted. */

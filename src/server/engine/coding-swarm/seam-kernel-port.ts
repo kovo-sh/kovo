@@ -106,6 +106,7 @@ import { seamLogsPort } from './seam-logs-port.ts'
 import { ForkBootMeter } from './fork-boot-meter.ts'
 import type { ForkWaitPort } from './fork-wait-stalls.ts'
 import { recordingForkUniverse } from './refused-write-lead.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { madeUpTwinRecorder, persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
 import { refusedExploreOutcome } from '../../verify/coding-prove/prove-explore-refused.ts'
 
@@ -586,7 +587,9 @@ export function createSeamKernelPort(
     outcome: ProofScriptOutcome,
   ): ProofScriptOutcome {
     st.bump('kernel.script_unroutable')
-    const message = `Proof-script oracle ${input.oracle} is not routable`
+    // The oracle is a word of the model.
+    const oracle = hideSecrets(input.oracle, st.seam.transcript?.secrets ?? [])
+    const message = hiddenText`Proof-script oracle ${oracle} is not routable`
     recordSeamEvent(st, 'kernel.script_unroutable', message, { oracle: input.oracle })
     return outcome
   }
