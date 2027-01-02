@@ -17,6 +17,7 @@ import { VM_MANIFESTS } from '../../packages/cli/src/runtime/vm-manifests.mjs'
 import { initialSetupState, saveSetupState } from '../../packages/cli/src/setup-state.mjs'
 import { materializeStack } from '../../packages/cli/src/stack.mjs'
 import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
+import { serverWith } from './silent-kovo.mjs'
 import { startForTest, UNTIL_THE_TEST_ENDS } from './spawn-async.ts'
 
 export const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -54,6 +55,7 @@ export const dockerIn = world => args => {
   if (args[0] === 'compose') {
     if (args.includes('version')) return ok('2.30.0')
     if (args.includes('-q')) return ok('kovo-kovo-1\n')
+    if (world.healthy && args.includes('/data/local-session')) return ok('c'.repeat(64))
     if (args.includes('down')) drop('kovo', 'Kovo stopped')
     if (args.includes('stop')) drop(args[args.indexOf('-p') + 1], 'the lab stopped')
     if (args.includes('up')) {
@@ -101,7 +103,7 @@ function endJobs(home) {
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
  * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
  * `world.lists`: what WSL answers instead of the list of the distros that run.
- * `world.healthy`: Kovo's server answers every request as a healthy one answers the look at its health.
+ * `world.healthy`: Kovo's server answers as a healthy one without a scan.
  * `world.noWsl`: WSL was removed from Windows, which still has the distro in its registry; its `wsl` only says how to install WSL.
  * `world.setup`: setup's ports that a test replaces.
  */
@@ -142,8 +144,8 @@ export function computer(t, platform, system) {
       readTextFile: () => {
         throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
       },
-      request: async () => {
-        if (world.healthy) return { status: 200, text: '{"status":"ok"}' }
+      request: async url => {
+        if (world.healthy) return serverWith(() => ({ openRuns: [] }))(url)
         throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
       },
       runner: world.runner,

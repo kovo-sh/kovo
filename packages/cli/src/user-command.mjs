@@ -95,6 +95,10 @@ export function printedCommand(program, args, ctx = THIS_COMPUTER) {
 /** A `kovo …` command to print ({@link printedCommand}). @param {string[]} args @param {{ platform: string }} [ctx] */
 export const kovoCommand = (args, ctx = THIS_COMPUTER) => printedCommand('kovo', args, ctx)
 
+/** The command that runs now, once more. @param {object} ctx @param {string} command @param {Record<string, any>} flags as typed */
+export const sameCommand = (ctx, command, flags) => kovoCommand([command, ...Object.entries(flags).flatMap(([flag, value]) =>
+  (value === undefined || value === false ? [] : [`--${flag}`, ...(value === true ? [] : [String(value)])]))], ctx)
+
 /** `~/rel` for a file under home (tilde stays unquoted), else the quoted absolute path. */
 function shownPath(home, file) {
   const rel = relative(home, file)

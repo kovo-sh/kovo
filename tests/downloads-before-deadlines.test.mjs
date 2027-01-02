@@ -20,6 +20,7 @@ import { harness } from './helpers/cli-setup-harness.ts'
 import { fakeRegistry } from './helpers/fake-registry.mjs'
 import { ENGINE_ROUTES, startsBuildGate, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { booted, MANIFEST } from './helpers/lab-supabase-booted.mjs'
+import { serverWith } from './helpers/silent-kovo.mjs'
 
 const DOWNLOAD_MS = 20 * 60_000
 const BASE_IMAGE = 'node:22-alpine'
@@ -195,7 +196,8 @@ test('a server that comes back after a long download has all its time to answer'
   }
   const ctx = {
     platform: 'linux',
-    env: {},
+    env: { KOVO_TOKEN: 'a'.repeat(64) },
+    request: serverWith(() => ({ openRuns: [] })),
     homedir: h.home,
     now: () => now,
     sleep: async ms => void (now += ms),

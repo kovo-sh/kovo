@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { refuseWhileScanning } from '../packages/cli/src/active-scans.mjs'
+import { askBeforeNewServer, refuseWhileScanning } from '../packages/cli/src/active-scans.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { sandboxUse } from '../packages/cli/src/sandbox-use.mjs'
 import { cmdBack } from '../packages/cli/src/stack-back.mjs'
@@ -64,6 +64,32 @@ for (const restarting of [true, false])
     const commands = checks(home, 'kovo', dockerWith(home, restarting ? WAITS : RUNS))
     await (restarting ? goesOn : isRefused)(commands)
   })
+
+test('setup asks about a silent server that runs, and about none that ends at each start or that has never been healthy since its start', async t => {
+  const home = tempHome(t)
+  const lines = { again: 'kovo setup --json', now: 'kovo setup --force --json' }
+  const ask = (state, flags = {}) => {
+    const { ctx, config } = computer(home, 'kovo', dockerWith(home, state), noAnswer('ECONNRESET'))
+    return askBeforeNewServer(ctx, config, { json: true, ...flags }, lines)
+  }
+  const healthy = { ...RUNS, Health: { Status: 'healthy' } }
+  await assert.rejects(ask(healthy), error => {
+    assert.equal(error.status, 'needs_human')
+    assert.match(
+      error.message,
+      /could not check whether a scan .* runs since .*setup --force --json/,
+    )
+    return true
+  })
+  assert.deepEqual(await ask(healthy, { force: true }), [])
+  // Right after a restart of the computer.
+  assert.deepEqual(await ask({ ...RUNS, Health: { Status: 'starting' } }), [])
+  for (const state of [WAITS, NEVER_RAN]) assert.deepEqual(await ask(state), [])
+  // The start repairs the Docker first, and then it looks again.
+  const broken = () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' })
+  const { ctx, config } = computer(home, 'kovo', broken, noAnswer('ECONNRESET'))
+  assert.deepEqual(await askBeforeNewServer(ctx, config, { json: true }, lines), [])
+})
 
 test('a silent server that says it changes its database has no scans, and kovo upgrade goes on with it', async t => {
   const home = tempHome(t)

@@ -2,8 +2,8 @@
 //
 // The commands and `startStack`. The files of the Kovo home are in `stack-files.mjs`, the engine and compose calls in
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
-import { existsSync } from 'node:fs'
-import { whyServerOff } from './active-scans.mjs'
+import { existsSync, readFileSync } from 'node:fs'
+import { askBeforeNewServer, whyServerOff } from './active-scans.mjs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { assertKnownRun, linkTerms, mintDashboardLink } from './dashboard-link.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
@@ -22,16 +22,16 @@ import { pullProxyImage, pullStackImages } from './stack-pull.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
+import { KOVO_SERVICE, LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
 import { hasCopyGate } from './lab-copy-gate.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
 import { hasNoStartRecord } from './lab-folders.mjs'
-import { emitWithNews } from './lab-news.mjs'
+import { emitWithNews, tellLabNews } from './lab-news.mjs'
 import { isStartedByUp, planOf } from './lab-now.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
-import { kovoCommand } from './user-command.mjs'
+import { kovoCommand, sameCommand } from './user-command.mjs'
 import { capital, CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   assertImagePin, assertServerPin, nearestImageWarning, errorFixes,
@@ -133,10 +133,34 @@ export async function recordServerPin(ctx, config, flags) {
   return { pinned: pin, running }
 }
 
-/** When it fails in an update, the labs are as before it. */
-export const startStack = (ctx, flags) => orLabsAsBefore(ctx, flags, () => startServer(ctx, flags))
+/**
+ * Would a start of the stack put a new server in the place of the one that runs? Compose goes by the hash of its settings, which it
+ * writes on the container. What the switch of the private copies changes, it learns only later ({@link settleCopies}).
+ */
+async function replacesServer(ctx, config) {
+  const format = '{{.State.Running}} {{index .Config.Labels "com.docker.compose.config-hash"}}'
+  const container = `${config.project}-${KOVO_SERVICE}-1`
+  const server = await runStackDocker(ctx, config, ['inspect', '--type', 'container', '--format', format, container])
+  const [running, hash] = String(server.stdout ?? '').trim().split(' ')
+  if (server.code !== 0 || running !== 'true') return false
+  const { pin } = stackPaths(config.home)
+  if (!existsSync(pin) || readFileSync(pin, 'utf8') !== renderPinFile(config)) return true
+  if (hasCopyGate(config.home) !== (ctx.env.KOVO_LAB_COPIES === '1')) return true
+  const next = await compose(ctx, config, ['config', '--hash', KOVO_SERVICE])
+  return String(next.stdout ?? '').trim() !== `${KOVO_SERVICE} ${hash}`
+}
 
-async function startServer(ctx, flags) {
+/** @param {{ dir?: string, json?: boolean, force?: boolean }} flags @returns {import('./active-scans.mjs').StartLines} */
+export const upLines = (ctx, flags) =>
+  ({ again: sameCommand(ctx, 'up', flags), now: sameCommand(ctx, 'up', { force: true, ...flags }) })
+
+/**
+ * When it fails in an update, the labs are as before it. A start that would cut off a scan asks first, and names `lines`.
+ * @param {import('./active-scans.mjs').StartLines} [lines] of the command that starts it, when that is not `kovo up`
+ */
+export const startStack = (ctx, flags, lines = upLines(ctx, flags)) => orLabsAsBefore(ctx, flags, () => startServer(ctx, flags, lines))
+
+async function startServer(ctx, flags, lines) {
   const home = resolveHome(ctx, flags.dir)
   const resolved = resolveStackConfig(ctx, home, flags, { forUp: true })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
@@ -156,6 +180,8 @@ async function startServer(ctx, flags) {
   await assertImagePin(ctx, config, flags)
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
+  // The download can take long: a scan can have started since the command looked first.
+  if (await replacesServer(ctx, config)) tellLabNews(ctx, await askBeforeNewServer(ctx, config, flags, lines))
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   await beforeNewServer(ctx, config, log)
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })

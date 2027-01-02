@@ -1,4 +1,5 @@
 // `kovo up`: start the stack, sign in, and bring back the labs that `kovo down` stopped or that run by halves.
+import { askBeforeNewServer } from './active-scans.mjs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
@@ -7,10 +8,10 @@ import { unreadWithoutFolder } from './lab-now.mjs'
 import { resolveHome } from './rpc.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { sandboxUse } from './sandbox-use.mjs'
-import { ServerMismatchError, serverMismatchEnvelope } from './server-pin.mjs'
+import { ServerMismatchError, serverMismatchEnvelope, serverOutdated } from './server-pin.mjs'
 import { jobDeps, settleOtherLabs, startStoppedLabs } from './setup-jobs.mjs'
 import { tellOff } from './labs-off.mjs'
-import { loginLocal, startStack } from './stack.mjs'
+import { loginLocal, startStack, upLines } from './stack.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
 import { repairState } from './state-repair.mjs'
 import { CliError, isQuestion } from './util.mjs'
@@ -50,6 +51,9 @@ export async function cmdUp(ctx, flags, overrides = {}) {
   if (repaired !== null && !flags.json) ctx.err(`[kovo] ${repaired}`)
   const planned = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
   const engineOf = () => (overrides.setup?.labEngine ?? labEngine)(ctx, planned.home, planned)
+  // Before a lab stops, which the scan can be at work on. `startStack` looks again, at the container too: a repaired file does not say
+  // which server runs.
+  if (repaired === null && serverOutdated(ctx, planned.home)) await askBeforeNewServer(ctx, planned, flags, upLines(ctx, flags))
   // Before anything else of Kovo starts, also when Docker was on.
   await holdAndTell(ctx, engineOf, planned.home)
   const folders = await closeFolders(ctx, flags)
@@ -110,6 +114,7 @@ function emitUp(ctx, summary) {
   }
   for (const lab of summary.labs) ctx.out(`  Lab        : ${lab} (starting again in the background)`)
   for (const { code, message } of summary.warnings) if (code.startsWith('lab_')) ctx.out(`  Lab        : ${message}`)
+  for (const { code, message } of summary.warnings) if (code === 'scans_kept') ctx.out(`  Scans      : ${message}`)
   ctx.out(`  Stack dir  : ${summary.dir}`)
   ctx.out('')
 }

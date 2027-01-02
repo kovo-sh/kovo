@@ -6,7 +6,8 @@
  *   - setup and `kovo lab boot` move a healthy server that is not the pin before they use it, once;
  *   - setup also moves one that an older CLI started in vain on the database of a newer server;
  *   - when the pinned image is refused, `remediation[].command` carries the command that fixes it;
- *   - a final release moves the server of a preview of its version, unless that is the very build it was promoted from.
+ *   - a final release moves the server of a preview of its version, unless that is the very build it was promoted from;
+ *   - a server with a scan at work is not replaced before the scan is over or the user says so, by whatever command.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -18,6 +19,7 @@ import {
   startStack,
   writeState,
 } from '../packages/cli/src/stack.mjs'
+import { cmdUp } from '../packages/cli/src/stack-up.mjs'
 import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import {
   DEFAULT_IMAGE_TAG,
@@ -26,6 +28,7 @@ import {
 } from '../packages/cli/src/version.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { releasedPackage } from './helpers/released-package.ts'
+import { serverWith } from './helpers/silent-kovo.mjs'
 
 const OLD_TAG = 'sha-a7af711'
 const OLD_REVISION = 'a7af711'.padEnd(40, '0')
@@ -66,6 +69,10 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
     ups: 0,
     mislabeled: false,
     oldFails: false,
+    /** What the server says of its scans. */
+    runs: { openRuns: [] },
+    /** The settings of the server that runs, as compose writes them on its container. */
+    hash: 'older',
   }
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   const labels = image =>
@@ -76,22 +83,26 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
     if (args[0] === 'compose') {
       if (args.includes('version')) return ok('v2.29.1\n')
       if (args.includes('ps')) return ok('kovoid\n')
+      const next = `${options.env.KOVO_IMAGE} ${options.env.KOVO_PORT}`.replace(' ', '|')
+      if (args.includes('--hash')) return ok(`kovo ${next}\n`)
       if (args.includes('up')) {
         docker.ups++
         docker.image = options.env.KOVO_IMAGE
+        docker.hash = next
       }
       return ok()
     }
+    if (args.some(arg => arg.includes('config-hash'))) return ok(`true ${docker.hash}\n`)
     if (args[0] === 'inspect')
       return ok(labels(args.at(-1) === 'kovoid' ? docker.image : args.at(-1)))
     return ok()
   }
   const host = {
     runner,
-    request: async () => {
+    request: async url => {
       if (docker.oldFails && docker.image !== DEFAULT_KOVO_IMAGE)
         throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
-      return { status: 200, headers: {}, text: 'ok' }
+      return serverWith(() => docker.runs)(url)
     },
     readTextFile: path => {
       throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
@@ -251,4 +262,97 @@ test('a final release moves the server of an earlier preview, and keeps the one 
     assert.equal(kept.envelope.status, 'lab_file_needed', kept.stdout)
     assert.equal(same.docker.ups, 0, `${command.join(' ')} leaves the build of this release alone`)
   }
+})
+
+const AT_WORK = { openRuns: [{ id: 'run-7', status: 'running' }] }
+const PAUSED = { id: 'run-8', status: 'paused' }
+const commandsOf = ({ envelope }) => envelope.remediation.map(fix => fix.command)
+
+/** The server is as it was, and the answer says why and what goes on. */
+function assertAsked(r, out, [again, now]) {
+  assert.equal(r.docker.ups, 0, out.stdout)
+  assert.equal(out.envelope.status, 'needs_human', out.stdout)
+  const { message } = out.envelope.data
+  assert.match(
+    message,
+    /^Kovo left its server as it is, because a scan is at work on it \(run-7\)\./,
+  )
+  const wait = 'kovo wait run-7 --json'
+  for (const command of [wait, again, now]) assert.ok(message.includes(`\`${command}\``), message)
+  assert.deepEqual(commandsOf(out), [wait, again, now])
+}
+
+test('setup does not replace an older server with a scan at work, and the same call goes on once the scan is over', async t => {
+  const r = await reinstalled(t)
+  const setup = (...more) => r.cli(['setup', '--json', ...more], { labBoot: labFileMissing })
+  // Of v0.0.6, which does not list its open scans, the newest ones tell.
+  for (const runs of [AT_WORK, { recentRuns: AT_WORK.openRuns }]) {
+    r.docker.runs = runs
+    const asked = await setup()
+    assertAsked(r, asked, ['kovo setup --json', 'kovo setup --force --json'])
+    assert.equal(asked.envelope.data.complete, false)
+  }
+  r.docker.runs = { openRuns: [] }
+  const over = await setup()
+  assert.equal(over.envelope.status, 'lab_file_needed', over.stdout)
+  assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 1])
+
+  const forced = await reinstalled(t)
+  forced.docker.runs = AT_WORK
+  const now = await forced.cli(['setup', '--force', '--json'], { labBoot: labFileMissing })
+  assert.equal(now.envelope.status, 'lab_file_needed', now.stdout)
+  assert.equal(forced.docker.ups, 1)
+})
+
+test('setup keeps a scan that only waits and says how to go on with it, also on v0.0.6, which cannot tell', async t => {
+  for (const runs of [
+    { openRuns: [{ ...PAUSED, sendsRequests: false }] },
+    { recentRuns: [PAUSED] },
+  ]) {
+    const r = await reinstalled(t)
+    r.docker.runs = runs
+    const out = await r.cli(['setup', '--json'], { labBoot: labFileMissing })
+    assert.equal(out.envelope.status, 'lab_file_needed', out.stdout)
+    assert.equal(r.docker.ups, 1)
+    assert.match(JSON.stringify(out.envelope.warnings), /kovo runs resume run-8/)
+  }
+})
+
+test('a scan that starts while setup downloads the new server is not cut off either', async t => {
+  const r = await reinstalled(t)
+  const loadImages = async () => void (r.docker.runs = AT_WORK)
+  const out = await r.cli(['setup', '--json'], { loadImages })
+  assertAsked(r, out, ['kovo setup --json', 'kovo setup --force --json'])
+})
+
+test('a lab boot leaves an older server with a scan at work alone, before it starts or stops anything', async t => {
+  const r = await reinstalled(t)
+  r.docker.runs = AT_WORK
+  const asked = await r.cli(['lab', 'boot', '--json'], { labBoot: () => assert.fail('a lab boot') })
+  assertAsked(r, asked, [`kovo lab boot --repo ${r.repo} --json`, 'kovo up --force --json'])
+  r.docker.runs = { openRuns: [] }
+  const over = await r.cli(['lab', 'boot', '--json'], { labBoot: labFileMissing })
+  assert.equal(over.envelope.status, 'lab_file_needed', over.stdout)
+  assert.equal(r.docker.ups, 1)
+})
+
+test('kovo up asks when it would replace the server, for an update or for other settings, and only then', async t => {
+  const r = await reinstalled(t)
+  const up = flags => cmdUp(r.ctx, { json: true, dir: r.home, ...flags }, { setup: r.setup })
+  const asks = now => error => {
+    assert.match(error.message, /a scan is at work on it \(run-7\)/)
+    assert.equal(error.status, 'needs_human')
+    assert.ok(error.message.includes(now), error.message)
+    return true
+  }
+  r.docker.runs = AT_WORK
+  r.ctx.stdout = () => {}
+  await assert.rejects(up({}), asks(`kovo up --force --json --dir ${r.home}`))
+  assert.equal(r.docker.ups, 0)
+  assert.equal(await up({ force: true }), 0)
+  assert.equal(r.docker.ups, 1)
+  // Compose leaves a server with the same settings as it is.
+  assert.equal(await up({}), 0)
+  await assert.rejects(up({ port: '8123' }), asks('--port 8123'))
+  assert.equal(r.docker.ups, 2)
 })

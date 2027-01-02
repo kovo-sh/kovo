@@ -261,6 +261,14 @@ test(
     assert.equal(again.status, 'ok', JSON.stringify(again))
     assert.deepEqual(databases(), { 'kovo.sqlite': old, [back.data.kept]: changed })
 
+    // This server cannot say whether a scan is at work, so a start that would replace it asks. One with the same settings does not.
+    const stays = startedAt()
+    assert.equal((await kovo('older', 'up')).status, 'ok')
+    const moved = await kovo('older', 'up', '--bind', '127.0.0.2')
+    assert.equal(moved.status, 'needs_human', JSON.stringify(moved))
+    assert.match(moved.remediation.at(-1).command, /\bkovo up --force .*--bind 127\.0\.0\.2/)
+    assert.equal(startedAt(), stays)
+
     // The command that the way back named for later, as the user's shell runs it.
     const [, remove] =
       /removes it for good, while Kovo runs: `([^`]+)`/.exec(back.data.message) ?? []

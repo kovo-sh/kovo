@@ -1,12 +1,20 @@
-// A Kovo whose server does not answer, on a computer with the Docker of the test: a stand-in, or a real one.
+// What Kovo's server says about its scans; and a Kovo whose server does not answer, on a computer with the Docker of the test: a stand-in, or a real one.
 import { refuseWhileScanning } from '../../packages/cli/src/active-scans.mjs'
 import { resolveStackConfig } from '../../packages/cli/src/stack.mjs'
 import { createContext } from '../../packages/cli/src/util.mjs'
+import { encodePayload } from '../../packages/cli/src/wire.mjs'
 
 export const COMMANDS = [
   { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', keeps: true },
   { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', keeps: false },
 ]
+
+/** A healthy server with these scans. @param {() => object} lists `openRuns`, or for one of v0.0.6 `recentRuns` alone */
+export const serverWith = lists => async url => {
+  const workspace = { projects: [], recentRuns: [], ...lists() }
+  const text = JSON.stringify(encodePayload({ result: workspace }).t)
+  return { status: 200, headers: {}, text: String(url).endsWith('/health') ? 'ok' : text }
+}
 
 export const noAnswer = code => async () => {
   throw Object.assign(new Error(code), { code })

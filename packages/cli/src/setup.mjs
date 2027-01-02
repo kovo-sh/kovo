@@ -501,7 +501,10 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     jobsMs = (jobsMs ?? 0) + tookMs
     lines.jobTook(jobsMs)
   }
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onNote: text => say(text), onJobEnded }
+  const local = {
+    ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onNote: text => say(text), onJobEnded,
+    force: flags.force === true,
+  }
   /** Tell the user at once, and again in this call's final message. */
   const say = text => {
     ctx.err(`[kovo] ${text}`)
@@ -1132,7 +1135,9 @@ function emitStart(emit, state, step, started) {
       const { status = 'error' } = started
       return emit(status, reason, stoppedData(state, { kind: 'run', step, command: STEP_COMMANDS[step] }), [
         ...started.fixes,
-        remediation(status === 'error' ? 'Retry starting Kovo' : 'Then go on with setup', STEP_COMMAND_RESUME),
+        ...(started.fixes.some(({ command }) => command === STEP_COMMAND_RESUME)
+          ? []
+          : [remediation(status === 'error' ? 'Retry starting Kovo' : 'Then go on with setup', STEP_COMMAND_RESUME)]),
       ])
     }
     default:

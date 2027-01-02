@@ -86,6 +86,7 @@ export async function signInOver(ctx, home, signal) {
  */
 export const nextCallFlags = flags => ({
   ...(flags['model-key'] || flags['found-key'] === 'no' || flags['model-provider'] ? { 'model-key': true } : {}),
+  ...(flags.force ? { force: true } : {}),
   ...(flags['browser-signin'] === undefined ? {} : { 'browser-signin': flags['browser-signin'] }),
   ...(flags['signin-code'] === undefined ? {} : { 'signin-code': '' }),
 })

@@ -42,6 +42,8 @@ import { assertNever, CliError } from './util.mjs'
  */
 
 export const SETUP_AGAIN = 'kovo setup --json'
+/** What setup names when a new server would cut off a scan. @type {import('./active-scans.mjs').StartLines} */
+export const SETUP_LINES = Object.freeze({ again: SETUP_AGAIN, now: 'kovo setup --force --json' })
 
 export const START_JOB = 'start'
 export const RUNTIME_JOB = 'runtime'
@@ -84,8 +86,7 @@ export function yesFor(ctx, home, repo) {
 export function keepYes(ctx, home, task) {
   const [name, now] = [labJobName(task.repo), ctx.now()]
   if (peekJob(home, name, now)?.kind === 'running') return ''
-  const named = Object.entries(bootFlags(task)).flatMap(([flag, value]) => [`--${flag}`, ...(value === true ? [] : [value])])
-  const command = kovoCommand(['lab', 'boot', '--repo', task.repo, ...named, '--same-app', '--json'], ctx)
+  const command = bootLine(ctx, task, ['--same-app'])
   const why = 'because it had to ask about another lab first'
   const reason = `Kovo did not start the lab of ${task.repo} yet, ${why}. Start it with \`${command}\`.`
   /** @type {import('./background-job.mjs').FinishedRecord} */
@@ -96,6 +97,12 @@ export function keepYes(ctx, home, task) {
   publishJob(home, name, record)
   nameEnd(ctx, home, endOf(name, record))
   return ` Kovo keeps the user's yes for the lab of ${task.repo}. After the answer, \`${command}\` starts that lab.`
+}
+
+/** The `kovo lab boot` of this start. @param {JobCtx} ctx @param {LabTask} task @param {string[]} [more] */
+export function bootLine(ctx, task, more = []) {
+  const named = Object.entries(bootFlags(task)).flatMap(([flag, value]) => [`--${flag}`, ...(value === true ? [] : [value])])
+  return kovoCommand(['lab', 'boot', '--repo', task.repo, ...named, ...more, '--json'], ctx)
 }
 
 /** The flags of `kovo lab boot` for this start, without the user's yes. @param {LabTask} task @returns {Record<string, string | true>} */

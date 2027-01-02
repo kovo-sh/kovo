@@ -1,6 +1,7 @@
 // @ts-check
 // Bringing back what a reboot, an update or `kovo down` took away: is Kovo's stack or the lab setup booted still live, and which
 // job (`setup-job-poll.mjs`) restores it. Also the warnings of a restore, which are told once.
+import { askBeforeNewServer } from './active-scans.mjs'
 import { markRead, peekJob, readJob, takeEnd } from './background-job.mjs'
 import { labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
@@ -13,16 +14,17 @@ import { whyHeld, whyNoBoot, whyOff, whyUnreadable } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { askedLater, jobReport, sayEnd, settleReport } from './reports.mjs'
-import { serverOutdated } from './server-pin.mjs'
+import { errorFixes, serverOutdated } from './server-pin.mjs'
 import {
-  appRepo, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
+  appRepo, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, SETUP_LINES, START_JOB, yesFor,
 } from './setup-job-poll.mjs'
 import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, labBootedAt, labProjectId, lastLabBoot } from './setup-state.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
+import { resolveStackConfig } from './stack-engine.mjs'
 import { startedEngine } from './stack-started.mjs'
-import { assertNever, lookAtState } from './util.mjs'
+import { assertNever, isQuestion, lookAtState } from './util.mjs'
 
 /**
  * @template {JobResult} [R=JobResult]
@@ -89,7 +91,8 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
   const start = async () => {
     // This one looks for itself. Why one failed is still told.
     await settleReport(local, home, jobReport(START_JOB), deps, async () => 'no')
-    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, whileRunning))
+    const task = { kind: /** @type {const} */ ('start'), ...(local.force ? { force: /** @type {const} */ (true) } : {}) }
+    const started = startRevival(await pollTask(local, home, task, deps, deadline, whileRunning))
     if (started.kind !== 'live') return started
     tell(started.note)
     return { kind: started.kind, lab: started.lab }
@@ -108,19 +111,23 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     sayEnd(local, home, START_JOB, tell)
     return { kind: 'live', lab }
   }
-  if (isFirst && job === null) return start()
-  // The step took that long.
-  if (isFirst && job?.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
   const recorded = labRecorded(state)
   const repo = appRepo(state)
   const jobRuns = repo !== null && labJobRunning(home, repo, local.now())
+  const isDamaged = lookAtState(home).kind === 'damaged'
+  const isOlder = !isDamaged && !jobRuns && serverOutdated(local, home)
+  const asks = isOlder ? await askForServer(local, home) : null
+  if (asks !== null) return asks
+  if (isFirst && job === null) return start()
+  // The step took that long.
+  if (isFirst && job?.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
   // The start job repairs it, or asks: until then nothing says where the server is.
-  if (lookAtState(home).kind === 'damaged') {
+  if (isDamaged) {
     announce('start')
     return start()
   }
   // The start job also moves the sandbox of an older Kovo to one that shares no folders (`sandbox-folders.mjs`).
-  const outdated = !jobRuns && (serverOutdated(local, home) || (await machineSetToShare(local, startedEngine(home))))
+  const outdated = isOlder || (!jobRuns && (await machineSetToShare(local, startedEngine(home))))
   const [health, proven] = await Promise.all([
     deps.checkHealth(local, localConnection(local, home)),
     recorded !== null && !jobRuns && !outdated ? deps.liveProof.holds(local, home, recorded) : false,
@@ -141,6 +148,21 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     }
   }
   return start()
+}
+
+/**
+ * What setup asks before the start job puts the server of this CLI in the place of an older one; null when no scan is in the way. Asked
+ * here anew by each call: the job would first stop a lab that the scan can be at work on, and its end could be read after the scan.
+ * @param {JobCtx} local @param {string} home @returns {Promise<JobError | null>}
+ */
+async function askForServer(local, home) {
+  try {
+    await askBeforeNewServer(local, resolveStackConfig(local, home), { json: true, force: local.force }, SETUP_LINES)
+    return null
+  } catch (error) {
+    if (!isQuestion(error)) throw error
+    return { kind: 'error', reason: error.message, status: 'needs_human', fixes: errorFixes(error) }
+  }
 }
 
 /** The repo setup booted a lab from (not a running URL), so reviving it probes the lab through the engine. @param {SetupState} state */

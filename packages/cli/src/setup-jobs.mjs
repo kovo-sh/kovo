@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import {
   awaitJob, detachedSpawner, JOB_SCHEMA, JOB_STARTING, peekJob, publishJob, readJob, startJob, takeJob,
 } from './background-job.mjs'
+import { askBeforeNewServer } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
@@ -48,7 +49,7 @@ import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { bootId } from './setup-host.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { dropOutdatedReady, dropQuestion, keptStart, labJobName, START_JOB } from './setup-job-poll.mjs'
+import { bootLine, dropOutdatedReady, dropQuestion, keptStart, labJobName, SETUP_LINES, START_JOB } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -87,11 +88,11 @@ export {
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
  *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress,
  *   onJobEnded?: import('./background-job.mjs').OnJobEnded, sameApp?: SameApp, onDatabaseWork?: (how: string | null) => void,
- *   onNote?: (sentence: string) => void }} JobCtx
+ *   onNote?: (sentence: string) => void, force?: boolean }} JobCtx
  *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job. `sameApp`: the user's yes, given to this
  *   very command, that the folder at the path of the lab is the lab's (`yesFor`). `onDatabaseWork`: see `followWork`.
- *   `onNote`: see `tellPast`
+ *   `onNote`: see `tellPast`. `force`: the user's yes, given to this very command, that a new server ends a scan at work
  * @typedef {import('./lab-folders.mjs').SameApp} SameApp
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./terminal-progress.mjs').Amount} Amount
@@ -106,10 +107,10 @@ export {
  * @typedef {({ kind: 'lab_boot', repo: string, source: BootSource, composeFile: string, service: string | null,
  *   port: number | null, projectId: string | null, learnBuildHosts: boolean, force: boolean,
  *   sameApp: SameApp | null } | { kind: 'lab_restore', repo: string, sameApp: SameApp | null }
- *   | { kind: 'start' } | { kind: 'runtime' } | { kind: 'labs' }) & { again?: true }} JobTask `runtime`: the Windows sandbox install (UAC
- *   dialog, WSL). `labs`: start each lab that waits at its turn (`startInTurn`).
- *   `again`: setup started this job again after one that was killed. `sameApp`: the user's yes to the folder, which only the start of the
- *   lab writes down (`beginStart`): until then the lab stays as it is
+ *   | { kind: 'start', force?: true } | { kind: 'runtime' } | { kind: 'labs' }) & { again?: true }} JobTask `runtime`: the Windows
+ *   sandbox install (UAC dialog, WSL). `labs`: start each lab that waits at its turn (`startInTurn`).
+ *   `again`: setup started this job again after one that was killed. `force`: as in {@link JobCtx}.
+ *   `sameApp`: the user's yes to the folder, which only the start of the lab writes down (`beginStart`): until then the lab stays as it is
  * @typedef {{ kind: 'ready', origin: string, note: string | null, past?: string, labNews?: import('./lab-news.mjs').LabNews[] }
  *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue, labNews?: import('./lab-news.mjs').LabNews[] }
  *   | JobError} StartResult `note`: what the user has to know of this start; `past`: that of it which no later
@@ -535,6 +536,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
     case 'lab_boot': {
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
+      // Before a lab stops, which the scan can be at work on. The start of the server looks again.
+      if (!off && serverOutdated(ctx, home)) {
+        const lines = { again: bootLine(ctx, task), now: 'kovo up --force --json' }
+        await askBeforeNewServer(ctx, resolveStackConfig(ctx, home), { json: true }, lines)
+      }
       // Before anything else of Kovo starts.
       await holdAndTell(ctx, () => deps.labEngine(ctx, home), home, labProjectName(task.repo))
       if (off || serverOutdated(ctx, home)) {
@@ -663,7 +669,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }
       const { config, note, leftAlone } = unchanged
         ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null, leftAlone: null }
-        : await deps.startStack(starting, { json: true })
+        : await deps.startStack(starting, { json: true, force: task.force === true }, SETUP_LINES)
       // The owner session of the server running now (a reset or engine switch may have removed session.json).
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })

@@ -42,7 +42,10 @@ function refusalIn(log) {
   return null
 }
 
-/** @returns {Promise<{ Running: boolean, Restarting: boolean, StartedAt: string } | null>} null: Docker did not say */
+/**
+ * @returns {Promise<{ Running: boolean, Restarting: boolean, StartedAt: string, Health?: { Status: string } } | null>} null: Docker did not
+ *   say
+ */
 async function serverState(ctx, config) {
   const res = await runStackDocker(ctx, config, ['inspect', '--format', '{{json .State}}', '--type', 'container', serverContainer(config)])
   if (res.code !== 0) return null
@@ -53,6 +56,12 @@ async function serverState(ctx, config) {
     return null
   }
 }
+
+/**
+ * Has the health check of its image not passed once since the server started, as right after a restart of the computer? Then it has begun
+ * no scan. @param {object} ctx @param {StackConfig} config
+ */
+export const isStillStarting = async (ctx, config) => (await serverState(ctx, config))?.Health?.Status === 'starting'
 
 /** Has the server ended since a command started it, so that Docker started it again by itself? null: Docker did not say */
 async function hasRestarted(ctx, config) {
