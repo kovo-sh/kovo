@@ -115,7 +115,10 @@ for (const { name, round, script, rejectedFirst, settled } of CASES)
     })
 
     test('TP twin: a rejected token sent first does not hide the signed-out request', async () => {
-      const { out, counters, why } = await prove({ ...round, script: script(rejectedFirst.first, rejectedFirst.last) })
+      const { out, counters, why } = await prove({
+        ...round,
+        script: script(rejectedFirst.first, rejectedFirst.last),
+      })
       assert.equal(out.confirmed, true, why)
       assert.ok((counters[settled] ?? 0) > 0, why)
     })
