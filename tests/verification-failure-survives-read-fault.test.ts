@@ -65,10 +65,10 @@ async function failVerification(
 
 test('a read fault after a failed verification does not drop the failure', async t => {
   const { worker, events } = await failVerification(t, (store, _runId, workerId) => {
-    const read = store.worker.bind(store)
-    store.worker = id => {
+    const read = store.findWorker.bind(store)
+    store.findWorker = id => {
       if (id !== workerId) return read(id)
-      store.worker = read // the fault is transient: the next read answers
+      store.findWorker = read // the fault is transient: the next read answers
       throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })
     }
   })

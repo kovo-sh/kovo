@@ -7,9 +7,8 @@ import { join } from 'node:path'
 import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { isFixTrial } from '../../domain.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
-import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
-import type { Assignment, Run, Store } from '../store.ts'
+import type { Run, Store } from '../store.ts'
 import { resolveV9RepoDir } from '../engine/multirepo-layout.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { BrokerDenied, type Grant } from '../boundary/transport/broker.ts'
@@ -176,22 +175,15 @@ export function requireRunIntake(storage: Store, run: Run): void {
   requireRunSource(storage, run.projectId)
 }
 
-/** Only a typed missing-row lookup proves the run or assignment is gone; any other read fault says nothing about it. */
-function isMissingRow(error: unknown): boolean {
-  return error instanceof RunNotFoundError || error instanceof AssignmentNotFoundError
-}
-
 /** Whether the job may still act. A storage read fault (e.g. `SQLITE_BUSY`) is thrown, never read as a revocation. */
 export function authorize(ctx: ExecutionContext, job: Active): boolean {
-  let current: Assignment
-  let run: Run
-  try {
-    current = ctx.storage.worker(job.assignment.id)
-    run = ctx.storage.run(current.runId)
-  } catch (error) {
-    if (isMissingRow(error)) return false
-    throw error
-  }
+  // Gone with its run or alone: either way nothing is left to act for.
+  const worker = ctx.storage.findWorker(job.assignment.id)
+  if (!worker.ok) return false
+  const current = worker.value
+  const found = ctx.storage.findRun(current.runId)
+  if (!found.ok) return false
+  const run = found.value
   if (current.lease !== job.assignment.lease) return false
   if (!['running', 'waiting_approval'].includes(current.status)) return false
   if (isFixTrial(current.phase)) {
@@ -218,17 +210,13 @@ export function currentCoordinator(
   task: CoordinatorTask,
 ): boolean {
   if (task.controller.signal.aborted) return false
-  try {
-    const run = ctx.storage.run(runId)
-    return (
-      run.status === 'running' &&
-      run.goalRevision === task.goalRevision &&
-      (task.scopeRevision === undefined || run.scopeRevision === task.scopeRevision)
-    )
-  } catch (error) {
-    if (isMissingRow(error)) return false
-    throw error
-  }
+  const run = ctx.storage.findRun(runId)
+  return (
+    run.ok &&
+    run.value.status === 'running' &&
+    run.value.goalRevision === task.goalRevision &&
+    (task.scopeRevision === undefined || run.value.scopeRevision === task.scopeRevision)
+  )
 }
 
 /** Tier-3 state-change approver bound into a worker grant (`R3-03` single-use fingerprint / local-lab). */

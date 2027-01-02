@@ -57,20 +57,14 @@ export function scheduleFinalReport(ctx: ExecutionContext, run: Run): void {
       drain: (runId, signal) => ctx.drainPendingOob(runId, {}, signal),
       spawn: (label, fn) => ctx.spawnRunTask(run.id, label, fn),
       onFinalized: finalizedRunId => {
-        try {
-          const current = ctx.storage.run(finalizedRunId)
-          if (current.status === 'complete' || current.phase === 'complete') {
-            evictCapabilityVault(ctx, finalizedRunId)
-            queueMicrotask(() => {
-              ctx.scheduleRunDisposal(finalizedRunId, 'completed', 'final report written')
-            })
-          }
-        } catch {
-          evictCapabilityVault(ctx, finalizedRunId)
-          queueMicrotask(() => {
-            ctx.scheduleRunDisposal(finalizedRunId, 'completed', 'final report written')
-          })
-        }
+        // A failed read is thrown and reported: the run may go on, and the next wake disposes of one that is over.
+        const current = ctx.storage.findRun(finalizedRunId)
+        if (current.ok && current.value.status !== 'complete' && current.value.phase !== 'complete')
+          return
+        evictCapabilityVault(ctx, finalizedRunId)
+        queueMicrotask(() => {
+          ctx.scheduleRunDisposal(finalizedRunId, 'completed', 'final report written')
+        })
       },
     },
     run,

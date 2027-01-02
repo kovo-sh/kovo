@@ -10,10 +10,14 @@ import type { Finding, PublicPersona } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { FindingProvenance, FindingVerificationClass } from '../../report-summary.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
+import type { Result } from '../core/fx/result.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { DbContext, DbWriteOptions } from './db-context.ts'
 import type { ReplayProofReceiptRow } from './schema.ts'
 import type * as tables from './schema.ts'
+
+/** No such run is stored (any more). A run that is there and cannot be read throws the database's own error. */
+export type RunMissing = { readonly kind: 'run_not_found' }
 
 /** Where a runtime_confirmed finding's persisted proof currently lives. */
 export interface ConfirmationEvidence {
@@ -433,6 +437,7 @@ export interface DbSession {
   countRunRows(table: string, runId: string): number
   effectiveRunTenant(runId: string): string | null
   requireProject(projectId: string): Project
+  findRun(runId: string): Result<Run, RunMissing>
   requireRun(runId: string): Run
   listProjectPersonas(projectId: string): PublicPersona[]
   event(
