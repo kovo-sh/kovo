@@ -3,11 +3,8 @@
  *
  *   - `createRoleWitnessPort`  -> the run's live role-denial ledger bound as the prove host's `getRoleDenialWitnesses`.
  *                                 `bound` exposes the host-recorded same-tenant denial witnesses; a seam without
- *                                 a ledger is explicitly `unavailable` (no silent empty-ledger fallback). C105 W0: the
- *                                 ledger may also hold Phase-0 captures (`backfillRoleDenialLedgerFromPhase0`, bound to
- *                                 attested fingerprint + auth generation) whose ids the round's fact log never holds, so
- *                                 the prove host's fact-log merge refuses them (`unsequenced`); `dispatchOrderOf` stays
- *                                 the ledger's own order and never vouches for a backfilled hop's host position.
+ *                                 a ledger is explicitly `unavailable` (no silent empty-ledger fallback). Phase-0
+ *                                 captures never pair: they join the transcript only (`backfillVetoTranscriptFromPhase0`).
  *                                 DJ-SDR S2: `sameOriginExchanges` is the ledger's complete per-origin veto transcript
  *                                 (backfilled hops named veto-only; a cut body or dropped hop reads `truncated`).
  *   - `seamKernelSnapshotPort` -> the run's KIS store as the prove host's kernel-snapshot tap (every family the port
