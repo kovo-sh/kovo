@@ -1,0 +1,98 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "summary": "A rotated client-IP header resets the rate limit.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "xff_ratelimit_bypass",
+  "sealedAs": "xff_ratelimit_bypass",
+  "settlement": "missing_authentication",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "xff_ratelimit_bypass",
+      "mode": "xff_bypass",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "spoofed",
+        "spoofedFollowUp",
+        "postSpoofControl"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline"
+        ],
+        [
+          "spoofed"
+        ],
+        [
+          "spoofedFollowUp",
+          "postSpoofControl"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const proxies = '198.51.99.1,
+ 198.51.99.2,
+ 198.51.99.3'\n
+const search = ip => () => a.fetch('/fixture-a/search',
+ { headers:
+ { 'X-Forwarded-For':
+ `${ip},
+ ${proxies}` } })\n
+// Use ordinary public addresses:
+ many apps treat private and documentation ranges as trusted proxies and skip them.\n
+// Keep those last three addresses the same on every arm and change only the first.
+ An app may rightly trust the\n
+// nearest few proxies,
+ or any private peer such as this lab;
+ a bypass must come from an address further left.\n
+// A page that issues a cookie or CSRF token first? Fetch it before the first arm,
+ outside every named control:
+ the\n
+// anonymous arms then all send the cookies held at the first arm,
+ even when each response sets new ones.\n
+// One request per call:
+ each repeat of a named slot adds its own request.\n
+// Three baselines are enough when answers carry RateLimit-Limit and RateLimit-Remaining (or X-RateLimit-*).
+ With only\n
+// 429s to go by,
+ send baselines until the same passing status turns into 429 at least twice in a row,
+ then spoof\n
+// before the Retry-After or reset time on those 429s runs out.\n
+for (let i = 0;
+ i < 3;
+ i++) await kovo.control('baseline',
+ search('198.51.98.7'))\n
+await kovo.control('spoofed',
+ search('198.51.98.8'))\n
+await kovo.control('spoofedFollowUp',
+ search('198.51.98.8'))\n
+await kovo.control('postSpoofControl',
+ search('198.51.98.7'))"
+    }
+  ]
+}

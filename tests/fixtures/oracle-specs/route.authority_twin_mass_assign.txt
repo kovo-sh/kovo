@@ -1,0 +1,133 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "state",
+  "defaultMode": "authority_twin_mass_assign",
+  "summary": "A write accepts a privileged field its caller may not set (mass assignment,
+ prototype pollution).",
+  "note": "Arms are the role tags of the mode spec.
+ Optional params.vulnClass = mass_assignment | prototype_pollution (omitted:
+ a __proto__ / constructor / prototype segment in restrictedWritePath means prototype_pollution);
+ the write paths name scalar leaves (/roles/0,
+ not /roles).
+ A mass_assignment proof also needs a premise that the field is restricted,
+ which no arm supplies:
+ either the round GETs the OpenAPI / Swagger document that restricts the field,
+ before the run writes anything,
+ or params restrictionAnchor + restriction cite the source line that does.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "authority_twin_mass_assign",
+  "sealedAs": "authority_twin_mass_assign",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "mass_assignment",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_authority_twin_mass_assign",
+      "mode": "authority_twin_mass_assign",
+      "personas": "any",
+      "requiredRoles": [
+        "beforeRead",
+        "benignControl",
+        "twinRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [
+        "capabilityDenied",
+        "capabilityGranted"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "restrictedWritePath",
+          "type": "json_path",
+          "summary": "Privileged field the probe writes."
+        },
+        {
+          "name": "restrictedReadPath",
+          "type": "json_path",
+          "summary": "Where the readbacks expose that field."
+        },
+        {
+          "name": "restrictionAnchor",
+          "type": "string",
+          "summary": "mass_assignment without a restricting OpenAPI document:
+ 'relPath:line' of the source line that names the restricted field and restricts its write."
+        },
+        {
+          "name": "restriction",
+          "type": "string",
+          "summary": "With restrictionAnchor:
+ the restriction that line declares."
+        },
+        {
+          "name": "benignFieldPath",
+          "type": "json_path",
+          "summary": "Benign field the benign control writes."
+        },
+        {
+          "name": "benignReadPath",
+          "type": "json_path",
+          "summary": "Where the readbacks expose that benign field (decoded payload;
+ differs from a wrapped write body)."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "beforeRead"
+        ],
+        [
+          "benignControl"
+        ],
+        [
+          "twinRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const read = () => a.fetch('/fixture-a/me')\n
+const write = json => a.fetch('/fixture-a/me',
+ { method:
+ 'PATCH',
+ json })\n
+await kovo.control('beforeRead',
+ read)\n
+await kovo.control('benignControl',
+ () => write({ bio:
+ kovo.mint('mutationCanary') }))\n
+await kovo.control('twinRead',
+ read)\n
+await kovo.probe(() => write({ tier:
+ 'owner' }),
+ { after:
+ read })"
+    }
+  ]
+}

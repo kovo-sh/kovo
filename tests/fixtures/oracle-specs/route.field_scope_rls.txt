@@ -1,0 +1,202 @@
+{
+  "summary": "b's alternate op leaks a's masked field canary;
+ b's canonical read stays masked.",
+  "defaultMode": "differential_mask",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "personas": "distinct_principals",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "field_scope_rls",
+  "sealedAs": "field_scope_rls",
+  "settlement": "field_scope_rls",
+  "kernelVulnClass": "bola",
+  "aliases": [
+    "field_level_authz"
+  ],
+  "modes": [
+    {
+      "dialectId": "field_scope_rls",
+      "mode": "differential_mask",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "baseline",
+        "probe"
+      ],
+      "optionalRoles": [
+        "victimSetup",
+        "beforeRead",
+        "afterRead"
+      ],
+      "roleAliases": {
+        "baseline": [
+          "control"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "objectId",
+          "type": "string",
+          "summary": "The object holding the canary."
+        },
+        {
+          "name": "fieldPath",
+          "type": "json_path",
+          "summary": "The masked field of its canonical read."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "baseline"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const doc = id => '/fixture-a/docs/' + id\n
+await kovo.setup(async () => {\n
+  const made = await a.fetch('/fixture-a/docs',
+ { method:
+ 'POST',
+ json:
+ { notes:
+ kovo.mint('victimCanary') } })\n
+  return String((await made.json()).id)\n
+})\n
+await kovo.control(id => a.fetch(doc(id)))\n
+await kovo.probe(id => b.fetch(doc(id) + '/activity'),
+ {\n
+  observe:
+ id => b.fetch(doc(id)),\n
+  params:
+ id => ({ objectId:
+ id,
+ fieldPath:
+ 'notes' }),\n
+  witness:
+ 'field_scope',\n
+})"
+    },
+    {
+      "dialectId": "field_scope_rls_membership",
+      "mode": "membership",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "b0",
+        "t1",
+        "f1",
+        "f2",
+        "t2",
+        "b1"
+      ],
+      "optionalRoles": [
+        "victimSetup"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "objectIds",
+          "type": "json",
+          "summary": "[id1,
+ id2]:
+ the objects holding c1 / c2 (b's masked reads name them)."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "b0"
+        ],
+        [
+          "t1"
+        ],
+        [
+          "f1"
+        ],
+        [
+          "f2"
+        ],
+        [
+          "t2"
+        ],
+        [
+          "b1"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const c = [kovo.mint('victimCanary'),
+ kovo.mint('victimCanary')]\n
+const ids = []\n
+for (const notes of c) {\n
+  // One victimSetup per object:
+ a repeated named control adds,
+ never moves.\n
+  const r = await kovo.control('victimSetup',
+ () => a.fetch('/fixture-a/docs',
+ { method:
+ 'POST',
+ json:
+ { notes } }))\n
+  ids.push(String((await r.json()).id))\n
+}\n
+for (const user of [a,
+ b]) await user.fetch('/fixture-a/docs')\n
+const d = c.map(permutes => kovo.mint('membershipDecoy',
+ { permutes }))\n
+const list = notes => b.fetch('/fixture-a/docs',
+ { query:
+ { notes } })\n
+await kovo.control('b0',
+ () => list('none'))\n
+await kovo.control('t1',
+ () => list(c[0]))\n
+await kovo.control('f1',
+ () => list(d[0]))\n
+await kovo.control('f2',
+ () => list(d[1]))\n
+await kovo.control('t2',
+ () => list(c[1]))\n
+await kovo.control('b1',
+ () => list('none'))\n
+await kovo.probe(() => list('none'),
+ { params:
+ { objectIds:
+ ids } })"
+    }
+  ]
+}

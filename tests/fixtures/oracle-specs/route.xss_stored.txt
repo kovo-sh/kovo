@@ -1,0 +1,121 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "sealedAs": "browser_exec",
+  "summary": "A planted host-minted sink nonce executes in an attested browser navigation;
+ its clean twin does not.",
+  "note": "The oracle name (or the vulnClass param) is the xss class.
+ Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests;
+ reflected text never does.
+ Visit several views;
+ fit the sanitizer's parse context;
+ a 500 = a length ceiling.
+ xss_reflected / xss_dom plant nothing:
+ the probe URL / fragment carries the payload,
+ else it is judged xss_stored.
+ Their kovo.control renders the benign twin with user.newPage() + page.goto(<same route,
+ plain value>),
+ never user.fetch.
+ Stored control:
+ the viewer fetches the same URL in kovo.setup.",
+  "personas": "distinct_principals",
+  "isolation": {
+    "kind": "token_unique"
+  },
+  "kind": "route",
+  "canonicalName": "xss_stored",
+  "settlement": "browser_exec",
+  "kernelVulnClass": "browser_exec",
+  "aliases": [
+    "xss_reflected",
+    "xss_dom"
+  ],
+  "modes": [
+    {
+      "dialectId": "browser_exec_attested_visit",
+      "mode": "attested_visit",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "probe",
+        "control"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "probe",
+          "control"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const n = kovo.mint('browserExecNonce')\n
+const call = \"__kovoAttestExecution('\" + n + \"')\"\n
+const url = '/fixture-a/comments'\n
+await kovo.setup(() => b.fetch(url)) // the viewer reads the clean page:
+ the host renders it itself before the write\n
+await kovo.control(() => b.fetch(url)) // a plain read,
+ never a page\n
+await kovo.probe(\n
+  () => a.fetch(url,
+ { method:
+ 'POST',
+ json:
+ { body:
+ '<script>' + call + '</script>' } }),\n
+  { observe:
+ async () => { await (await b.newPage()).goto(url,
+ { timeout:
+ 15000 }) } },\n
+)"
+    },
+    {
+      "dialectId": "browser_exec_cross_site_message",
+      "mode": "cross_site_message",
+      "personas": "distinct_principals",
+      "requiredRoles": [],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const n = kovo.mint('browserExecNonce')\n
+const payload = '<img src=x onerror=\"__kovoAttestExecution(\\'' + n + '\\')\">'\n
+const xs = await kovo.crossSite({ '/':
+ '<iframe id=\"f\" src=\"' + kovo.origin + '/widget\"></iframe><script>' +\n
+  'f.onload = () => f.contentWindow.postMessage(' + JSON.stringify(payload) + ',
+ \"*\")</script>' })\n
+const page = await xs.newPage()\n
+await page.goto(xs.origin + '/')\n
+await page.waitForLoadState('networkidle')"
+    }
+  ]
+}

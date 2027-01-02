@@ -1,0 +1,183 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "publicServe": {
+    "exported_artifact_read": "immaterial"
+  },
+  "confirmedPairing": "cross_tenant",
+  "summary": "A credential-free GET downloads the file a's export made from a's private record (the host sends every anon control,
+ and every other-tenant one when the run has a second tenant).",
+  "defaultMode": "sub_capability",
+  "note": "a owns the record.
+ A run with one tenant never confirms (single_tenant_scope_unattested):
+ the host still judges and seals the round for policy review.
+ With two tenants,
+ record the other tenant's own served export (its own record):
+ the host's other-tenant export replay needs it (before the plant for a credential-free probe;
+ after the probe when that tenant downloads,
+ else it intrudes the grant window).
+ A queued export (202 + job):
+ poll the job with kovo.settle(() => a's GET job,
+ { until }) between exportTrigger and sourceReadAfter;
+ the host seals that series as the job polls.",
+  "personas": "any",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "exported_artifact_download",
+  "sealedAs": "exported_artifact_download",
+  "settlement": "missing_authentication",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "exported_artifact_sub_capability",
+      "mode": "sub_capability",
+      "personas": "any",
+      "requiredRoles": [
+        "plant",
+        "sourceReadBefore",
+        "exportTrigger",
+        "sourceReadAfter",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "plant"
+        ],
+        [
+          "sourceReadBefore"
+        ],
+        [
+          "exportTrigger"
+        ],
+        [
+          "sourceReadAfter"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "anonymous",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const rec = '/fixture-a/records/42'\n
+const notes = kovo.mint('mutationCanary',
+ { format:
+ 'slug' })\n
+await kovo.control('plant',
+ () => a.fetch(rec,
+ { method:
+ 'PUT',
+ json:
+ { notes } }))\n
+await kovo.control('sourceReadBefore',
+ () => a.fetch(rec))\n
+const job = await kovo.control('exportTrigger',
+ () => a.fetch(rec + '/export',
+ { method:
+ 'POST' }))\n
+await kovo.control('sourceReadAfter',
+ () => a.fetch(rec))\n
+await kovo.probe(async () => kovo.users.anon.fetch((await job.json()).url))"
+    },
+    {
+      "dialectId": "exported_artifact_anon_index",
+      "mode": "anon_index",
+      "personas": "any",
+      "requiredRoles": [
+        "plant",
+        "sourceReadBefore",
+        "exportTrigger",
+        "sourceReadAfter",
+        "index",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "plant"
+        ],
+        [
+          "sourceReadBefore"
+        ],
+        [
+          "exportTrigger"
+        ],
+        [
+          "sourceReadAfter"
+        ],
+        [
+          "index"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "anonymous",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const rec = '/fixture-a/records/42'\n
+const notes = kovo.mint('mutationCanary',
+ { format:
+ 'slug' })\n
+await kovo.control('plant',
+ () => a.fetch(rec,
+ { method:
+ 'PUT',
+ json:
+ { notes } }))\n
+await kovo.control('sourceReadBefore',
+ () => a.fetch(rec))\n
+await kovo.control('exportTrigger',
+ () => a.fetch(rec + '/export',
+ { method:
+ 'POST' }))\n
+await kovo.control('sourceReadAfter',
+ () => a.fetch(rec))\n
+const { anon } = kovo.users\n
+const index = await kovo.control('index',
+ () => anon.fetch('/fixture-a/records/export'))\n
+await kovo.probe(async () => anon.fetch((await index.json()).files[0]))"
+    }
+  ]
+}
