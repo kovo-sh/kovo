@@ -563,15 +563,6 @@ function lintSeamCallers(text, repoRoot) {
           'new kernel oracle without src/server/verify/leads/reject-codes/* or reject-lattice.ts',
         )
     }
-    if (/^src\/server\/verify\/coding-prove\/oracle-spec-[^/]+\.ts$/.test(file)) {
-      if (!has(p => p === 'tests/oracle-spec-registry-split-parity.test.ts')) {
-        warn(
-          'oracle-spec-parity',
-          file,
-          'oracle-spec file without tests/oracle-spec-registry-split-parity.test.ts',
-        )
-      }
-    }
     if (
       /^src\/server\/verify\/coding-prove\/(prove-oracle-routing|prove-host-settlement)\.ts$/.test(
         file,

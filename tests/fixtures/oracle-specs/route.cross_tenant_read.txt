@@ -1,0 +1,72 @@
+{
+  "summary": "An attacker reads a victim-tenant object carrying the victim's minted canary.",
+  "defaultMode": "read",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "sealedAs": "tenancy_canary",
+  "personas": "cross_tenant",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "cross_tenant_read",
+  "settlement": "tenancy",
+  "kernelVulnClass": "bola",
+  "aliases": [
+    "tenancy_canary",
+    "bola",
+    "idor"
+  ],
+  "modes": [
+    {
+      "dialectId": "tenancy_read",
+      "mode": "read",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "victimSetup",
+        "probe"
+      ],
+      "optionalRoles": [
+        "attackerBaseline",
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "victimSetup"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const c = kovo.mint('victimCanary')\n
+const r = await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ c } }))\n
+const id = (await r.json()).id\n
+await kovo.probe(() => a.fetch('/fixture-a/items/' + id))"
+    }
+  ]
+}

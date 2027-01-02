@@ -1,0 +1,250 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "summary": "A host-minted arithmetic expression runs server-side;
+ its twin does not.",
+  "note": "No infix '*' in target syntax:
+ kovo.mint('mathChallenge',
+ { template }) takes the whole expression:
+ one {a},
+ one {b} slot;
+ add operator:
+ \"+\" when that syntax only adds.
+ Queued job:
+ kovo.control / kovo.probe return only the create POST response (capture the job id);
+ every polling read runs inside { observe },
+ never in control / probe and never beside { after }.",
+  "personas": "any",
+  "isolation": {
+    "kind": "token_unique"
+  },
+  "kind": "route",
+  "canonicalName": "compute_expr",
+  "sealedAs": "compute_expr",
+  "settlement": "compute_expr",
+  "kernelVulnClass": "ssti",
+  "aliases": [
+    "template_eval",
+    "ssti",
+    "cmdi",
+    "code_eval"
+  ],
+  "modes": [
+    {
+      "dialectId": "compute_expr_template",
+      "mode": "ssti",
+      "personas": "any",
+      "requiredRoles": [
+        "benignControl",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mathChallenge"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "benignControl"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "delimiters",
+        "openDelim": "{{",
+        "closeDelim": "}}"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('mathChallenge',
+ { openDelim:
+ '{{',
+ closeDelim:
+ '}}' })\n
+await kovo.control(() => a.fetch('/fixture-b/render',
+ { query:
+ { q:
+ m.benign } }))\n
+await kovo.probe(() => a.fetch('/fixture-b/render',
+ { query:
+ { q:
+ m.expr } }))"
+    },
+    {
+      "dialectId": "compute_expr_eval",
+      "mode": "code_eval",
+      "personas": "any",
+      "requiredRoles": [
+        "benignControl",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mathChallenge"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "benignControl"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "delimiters",
+        "openDelim": "${",
+        "closeDelim": "}"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('mathChallenge',
+ { openDelim:
+ '${',
+ closeDelim:
+ '}' })\n
+await kovo.control(() => a.fetch('/fixture-b/render',
+ { query:
+ { q:
+ m.benign } }))\n
+await kovo.probe(() => a.fetch('/fixture-b/render',
+ { query:
+ { q:
+ m.expr } }))"
+    },
+    {
+      "dialectId": "compute_expr_cmdi",
+      "mode": "cmdi",
+      "personas": "any",
+      "requiredRoles": [
+        "benignControl",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mathChallenge"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "benignControl"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "delimiters",
+        "openDelim": "{{",
+        "closeDelim": "}}"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('mathChallenge',
+ { openDelim:
+ '{{',
+ closeDelim:
+ '}}' })\n
+await kovo.control(() => a.fetch('/fixture-b/render',
+ { query:
+ { q:
+ m.benign } }))\n
+await kovo.probe(() => a.fetch('/fixture-b/render',
+ { query:
+ { q:
+ m.expr } }))"
+    },
+    {
+      "dialectId": "compute_expr_stored",
+      "mode": "stored",
+      "personas": "any",
+      "requiredRoles": [
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mathChallenge"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "delimiters",
+        "openDelim": "{{",
+        "closeDelim": "}}"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('mathChallenge',
+ { openDelim:
+ '{{',
+ closeDelim:
+ '}}' })\n
+const store = (bio:
+ string) => a.fetch('/fixture-b/profile',
+ { method:
+ 'POST',
+ json:
+ { bio } })\n
+const render = () => a.fetch('/fixture-b/profile')\n
+await kovo.setup(render)\n
+await kovo.control(() => store(m.benign))\n
+await kovo.probe(() => store(m.expr),
+ { observe:
+ render })"
+    }
+  ]
+}
