@@ -4,8 +4,10 @@
  * grant or credential name, or on a grant route may be a capability, and so may one the answer shows as anything but an id.
  */
 import { REDACTED } from '../../../secret-redaction.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { mayTargetAction, removesTarget } from '../../core/http/action-method.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { decodeHtmlWireCharRefs, htmlWireValues } from '../../core/http/html-wire-codec.ts'
 import { hasShareOrGrantInput, isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -35,6 +37,7 @@ import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import { leafKeyOf, pathSegmentsOf } from './referent-names.ts'
+import { unreadCauseOf, type UnreadCause } from './wire-answer.ts'
 import { decodedRequestOf, objectArgsOf } from './wire-request.ts'
 
 /** The kernel's own reading of `f` alone. Every later capsule of a run carries its earlier writes, so each is read once. */
@@ -94,12 +97,28 @@ export function isRecordIdLeaf(keys: readonly string[]): boolean {
   return leafKeyOf(named.join('.')).kind !== 'plain' && !named.some(isRedeemingKey)
 }
 
-/** The scalars of a JSON answer, with their keys; none for an empty body. `null`: it is no JSON, or cannot be read whole. */
-const answeredLeavesOf = perFact((f): readonly ScalarLeaf[] | null => {
-  if (f.responseJson !== undefined) return leavesOf(f.responseJson)
-  if ((f.responseBody ?? '').trim() === '') return []
-  const parsed = parseJsonSafe(f.responseBody)
-  return parsed.ok ? leavesOf(parsed.value) : null
+type AnswerReading =
+  /** The scalars of a JSON answer, with their keys; none for an empty body. */
+  | { readonly kind: 'values'; readonly leaves: readonly ScalarLeaf[] }
+  /** A page or another text, read whole: no key says what its words are. */
+  | { readonly kind: 'text' }
+  | { readonly kind: 'unread'; readonly why: UnreadCause }
+
+/** What the answer of `f` holds. A blank body is an empty answer only when nothing was cut off it and no bytes stand beside it. */
+const answeredLeavesOf = perFact((f): AnswerReading => {
+  if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'unread', why: 'cut_off' }
+  const json =
+    f.responseJson === undefined
+      ? parseJsonSafe(f.responseBody)
+      : { ok: true as const, value: f.responseJson }
+  if (json.ok) {
+    const leaves = leavesOf(json.value)
+    return leaves === null ? { kind: 'unread', why: 'too_deep' } : { kind: 'values', leaves }
+  }
+  const why = unreadCauseOf(f)
+  if (why !== null) return { kind: 'unread', why }
+  const isEmpty = (f.responseBody ?? '').trim() === '' && !f.responseBinary?.bodyBase64
+  return isEmpty ? { kind: 'values', leaves: [] } : { kind: 'text' }
 })
 
 const NO_ORIGIN = 'http://base.invalid'
@@ -140,13 +159,23 @@ function isRecordIdOnPage(f: KisFact, id: string): boolean {
 
 /** Every place of the answer of `f` that spells `id` shows it as the id of a record, or as a link to one. */
 function isShownAsRecordId(f: KisFact, id: string): boolean {
-  const leaves = answeredLeavesOf(f)
-  if (leaves === null)
-    return hasMediaType(f.responseHeaders, 'text/html') && isRecordIdOnPage(f, id)
-  const spelled = leaves.filter(([, v]) => namesToken(String(v), id))
-  const isId = ([keys, v]: ScalarLeaf): boolean =>
-    String(v).trim().toLowerCase() === id && isRecordIdLeaf(keys)
-  return spelled.some(isId) && spelled.every(leaf => isId(leaf) || linksToRecord(`${leaf[1]}`, id))
+  const answered = answeredLeavesOf(f)
+  switch (answered.kind) {
+    case 'unread':
+      return false
+    case 'text':
+      return hasMediaType(f.responseHeaders, 'text/html') && isRecordIdOnPage(f, id)
+    case 'values': {
+      const spelled = answered.leaves.filter(([, v]) => namesToken(String(v), id))
+      const isId = ([keys, v]: ScalarLeaf): boolean =>
+        String(v).trim().toLowerCase() === id && isRecordIdLeaf(keys)
+      return (
+        spelled.some(isId) && spelled.every(leaf => isId(leaf) || linksToRecord(`${leaf[1]}`, id))
+      )
+    }
+    default:
+      return assertNever(answered, 'AnswerReading')
+  }
 }
 
 /** Each of the `handed` values, which `f` showed and `read` sent, is the id of a record, and `read` redeems nothing by it. */
@@ -167,20 +196,40 @@ export const isRevocationReceipt = perFact((f): boolean => {
   if (sealed === undefined || sealed.transport !== 'rest' || isMethodOverridden(sealed))
     return false
   const [sent, answered] = [sentLeavesOf(f), answeredLeavesOf(f)]
-  if (sent === null || answered === null || hasShareOrGrantInput(sealed)) return false
+  // A page names no field, and an answer that was not read whole may hold anything.
+  if (sent === null || answered.kind !== 'values' || hasShareOrGrantInput(sealed)) return false
   const mayBeIssued = (v: string): boolean =>
     v.includes(REDACTED) || showsSealedCredential(v) || readsAsIssued(v)
   return (
     !sent.some(([keys, v]) => keys.some(isRedeemingKey) || publicishScalar(v)) &&
-    !answered.some(([keys, v]) => keys.some(isRedeemingKey) && mayBeIssued(`${v}`.toLowerCase()))
+    !answered.leaves.some(
+      ([keys, v]) => keys.some(isRedeemingKey) && mayBeIssued(`${v}`.toLowerCase()),
+    )
   )
 })
 
-/** The ids the answer of `f` gives, folded, when `f` is a write that may make a record. */
-export const madeIdsOf = perFact((f): readonly string[] =>
-  mayTargetAction(f.method)
-    ? (answeredLeavesOf(f) ?? []).flatMap(([keys, v]) =>
-        isRecordIdLeaf(keys) ? [String(v).trim().toLowerCase()] : [],
-      )
-    : [],
-)
+export type MadeIds =
+  /** The ids the answer gives, folded; none for an answer that gives none, or for a request that makes no record. */
+  | { readonly kind: 'read'; readonly ids: readonly string[] }
+  /** The answer may give an id nobody saw. */
+  | { readonly kind: 'unread'; readonly why: UnreadCause }
+
+const NO_IDS: MadeIds = { kind: 'read', ids: [] }
+
+/** What the answer of `f` says it made, when `f` is a write that may make a record. */
+export const madeIdsOf = perFact((f): MadeIds => {
+  if (!mayTargetAction(f.method)) return NO_IDS
+  const answered = answeredLeavesOf(f)
+  switch (answered.kind) {
+    case 'unread':
+      return answered
+    case 'text':
+      return NO_IDS
+    case 'values': {
+      const ids = answered.leaves.filter(([keys]) => isRecordIdLeaf(keys))
+      return { kind: 'read', ids: ids.map(([, v]) => String(v).trim().toLowerCase()) }
+    }
+    default:
+      return assertNever(answered, 'AnswerReading')
+  }
+})
