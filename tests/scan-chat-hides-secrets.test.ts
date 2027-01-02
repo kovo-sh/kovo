@@ -151,12 +151,12 @@ test('a saved password in a question reaches neither the model nor the saved ses
 
 test('a token the scan gets while the chat waits for the model is hidden from then on', async t => {
   const scan = await scanWithAccount(t, () => {
-    // The scan signs in during the first question; the model then repeats the token.
+    // The app renews the session cookie during the first question; the model then repeats its value.
     getOrCreatePrincipalCustodyStore(scan.runId, {
       persistDir: scan.store.directory,
-    }).registerIsolatedSession({
-      ...{ sessionKey: 's1', personaHandle: 'member-a', origin: ORIGIN },
-      headers: { authorization: `Bearer ${TOKEN}` },
+    }).recordRotatedCloneCookies({
+      ...{ assignmentId: 'a1', personaHandle: 'member-a' },
+      setCookieLines: [`sid=${TOKEN}; Path=/; HttpOnly`],
     })
     return { status: 200, text: `It uses ${TOKEN} now.` }
   })
