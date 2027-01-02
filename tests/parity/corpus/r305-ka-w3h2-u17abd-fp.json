@@ -2,7 +2,7 @@
   "id": "r305-ka-w3h2-u17abd-fp",
   "side": "fp",
   "archetype": "r305-ka-w3h2-own-write-canary",
-  "description": "R3-05 (kernel audit W3-H2, U-17b). The case exchanges claim no boundary, so the kernel rejects. authzEffectPins replay evaluateAuthzEffectWitness: the prober's own control may write a host canary of its own where the probe's body holds the attested write canary, and nothing else may differ but address atoms born in the round. A role literal, a canary the claim does not attest, a word around it, a canary outside the body, or a round where only the canary differs is refused. Replayed by tests/kernel-audit-w3h2-u17abd.test.ts.",
+  "description": "R3-05 (kernel audit W3-H2, U-17b). The case exchanges claim no boundary, so the kernel rejects. authzEffectPins replay evaluateAuthzEffectWitness: the prober's own control must send the probe's own write value, and nothing may differ but address atoms born in the round. Another host canary, a role literal, a word around the canary, a canary outside the body, or a round where only the canary differs is refused. Replayed by tests/kernel-audit-w3h2-u17abd.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/authz/universe-isolation.ts",
@@ -92,9 +92,9 @@
   "source": "kernel-audit-w3h2-u17abd",
   "authzEffectPins": [
     {
-      "id": "tp-own-canary-in-the-control",
-      "side": "tp",
-      "expected": "witnessed",
+      "id": "fp-own-canary-in-the-control",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
       "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
       "hops": [
         {

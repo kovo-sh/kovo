@@ -7,8 +7,7 @@
  *     first showed each swapped-in atom in the owner's plant or locator response. A share token or PIN minted anywhere
  *     else is an extra slot or an unborn atom, however short it is.
  * It confirms nothing alone: the effect and scope cores judge the arms named here, and a round open to the prober by
- * design is isolated too. The control must send the probe's own write value (a differing one is no address atom), or a host
- * draw of its own where the probe's body holds the attested write canary (`isWriteCanarySwap`), and was
+ * design is isolated too. The control must send the probe's own write value (a differing one is no address atom), and was
  * served `2xx`; beside a write effect, which the owner's read or the DB shows, a form's redirect serves too (`redirectsWrite`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
@@ -24,8 +23,6 @@ import {
   outcomeIsWholeOk,
   returnToRedirectResidue,
 } from '../../protocol/wire-outcome.ts'
-import { hostDraw } from '../causal/db-row-create-binding.ts'
-import type { HostCanary } from '../causal/db-row-diff-types.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { walkJsonLeavesBounded } from '../support/bounded-json-walk.ts'
@@ -132,29 +129,6 @@ export function addressSwaps(own: AddressRequest, probe: AddressRequest): readon
     [JSON.stringify(x).slice(1, -1), JSON.stringify(y).slice(1, -1)],
   ])
   return a.rawPlanes.every((p, i) => bytesSwap(p, b.rawPlanes[i]!, spelled)) ? swaps : null
-}
-
-/**
- * Which swaps against `probe` only trade one host draw for another: the probe's side is the very `writeCanary` the host
- * attests, whole, and stands in the body alone. A random value names no object and holds no authority, so it is no address
- * atom. A word (`admin`), a draw the host did not attest, or a canary in the path, query or a header still is one.
- */
-export function isWriteCanarySwap(
-  probe: AddressRequest,
-  writeCanary: HostCanary | null,
-): (swap: Swap) => boolean {
-  const surface = extractRequestAddressSurface(probe)
-  const inBodyAlone =
-    surface.kind === 'decoded' &&
-    surface.slots
-      .filter(s => s.exact === writeCanary)
-      .every(({ carrier: { plane } }) => plane === 'body_json' || plane === 'form')
-  return ([own, probed]) =>
-    inBodyAlone &&
-    own !== probed &&
-    probed === writeCanary &&
-    hostDraw(own) !== null &&
-    hostDraw(probed) !== null
 }
 
 /** What one unlisted hop inside a fork round's window did, on sealed wire facts alone. Only the last kind refuses. */
@@ -377,10 +351,8 @@ const refuseOpenRound = (
   openedBy: readonly Ref[],
 ): OpenRoundRefusal => Object.freeze({ kind: 'refused', code, openedBy })
 
-/** `writeCanary`: the canary the effect claim attests the probe wrote (`null`: the claim names none). */
 export function evaluateUniverseIsolation(
   input: UniverseIsolationInput,
-  writeCanary: HostCanary | null = null,
 ): UniverseIsolationResult | OpenRoundRefusal {
   const { view, universe, template, ledger, ownerPlantRef, ownerLocatorRef, probeRef } = input
   const refs = new Set(ledger.map(x => x.ref))
@@ -423,12 +395,6 @@ export function evaluateUniverseIsolation(
     template.bornInRoundAddressAtoms.includes(atom) &&
     (mints(firstCreateMint(view, atom, before, prober, 'credited')) ||
       mints(firstSight(view, atom, before, prober)))
-  const isWriteValue = isWriteCanarySwap(probe.request, writeCanary)
-  /** The probe swaps at least one address atom against the own control, and every one it swaps was born in the round. */
-  const swapsBornAtoms = (swaps: readonly Swap[]): boolean => {
-    const atoms = swaps.filter(swap => !isWriteValue(swap))
-    return atoms.length > 0 && atoms.every(born)
-  }
   const inWindow = (r: Ref): boolean => foldPlacementForVeto(view.placeIn(r, window))
   const unlisted = [...refs].filter(r => !listed.has(r) && inWindow(r))
   if (unlisted.length > 0) {
@@ -444,7 +410,7 @@ export function evaluateUniverseIsolation(
     }
     // A cited control that is no swap of the probe may itself be the redeemed link: in the window it vouches for nothing.
     const swaps = addressSwaps(control.request, probe.request)
-    const templated = swaps !== null && swapsBornAtoms(swaps)
+    const templated = !!swaps?.length && swaps.every(born)
     const openedBy = unlisted.filter(
       r => !keepsRoundClosed(classifyUnlistedForkHop(view, at(r), reads)),
     )
@@ -458,7 +424,6 @@ export function evaluateUniverseIsolation(
       return refuse('canonical_window_unquiesced')
     const [reads, denied] = [at(live.ownerReadsSiblingO0Ref), at(live.preBirthSiblingDeniedRef)]
     if (!reads || !denied) return refuse('canonical_sibling_control_unproven')
-    // The refused write must send the probe's own value: no canary is exempt here.
     // The refusal speaks for the probe's own method: `addressSwaps` is `null` across two, so no `GET` denies a write.
     const swaps = addressSwaps(denied.request, probe.request) ?? []
     const ownAtoms = swaps.map(([own]) => own)
@@ -477,6 +442,6 @@ export function evaluateUniverseIsolation(
   }
   const swaps = addressSwaps(control.request, probe.request)
   if (!swaps?.length) return refuse('probe_not_g_template_address_swap')
-  if (!swapsBornAtoms(swaps)) return refuse('address_atom_not_born_in_round')
+  if (!swaps.every(born)) return refuse('address_atom_not_born_in_round')
   return { kind: 'isolated', universe, template }
 }

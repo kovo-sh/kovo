@@ -2,7 +2,8 @@
  * @kernel
  * Kernel audit W3-H2: recall unlocks of the AuthZ cores. Every rejecting clean twin sits beside a `TP twin:`.
  *  - U-17a: on a live target, the sibling control of a write is the refused write beside the owner's read of that object.
- *  - U-17b: a write value that differs between the own control and the probe is no address atom; a host canary of each is no such difference.
+ *  - U-17b: a write value that differs between the own control and the probe is no address atom, a host canary included: a
+ *    refusal of the written value is no refusal of the object, so every arm of the round sends one value.
  *  - U-17d: no request body and an empty one are one request to the wire RBAC core.
  */
 import assert from 'node:assert/strict'
@@ -12,7 +13,8 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it, test } from 'node:test'
 import type { PermanentlyUnforkableWitness } from '../src/server/core/ports/target-forkability.ts'
 import { evaluateAuthzEffectWitness } from '../src/server/kernel/authz/authz-effect-witness.ts'
-import type { UniverseIsolationInput } from '../src/server/kernel/authz/types.ts'
+import { settleAuthzEffect } from '../src/server/kernel/authz/composite-authz-adapter.ts'
+import type { FramingDeltaKind, UniverseIsolationInput } from '../src/server/kernel/authz/types.ts'
 import { evaluateUniverseIsolation } from '../src/server/kernel/authz/universe-isolation.ts'
 import { evaluateWireRbac } from '../src/server/kernel/authz/wire-rbac-core.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
@@ -84,7 +86,7 @@ const edit = (id: string, over: Partial<Hop>): readonly Hop[] =>
   LIVE.map(h => (h.id === id ? { ...h, ...over } : h))
 
 /** `LIVE` sealed as one quiet round of a live target and judged by the isolation core. */
-function isolate(hops: readonly Hop[], writeCanary: HostCanary | null = null): string {
+function isolate(hops: readonly Hop[]): string {
   const headersOf = (h: Hop): Record<string, string> => ({
     accept: 'application/json',
     cookie: `sid=${h.who}`,
@@ -146,7 +148,7 @@ function isolate(hops: readonly Hop[], writeCanary: HostCanary | null = null): s
     },
     scope: { kind: 'policy_open' },
   }
-  const result = evaluateUniverseIsolation(input, writeCanary)
+  const result = evaluateUniverseIsolation(input)
   return result.kind === 'refused' ? result.code : result.kind
 }
 
@@ -197,7 +199,10 @@ describe('U-17b: a write value is no address atom', () => {
   })
 })
 
-type PinHop = Omit<Hop, 'who'> & { readonly who: Hop['who'] | null }
+type PinHop = Omit<Hop, 'who'> & {
+  readonly who: Hop['who'] | null
+  readonly contentType?: string | null
+}
 interface CanaryPin {
   readonly id: string
   readonly side: 'tp' | 'fp'
@@ -207,13 +212,14 @@ interface CanaryPin {
   readonly hops: readonly PinHop[]
 }
 const ANON = 'kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a' as HostCanary
+const OWN = 'kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843'
 const { authzEffectPins: CANARY_PINS } = JSON.parse(
   readFileSync(new URL('./parity/corpus/r305-ka-w3h2-u17abd-fp.json', import.meta.url), 'utf8'),
 ) as { readonly authzEffectPins: readonly CanaryPin[] }
 const IDENTITY = { kind: 'attested', persona: 'alice', identities: new Set(['usr_alice']) } as const
 
 /** A pin's hops sealed as one attested fork round, as the projector reads it. */
-function roundOf({ hops }: CanaryPin) {
+function roundOf({ hops }: Pick<CanaryPin, 'hops'>, written = WRITTEN) {
   const exchanges = hops.map((h, i) => ({
     ...{ exchangeId: h.id, seq: i + 1, sentOrder: i * 10 + 1, doneOrder: i * 10 + 5 },
     ...{ origin: 'https://app-a.example.test', method: h.method, path: h.target },
@@ -221,13 +227,13 @@ function roundOf({ hops }: CanaryPin) {
     actorRole: h.who && 'member',
     requestHeaders: {
       ...(h.who === null ? {} : { cookie: `sid=${h.who}` }),
-      ...(h.body === null ? {} : { 'content-type': 'application/json' }),
+      ...(h.body === null ? {} : { 'content-type': h.contentType ?? 'application/json' }),
     },
     requestBody: h.body,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody: JSON.stringify(h.json),
   }))
-  const canaryLeaves = [WRITTEN as HostCanary, ANON]
+  const canaryLeaves = [written as HostCanary, ANON]
   const sealed = sealRecordedRound({ exchanges, probeId: 'probe', canaries: canaryLeaves })
   if (typeof sealed === 'string') throw new Error(sealed)
   // The live host lists each canary's bare draw beside the whole value an app stores.
@@ -269,7 +275,7 @@ function witness(pin: CanaryPin): string {
   return result.kind === 'refused' ? result.code : result.kind
 }
 
-describe('U-17b: the own control may write a host canary of its own', () => {
+describe('U-17b: the own control writes the value the probe writes', () => {
   for (const pin of CANARY_PINS)
     it(`${pin.side.toUpperCase()}: ${pin.id}`, () => {
       assert.equal(witness(pin), pin.expected)
@@ -285,45 +291,116 @@ describe('U-17b: the own control may write a host canary of its own', () => {
     return result.kind === 'refused' ? result.code : result.kind
   }
 
-  it('TP twin: the projector names the object alone and attests the whole canary', () => {
-    assert.equal(project('tp-own-canary-in-the-control'), 'witnessed')
+  it('TP twin: the projector names the object alone as the address', () => {
     assert.equal(project('tp-one-canary-on-both'), 'witnessed')
   })
 
   it('FP: the projector keeps every other differing value an address atom', () => {
-    for (const id of [
-      'fp-role-literal',
-      'fp-role-literal-beside-own-canary',
-      'fp-literal-in-the-control-slot',
-      'fp-word-around-the-canary',
-      'fp-canary-in-the-query-too',
-    ])
-      assert.equal(project(id), 'no_owner_object_in_probe', id)
-    assert.equal(project('fp-only-the-canary-differs'), 'no_comparable_own_control')
+    const refused = CANARY_PINS.filter(p => p.side === 'fp')
+    assert.ok(refused.length > 0)
+    for (const { id } of refused) assert.notEqual(project(id), 'witnessed', id)
+    assert.equal(project('fp-own-canary-in-the-control'), 'no_owner_object_in_probe')
   })
 
-  it('a live round takes it only when the claim attests the canary', () => {
-    const OWN = 'kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843'
-    const hops = edit('control', { body: JSON.stringify({ title: OWN }) })
-    const written = WRITTEN as HostCanary
-    assert.equal(isolate(hops, written), 'isolated', 'TP twin')
-    assert.equal(isolate(hops), 'address_atom_not_born_in_round', 'FP: no write canary')
-    assert.equal(isolate(hops, ANON), 'address_atom_not_born_in_round', 'FP: another canary')
-    const sibling = edit('denied0', { body: JSON.stringify({ title: OWN }) })
-    assert.equal(
-      isolate(sibling, written),
-      UNPROVEN,
-      'the refused sibling write sends the same value',
-    )
+  it('FP: a live round takes no other canary in the control or the refused sibling', () => {
+    const body = JSON.stringify({ title: OWN })
+    assert.equal(isolate(edit('control', { body })), 'address_atom_not_born_in_round')
+    assert.equal(isolate(edit('denied0', { body })), UNPROVEN)
   })
 })
 
-describe('U-17b through the production host: each write mints its own canary', () => {
+interface FramedPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly hops: readonly PinHop[]
+}
+const { authzEffectPins: FRAMED } = JSON.parse(
+  readFileSync(
+    new URL('./parity/corpus/r305-ka-w3h2-u17b-value-refusal-fp.json', import.meta.url),
+    'utf8',
+  ),
+) as { readonly authzEffectPins: readonly FramedPin[] }
+const PROBED = 'kovo_tc_91be47d0c2a85f36724180ab40c97f53'
+const FRAMING = {
+  'tp-path-object-refused': 'path_normalization',
+  'tp-media-object-refused': 'content_type_or_next_action_framing',
+  'tp-graphql-object-refused': 'graphql_alias_or_batch',
+} as const
+
+/** A framed round judged whole on hand-named arms, so no arm the projector would pass over goes untested. */
+function settles(hops: readonly PinHop[], framingDelta: FramingDeltaKind): boolean {
+  const { view, ledger } = roundOf({ hops }, PROBED)
+  const r = (id: string): AttestedExchangeRef => {
+    const ref = view.ref(id)
+    if ('kind' in ref) throw new Error(`no sealed exchange ${id}`)
+    return ref
+  }
+  const probeRef = r('probe')
+  const out = settleAuthzEffect({
+    round: {
+      ...{ view, ledger, ownerPlantRef: r('plant'), ownerLocatorRef: r('before'), probeRef },
+      universe: {
+        ...{ kind: 'hermetic_s0_fork', forkId: 'fk_9a2c' as ForkId, s0Epoch: 'ep_01' as S0EpochId },
+        ...{ heapEpoch: 0, sessionCustody: 's0_immutable_vault' },
+        ledgerDispatches: ledger.map(x => x.ref),
+      },
+      template: {
+        kind: 'g_template_address_only',
+        proberOwnControlRef: r('control'),
+        bornInRoundAddressAtoms: [NOTE_B],
+      },
+      scope: {
+        ...{ kind: 'same_operation_refusal', probeRef, framingDelta },
+        ...{ deniedBeforeRef: r('d1'), deniedAfterRef: r('d2') },
+        ...{ selfServedRef: r('self'), anonVariantRef: r('anon') },
+      },
+    },
+    claim: {
+      kind: 'wire_readback_delta',
+      effect: {
+        ...{ kind: 'wire_readback_delta', beforeRef: r('before'), probeRef, afterRef: r('after') },
+        churn: { kind: 'exact' },
+      },
+      writeCanary: PROBED as HostCanary,
+      anon: { canary: ANON, replayRef: r('anon'), readbackRef: r('last') },
+    },
+    identity: IDENTITY,
+  })
+  return out.kind === 'judged' && out.verdict.confirmed
+}
+
+describe('U-17b: one value on every arm of a refused bracket', () => {
+  for (const [id, framing] of Object.entries(FRAMING)) {
+    const { hops } = FRAMED.find(p => p.id === id)!
+    const sending = (arms: readonly string[], value: string): readonly PinHop[] =>
+      hops.map(h => (arms.includes(h.id) ? { ...h, body: h.body!.replaceAll(PROBED, value) } : h))
+
+    it(`TP twin: ${id} confirms with one value`, () => assert.equal(settles(hops, framing), true))
+
+    it(`FP: ${id} confirms nothing once any arm sends another value`, () => {
+      // Another canary, a word, and the canary with a word around it: which one the app refuses over is unknown.
+      for (const value of [OWN, 'plain', `${PROBED} x`])
+        for (const arms of [
+          ['self', 'control'],
+          ['self'],
+          ['control'],
+          ['d1', 'd2'],
+          ['d1'],
+          ['d2'],
+          ['self', 'd1', 'd2'],
+        ])
+          assert.equal(settles(sending(arms, value), framing), false, `${arms.join()}: ${value}`)
+    })
+  }
+})
+
+describe('U-17b through the production host: the own control and the probe', () => {
   useAuthzLoopbackHost()
-  const script = `
+  const script = (own: 'written' | 'another'): string => `
 const make = async (who, note) =>
   (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
-const [mine, written, copied] = [1, 2, 3].map(() => kovo.mint('mutationCanary'))
+const [written, copied, another] = [1, 2, 3].map(() => kovo.mint('mutationCanary'))
+const mine = ${own}
 const write = (who, dir, id, note) =>
   kovo.user(who).fetch('/api/' + dir + '/' + id, { method: 'PATCH', json: { note } })
 const own = await make('mia', 'mine')
@@ -339,19 +416,25 @@ await write('mia', 'reports', id, written)
 await write('anon', '%72eports', id, copied)
 await read()
 `
-  const prove = (guard: 'raw_path' | 'decoded_path') =>
+  const prove = (guard: 'raw_path' | 'decoded_path', own: 'written' | 'another') =>
     proveOnForks({
-      ...{ oracle: 'tenancy_canary', mode: 'write', script, guard, tenants: TWO_WORKSPACES },
+      ...{ oracle: 'tenancy_canary', mode: 'write', guard, tenants: TWO_WORKSPACES },
+      script: script(own),
     })
 
-  test('TP twin: a refused write that lands in another spelling confirms', async () => {
-    const { out, counters, why } = await prove('raw_path')
+  test('TP twin: one canary on both confirms a refused write that lands in another spelling', async () => {
+    const { out, counters, why } = await prove('raw_path', 'written')
     assert.equal(out.confirmed, true, why)
     assert.ok((counters['coding_prove.projector.pure_settled.authz_effect'] ?? 0) > 0, why)
   })
 
+  test('FP: a control under another canary vouches for nothing', async () => {
+    const { out, why } = await prove('raw_path', 'another')
+    assert.equal(out.confirmed, false, why)
+  })
+
   test('clean twin: a guard that reads the routed path confirms nothing', async () => {
-    const { out, why } = await prove('decoded_path')
+    const { out, why } = await prove('decoded_path', 'written')
     assert.equal(out.confirmed, false, why)
   })
 })
