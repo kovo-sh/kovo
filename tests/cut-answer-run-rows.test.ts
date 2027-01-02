@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../src/server/core/graphql/lexer.ts'
 import {
@@ -91,7 +92,7 @@ async function recorded(t: TestContext, hits: readonly Hit[]) {
       exchange: {
         ...{ origin: ORIGIN, method: sent.method, pathAndQuery: sent.path, personaHandle: who },
         ...{ status, body, bodyTruncated: isCut, mediaType: 'application/json' },
-        reqHeaders: brokerHeaderFields({ ...JSON_TYPE, ...sent.headers }),
+        reqHeaders: sentHeadersOf({ ...JSON_TYPE, ...sent.headers }),
         respHeaders: brokerHeaderFields({ ...JSON_TYPE, ...headers }),
         reqBody:
           sent.body === undefined
