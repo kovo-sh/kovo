@@ -200,10 +200,10 @@ const LIVE: readonly {
     rejectedBy: 'prober_platform_scope',
   },
   {
-    name: 'a confirmed membership filter',
+    name: 'a membership filter that leaves the policy open (FP-06)',
     mode: 'membership',
     script: membershipScript('vuln'),
-    rejectedBy: null,
+    rejectedBy: 'effect_policy_open',
   },
   {
     name: 'a rejected membership clean twin',

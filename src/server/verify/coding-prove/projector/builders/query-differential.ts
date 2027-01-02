@@ -51,6 +51,7 @@ import {
   type HostSixArmWindow,
 } from '../../prove-query-diff-replays.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
 import { mutatedInputOf, TRUE_ARM_ERROR } from '../../prove-mutated-input-refusal.ts'
 import { type FalseArmResponseFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
@@ -97,7 +98,7 @@ export type QueryDiffEvidence =
       readonly hint: string
       readonly failedStage: string
     }
-  | (Refusal & { readonly path: string })
+  | (Refusal & { readonly path: string; readonly trueEx: RecordedRoundExchange })
   | {
       readonly kind: 'windows'
       readonly path: string
@@ -463,6 +464,10 @@ export function judgeQueryDiffRound(
   }
 }
 
+/** The judged window's probe, as its capsule claims it: its last false arm's operand send, else its last mutated one. */
+const probeIdOf = ({ mutatedIds, falseIds }: JudgedQueryDiffRound): string =>
+  mutatedIds.findLast(id => falseIds.includes(id)) ?? mutatedIds.at(-1)!
+
 export const settle: ProjectorSettle<QueryDiffEvidence> = ({
   core,
   state,
@@ -473,19 +478,24 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
     return kernelClassUnresolved(input, inferPathTemplate(input, state), QUERY_DIFF_CLASSES)
   if (replay.kind === 'gap')
     return rejectedSettlement(replay.path, replay.reasonCode, replay.hint, replay.failedStage)
-  if (replay.kind === 'refused') return rejectedSettlement(replay.path, replay.reason, REFUSED_HINT)
+  if (replay.kind === 'refused') {
+    adjudicateRoundProbe(state, replay.trueEx, state.exchanges)
+    return rejectedSettlement(replay.path, replay.reason, REFUSED_HINT)
+  }
 
   replay.buffer.commit()
   const { path, vulnClass } = replay
   const relayed = (
-    { exchangeIds, verdict }: JudgedQueryDiffRound,
+    judged: JudgedQueryDiffRound,
     evidence: ProveArtifactQueryEvidence,
     note: string,
   ) => {
+    const { exchangeIds, verdict } = judged
     const out = queryDifferentialOutcomeOf(verdict)
     const { entropyBits } = verdict
     const receipt = {
       ...{ vulnClass, witnessId: out.witnessId, exchangeIds, entropyBits },
+      decidingExchangeId: probeIdOf(judged),
       ...queryEvidence(evidence),
     }
     return relayCustodyOutcome(out, path, receipt, `${out.reason}${note}`)
@@ -497,7 +507,10 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
       : replay.containmentCode
   if (containmentCode !== null)
     core.onCounter?.(`coding_prove.query_diff.containment.${containmentCode}`)
-  if (replay.kind === 'contained') return relayed(replay.judged, 'statement_journal', '')
+  if (replay.kind === 'contained') {
+    adjudicateRoundProbe(state, { exchangeId: probeIdOf(replay.judged) }, state.exchanges)
+    return relayed(replay.judged, 'statement_journal', '')
+  }
   let settled = replay.first
   const notes = containmentCode === null ? [] : [`sql_containment -> ${containmentCode}`]
   for (const f of replay.fallbacks) {
@@ -509,6 +522,7 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
     notes.push(`${f.label} -> ${out.reasonCode}`)
     if (out.confirmed) settled = f.judged
   }
+  adjudicateRoundProbe(state, { exchangeId: probeIdOf(settled) }, state.exchanges)
   const { reasonCode } = queryDifferentialOutcomeOf(settled.verdict)
   core.onCounter?.(`coding_prove.query_differential.observational_quotient.${reasonCode}`)
   const replayNote =

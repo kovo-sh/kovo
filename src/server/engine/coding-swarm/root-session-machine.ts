@@ -22,7 +22,7 @@ const disposition: Field<TerminalDisposition> = {
   },
 }
 
-export const Root = states({
+export const Root = states('engine.coding-swarm.root-session.Root', {
   /** It read every result. */
   UpToDate: {},
   Unread: { unread: number },
@@ -33,7 +33,7 @@ export const Root = states({
 })
 export type Root = AnyOf<typeof Root>
 
-export const On = events({
+export const On = events('engine.coding-swarm.root-session.On', {
   ResultAdded: {},
   /** A turn was served with every earlier result in context. */
   ResultsRead: {},

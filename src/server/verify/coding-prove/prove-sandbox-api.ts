@@ -155,8 +155,8 @@ function urlStringRequest(url: string, options: Record<string, unknown>): Record
   return { ...options, url: target, method }
 }
 
-/** `KovoPersonaRef` (already snapshotted): a `KovoUser` names its persona by its own `id`; an id passes as-is. */
-const personaIdOf = (ref: unknown): unknown => (isPlainObject(ref) ? ref['id'] : ref)
+/** A `KovoUser | KovoPersonaId` reference (already snapshotted): a `KovoUser` names its persona by its own `id`; an id passes as-is. */
+export const personaIdOf = (ref: unknown): unknown => (isPlainObject(ref) ? ref['id'] : ref)
 
 /** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
 function requestShapeOf(args: readonly unknown[]): {

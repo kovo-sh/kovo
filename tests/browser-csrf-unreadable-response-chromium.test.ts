@@ -29,9 +29,10 @@ interface Endpoint {
 }
 
 async function startApp(t: TestContext, { accepts, status }: Endpoint) {
-  const state = { writes: 0 }
+  const state = { writes: 0, note: '' }
   const server = http.createServer((req, res) => {
-    req.resume()
+    let body = ''
+    req.on('data', chunk => (body += chunk))
     req.on('end', () => {
       const authed = (req.headers.cookie ?? '').split(/;\s*/).includes(`sid=${SESSION}`)
       if (req.url === '/api/me') {
@@ -41,7 +42,10 @@ async function startApp(t: TestContext, { accepts, status }: Endpoint) {
       const foreign = req.headers.origin !== `http://${req.headers.host}`
       if ((accepts !== 'anyone' && !authed) || (accepts === 'same_origin' && foreign))
         return void res.writeHead(403).end('forbidden')
-      if (accepts !== 'reads_only') state.writes += 1
+      if (accepts !== 'reads_only') {
+        state.writes += 1
+        state.note = new URLSearchParams(body).get('a') ?? ''
+      }
       // No `Access-Control-Allow-*` line: the page may send the request but never read the answer.
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(status === 204 ? undefined : '{"saved":true}')
@@ -84,7 +88,7 @@ function hostFor(origin: string, sameSite: 'None' | 'Lax') {
   }
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
@@ -116,16 +120,17 @@ function hostFor(origin: string, sameSite: 'None' | 'Lax') {
 /** The form submits on `load`: a navigation aborted mid-parse never fires it, and `goto` would wait for good. */
 const PAGES = {
   fetch:
-    '<script>fetch("${kovo.origin}/save", { method: "POST", credentials: "include", body: "a=1" })' +
+    '<script>fetch("${kovo.origin}/save", { method: "POST", credentials: "include", body: "a=${note}" })' +
     '.then(() => { document.title = "read" }, () => { document.title = "unreadable" })</script>',
   form:
-    '<form method="POST" action="${kovo.origin}/save"><input name="a" value="1"></form>' +
+    '<form method="POST" action="${kovo.origin}/save"><input name="a" value="${note}"></form>' +
     '<script>addEventListener("load", () => document.forms[0].submit())</script>',
 } as const
 
 const scriptOf = (page: keyof typeof PAGES): string => `
   const { owner, anon } = kovo.users
   if (!owner) throw new Error('missing owner')
+  const note = kovo.mint('mutationCanary', { format: 'slug' })
   const xs = await kovo.crossSite({ '/': \`${PAGES[page]}\` })
   const visit = async (user) => {
     const page = await xs.newPage(user)

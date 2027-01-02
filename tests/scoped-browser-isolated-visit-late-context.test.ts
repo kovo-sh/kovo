@@ -16,7 +16,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
-const TARGET = 'https://target.example'
+const TARGET = 'https://target.localhost'
 
 interface Ledger {
   /** Loopback proxy ports the real host handed Chromium (`proxy.server` of each new context). */
@@ -87,7 +87,7 @@ async function portAcceptsConnections(port: number): Promise<boolean> {
   })
 }
 
-const GRANT = (t: TestContext) => realGrant(t, { environment: 'public', origins: [TARGET] }).grant
+const GRANT = (t: TestContext) => realGrant(t, { origins: [TARGET] }).grant
 
 async function visitAbortedAt(t: TestContext, lateAt: 'context' | 'page'): Promise<Ledger> {
   const ledger: Ledger = {
@@ -105,7 +105,7 @@ async function visitAbortedAt(t: TestContext, lateAt: 'context' | 'page'): Promi
   try {
     await assert.rejects(
       scoped.visitPage(
-        { requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
+        { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
         GRANT(t),
         controller.signal,
       ),

@@ -3,6 +3,7 @@
  * real loopback HTTP servers, the real `RequestBroker` (redirects followed on the wire) and a real `Store`.
  *   - a URL segment named like a vendored / build directory never hides a served document;
  *   - every document one swagger-config or API catalog names is read, and a stop part-way is reported;
+ *   - a linked location the gate refuses is skipped, and the other ones are still read;
  *   - a redirected document belongs to the origin and path that served it, never to the one first asked.
  */
 import assert from 'node:assert/strict'
@@ -71,13 +72,15 @@ interface Discovery {
   /** Origins the grant may read (default: `live`). */
   readonly inScope?: readonly string[]
   readonly observed?: Readonly<Record<string, readonly MountPrefixEvidence[]>>
+  /** Tier of the grant (default: 1). */
+  readonly tier?: 1 | 3
   /** Requests left under the pre-pass ceiling (default: no run budget, so no ceiling). */
   readonly requestsLeft?: number
 }
 
 /** One runtime discovery pass; `endpoints` are the persisted `<origin> <METHOD> <template>` rows. */
 async function discover(t: TestContext, input: Discovery) {
-  const { live, inScope = live, observed = {}, requestsLeft } = input
+  const { live, inScope = live, observed = {}, tier = 1, requestsLeft } = input
   const budgetRequests = requestsLeft === undefined ? 0 : 1_000
   const ceiling = resolvePrepassRequestCeiling({ runBudgetRequests: budgetRequests })?.ceiling ?? 0
   const dir = mkdtempSync(join(tmpdir(), 'served-api-docs-'))
@@ -98,7 +101,7 @@ async function discover(t: TestContext, input: Discovery) {
   const worker = storage.makeWorker(run, 'threat_model', run.candidates[0], 'w', 'phase-0')
   const grant: Grant = {
     origin: live[0]!,
-    tier: 1,
+    tier,
     allowLocalLab: true,
     maxRpsPerOrigin: 1_000,
     canRead: o => inScope.includes(o),
@@ -114,7 +117,6 @@ async function discover(t: TestContext, input: Discovery) {
         storage,
         runId,
         scopeRevision: run.scopeRevision,
-        tier: 1,
         budgetRequests,
         broker,
         grant,
@@ -221,6 +223,34 @@ describe('every document one linking body names', () => {
     assert.deepEqual(endpoints, [`${a.origin} GET /items`, `${a.origin} GET /orders`])
     assert.equal(new Set(a.sent).size, a.sent.length, 'each location is fetched once')
   })
+})
+
+describe('a linked location the gate refuses', () => {
+  const refused = {
+    'an encoded separator': '/docs%2Fa.json',
+    'two leading slashes': '/.//a.json',
+    'nothing but two slashes': '/.//',
+    'a word on the list of destructive commands': '/a.json?view=reboot',
+    'a query that reads as a write': '/a.json?_method=DELETE',
+  }
+  for (const tier of [1, 3] as const)
+    for (const [what, href] of Object.entries(refused))
+      it(`tier ${tier}: ${what} hides no other document of the origin`, async t => {
+        const a = await app(t, {
+          '/.well-known/api-catalog': json({
+            linkset: [{ anchor: '/', item: [{ href }, { href: '/svc-b.json' }] }],
+          }),
+          '/svc-b.json': spec('/b'),
+        })
+        const { coverage, endpoints } = await discover(t, { live: [a.origin], tier })
+        assert.deepEqual(endpoints, [`${a.origin} GET /b`])
+        assert.deepEqual(coverage.stops, [])
+        assert.deepEqual(
+          a.sent.slice(a.sent.indexOf('/.well-known/api-catalog') + 1),
+          ['/svc-b.json'],
+          'the refused location is never sent',
+        )
+      })
 })
 
 describe('a redirected document belongs to the origin and path that served it', () => {

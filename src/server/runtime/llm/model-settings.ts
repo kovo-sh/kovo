@@ -38,6 +38,11 @@ import {
   type ProviderPlan,
   type ProviderResolution,
 } from './model-providers.ts'
+import {
+  providerAccountIdText,
+  readProviderAccountId,
+  type ProviderAccountId,
+} from '../../core/ids/provider-account-id.ts'
 import { assertSafeCredentialId } from '../../core/fs/credential-file.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
 import { parseProviderRouting, serializeProviderRouting } from './provider-routing.ts'
@@ -84,7 +89,7 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
   const routing = parseProviderRouting(row.providerRouting)
   return {
     id: row.id,
-    providerId: provider.id,
+    providerId: providerAccountIdText(provider.id),
     name: row.name,
     endpoint: provider.endpoint,
     model: row.model,
@@ -108,7 +113,7 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
   }
 }
 
-function providersById(storage: Store): Map<string, ModelProviderRow> {
+function providersById(storage: Store): Map<ProviderAccountId, ModelProviderRow> {
   return new Map(storage.modelProviderRows.list().map(provider => [provider.id, provider]))
 }
 
@@ -148,7 +153,7 @@ export function inspectModelProfileLoad(
     return { profiles: [], enabledRows: rows.length, errors: [err instanceof Error ? err.message : String(err)] }
   }
   const providers = providersById(storage)
-  const keys = new Map<string, ProviderKeyLoad>()
+  const keys = new Map<ProviderAccountId, ProviderKeyLoad>()
   const keyFor = (provider: ModelProviderRow): ProviderKeyLoad => {
     const cached = keys.get(provider.id)
     if (cached) return cached
@@ -377,9 +382,10 @@ function modelProviderRefOf(input: ModelSaveInput): ModelProviderRef {
   if ('providerId' in input) {
     if ('key' in input) {
       const parsed = modelRotatingProviderInput.parse(input)
-      return { kind: 'rotate', providerId: parsed.providerId, key: parsed.key }
+      return { kind: 'rotate', providerId: readProviderAccountId(parsed.providerId), key: parsed.key }
     }
-    return { kind: 'provider', providerId: modelOnProviderInput.parse(input).providerId }
+    const { providerId } = modelOnProviderInput.parse(input)
+    return { kind: 'provider', providerId: readProviderAccountId(providerId) }
   }
   const parsed = providerSettingsInput.parse(input)
   return { kind: 'endpoint', endpoint: parsed.endpoint, protocol: parsed.protocol, key: parsed.key }
@@ -433,18 +439,24 @@ function prepareModelSave(
   const target = plan.kind === 'create' ? plan : plan.provider
   // Where the model ran until now: its stored prices hold only there.
   const from = existing && storage.modelProviderRows.find(existing.providerId)
+  const providerRouting = savedRouting(input, existing)
+  const retention = input.retention ?? existing?.retention
+  const region = savedRegion(input, existing, target.endpoint)
   const normalizedInput = preserveExistingContextWindow(
     normalizeModelProfilePricingInput(
       {
         ...modelFieldsOf(input),
-        providerRouting: savedRouting(input, existing),
-        retention: input.retention ?? existing?.retention,
-        region: savedRegion(input, existing, target.endpoint),
+        ...(providerRouting !== undefined ? { providerRouting } : {}),
+        ...(retention !== undefined ? { retention } : {}),
+        ...(region !== undefined ? { region } : {}),
         endpoint: target.endpoint,
         protocol: target.protocol,
         key: plan.key,
       },
-      { existing: from && { ...existing, endpoint: from.endpoint }, requireExplicitPricing },
+      {
+        ...(from ? { existing: { ...existing, endpoint: from.endpoint } } : {}),
+        ...(requireExplicitPricing !== undefined ? { requireExplicitPricing } : {}),
+      },
     ),
     existing,
   )
@@ -569,9 +581,9 @@ export async function saveModelProfile(
 
   const profileId = existing?.id ?? settings.id ?? randomUUID()
   const finalName = existing ? settings.name : resolveUniqueProfileName(storage, settings.name)
-  const provider = commitModelWithProvider(storage, plan, providerId => {
+  const provider = commitModelWithProvider(storage, plan, accountId => {
     const values = {
-      providerId,
+      providerId: accountId,
       name: finalName,
       model: settings.model,
       priority: settings.priority,
@@ -630,7 +642,7 @@ export function deleteModelProfile(profileId: string, storage: Store = defaultSt
   storage.modelProfileRows.delete(row.id)
   transientFailures.delete(row.id)
   if (orphansProvider) {
-    const removed = removeModelProvider({ providerId: provider.id }, storage)
+    const removed = removeModelProvider({ providerId: providerAccountIdText(provider.id) }, storage)
     if (removed.kind !== 'removed') throw new Error(removed.message)
   }
   return { ok: true as const, id: row.id }

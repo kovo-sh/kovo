@@ -3,7 +3,8 @@
  * the real persona resolver feeds the real prompt builder.
  *
  *   - `resolvePersonas` attests `hasStepUpFactor` only for a persona whose vault seed is usable, never the seed;
- *   - the step-up line rides the `Run facts:` tail only then, and the static head never changes with it;
+ *   - the step-up line rides the `Run facts:` tail of a session that proves only then, never a coordinating Root's, and the
+ *     static head never changes with it;
  *   - the persona line forbids invented sign-ins but allows accounts the source's initialization code declares.
  */
 import assert from 'node:assert/strict'
@@ -22,7 +23,7 @@ import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 const ORIGIN = 'https://app-a.example.test'
 const SEED = 'JBSWY3DPEHPK3PXP'
 const BAD_SEED = 'not a base32 secret!'
-const KINDS = ['root', 'child_prover'] as const
+const KINDS = ['root', 'root_solo', 'child_prover'] as const
 const STEP_UP_LINE =
   "Step-up OTP: kovo.mint('stepUpFactor', { persona: <id> }) returns a valid enrolled code; " +
   'decoy: true returns an invalid one.'
@@ -82,7 +83,8 @@ for (const kind of KINDS) {
     assert.equal(on.head, off.head, 'byte-identical static head')
     // The mint-kind list still names the SDK kind; the head carries no recipe that advertises it.
     assert.doesNotMatch(on.head, /Step-up OTP|kovo\.mint\('stepUpFactor'/)
-    assert.ok(on.tail.split('\n').includes(STEP_UP_LINE))
+    assert.equal(on.tail.split('\n').includes(STEP_UP_LINE), kind !== 'root')
+    assert.equal(on.tail.includes('stepUpFactor'), kind !== 'root')
     assert.equal(off.prompt.includes('Step-up OTP'), false)
     assert.equal(off.tail.includes('stepUpFactor'), false)
     assert.equal(on.prompt.includes(SEED), false)

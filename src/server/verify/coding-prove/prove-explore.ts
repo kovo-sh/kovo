@@ -92,7 +92,7 @@ import {
 } from './prove-explore-foreign-canary.ts'
 import { decodedBodyTextsOf } from './prove-explore-decoded-body.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
-import type { ProveLogsPort } from './prove-logs.ts'
+import type { RoundLogsPort } from './prove-logs.ts'
 
 /** Explore-mode shapes are the runtime port's (`kernel.runExploreScript`); local aliases keep host call sites short. */
 export type ProveExploreInput = ExploreScriptInput
@@ -483,7 +483,9 @@ export interface OpenedExploreRound {
   /** The round's owner-attributed canary mints (read after the script phase, like `redirectCanaryOrigins`). */
   personaCanaries(): readonly OwnedPersonaCanary[]
   /** What the round's physical sensors saw so far (read once: after the script phase, before `afterEach`). */
-  sensors(): ExploreSensorFacts
+  sensors(): Promise<ExploreSensorFacts>
+  /** The logs `kovo.targetLogs` may read now (read once the round drained, for the outcome's `targetLogs` fact). */
+  logsOf(): RoundLogsPort
   scrub(text: string): string
 }
 
@@ -511,23 +513,19 @@ export interface ExploreRoundDeps {
 export interface ExploreRoundIo {
   readonly state?: KovoExploreState
   /**
-   * Browser page scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
+   * Browser page scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL,
    * with every frame's request template appended to the run-shared wire index (`/kovo-shared/wire-index.jsonl`).
    */
   readonly browserScratch?: BrowserScratchTarget & { readonly bundles: PageBundleArchive }
   /** Run-shared `kovo.fetchPageBundles` archive (`/kovo-shared/bundles/`); absent => nothing persisted. */
   readonly bundleArchive?: PageBundleArchive
-  /** The opener reports the round's `kovo.targetLogs` port kind (the outcome's `targetLogs` fact). */
-  readonly onTargetLogs: (kind: ProveLogsPort['kind']) => void
 }
 
 /**
  * The io of a `--prove` round: no explore `kovo.state` file (a proof reads the host's frozen snapshot), no scratch,
  * no bundle archive.
  */
-export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({
-  onTargetLogs: () => undefined,
-})
+export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({})
 
 const INVALID_EXPLORE_SCRIPT = refusedExploreOutcome({
   name: 'TypeError',
@@ -581,12 +579,10 @@ export async function runExploreRound(
       ),
       bundles: bundleArchive,
     }
-  const logs: { kind: ProveLogsPort['kind'] } = { kind: 'unavailable' }
   const round = open({
     ...(state ? { state } : {}),
     ...(browserScratch ? { browserScratch } : {}),
     ...(bundleArchive ? { bundleArchive } : {}),
-    onTargetLogs: kind => void (logs.kind = kind),
   })
   opened = round
   const filename = 'kovo-explore.js'
@@ -636,7 +632,7 @@ export async function runExploreRound(
     settled = await readSettledInRealm(round, timeoutMs, read)
     if (settled === UNREAD) onCounter?.('coding_prove.explore.outcome_read_timeout')
     // Before `afterEach`: a cleanup may trigger, or undo, the very effect the script armed a sensor for.
-    sensors = round.sensors()
+    sensors = await round.sensors()
   } finally {
     await runDeferredCleanups(round.deferred, timeoutMs, onCounter, {
       realm: round.vmContext,
@@ -700,7 +696,7 @@ export async function runExploreRound(
     sensors,
     browserExchanges: 0, // a live page's requests are round exchanges themselves (`exchanges`)
     ...(roundHar ? { roundHar } : {}),
-    ...(logs.kind === 'bound' ? { targetLogs: 'bound' as const } : {}),
+    ...(round.logsOf().kind === 'bound' ? { targetLogs: 'bound' as const } : {}),
     ...(round.cleanupWarnings.length > 0 ? { cleanupWarnings: [...round.cleanupWarnings] } : {}),
   }
 }

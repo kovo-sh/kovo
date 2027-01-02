@@ -9,8 +9,9 @@
  *     side names it (`split`), e.g. an `auth_state_machine` round whose script read `B` itself, sent the denied
  *     transition `N` as its control and leaves only the readback after `T` to the host (`B < N < T < R`).
  *   - The probe's attributed request is its phase's first claimable one: the host arms its pre-probe negative controls on
- *     that hop, so preparation inside the probe is refused. One preparation is allowed: replay-safe reads that fetched the
- *     anti-forgery token the attributed write carries (the host arms the controls on that write again).
+ *     that hop, so preparation inside the probe is refused. Two preparations are allowed: replay-safe reads that fetched
+ *     the anti-forgery token the attributed write carries (the host arms the controls on that write again), and the upload
+ *     stage of a sentinel read (`isStagedProbe`; the host arms no pre-probe control in such a round).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
@@ -49,6 +50,11 @@ export interface PhaseSpine<R extends PhaseRun> {
   readonly run: (label: PhaseLabel, fn: ScriptCallback, hooks: PhaseHooks) => Promise<R>
   /** The ONE exchange a phase is attributed to; every ambiguity throws. */
   readonly attribute: (label: AttributedPhase, run: R) => RecordedProveExchange
+  /** Whether `earlier`, all a probe sent before its attributed request, is that request's own upload stage. */
+  readonly isStagedProbe: (
+    exchange: RecordedProveExchange,
+    earlier: readonly RecordedProveExchange[],
+  ) => boolean
   readonly misuse: (problem: string) => Error
   readonly ledger: RoundPhaseLedger
 }
@@ -168,6 +174,13 @@ const PROBE_NOT_FIRST =
   "const csrf = await kovo.setup(async () => (await (await user.fetch('/csrf')).json()).token); " +
   "await kovo.probe(() => user.fetch('/items', { method: 'POST', headers: { 'x-csrf-token': csrf }, json: {} }))"
 
+/** One cross-site arm beside a same-site one: the twin visit, as `kovo.d.ts` types it. */
+const CROSS_SITE_BOTH_BLOCKS =
+  ': use kovo.crossSite in both blocks or in neither, e.g. const visit = (user: KovoUser) => ' +
+  "kovo.crossSite.submitForm(user, { action: '/items', fields: { name: 'x' } }); " +
+  "const observe = () => owner.fetch('/items'); " +
+  'await kovo.control(() => visit(kovo.users.anon), { observe }); await kovo.probe(() => visit(owner), { observe })'
+
 /** Run `before? > probe > after?`. A cross-site probe is recorded with its window (`recordCrossSiteDiffInput`). */
 export async function runProbePhase<R extends PhaseRun>(
   spine: PhaseSpine<R>,
@@ -192,7 +205,7 @@ export async function runProbePhase<R extends PhaseRun>(
   })
   if (ran.crossSitePages.length > 0) {
     if (control.kind === 'exchange')
-      throw spine.misuse('probe used kovo.crossSite() but control did not')
+      throw spine.misuse(`probe used kovo.crossSite but control did not${CROSS_SITE_BOTH_BLOCKS}`)
     const after = await readbackOf(spine, 'afterRead', afterReadbackOf(readbacks))
     return {
       kind: 'cross_site',
@@ -203,14 +216,15 @@ export async function runProbePhase<R extends PhaseRun>(
     }
   }
   if (control.kind === 'cross_site')
-    throw spine.misuse('control used kovo.crossSite() but probe did not')
+    throw spine.misuse(`control used kovo.crossSite but probe did not${CROSS_SITE_BOTH_BLOCKS}`)
   const exchange = spine.attribute('probe', ran)
   // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
   const claimable = ran.recorded.filter(
     e => !ran.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
   )
   const at = claimable.indexOf(exchange)
-  if (at > 0 && !carriesFetchedToken(exchange, claimable.slice(0, at)))
+  const earlier = claimable.slice(0, Math.max(at, 0))
+  if (at > 0 && !carriesFetchedToken(exchange, earlier) && !spine.isStagedProbe(exchange, earlier))
     throw spine.misuse(PROBE_NOT_FIRST)
   await steps.onProbe(exchange)
   const after = await readbackOf(spine, 'afterRead', afterReadbackOf(readbacks))

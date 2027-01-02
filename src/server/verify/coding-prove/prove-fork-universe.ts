@@ -12,9 +12,9 @@
  *   - A proof round's one probe fork (`prove-auto-fork.ts`): its first hop, or `kovo.fork(fn)`, checks it out. The round
  *     keeps it through its host settlement ({@link enterSettlementFork}: controls and readbacks reach the universe the
  *     probe changed) and disposes it when it ends ({@link releaseRoundFork}). An explore round's `kovo.fork`, which
- *     never settles, disposes its fork with the scope. The decoy-first ablation control of a chain value consumer hop
- *     rides that hop's own dial, as on the live target: it meets the exact state the real hop meets, every id and code
- *     the target drew at random included, so only the ablated chain value can tell their answers apart.
+ *     never settles, disposes its fork with the scope. A chain's ablation control and the terminal asked again after it
+ *     (`prove-wire-chain.ts`) ride that same fork: both meet every id and code the target drew at random, so only the
+ *     ablated value can tell their answers apart.
  *   - `kovo.prove({ twins })` (`prove-twin-race.ts`): each twin runs on its own fresh fork of `S_0`, one after the
  *     other; a twin run wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
  *
@@ -394,7 +394,7 @@ async function exploreHopDialOf(
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
   if (universe.kind === 'uncommitted' || universe.kind === 'live') {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
-    enterForkSentinels(ledger.sentinels, out.fork)
+    enterForkSentinels(ledger.sentinels, out.fork, core.onCounter)
     const dial = forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch)
     ledger.send(On.ExploreForkInstalled({ dial, peers: out.fork.oobPeers }))
   }
@@ -521,7 +521,7 @@ async function onFork<T>(
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
   const dial = forkHopDialOf(role, fork, core.targetOrigin, s0Epoch)
   try {
-    enterForkSentinels(state.fork.sentinels, fork)
+    enterForkSentinels(state.fork.sentinels, fork, core.onCounter)
     state.fork.send(On.ScopeDialed({ dial, peers: fork.oobPeers }))
     return await body(fork)
   } finally {

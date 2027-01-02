@@ -1,15 +1,22 @@
 #!/usr/bin/env node
 /**
- * Pinned token counts of the swarm's KV-shared session prompt text (run by `scripts/check-prose-coaching-ratchet.mts`
- * and standalone): per session kind, the run-invariant static head (`buildWorkerSystemPrompt` up to its per-run
- * `Run facts:` block) plus the per-worker opening tail (`SESSION_OPENING_TAIL`), estimated at the one registered
- * `LLM_CHARS_PER_TOKEN` ratio.
+ * The committed text of the swarm's KV-shared session prompts, and its token counts (run by
+ * `scripts/check-prose-coaching-ratchet.mts`, `tests/sys-contract-canary.test.ts` and standalone): per session kind, the
+ * run-invariant static head (`buildWorkerSystemPrompt` up to its per-run `Run facts:` block) plus the per-worker opening
+ * tail (`SESSION_OPENING_TAIL`), estimated at the one registered `LLM_CHARS_PER_TOKEN` ratio.
  *
- * Each pin is the exact measured count of the current tree (a structural pin, like the static-head SHA pins in
- * `tests/sys-contract-canary.test.ts`), never headroom: any prompt edit — growth or diet — fails until the same diff
- * re-pins the count, so every prompt token added to every worker session is a reviewed, visible number.
+ * The pin is the exact text, never a hash or a count of it: any prompt edit fails until the same diff regenerates
+ * `tests/fixtures/session-prompts/` with `--write`, so every prompt byte is a reviewed line. Two branches that edit
+ * different clauses merge by git's own text merge into the merged prompt; two hashes or counts never could. For that the
+ * Script API every proving session embeds is stored once, and a clause per line (a trailing ` \` joins the next line).
+ *
+ *   node scripts/lib/session-prompt-token-budget.mts [--write]
  */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { LLM_CHARS_PER_TOKEN } from '../../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../src/server/engine/coding-swarm/swarm-proof-api-preamble.ts'
 import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
@@ -17,13 +24,6 @@ import {
   type WorkerPromptRuntime,
 } from '../../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
-
-/** Measured static head + opening tail tokens per session kind (re-pin in the diff that changes the prompt). */
-export const SESSION_PROMPT_TOKEN_CEILINGS: Readonly<Record<SwarmSessionKind, number>> = {
-  root: 3707,
-  child_auditor: 564,
-  child_prover: 2292,
-}
 
 /** Any runtime renders the same run-invariant head: one synthetic origin, persona and the full oracle registry. */
 const RUNTIME: WorkerPromptRuntime = {
@@ -44,39 +44,90 @@ export function sessionPromptText(kind: SwarmSessionKind): { head: string; tail:
   return { head: prompt.slice(0, end), tail: SESSION_OPENING_TAIL[kind] }
 }
 
+const SNAPSHOT_DIR = 'tests/fixtures/session-prompts'
+const SNAPSHOT_ROOT = fileURLToPath(new URL(`../../${SNAPSHOT_DIR}/`, import.meta.url))
+const SCRIPT_API_FILE = 'script-api.txt'
+const SCRIPT_API_MARK = '{{script-api.txt}}'
+const TAIL_MARK = '\n\n## opening tail\n'
+const KINDS = Object.keys({
+  root: true,
+  root_solo: true,
+  child_auditor: true,
+  child_prover: true,
+} satisfies Record<SwarmSessionKind, true>) as SwarmSessionKind[]
+
+type SessionPrompt = ReturnType<typeof sessionPromptText>
+
+const toLines = (text: string): string => `${text.replace(/([.;:,]) (?=\S)/g, '$1 \\\n')}\n`
+const fromLines = (lines: string): string => lines.replace(/\n$/, '').replaceAll(' \\\n', ' ')
+
+/** A committed snapshot file; an absent one reads as empty, which no rendered prompt equals. */
+const committed = (file: string): string =>
+  existsSync(join(SNAPSHOT_ROOT, file)) ? readFileSync(join(SNAPSHOT_ROOT, file), 'utf8') : ''
+
+/** The prompt text the tree commits for one session kind, read back from its snapshot files. */
+export function committedSessionPrompt(kind: SwarmSessionKind): SessionPrompt {
+  const [head = '', tail = ''] = fromLines(committed(`${kind}.txt`)).split(TAIL_MARK)
+  return { head: head.replace(SCRIPT_API_MARK, () => fromLines(committed(SCRIPT_API_FILE))), tail }
+}
+
+/** Every snapshot file as the current prompt builders render it. */
+function renderedSnapshots(): [file: string, text: string][] {
+  return [
+    [SCRIPT_API_FILE, toLines(CODING_SWARM_PROOF_API_PREAMBLE)],
+    ...KINDS.map((kind): [string, string] => {
+      const { head, tail } = sessionPromptText(kind)
+      const own = head.replace(CODING_SWARM_PROOF_API_PREAMBLE, () => SCRIPT_API_MARK)
+      return [`${kind}.txt`, toLines(own + TAIL_MARK + tail)]
+    }),
+  ]
+}
+
 /** `ceil(utf8 bytes / LLM_CHARS_PER_TOKEN)`: the registered estimate every swarm budget uses. */
 export const estimatePromptTokens = (text: string): number =>
   Math.ceil(Buffer.byteLength(text, 'utf8') / LLM_CHARS_PER_TOKEN)
 
-/** Measured tokens of every session kind (pin order). */
-export function measureSessionPromptTokens(): Record<SwarmSessionKind, number> {
-  const kinds = Object.keys(SESSION_PROMPT_TOKEN_CEILINGS) as SwarmSessionKind[]
-  return Object.fromEntries(
-    kinds.map(kind => {
-      const { head, tail } = sessionPromptText(kind)
+const tokensByKind = (
+  promptOf: (kind: SwarmSessionKind) => SessionPrompt,
+): Record<SwarmSessionKind, number> =>
+  Object.fromEntries(
+    KINDS.map(kind => {
+      const { head, tail } = promptOf(kind)
       return [kind, estimatePromptTokens(head) + estimatePromptTokens(tail)]
     }),
   ) as Record<SwarmSessionKind, number>
-}
 
-/** Every session kind whose measured tokens differ from its pin (growth and diet alike need a re-pin). */
+/** Tokens of the committed prompt text per session kind. */
+export const SESSION_PROMPT_TOKEN_CEILINGS: Readonly<Record<SwarmSessionKind, number>> =
+  tokensByKind(committedSessionPrompt)
+
+/** Measured tokens of every session kind (pin order). */
+export const measureSessionPromptTokens = (): Record<SwarmSessionKind, number> =>
+  tokensByKind(sessionPromptText)
+
+/** Every session kind whose rendered text differs from its committed one, and every snapshot file not as `--write` leaves it. */
 export function checkSessionPromptTokenBudget(): { ok: boolean; violations: string[] } {
   const measured = measureSessionPromptTokens()
-  const violations = (Object.keys(measured) as SwarmSessionKind[]).flatMap(kind => {
-    const pinned = SESSION_PROMPT_TOKEN_CEILINGS[kind]
-    const now = measured[kind]
-    return now === pinned
-      ? []
-      : [
-          `session-prompt-tokens ${kind}: pinned ${pinned}, measured ${now} ` +
-            `(${now > pinned ? '+' : ''}${now - pinned}); re-pin SESSION_PROMPT_TOKEN_CEILINGS in ` +
-            'scripts/lib/session-prompt-token-budget.mts',
-        ]
+  const rewrite = 'run node scripts/lib/session-prompt-token-budget.mts --write and review the diff'
+  const violations = KINDS.flatMap(kind => {
+    const [now, pin] = [sessionPromptText(kind), committedSessionPrompt(kind)]
+    if (now.head === pin.head && now.tail === pin.tail) return []
+    const [tokens, pinned] = [measured[kind], SESSION_PROMPT_TOKEN_CEILINGS[kind]]
+    return [
+      `session-prompt-tokens ${kind}: text differs from ${SNAPSHOT_DIR}/, committed ${pinned} tokens, measured ` +
+        `${tokens} (${tokens > pinned ? '+' : ''}${tokens - pinned}); ${rewrite}`,
+    ]
   })
+  for (const [file, text] of renderedSnapshots())
+    if (committed(file) !== text) violations.push(`${SNAPSHOT_DIR}/${file} is stale: ${rewrite}`)
   return { ok: violations.length === 0, violations }
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv.includes('--write')) {
+  mkdirSync(SNAPSHOT_ROOT, { recursive: true })
+  for (const [file, text] of renderedSnapshots()) writeFileSync(join(SNAPSHOT_ROOT, file), text)
+  process.stdout.write(`WROTE ${SNAPSHOT_DIR}/\n`)
+} else if (import.meta.main) {
   const { ok, violations } = checkSessionPromptTokenBudget()
   if (ok)
     process.stdout.write(

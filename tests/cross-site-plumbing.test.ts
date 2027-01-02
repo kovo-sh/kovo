@@ -88,7 +88,7 @@ const FRAMED_PAGE =
 
 /** A notes app with one state-changing GET, one framed action, one `/live` socket and one OAuth code flow. */
 async function startApp(t: TestContext, twin: Twin): Promise<string> {
-  const state = { changes: 0, note: '' }
+  const state = { changes: 0, note: '', label: '' }
   const codes = new Set<string>()
   const { server, origin } = await listenDisposable(t, (req, res) => {
     let body = ''
@@ -106,11 +106,12 @@ async function startApp(t: TestContext, twin: Twin): Promise<string> {
       const change = () => {
         if (!may) return reply(403, 'text/plain', 'forbidden')
         state.changes += 1
+        state.label = url.searchParams.get('label') ?? ''
         reply(200, 'text/html', '<p>changed</p>')
       }
       switch (`${req.method} ${url.pathname}`) {
         case 'GET /api/me':
-          return authed ? json(200, { changes: state.changes }) : json(401, {})
+          return authed ? json(200, { changes: state.changes, label: state.label }) : json(401, {})
         case 'POST /notes':
           if (authed) state.note = body
           return json(authed ? 200 : 401, {})
@@ -173,8 +174,9 @@ const SEED = `
 
 const SCRIPTS = {
   browser_csrf: `${USERS}
+    const label = kovo.mint('mutationCanary', { format: 'slug' })
     const xs = await kovo.crossSite({
-      '/': '<script>location.assign("' + kovo.origin + '/items/delete")</script>',
+      '/': '<script>location.assign("' + kovo.origin + '/items/delete?label=' + label + '")</script>',
     })
     const visit = async who => (await xs.newPage(who)).goto(xs.origin)
     const observe = () => owner.fetch('/api/me')
@@ -351,6 +353,12 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
     browser_cswsh: 'cswsh',
     browser_sso: 'sso_credential_leak',
   }
+  const ADDRESS: Record<CrossSiteOracle, string> = {
+    browser_csrf: 'GET /items/delete',
+    browser_clickjacking: 'GET /frame',
+    browser_cswsh: 'GET /live',
+    browser_sso: 'POST /oauth/token',
+  }
   for (const oracle of ORACLES)
     test(`${oracle}: the vulnerable twin confirms through judgeKernelWithKis and persists`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
@@ -364,6 +372,11 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
       assert.deepEqual(
         recorded.outcomes.map(o => (o.kind === 'kernel' ? o.vulnClass : o.kind)),
         [VULN_CLASS[oracle]],
+      )
+      assert.deepEqual(
+        recorded.outcomes.map(o => (o.kind === 'kernel' ? `${o.method} ${o.path}` : o.kind)),
+        [ADDRESS[oracle]],
+        'the finding names the request that proved it, never an observe readback',
       )
       assert.equal(dump.includes(SESSION), false, 'no plaintext cookie value leaves the boundary')
     })

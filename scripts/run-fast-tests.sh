@@ -314,7 +314,6 @@ UI_TIER_PINNED=(
   "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on its QUARANTINE.json entry"
   "ui-pinned|tests/v4-m2-broker-browser-probes.test.ts|real Chromium ScopedBrowser sessions; git mv blocked on QUARANTINE.json entries"
   "ui-pinned|tests/v3-protocol-browser.test.ts|real Chromium ScopedBrowser/browser_chain sessions (indirect launch via src/server, no Playwright import so tests/ui/ Playwright-suite guard blocks git mv)"
-  "ui-pinned|tests/v7-cut3e-retire.test.ts|real Chromium browser_sink confirm/retest (indirect launch via src/server floor-recipe browserSessionSeam, no Playwright import so tests/ui/ guard blocks git mv)"
 )
 
 gate_fail=0
@@ -442,6 +441,7 @@ const {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
   prepareHermeticTestDir,
+  testSandboxRoot,
   parseTapOutput,
   skippedCaseNames,
 } = profileMod
@@ -474,7 +474,9 @@ const IS_CI = process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true'
 const CI_TIMEOUT_SCALE = IS_CI ? 2 : 1
 // A backend file is stopped after this much wall time, less the time it waited for a core (lib/fast-test-stuck-watch.mts),
 // so a loaded host does not use up its limit; its cases have no timeout of the runner's own.
-const FILE_STUCK_MS = 55_000 * CI_TIMEOUT_SCALE
+// The pre-queue check refuses a changed file that needs more processor time than this (lib/pre-enqueue-test-cpu.mts).
+const FILE_LIMIT_MS = 55_000
+const FILE_STUCK_MS = FILE_LIMIT_MS * CI_TIMEOUT_SCALE
 // UI suites drive real Chromium (20-80s per file), and keep a plain wall clock: a case timeout and the wall stop.
 const UI_TEST_TIMEOUT_MS = 180_000 * CI_TIMEOUT_SCALE
 const FILE_WALL_MS = 600_000 // the outer wall stop of every file, UI or backend
@@ -1518,6 +1520,7 @@ function evaluateFileExecution(file, execRes) {
     ms,
     cpuMs,
     timedOut,
+    killed: timedOut && failingCases.length === 0 ? { cpuMs: execRes.stuck?.cpuMs ?? null } : null,
     tests: parsed.cases.length || parsed.summary.tests,
     pass: passingCases.length,
     fail: unlistedFailures.length,
@@ -1548,7 +1551,7 @@ function unitCacheHitResult(file) {
 // a base re-run sees the paths the gate saw. The runner's own bookkeeping (flake ledger) keeps the real state dir.
 function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
-  const sandboxDir = prepareHermeticTestDir(preferredTmpRoot, 'kf-')
+  const sandboxDir = prepareHermeticTestDir(testSandboxRoot(absFile, preferredTmpRoot), 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
   const extraEnv = { ...testChildJobsEnv(file) }
@@ -1731,12 +1734,15 @@ async function retryContendedTimeouts(failed) {
   return out.ok
 }
 // The report's row of a result. limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by
-// lib/pre-enqueue-slow-tests.mts.
+// lib/pre-enqueue-slow-tests.mts. cpuLimitMs (null: a browser suite), killed (null: not stopped at a limit, or a case
+// failed before; its cpuMs is the CPU time the stop saw, or null): read by lib/pre-enqueue-test-cpu.mts.
 const fileRowOf = r => ({
   file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
   skippedNames: r.skippedNames ?? null,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
+  cpuLimitMs: isUiTierFile(r.file) ? null : FILE_LIMIT_MS,
+  killed: r.killed ?? null,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
 })
 const writeMarker = jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line)

@@ -54,6 +54,7 @@ import type {
   RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode } from './prove-terminal-evidence.ts'
+import type { ConfirmedRoundReceipt } from './settlement-result.ts'
 
 /** The browser-execution classes the causal `browser_exec` family settles. */
 export type BrowserExecVulnClass = 'xss_stored' | 'xss_reflected' | 'xss_dom'
@@ -358,7 +359,7 @@ export type SealedBrowserExecRound =
       readonly kind: 'armed'
       readonly request: BrowserExecCausalRequest
       readonly path: string | undefined
-      readonly receipt: Readonly<Record<string, unknown>>
+      readonly receipt: ConfirmedRoundReceipt
       /** Raw host facts for a kernel reason (`null`: none). */
       readonly reasonFacts: (reason: string) => string | null
       /** What is wrong with the clean twin: it fired ({@link cleanTwinFiredGapOf}), or shows another route than the probe. */
@@ -366,6 +367,23 @@ export type SealedBrowserExecRound =
       /** Whether the settled probe page rendered the nonce as live markup: what an uninvoked binding says of the sink. */
       readonly nonceReflection: NonceReflection
     }
+
+/**
+ * Who supplied the page a round was judged on. `script_page`: the script opened it (a manual `probe` visit or a live
+ * `user.newPage()` page) and the host render sweep never ran. `host_sweep`: the sweep ran, so rendering the same pages
+ * again adds nothing. `none`: no page, or a page outside the stored sweep (a cross-site message delivery).
+ */
+export type BrowserProbeSource = 'script_page' | 'host_sweep' | 'none'
+
+/** A sealed round and the {@link BrowserProbeSource} of its judged page. */
+export type SourcedBrowserExecRound = SealedBrowserExecRound & {
+  readonly probeSource: BrowserProbeSource
+}
+
+export const sourced = (
+  probeSource: BrowserProbeSource,
+  round: SealedBrowserExecRound,
+): SourcedBrowserExecRound => ({ ...round, probeSource })
 
 /** The typed fact beside a `binding_not_invoked` reject (`null`: another verdict, or the host never read the markup). */
 function probeSilenceOf(
@@ -409,7 +427,7 @@ export function settleSealedBrowserExec(
 function relayBrowserExecCausal(
   r: CausalProofFacadeResult,
   pathTemplate: string | undefined,
-  receipt: Readonly<Record<string, unknown>>,
+  receipt: ConfirmedRoundReceipt,
   reasonFacts: (reason: string) => string | null,
 ): RoundExecutionResult {
   if (r.ok) {

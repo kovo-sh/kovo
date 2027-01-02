@@ -18,7 +18,7 @@ export function realEgressContext(of: RealGrant) {
       ...{ probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt },
       terminationReason: 'completed',
     },
-    ...{ recordedExchanges: [], exchangeMeta: new Map(), principalTiers: new Map() },
+    recordedExchanges: [],
     deadlineMs: startedAt + graph.config.maxDurationMs,
     breaker: graph.originBudgetBreaker,
     factLog: createHostFactLog(),

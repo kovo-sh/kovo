@@ -21,7 +21,9 @@ import {
 } from '../exported-artifact-own-export.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
-import type { RoundExecutionResult } from '../prove-round-state.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { adjudicateRoundProbe } from '../prove-round-probe.ts'
+import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { judgeKernelWithKis, type JudgePort } from './kernel-kis-judge.ts'
 
@@ -34,19 +36,21 @@ export type PreparedExportedArtifact =
   | {
       readonly kind: 'claimed'
       readonly mode: ExportedArtifactMode
-      /** The probe's recorded path. */
-      readonly probePath: string
+      /** The download the claim judges, as recorded. */
+      readonly probe: RecordedProveExchange
       readonly arming: ExportedArtifactArming
     }
 
 /** Relay a prepared round: its claim gap, its typed unarmed reason, or the kernel's verdict. */
 export function settlePreparedExportedArtifact(
   core: JudgePort,
+  state: RoundState,
   prepared: PreparedExportedArtifact,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
   const { mode, arming } = prepared
-  const probePath = normalizePathTemplate(prepared.probePath)
+  adjudicateRoundProbe(state, prepared.probe, state.exchanges)
+  const probePath = normalizePathTemplate(prepared.probe.path)
   if (arming.kind === 'unarmed') {
     const branch = exportedArtifactUnarmedBranch(arming.reason)
     const stage = `causal_exported_artifact_unarmed.${branch}`
@@ -122,6 +126,7 @@ export function settlePreparedExportedArtifact(
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,
     vulnClass: resolveOracleRoute(EXPORTED_ARTIFACT_DOWNLOAD_ORACLE)?.kernelVulnClass,
+    decidingExchangeId: request.probe,
     exchangeIds: exportedArtifactCitedArms(request),
   })
 }

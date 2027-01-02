@@ -42,10 +42,9 @@ import {
   type RoundRejectFacts,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
-import { unadjudicated } from '../../prove-round-probe.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import {
   inferPathTemplate,
-  roundProbeOf,
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
@@ -107,13 +106,8 @@ const kernelRejected = (out: NonAuthzCustodyOutcome, code: string): boolean =>
   !out.confirmed && out.reasonCode === `${out.oracle}_${code}`
 
 /** A causal kernel verdict relayed verbatim: its typed miss, or a confirmation carrying the cited receipt. */
-function relayCausal(
-  oracle: ProtocolSubOracle,
-  shaped: CausalSettled,
-  pathTemplate: string | undefined,
-): RoundExecutionResult {
-  const probe = roundProbeOf(unadjudicated(shaped.cited))
-  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+function relayCausal(oracle: ProtocolSubOracle, shaped: CausalSettled): RoundExecutionResult {
+  const resolvedPath = normalizePathTemplate(shaped.probe.path)
   const v = shaped.causal
   if (!v.ok) return causalMissRejection(resolvedPath, v, 'protocol_state')
   return confirmedSettlement(v.verdict, resolvedPath, oracle, {
@@ -121,9 +115,19 @@ function relayCausal(
     mode: oracle,
     vulnClass: shaped.vulnClass,
     causalFamily: v.family,
+    decidingExchangeId: shaped.probe.exchangeId,
     exchangeIds: [...new Set(shaped.cited.map(e => e.exchangeId))],
   })
 }
+
+/**
+ * The untagged arm a sub-oracle judges: a race's first `parallel` arm, a prerequisite round's `omission` terminal
+ * (`undefined`: the round's marked `probe`, which anchors it without an adjudication, or no decisive arm at all).
+ */
+const decisiveArmOf = (exchanges: readonly RecordedRoundExchange[]) =>
+  exchanges.some(e => e.roleTag === 'probe')
+    ? undefined
+    : exchanges.find(e => e.roleTag === 'parallel' || e.roleTag === 'omission')
 
 /** The round's shaped sub-oracle request -> the untouched kernel -> its verdict, vetoed or relayed. */
 export function settleProtocolState(
@@ -138,6 +142,8 @@ export function settleProtocolState(
   // Only a route of this settlement reaches it, and each one is a sub-oracle.
   if (oracle === null)
     throw new TypeError(`protocol-state settlement: ${input.oracle} names no sub-oracle`)
+  const decisive = decisiveArmOf(state.exchanges)
+  if (decisive !== undefined) adjudicateRoundProbe(state, decisive, state.exchanges)
   const variant = VARIANTS[oracle]
   const custody = (g: ResolvedProtocolCustodySubGap | null | undefined) =>
     protocolCustodyFactsOf(oracle, g ?? null)
@@ -161,10 +167,11 @@ export function settleProtocolState(
     // The shaper's own typed refusal is the round's cause; a contract arm gap stays the fallback.
     return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
-  if ('causal' in shaped) return relayCausal(oracle, shaped, pathTemplate)
+  if ('causal' in shaped) return relayCausal(oracle, shaped)
   const { input: request } = shaped.request
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
-  const probe = roundProbeOf(unadjudicated(cited))
+  // A round with no probe arm is only ever refused: its refusal names the last arm it holds.
+  const probe = shaped.probe ?? cited.at(-1)
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const judged = judgeKernelWithKis(core, {
     family: 'protocol_state',
@@ -182,9 +189,10 @@ export function settleProtocolState(
       `${shaped.writerRoleGap}. ${armHintOf(oracle)}`,
       null,
     )
-  const receipt = {
+  const receipt = shaped.probe && {
     mode: oracle,
     vulnClass: shaped.vulnClass,
+    decidingExchangeId: shaped.probe.exchangeId,
     exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
   }
   const targetGap = shaped.targetGap ? `${shaped.targetGap}. ` : ''
@@ -204,7 +212,7 @@ export function settleProtocolState(
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
     : null
   return withRejectFacts(
-    relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
+    relayCustodyOutcome(out, resolvedPath, receipt ?? null, rejectionHint),
     custody(premiseGap?.subGap ?? targetFacts ?? armGap()),
   )
 }

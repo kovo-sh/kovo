@@ -177,7 +177,6 @@ function boardBrowser(
       visitPage(persona, url, { attestationNonce } as Parameters<typeof visitPage>[2]),
     ),
     visitPage,
-    runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
   return {
     kind: 'bound',
@@ -406,7 +405,7 @@ describe('the commit of a write is its one WriteAcceptance', () => {
       ...{ roundVisible: true, seedMarkers: [] },
     }
     const view = { kind: 'credentialed_or_unattested' } as const
-    const browser = { kind: 'browser', manualProbe: true, view } as const
+    const browser = { kind: 'browser', probeSource: 'script_page', view } as const
     const plans = [
       ['xss_stored_privileged_writer', browser],
       ['trigger_is_actor', { kind: 'oob', triggers: [] }],

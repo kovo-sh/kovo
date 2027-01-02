@@ -363,7 +363,7 @@ export function standingOf(owner: RowOwnerCustody): HitStanding {
  *   - `multiple_owned_rows`: every row owned, none FK-dominating the rest (and no owner readback narrowed them);
  *   - `unowned_copy`: some located row is not the owner's (foreign, unproven, identity-unresolved);
  *   - `unkeyed_companion`: a composite-key / key-less row holds it beside another row;
- *   - `multiple_cells`: the one picked row holds it in several cells;
+ *   - `token_unread`: the engine matched the one picked row, but no cell of it reads the token back;
  *   - `multiple_databases`: rows in several reachable databases hold it.
  */
 export type AmbiguousCause =
@@ -371,7 +371,7 @@ export type AmbiguousCause =
   | 'multiple_owned_rows'
   | 'unowned_copy'
   | 'unkeyed_companion'
-  | 'multiple_cells'
+  | 'token_unread'
   | 'multiple_databases'
 
 /** The causes one request's located rows in one database settle to (`requestVerdict`). */
@@ -389,10 +389,8 @@ export type RequestPick<V> =
   | { readonly kind: 'hit'; readonly hit: Hit<V> }
 
 /**
- * How an all-owned multi-row set may narrow past FK dominance: never (`fk_dominance_only`), through the owner's
- * host-`2xx` readback naming exactly one hit (`owner_readback`, seed adoption's declared route), or through the
- * create's own host-attested response keys (`created_wire_key`, the owner-create span: a minted `Location` segment or
- * a fresh JSON response scalar the create's request never carried) naming exactly one hit's primary key.
+ * How an all-owned multi-row set may narrow past FK dominance: never (`fk_dominance_only`), or through the owner's
+ * host-`2xx` readback naming exactly one hit (`owner_readback`, seed adoption's declared route).
  */
 export type OwnerNarrowing<V> =
   | { readonly kind: 'fk_dominance_only' }
@@ -400,7 +398,6 @@ export type OwnerNarrowing<V> =
       readonly kind: 'owner_readback'
       readonly readback: (owned: readonly Hit<V>[]) => Promise<Hit<V> | null>
     }
-  | { readonly kind: 'created_wire_key'; readonly keys: ReadonlySet<string> }
 
 /** An all-owned, non-FK-dominated set narrowed by `narrowing` to exactly one hit, else `null` (fail closed). */
 async function narrowOwned<V>(
@@ -412,11 +409,6 @@ async function narrowOwned<V>(
       return null
     case 'owner_readback':
       return narrowing.readback(hits)
-    case 'created_wire_key': {
-      // A key naming several hits (e.g. one key shared by two tables' rows) or none names no ONE row.
-      const matched = hits.filter(h => narrowing.keys.has(h.ref.pk))
-      return matched.length === 1 ? matched[0]! : null
-    }
     default:
       return assertNever(narrowing, 'OwnerNarrowing')
   }

@@ -46,6 +46,7 @@ const cacheWrite =
     const truncated = sql.length >= SENSOR_SQL_BYTES
     log.observe({ cgroupId: '42', sql: sql.subarray(0, SENSOR_SQL_BYTES), truncated })
   }
+const wholeWrite = cacheWrite(1)
 const lost: SqliteCache = log => log.gap('sqlite_sensor_lost')
 
 async function prove(t: TestContext, client: PgClient, cache: SqliteCache) {
@@ -71,7 +72,10 @@ async function prove(t: TestContext, client: PgClient, cache: SqliteCache) {
     { statementLogsFor: () => [tap], sqliteStatementLogFor: () => sqlite },
     'run-tap-beside-sqlite',
   )
-  const { host, counters } = loopbackProveHost(t, origin, [ALICE], { statementJournal })
+  const { host, counters } = loopbackProveHost(t, origin, [ALICE], {
+    statementJournal,
+    ...(cache === wholeWrite ? {} : { sensorFaults: 'injected' }),
+  })
   const out = await host.runProofScript({
     oracle: 'query_differential',
     mode: 'sqli_boolean',
@@ -85,7 +89,7 @@ async function prove(t: TestContext, client: PgClient, cache: SqliteCache) {
 
 describe('a breakout the Postgres tap read whole, beside a SQLite journal', () => {
   for (const [name, cache] of [
-    ['a SQLite statement the sensor read whole', cacheWrite(1)],
+    ['a SQLite statement the sensor read whole', wholeWrite],
     ['a SQLite statement of 16 KiB or more', cacheWrite(200)],
     ['a SQLite sensor loss', lost],
   ] as const) {

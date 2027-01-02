@@ -13,7 +13,9 @@ import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { FS_SENTINEL_UNAVAILABLE, type ProveForkUniverse } from './prove-host-ports.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { countDegradedSensor } from './prove-sensor-readiness.ts'
 
 /** One sentinel tree the round planted in the lab's shared write dir (`name`: its entry there). */
 export interface MirroredSentinel {
@@ -84,6 +86,20 @@ function forkSentinelDirOf({
   }
 }
 
+/** {@link forkSentinelDirOf} for a tree the round planted: a fork that lacks the lab's mount is counted as degraded. */
+function mirrorDirOf(
+  fork: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>,
+  onCounter: ProveHostCore['onCounter'],
+): string {
+  const { fsSentinel: site } = fork
+  if (site.kind === 'not_armed' || site.kind === 'not_carried')
+    countDegradedSensor(onCounter, {
+      ...{ sensor: 'fs_sentinel', plane: 'fork_sentinel_mount' },
+      reason: site.kind === 'not_carried' ? `not_carried_${site.why}` : site.kind,
+    })
+  return forkSentinelDirOf(fork)
+}
+
 /**
  * The round's hops now dial `fork`: it carries every planted tree, and earlier listings (another universe's) drop. A
  * fork that cannot carry a planted tree refuses before the ledger moves, so no hop dials it.
@@ -91,9 +107,10 @@ function forkSentinelDirOf({
 export function enterForkSentinels(
   ledger: ForkSentinelLedger,
   fork: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>,
+  onCounter: ProveHostCore['onCounter'],
 ): void {
   if (ledger.planted.length > 0) {
-    const hostDir = forkSentinelDirOf(fork)
+    const hostDir = mirrorDirOf(fork, onCounter)
     for (const tree of ledger.planted) mirrorInto(hostDir, tree)
   }
   for (const tree of ledger.planted) tree.snapshots.length = 0
@@ -106,9 +123,13 @@ export function leaveForkSentinels(ledger: ForkSentinelLedger): void {
 }
 
 /** Track a tree just planted in the shared write dir; inside a fork it is mirrored there at once. */
-export function trackPlantedSentinel(ledger: ForkSentinelLedger, tree: MirroredSentinel): void {
+export function trackPlantedSentinel(
+  ledger: ForkSentinelLedger,
+  tree: MirroredSentinel,
+  onCounter: ProveHostCore['onCounter'],
+): void {
   const { universe } = ledger
-  if (universe.kind === 'fork') mirrorInto(forkSentinelDirOf(universe.fork), tree)
+  if (universe.kind === 'fork') mirrorInto(mirrorDirOf(universe.fork, onCounter), tree)
   ledger.planted.push(tree)
 }
 

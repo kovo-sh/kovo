@@ -125,11 +125,12 @@ export function validateCorpusCase(raw: unknown, label: string): CorpusCase {
     Boolean(paths.proofReceipt),
     Boolean(paths.agentScriptReceipt),
     paths.crossAccountEnrollment === true,
+    paths.egressExfil === true,
   ].filter(Boolean).length
   if (live < 1)
     fail(
       'R2-11: corpus case must assert at least 1 live entry point (paths.composite | proofReceipt | agentScriptReceipt | ' +
-        'crossAccountEnrollment)',
+        'crossAccountEnrollment | egressExfil)',
     )
   const { id, side } = c
   if (

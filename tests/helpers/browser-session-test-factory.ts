@@ -35,15 +35,13 @@ export function buildTestBrowserRefreshScopePolicy(params: {
   originAllowlist?: readonly string[]
   idpOrigins?: readonly string[]
   allowLocalLab?: boolean
-  routeDenylist?: readonly string[]
 }): ScopePolicy {
   const targetOrigin = new URL(params.targetOrigin.trim()).origin
   const targetOrigins = [...new Set([targetOrigin, ...(params.originAllowlist ?? [])])]
   return {
-    mode: params.allowLocalLab ? 'ephemeral_lab' : 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins,
     authOrigins: [...new Set(params.idpOrigins ?? [])],
-    ...(params.routeDenylist ? { routeDenylist: [...params.routeDenylist] } : {}),
   }
 }
 

@@ -267,7 +267,10 @@ export async function settleCanarylessCausalWrite(
         }
         port.onCounter?.('coding_prove.causal_write.confirmed')
         const { verdict: witness, family } = verdict
-        const receipt = { oracle: 'tenancy_canary', mode, causalFamily: family, exchangeIds }
+        const receipt = {
+          ...{ oracle: 'tenancy_canary', mode, causalFamily: family },
+          ...{ decidingExchangeId: probe.exchangeId, exchangeIds },
+        }
         return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
       })
       return { kind: 'settled', result, dbMiss }
@@ -326,7 +329,10 @@ function settleSetupFreeWrite(
   return { kind: 'settled', result, dbMiss: null }
 }
 
-/** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */
+/**
+ * A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). The
+ * hint states the code's registered class (`structural_block`): the kernel judged nothing, so an unchanged retry misses again.
+ */
 function unarmedWrite(
   core: ProveHostCore,
   state: RoundState,
@@ -335,7 +341,10 @@ function unarmedWrite(
   reason: MintFreeUnarmedReason,
 ): RoundExecutionResult {
   core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
-  const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
+  const hint =
+    'Host structural_block, not a verdict on the target. Retrying the same script shape will not arm the DB/entity ' +
+    'bracket: supply the arm the reason below names, or pivot to another route or oracle. ' +
+    `Host custody could not arm the canary-less causal write: ${reason}.`
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
   return withRejectFacts(rejected, facts)
@@ -401,7 +410,13 @@ export async function settleBracketedDbRowDiff(
   const request = { ...arming.request, dbRowDiff }
   const { exchangeIds } = arming
   const result = buffer.settle(port =>
-    relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
+    relayDbRowDiff(
+      port,
+      request,
+      { probe: probe.exchangeId, all: exchangeIds },
+      pathTemplate,
+      mode,
+    ),
   )
   const s0 = readRowsOf(dbRowDiff.s0PreControl)
   steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, s0)
@@ -412,7 +427,7 @@ export async function settleBracketedDbRowDiff(
 function relayDbRowDiff(
   port: JudgePort,
   request: Parameters<typeof evaluateCausalProofWithKis>[1],
-  exchangeIds: readonly string[],
+  cited: { readonly probe: string; readonly all: readonly string[] },
   pathTemplate: string | undefined,
   mode: CanarylessWriteMode,
 ): RoundExecutionResult {
@@ -427,7 +442,8 @@ function relayDbRowDiff(
     mode,
     causalFamily: verdict.family,
     plane: 'db_row_diff',
-    exchangeIds,
+    decidingExchangeId: cited.probe,
+    exchangeIds: cited.all,
   }
   const { verdict: witness } = verdict
   return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)

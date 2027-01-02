@@ -14,6 +14,7 @@ import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireFraming } from '../../core/ports/session-custody-port.ts'
+import type { SentRequestHeaders } from '../../core/http/header-planes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { WireBodyCaptureFlag } from '../../core/http/wire-contracts.ts'
 import type {
@@ -407,7 +408,7 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   personaHandle: string | null
   status: number
   mediaType: string
-  reqHeaders: BrokerHeaderFields
+  reqHeaders: SentRequestHeaders
   respHeaders: BrokerHeaderFields
   respTrailers?: Record<string, string> // redacted trailer fields (`brokerTrailerProjection`); absent = none
   setCookies: SetCookieSummary[]
@@ -552,7 +553,6 @@ export type BrokerLoadEventKind =
   | 'broker.target_throttled'
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
-  | 'broker.quiesce.race_exclusive_grants'
   | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
 

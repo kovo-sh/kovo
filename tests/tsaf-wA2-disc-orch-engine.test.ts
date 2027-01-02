@@ -28,6 +28,7 @@ import { resolveV9RepoDir } from '../src/server/engine/multirepo-layout.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import type { Store } from '../src/server/store.ts'
 import { backfillVetoTranscriptFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'tsaf-wa2-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -65,7 +66,7 @@ function ledgerOf(hops: readonly Partial<LiveRoleDenialExchange>[]): LiveRoleDen
       dispatchedAfter: ledger.dispatchOrder(),
       hostOrder: { kind: 'fact_log', seq: i + 1 },
       session: attested('g1'),
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: JSON_HDR,
       responseBody: '{"id":7,"name":"q3"}',
       ...hop,

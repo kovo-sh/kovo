@@ -16,7 +16,7 @@ import { assertNoPageRendered } from './helpers/real-prove-host-a.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
-const FORM = { 'content-type': 'text/plain', origin: 'null' }
+const FORM = { 'content-type': 'text/plain', origin: 'null', 'sec-fetch-site': 'cross-site' }
 
 interface Arm {
   readonly id: string

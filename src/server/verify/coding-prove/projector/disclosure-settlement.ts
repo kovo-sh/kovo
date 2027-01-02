@@ -25,7 +25,9 @@ import { isWireOk } from '../support/wire-reading.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
 import { resolveOracleRoute, roleTagsWithSynonyms } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'
+import { adjudicateRoundProbe } from '../prove-round-probe.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { judgeKernelWithKis, type JudgePort } from './kernel-kis-judge.ts'
@@ -39,18 +41,23 @@ export type PreparedDisclosure =
   | {
       readonly kind: 'claimed'
       readonly mode: SensitiveDisclosureCausalSpec['mode']
-      /** The first exposure's recorded path. */
-      readonly exposurePath: string
+      /** The first exposure, as recorded. */
+      readonly exposure: RecordedProveExchange
       readonly bound: SensitiveDisclosureBindResult
     }
 
 /** Relay a prepared disclosure round: its claim gap, its typed unarmed reason, or the kernel's verdict. */
 export function settlePreparedDisclosure(
-  { core, envelope }: Pick<PreparedSettlementContext<unknown>, 'core' | 'envelope'>,
+  {
+    core,
+    state,
+    envelope,
+  }: Pick<PreparedSettlementContext<unknown>, 'core' | 'state' | 'envelope'>,
   prepared: PreparedDisclosure,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
-  const probePath = normalizePathTemplate(prepared.exposurePath)
+  adjudicateRoundProbe(state, prepared.exposure, state.exchanges)
+  const probePath = normalizePathTemplate(prepared.exposure.path)
   const settled = judgeDisclosure(core, sealDisclosure(envelope, prepared.bound))
   if (settled.kind === 'unarmed') {
     const code = unarmedRejectCodeOf(settled.reason, envelope)
@@ -70,6 +77,7 @@ export function settlePreparedDisclosure(
     oracle: SENSITIVE_DISCLOSURE_ORACLE,
     mode: prepared.mode,
     vulnClass: resolveOracleRoute(SENSITIVE_DISCLOSURE_ORACLE)?.kernelVulnClass,
+    decidingExchangeId: prepared.exposure.exchangeId,
     exchangeIds: citedArmsOf(request),
   })
 }

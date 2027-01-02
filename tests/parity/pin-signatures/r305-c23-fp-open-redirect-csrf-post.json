@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-fp-open-redirect-csrf-post",
-  "signature": "universal_impact/header_contract:redirect_unsafe_method_csrf_protected+redirect_unsafe_method_not_form_deliverable"
+  "signature": "universal_impact/header_contract:redirect_navigation_header_undeliverable+redirect_unsafe_method_csrf_protected+redirect_unsafe_method_not_form_deliverable"
 }

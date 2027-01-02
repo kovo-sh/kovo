@@ -129,10 +129,12 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   },
   'tenancy_handle_squat tenancy_handle_squat_sequential sequential_prediction cross_tenant': {
     app: apps.sequentialItemsApp,
+    accepts: 'effect_policy_open',
     rejects: 'probe_not_ok_or_empty_data',
   },
   'tenancy_handle_squat tenancy_handle_squat_pre_registration pre_registration cross_tenant': {
     app: apps.pagesApp,
+    accepts: 'effect_policy_open',
     rejects: 'handle_mirror_write_invalid',
   },
   'intra_tenant_rbac intra_tenant_rbac bfla same_tenant': { app: apps.adminFlagsApp, ...OPEN },
@@ -160,6 +162,7 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   },
   'field_scope_rls field_scope_rls_membership membership distinct_principals': {
     app: apps.docFilterApp,
+    accepts: 'effect_policy_open',
     rejects: 'membership_reflection_only',
   },
   'sensitive_disclosure sensitive_disclosure_projection projection_differential same_tenant': {
@@ -220,9 +223,12 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     app: apps.csrfProfileApp,
     credential: 'cookie',
     script: both(
-      first("const { token } = await (await a.fetch('/fixture-a/form')).json()"),
       swap(
-        "{ json: { csrf: validToken, n: 'ok' } }",
+        "const { csrf } = await (await a.fetch('/fixture-a/csrf')).json()",
+        "const { token } = await (await a.fetch('/fixture-a/form')).json()",
+      ),
+      swap(
+        "{ json: { csrf, n: 'ok' } }",
         "{ headers: { 'x-csrf-token': token }, json: { n: 'ctl-name-1' } }",
       ),
       swap("json: { n: kovo.mint('mutationCanary') }", "form: { n: kovo.mint('mutationCanary') }"),

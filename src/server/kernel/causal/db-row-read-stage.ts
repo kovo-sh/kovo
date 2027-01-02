@@ -5,7 +5,7 @@
  * `sPre ≺ controls ≺ probe ≺ sPost ≺ peerOwn` on the round's host counter. Every guard fails closed:
  *  - DB ownership (`db-row-ownership.ts`): both reads verify (signed, digest-bound, one scope, phase-bound, one live
  *    ownership digest, a stable grant frontier); the host's canary (an honest >= 127-bit draw, `uniformCanaryBits`: 32+ hex
- *    or 22+ base64url chars) sits in exactly ONE cell of ONE row in each
+ *    or 22+ base64url chars) sits in cells of exactly ONE row in each
  *    read, the same present row in both (`locateByCanary`: the row is located, never claimed); that row is `owned` by a
  *    host persona of another tenant; and nothing in it or its reachable frontier links the actor (`evaluateActorLink`),
  *    nor does another row standing under its key grant the actor anything (`sharedKeyGrantsActor`);
@@ -69,10 +69,10 @@ import {
 import {
   armPlace,
   before,
-  cleanlyRefused,
   isDecodedRead,
   probeRequestValues,
   quiescedOver,
+  refusedUnchanged,
   runQuietVeto,
   snapPlace,
   type DbRowFrame,
@@ -208,7 +208,7 @@ function wireVeto(
       if (beforeBracket && actor && exact(x) && byteReplay(p, x, probe)) continue
       return 'db_row_diff_probe_echoes_canary'
     }
-    if (cleanlyRefused(p, x) || !isValidBaselineObjectId(pk)) continue
+    if (refusedUnchanged(p, x, input.controls) || !isValidBaselineObjectId(pk)) continue
     const w = wholeWire(x)
     if (w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, pk)))
       return 'db_row_diff_public_or_shared'

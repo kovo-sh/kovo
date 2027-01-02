@@ -819,8 +819,8 @@ describe('S1+S2 store database contracts', () => {
         'INSERT INTO workspaces (id, name, actor_id, created_at) VALUES (?, ?, ?, ?)',
       ).run(foreignWsId, 'Foreign WS', randomUUID(), Date.now())
       store.client.prepare(
-        `INSERT INTO projects (id, workspace_id, tenant_id, name, seeds, default_scope, sandbox_write_allowlist, created_at)
-       VALUES (?, ?, ?, 'Foreign Proj', '["https://foreign.example.test"]', '["https://foreign.example.test"]', '[]', ?)`,
+        `INSERT INTO projects (id, workspace_id, tenant_id, name, seeds, default_scope, created_at)
+       VALUES (?, ?, ?, 'Foreign Proj', '["https://foreign.example.test"]', '["https://foreign.example.test"]', ?)`,
       ).run(foreignProjId, foreignWsId, 'tenant-beta', Date.now())
       assert.throws(() => store.getProjectTenant(foreignProjId), /Unknown project/)
       assert.deepEqual(store.listProjectsForTenant('tenant-beta').map(p => p.id), [alphaProj.id])
@@ -960,7 +960,7 @@ describe('S1+S2 store database contracts', () => {
     }))
   test('S2: concurrent suggestCandidateHost, addChainStep, triageFinding, updateProposedFinding & atomic counters never lose updates', async t =>
     withTempStore(t, async ({ store }) => {
-      const { runId, run, worker } = makeProjectAndRun(store, 'Concurrency App', 'https://conc.example.test')
+      const { runId, run, worker } = makeProjectAndRun(store, 'Concurrency App', 'http://conc.localhost:3000')
       // Capture ONE stale run snapshot shared across concurrent workers.
       const staleRun = store.run(runId)
       // 1. Concurrent suggestCandidateHost with stale run snapshot must preserve ALL suggested hosts.
@@ -994,7 +994,7 @@ describe('S1+S2 store database contracts', () => {
       const spec = store.createReplaySpec(run, worker, findingId, {
         version: 1,
         kind: 'http_chain',
-        origin: 'https://conc.example.test',
+        origin: 'http://conc.localhost:3000',
         title: 'Concurrent Finding',
         category: 'broken-access-control',
         cwe: 'CWE-639',
@@ -1010,16 +1010,16 @@ describe('S1+S2 store database contracts', () => {
           role: 'probe',
           description: 'Fetch item 1',
           request: {
-            origin: 'https://conc.example.test',
+            origin: 'http://conc.localhost:3000',
             method: 'GET',
             pathAndQuery: '/api/items/1',
             followRedirects: false,
           },
         }],
-      }, ['https://conc.example.test'])
+      }, ['http://conc.localhost:3000'])
       store.upsertChainFinding(run, run.candidates[0]!.id, {
         id: findingId,
-        origin: 'https://conc.example.test',
+        origin: 'http://conc.localhost:3000',
         title: 'Concurrent Finding',
         status: 'pending',
         severity: 'medium',
@@ -1030,7 +1030,7 @@ describe('S1+S2 store database contracts', () => {
         evidenceIds: ['ev-0'],
         exchangeIds: ['ex-0'],
         scopeRevision: run.scopeRevision,
-      }, spec.id, ['https://conc.example.test'])
+      }, spec.id, ['http://conc.localhost:3000'])
       await Promise.all([
         Promise.resolve().then(() => store.findingsRepo.triageFinding(findingId, { status: 'confirmed_by_operator' })),
         Promise.resolve().then(() => store.findingsRepo.triageFinding(findingId, { severityOverride: 'high' })),

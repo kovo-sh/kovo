@@ -34,7 +34,7 @@ import type { BrowserRequestGuard } from '../src/server/boundary/browser/wire-ta
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { LivePageWriteSeal } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
@@ -60,14 +60,12 @@ const GUARDED: BrowserRequestGuard = Object.freeze({ kind: 'guarded', consult: (
 /** Compile-time pins: each `@ts-expect-error` must stay an error or `tsc` fails. */
 function illegalUnguardedVisits(runtime: ScopedBrowserRuntime): readonly unknown[] {
   // @ts-expect-error -- an isolated visit request without its request guard is unrepresentable.
-  const req: BrowserVisitRequest = { origin: APP, pathAndQuery: '/' }
+  const req: BrowserVisitRequest = { runId: null, origin: APP, pathAndQuery: '/' }
   // @ts-expect-error -- grant visit options without a request guard are unrepresentable.
   const opts: ScopedBrowserVisitOptions = { timeoutMs: 1_000 }
   // @ts-expect-error -- a runtime visit cannot omit its options (and with them the guard).
   const visit = runtime.visitPage('alice', `${APP}/`)
-  // @ts-expect-error -- a runtime session cannot omit its options either.
-  const session = runtime.runSession('alice', `${APP}/`, [])
-  return [req, opts, visit, session]
+  return [req, opts, visit]
 }
 void illegalUnguardedVisits
 
@@ -119,7 +117,7 @@ describe('scoped browser request guard is a required seam member', () => {
   test('the grant forwards the caller guard verbatim for both variants', async () => {
     const { runtime, seen } = recordingGrant()
     await runtime.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
-    await runtime.runSession('alice', `${APP}/`, [], {
+    await runtime.visitPage('alice', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -132,10 +130,9 @@ describe('scoped browser request guard is a required seam member', () => {
     const { runtime, seen } = recordingGrant()
     const round = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
     await round.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
-    await round.runSession('alice', `${APP}/`, [], { requestGuard: GUARDED, signal: undefined })
     assert.deepEqual(
       seen.map(r => r.requestGuard),
-      [GUARDED, GUARDED],
+      [GUARDED],
     )
     assert.ok(seen.every(r => r.quiesceOf === HOP_LEASE_ONLY))
   })
@@ -171,7 +168,6 @@ describe('scoped browser request guard is a required seam member', () => {
     const loads: BrowserRequestGuard[] = []
     const rendered = withRenderedLivePages({
       visitPage: async (_p, url, opts) => (loads.push(opts.requestGuard), emptyVisit(url)),
-      runSession: async (_p, url, _steps, opts) => (loads.push(opts.requestGuard), emptyVisit(url)),
     })
     const port: ProveBrowserPort = {
       ...rendered,

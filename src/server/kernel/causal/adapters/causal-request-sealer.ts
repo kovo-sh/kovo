@@ -42,6 +42,7 @@ import {
 } from './auth-lifecycle-causal-adapter.ts'
 import {
   mapCredentialAblation,
+  observesOnly,
   type TemporalCredentialAblation,
 } from './temporal-revocation-adapter.ts'
 import { mapRestartBoundary, type TemporalRestartBoundary } from './temporal-revocation-restart.ts'
@@ -80,11 +81,6 @@ import { disclosureGrantMiss, type SealedProberIdentity } from './disclosure-gra
 import type { ProberIdentityAttestation } from '../run-grant-custody-input.ts'
 import type { BrowserSinkCustody } from './browser-exec-parity.ts'
 import {
-  adaptStreamWireEvent,
-  type EventPlaneSealedInput,
-  type SealedAbsenceStream,
-} from './stream-wire-event-adapter.ts'
-import {
   adaptMissingAuthn,
   type MissingAuthnCausalRequest,
 } from './missing-authn-causal-adapter.ts'
@@ -113,7 +109,6 @@ import {
   assertNever,
   bridgeControl,
   peerEntitlement,
-  pollAuthzVeto,
   premises,
   smallDomainSealedRun,
   smallDomainTransition,
@@ -131,7 +126,6 @@ import {
 export type {
   CitedBoundary,
   CitedNegControl,
-  CitedPolicyToggle,
   CitedPremise,
   CitedSmallDomainTransition,
   SmallDomainTransitionCausalRequest,
@@ -153,33 +147,6 @@ export interface SensitiveDisclosureCausalRequest extends LedgerCited {
   /** The host's attestation of the viewer's own identities (absent: none reached this round). It only ever adds a veto. */
   readonly proberIdentity?: ProberIdentityAttestation | SealedProberIdentity
 }
-export type StreamWireEventCausalRequest =
-  | (LedgerCited & {
-      readonly family: 'stream_wire_event'
-      readonly kind: 'async_poll'
-      readonly carrier: ArmId
-      readonly boundary: CitedBoundary
-      readonly effect: CitedEffect
-      readonly absences: readonly {
-        readonly kind: 'ws_frame' | 'sse_event' | 'aux_mail'
-        readonly carrier: ArmId
-        readonly termination: SealedAbsenceStream['termination']
-      }[]
-    })
-  | (LedgerCited & {
-      readonly family: 'stream_wire_event'
-      readonly kind: 'event_plane'
-      readonly carrier: ArmId
-      readonly victimWrite: ArmId
-      /** The other principal's subscription exchange the leaf's control stream names. */
-      readonly controlCarrier: ArmId
-      /**
-       * PRIM-T1A: the host-armed entitlement reads of the mutated resource (principal_b's served read, the actor's read
-       * of the same target). The leaf's audience is derived from them; a request never declares one.
-       */
-      readonly entitlement: { readonly ownerRead: ArmId; readonly actorRead: ArmId }
-      readonly event: EventPlaneSealedInput
-    })
 /**
  * A `browser_exec` request, tagged by how the payload reached the executing page (`delivery`; an untagged request fails
  * closed, as does the retired bounded `stored_write` of an old capsule):
@@ -291,7 +258,6 @@ export type CausalProofRequest =
   | IntraTenantRoleCausalRequest
   | SmallDomainCausalRequest
   | SensitiveDisclosureCausalRequest
-  | StreamWireEventCausalRequest
   | BrowserExecCausalRequest
   | OobCustodyCausalRequest
   | BlindExecCausalRequest
@@ -419,47 +385,6 @@ function settleSealed(
         }),
       )
     }
-    case 'stream_wire_event':
-      switch (req.kind) {
-        case 'async_poll': {
-          const carrier = cite.arm(req.carrier)
-          const absences = req.absences.map(a => ({ ...a, carrier: cite.arm(a.carrier) }))
-          const caused = effect(req.effect, cite)
-          const polled = withBoundary(req.boundary, cite, boundary =>
-            adaptStreamWireEvent(
-              {
-                family: req.family,
-                kind: 'async_poll',
-                carrier,
-                spec: { ...boundary, effect: caused, premises: handoffs },
-                absences,
-              },
-              p,
-            ),
-          )
-          if (!polled.ok) return tag(polled)
-          return tag(pollAuthzVeto(req.boundary, caused, handoffs, p, cite, ledger) ?? polled)
-        }
-        case 'event_plane': {
-          const e = {
-            family: req.family,
-            kind: req.kind,
-            carrier: cite.arm(req.carrier),
-            victimWrite: cite.arm(req.victimWrite),
-            controlCarrier: cite.arm(req.controlCarrier),
-            entitlement: {
-              ownerRead: cite.arm(req.entitlement.ownerRead),
-              actorRead: cite.arm(req.entitlement.actorRead),
-            },
-            ledger,
-            event: req.event,
-            premises: handoffs,
-          }
-          return tag(adaptStreamWireEvent<'authn'>(e, p))
-        }
-        default:
-          return assertNever(req)
-      }
     case 'browser_exec':
       return tag(browserExec(req, p, cite, handoffs))
     case 'oob_custody': {
@@ -580,7 +505,15 @@ function settleSealed(
       return tag(adaptMixedOpRace({ ...e, ledgerWrites: ledgerPoisonArms(p, ledger, named) }, p))
     }
     case 'missing_authentication': {
-      const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
+      const { cite: c, named } = namingCitation(cite)
+      const resolve = {
+        ...c,
+        delta: (d: CitedTypedStateDelta) => typedStateDelta(d, c),
+        floor: (cited: readonly string[]) => {
+          const reads = ledger.filter(a => observesOnly(p, a)).map(a => a.fact.exchangeId)
+          return ledgerWriteFloor(p, ledger, named)(cited, reads)
+        },
+      }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
     case 'exported_artifact_read': {

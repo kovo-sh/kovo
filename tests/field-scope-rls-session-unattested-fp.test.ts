@@ -20,6 +20,7 @@ import type {
   RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_tc_94b5023415d84e0fa7c2619be3705d1c'
 const OBJ = 'rec-94b502'
@@ -29,7 +30,7 @@ const BOARD = '/api/board'
 
 type Ex = Omit<RawFactExchangeInput, 'seq'>
 type Tags = Pick<RawFactExchangeInput, 'evidenceInvalid' | 'sessionDoubt'>
-type Bypass = 'cross_tenant_401' | 'same_tenant_field_mask'
+type Bypass = 'cross_tenant_401' | 'cross_tenant_field_mask' | 'same_tenant_field_mask'
 const STALE: Tags = { evidenceInvalid: 'stale_generation' }
 const DOUBT: Tags = { sessionDoubt: true }
 const LEAK = [{ id: OBJ, title: C }]
@@ -83,7 +84,7 @@ const anon = (status: number, body: unknown, tags: Tags = {}): Ex => ({
 /** `ada` mints and reads the record; `bo` is masked, reads the board, and is masked again. */
 const round = (kind: Bypass): readonly Ex[] => {
   const mintJson = { title: C }
-  const tenant = kind === 'cross_tenant_401' ? 'tenant-b' : OWNER_TENANT
+  const tenant = kind === 'same_tenant_field_mask' ? OWNER_TENANT : 'tenant-b'
   const mask = (id: string): Ex =>
     kind === 'cross_tenant_401'
       ? ex(id, 'bo', tenant, DETAIL, 401, { error: 'unauthorized' })
@@ -107,7 +108,10 @@ const round = (kind: Bypass): readonly Ex[] => {
 const judge = (exchanges: readonly Ex[]) =>
   evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges: exchanges.map((x, i) => ({ ...x, seq: i + 1 })),
+      exchanges: withAnonControl(
+        exchanges.map((x, i) => ({ ...x, seq: i + 1 })),
+        'low',
+      ),
       mintedCanaries: [
         {
           value: C,
@@ -139,11 +143,18 @@ const assertRejected = (exchanges: readonly Ex[], code: string, label: string): 
   assert.equal(v.confirmed, false, label)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
 }
-const assertConfirmed = (exchanges: readonly Ex[], label: string): void => {
+/** The round passes every session check: a field mask confirms, and a 401 stops at the last one (it names no field). */
+const assertAttested = (kind: Bypass, exchanges: readonly Ex[], label: string = kind): void => {
   const v = judge(exchanges)
+  if (kind === 'cross_tenant_401')
+    return assert.equal(v.rejectedBy, 'mask_record_denied_ambiguous', `${label}: ${v.reason}`)
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
 }
-const KINDS: readonly Bypass[] = ['cross_tenant_401', 'same_tenant_field_mask']
+const KINDS: readonly Bypass[] = [
+  'cross_tenant_401',
+  'cross_tenant_field_mask',
+  'same_tenant_field_mask',
+]
 const UNATTESTED = 'witness_session_unobserved'
 
 for (const [hop, what] of [
@@ -192,7 +203,7 @@ test('TP: a tagged replay never vetoes attested masks on both sides of the bypas
       }
       for (const [label, extra] of Object.entries(extras))
         for (const exchanges of insertions(base, extra))
-          assertConfirmed(exchanges, `${kind} ${label} ${JSON.stringify(tags)}`)
+          assertAttested(kind, exchanges, `${kind} ${label} ${JSON.stringify(tags)}`)
     }
   }
 })
@@ -208,7 +219,7 @@ test('TP: a refused fork that sent only part of its cookies never vetoes full-co
       cookie(x, `sid=${x.actorPersona}-live; theme=${x.actorPersona}`),
     )
     const fork = cookie(refusal({ tenant: base.at(-1)!.tenant, ...DOUBT }), 'theme=bo')
-    for (const exchanges of insertions(base, fork)) assertConfirmed(exchanges, kind)
+    for (const exchanges of insertions(base, fork)) assertAttested(kind, exchanges)
   }
 })
 
@@ -221,7 +232,7 @@ test('TP: a tagged replay in flight while the mint ran costs nothing', () => {
       sentOrder: i === 0 ? 2 : 2 * i + 3,
       doneOrder: 2 * i + 4,
     }))
-    assertConfirmed([early, ...stamped], kind)
+    assertAttested(kind, [early, ...stamped])
   }
 })
 
@@ -255,16 +266,16 @@ test('clean twin: attested masks on one side never stand in for a lost other sid
 
 test('TP: the attested round confirms, with or without a tagged anonymous refusal', () => {
   for (const kind of KINDS) {
-    assertConfirmed(round(kind), kind)
+    assertAttested(kind, round(kind))
     for (const tags of [STALE, DOUBT])
-      assertConfirmed([...round(kind), anon(401, { error: 'unauthorized' }, tags)], kind)
+      assertAttested(kind, [...round(kind), anon(401, { error: 'unauthorized' }, tags)])
   }
 })
 
 test('TP: a tagged canonical read from before the mint is no mask and costs nothing', () => {
   for (const kind of KINDS) {
     const base = round(kind)
-    assertConfirmed([{ ...base.at(-1)!, exchangeId: 'early', ...STALE }, ...base], kind)
+    assertAttested(kind, [{ ...base.at(-1)!, exchangeId: 'early', ...STALE }, ...base])
   }
 })
 
@@ -335,7 +346,7 @@ test('corpus pins: a lost bracket side or cited read rejects, an attested bracke
 })
 
 test('clean twin: every session-loss mutant of the attested corpus round rejects', () => {
-  const seed = fieldScopePins.find(p => p.id === 'p0-fs-session-attested-stale-anon-tp')
+  const seed = fieldScopePins.find(p => p.id === 'p0-fs-session-attested-stale-anon-field-mask-tp')
   assert.ok(seed)
   for (const variant of R305_DY_VARIANTS.loseFieldScopeSession) {
     const r = MUTATOR_FAMILY_MODULE.factories.loseFieldScopeSession(variant)({

@@ -401,13 +401,12 @@ export function assessFileBoundaryAsyncReadback(
     )
     if (drift) return no('control_surface_mismatch', cite(drift))
   }
-  const crossOp = operationUnbound(probes, c0, v0)
-  if (crossOp) return no(crossOp, cite(v0))
   const sameReadback =
     v0.method === c0.method &&
     routeShape(v0) === routeShape(c0) &&
     operationUnbound(probes, c0, v0) === null
-  if (!sameReadback) return no('control_surface_mismatch', cite(v0))
+  if (!sameReadback)
+    return no(operationUnbound(probes, c0, v0) ?? 'control_surface_mismatch', cite(v0))
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
   if (readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs]) !== null)
     return no('control_surface_mismatch', { ...cite(v0), detail: 'readback_id_not_from_variant' })

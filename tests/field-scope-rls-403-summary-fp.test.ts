@@ -10,6 +10,7 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/index.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_tc_5d0e7a41c9b2683f7a1e4c60d8b395f2'
 const OBJ = 'rec-7f31c2'
@@ -50,7 +51,7 @@ const ex = (
 const judge = (exchanges: readonly Ex[]) =>
   evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges,
+      exchanges: withAnonControl(exchanges, 'witness'),
       mintedCanaries: [
         {
           value: C,
@@ -231,8 +232,19 @@ test('TP twin: a same-tenant peer answered a 2xx typed field denial reads the fi
   assertConfirmed(judge(round), 'typed denial')
 })
 
-test('TP twin: a cross-tenant reader answered 403 or 401 with no grant reads the field off the list', () => {
-  for (const denial of [FORBIDDEN, UNAUTHENTICATED]) {
-    assertConfirmed(judge(restRound(OTHER, denial)), `cross-tenant ${denial.status}`)
+test('clean twin: a cross-tenant 403 leaves the policy open and a 401 judges the credential; neither confirms', () => {
+  for (const [denial, code] of [
+    [FORBIDDEN, 'effect_policy_open'],
+    [UNAUTHENTICATED, 'mask_record_denied_ambiguous'],
+  ] as const) {
+    const v = judge(restRound(OTHER, denial))
+    assert.equal(v.confirmed, false, `cross-tenant ${denial.status}`)
+    assert.equal(v.rejectedBy, code, v.reason)
+    assert.equal(isKernelRefutation(code), false, `${code} would retest as fixed`)
   }
+})
+
+test('TP twin: a cross-tenant reader whose detail read nulls or omits the field reads it off the list', () => {
+  assertConfirmed(judge(restRound(OTHER, NULLED)), 'null')
+  assertConfirmed(judge(restRound(OTHER, OMITTED)), 'omitted')
 })

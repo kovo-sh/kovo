@@ -6,7 +6,7 @@ import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../../runtime/llm/model-settings.ts'
-import { isErr } from '../../core/fx/result.ts'
+import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { UnansweredTurn } from '../../runtime/agent/agent-session.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { redact } from '../../redact.ts'
@@ -14,9 +14,25 @@ import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import { messages } from '../../storage/schema.ts'
 import { OnStep } from '../../storage/step-machine.ts'
 import type { Run } from '../../store.ts'
+import { currentRunSecrets, type UnreadableRunSecrets } from '../run-secrets.ts'
 import type { CoordinatorTask, ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 
 type CoordinatorFailure = UnansweredTurn | { readonly kind: 'threw'; readonly error: unknown }
+
+/** Ends a turn whose text cannot be redacted. It says nothing of the cause but its kind. */
+class SecretsUnreadableError extends Error {
+  readonly unreadable: UnreadableRunSecrets
+  constructor(unreadable: UnreadableRunSecrets) {
+    super("The secrets of the run's accounts could not be read.")
+    this.unreadable = unreadable
+  }
+}
+
+/** The event of a turn that ended because the secrets could not be read: no text, as nothing could redact it. */
+const unreadableCause = ({ errorName }: UnreadableRunSecrets): Record<string, unknown> => ({
+  errorName,
+  failureKind: 'secrets_unreadable',
+})
 
 /** What the event of an unanswered coordinator turn says of its kind. */
 function failureFieldsOf(failed: UnansweredTurn): Record<string, unknown> {
@@ -34,18 +50,22 @@ function failureFieldsOf(failed: UnansweredTurn): Record<string, unknown> {
 
 /**
  * Scrubbed, bounded cause of a failed coordinator turn for the `coordinator.unavailable` event: the error class, why the
- * model gave no answer when that is known, and the message redacted of every pool key and clipped at
- * the registered `TURN_ERROR_REASON_MAX_CHARS` (structured `truncated` / `detailChars` / `detailBudget` when clipped).
+ * model gave no answer when that is known, and the message redacted of the run's secrets and every pool key
+ * and clipped at the registered `TURN_ERROR_REASON_MAX_CHARS` (structured `truncated` / `detailChars` / `detailBudget` when clipped).
  */
 function coordinatorFailureCause(
   failed: CoordinatorFailure,
   profiles: readonly ResolvedModelProfile[],
+  runSecrets: ReturnType<typeof currentRunSecrets>,
 ): Record<string, unknown> {
   const err = failed.kind === 'threw' ? failed.error : new Error(failed.message)
-  const secrets = profiles
-    .filter(p => p.key)
-    .map(p => ({ value: p.key, placeholder: '[redacted]' }))
-  const detail = redact(err instanceof Error ? err.message : String(err), secrets)
+  if (err instanceof SecretsUnreadableError) return unreadableCause(err.unreadable)
+  if (isErr(runSecrets)) return unreadableCause(runSecrets.error)
+  const keys = profiles.filter(p => p.key).map(p => ({ value: p.key, placeholder: '[redacted]' }))
+  const detail = redact(err instanceof Error ? err.message : String(err), [
+    ...runSecrets.value,
+    ...keys,
+  ])
   const truncated = detail.length > TURN_ERROR_REASON_MAX_CHARS
   return {
     errorName: err instanceof Error ? err.name : typeof err,
@@ -126,6 +146,11 @@ export function startReconCoordinatorChat(
         thinkingLevel: 'off',
         prompt,
         signal,
+        secrets: () =>
+          unwrapOrThrow(
+            currentRunSecrets(host.storage, run),
+            unreadable => new SecretsUnreadableError(unreadable),
+          ),
         ...llmRunHooks(host.storage, run.id),
       })
       if (isErr(turn)) return turn.error
@@ -144,7 +169,7 @@ export function startReconCoordinatorChat(
     try {
       const failed = await ask(signal)
       if (failed === null || !host.currentCoordinator(run.id, task)) return
-      const cause = coordinatorFailureCause(failed, profiles)
+      const cause = coordinatorFailureCause(failed, profiles, currentRunSecrets(host.storage, run))
       const why =
         failed.kind === 'over_budget'
           ? 'What is left of this scan’s budget does not pay for an answer.'

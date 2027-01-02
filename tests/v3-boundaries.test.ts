@@ -400,7 +400,7 @@ function makeLabGrant(origin: string, overrides: Partial<Grant> = {}): Grant {
   }
 }
 
-test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-2, HITL-gated at Tier 3, size/filter checked', async t => {
+test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 1-2, HITL-gated at Tier 3, size/filter checked', async t => {
   const lab = await createSuiteBLab()
   t.after(() => lab.close())
 
@@ -415,8 +415,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(15_000)
 
-    // DELETE hard-blocked at Tiers 0, 1, 2
-    for (const tier of [0, 1, 2] as const) {
+    // DELETE hard-blocked at Tiers 1, 2
+    for (const tier of [1, 2] as const) {
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
@@ -453,9 +453,9 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     assert.equal(delRes.status, 200)
     assert.ok(!delRes.body.includes(LAB_PERSONA_A_TOKEN))
 
-    // multipart/form-data hard-blocked at Tiers 0-2 and HITL-gated at Tier 3
+    // multipart/form-data hard-blocked at Tiers 1-2 and HITL-gated at Tier 3
     const benignPart = [{ name: 'file', filename: 'note.svg', contentType: 'image/svg+xml', content: '<svg xmlns="http://www.w3.org/2000/svg"><text>benign</text></svg>' }]
-    for (const tier of [0, 1, 2] as const) {
+    for (const tier of [1, 2] as const) {
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
@@ -529,12 +529,7 @@ test('B3 probeWebsocket: broker-proxied, origin/scope enforced, persona auth on 
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
 
-    // WebSocket blocked at Tier 0 & out-of-scope
-    await assert.rejects(
-      broker.probeWebsocket({ custody: { kind: 'grant' },
-        origin: lab.origin, pathAndQuery: '/ws/notifications' }, makeLabGrant(lab.origin, { tier: 0 }), sig),
-      BrokerDenied,
-    )
+    // WebSocket blocked out of scope
     await assert.rejects(
       broker.probeWebsocket({ custody: { kind: 'grant' },
         origin: 'http://127.0.0.1:9', pathAndQuery: '/ws/notifications' }, makeLabGrant(lab.origin, { tier: 2 }), sig),
@@ -634,7 +629,7 @@ test('B6 v2->v3 SQLite auto-migration & Store 3-state closure persistence', asyn
   assert.equal(gaps[0].proofGapReason, 'Requires Tier 3 multipart HITL approval')
 })
 
-test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist cleanly', async t => {
+test('M5-3 Store rejects public iastEnabled', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-store-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -653,12 +648,4 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
     }),
     /forbidden|public|local-lab/i,
   )
-
-  const updated = storage.updateProjectSandboxWriteAllowlist({
-    requestId: randomUUID(),
-    projectId: pubId,
-    change: { kind: 'add', rule: { origin: 'https://northstar.example', method: 'POST', pathPattern: '/api/orders' } },
-  })
-  assert.equal(updated.sandboxWriteAllowlist.length, 1)
-  assert.equal(storage.project(pubId).sandboxWriteAllowlist[0]?.pathPattern, '/api/orders')
 })

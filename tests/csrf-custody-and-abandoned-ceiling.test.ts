@@ -43,6 +43,7 @@ import {
   NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'https://app.test'
 
@@ -173,7 +174,7 @@ const projected = (carriers: ReturnType<typeof bindCsrfCarrier>['carriers'] | un
   responseWireRequestAttestationOf(
     {},
     { csrfBind: true },
-    { reqHeaders: {}, csrfWireCarriers: carriers },
+    { reqHeaders: sentHeadersOf({}), csrfWireCarriers: carriers },
   ).wireRequest.csrf
 
 describe('broker CSRF carrier attestation', () => {

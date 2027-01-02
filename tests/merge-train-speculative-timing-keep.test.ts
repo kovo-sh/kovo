@@ -75,6 +75,8 @@ interface Scenario {
   readonly candidateRefused?: true
   /** The candidate's gate is a process that never ends by itself; what the first head pass does to it. */
   readonly hangs?: Drop
+  /** The head's tip is refused while the candidate is still being composed on it: its gate ends at once. */
+  readonly refusedWhileComposing?: true
 }
 type Drop =
   | 'head_not_landed'
@@ -131,6 +133,8 @@ async function pipeline(t: TestContext, sc: Scenario) {
   const candidateRuns = () => candidatePids().length === 2
   let main = 'm0'
   let headSettled = false
+  let composing = false
+  let tipRefused = false
   const io: SpeculativeIo = {
     runMergeBatch: async (opts, deps) => {
       const branches = opts.branches as string[]
@@ -146,7 +150,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
           })
         if (!first && sc.hangs === 'critical_lane') assert.equal(dropped[0]!.aborted, true)
         // The head's first gate stays in flight until the candidate stacked on it gated (and passed).
-        while (first && specGates.length === 0) await delay(1)
+        while (first && specGates.length === 0 && !composing) await delay(1)
         while (first && sc.hangs && !candidateRuns()) await delay(1)
         if (first && sc.hangs === 'main_red_lock') writeFileSync(join(dir, 'main-red.lock'), '{}')
         if (first && sc.hangs === 'head_pass_error') throw new Error('the head pass broke')
@@ -173,6 +177,11 @@ async function pipeline(t: TestContext, sc: Scenario) {
         ;(deps.tipRefused as (tip: string) => void)(tipSha)
         // The pass goes on (base re-run, split): the candidate does not wait for its end.
         while (entry(CAND).state !== 'queued' || left().length) await delay(1)
+      }
+      if (first && sc.refusedWhileComposing) {
+        ;(deps.tipRefused as (tip: string) => void)(tipSha)
+        tipRefused = true
+        while (entry(CAND).state !== 'queued') await delay(1)
       }
       const r = refused ? { ok: false, logPath } : gated
       if (r.ok)
@@ -236,10 +245,11 @@ async function pipeline(t: TestContext, sc: Scenario) {
       return { ok: true }
     },
     selectMember: async () => ({ kind: 'unavailable', reason: 'loopback rig' }),
-    buildTip: (_repo, onSha, branches) => ({
-      tip: `${onSha}+${branches.map(b => b.name).join('+')}`,
-      included: branches,
-    }),
+    buildTip: async (_repo, onSha, branches) => {
+      composing = sc.refusedWhileComposing === true
+      while (composing && !tipRefused) await delay(1)
+      return { tip: `${onSha}+${branches.map(b => b.name).join('+')}`, included: branches }
+    },
     revParse: () => main,
     treeOf: (_repo, s) => `tree:${s}`,
     queue: {
@@ -387,6 +397,19 @@ test('a candidate its own landing check refused is settled on that when it is th
     text,
   )
   assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['landed', 'failed'])
+})
+
+test('a candidate still being composed when its head is refused is dropped as soon as it is built', async t => {
+  const sc = { headLog: ASSERT_LOG, regateMovesTip: false, fastLane: 'none' } as const
+  const r = await pipeline(t, { ...sc, refusedWhileComposing: true })
+  const text = r.logs.join('\n')
+  assert.deepEqual(r.drops, [true], text)
+  assert.ok(
+    r.logs.some(l => l.startsWith('SPECULATIVE_DISCARD reason=head_refused gate=2')),
+    text,
+  )
+  assert.equal(r.released(CAND), 1)
+  assert.equal(r.entry(CAND).state, 'landed', 'it gates as the next head')
 })
 
 for (const [hangs, reason, candidate] of [

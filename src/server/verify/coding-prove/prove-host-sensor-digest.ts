@@ -9,6 +9,7 @@
  */
 import type {
   ExploreOobCredit,
+  DbDiffUnavailableReason,
   ExploreSensorFacts,
   HostSensorDigest,
   NonEmpty,
@@ -23,17 +24,33 @@ import {
 } from './oob/custody-snapshot.ts'
 import { roundTargetScopeOf } from './oob/fork-target-scope.ts'
 import { carriedMints } from './oob/trigger-lineage.ts'
+import { liveExecutionReadingsOf } from './prove-browser-exec-live-witness.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
-import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
+import { isWholeScopeUnchanged } from './prove-db-whole-scope.ts'
+import { entryCarriesNonce, readFsDrop } from './prove-fs-snapshot-poll.ts'
+import { roundDbUniverseOf, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { type FsSentinelRecord, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
+import {
+  type FsDropListing,
+  type FsSentinelRecord,
+  nonAuthzMintLedgerOf,
+  snapshotFsSentinel,
+} from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveOobCallback, type ProveOobMint } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
   RoundState,
 } from './prove-round-state.ts'
+import {
+  countDegradedSensor,
+  dbPlaneNameOf,
+  degradedProvisionedSensorsOf,
+  type DbPlaneReading,
+  type OobPlaneReading,
+} from './prove-sensor-readiness.ts'
 
 /** One recorded exchange, with the host mints its request carried in plaintext. */
 export type SensedExchange = Pick<
@@ -63,19 +80,30 @@ export interface HostSensorReadings {
       'navigationId' | 'attestationNonce' | 'callbackCount'
     >[]
   }
-  readonly fsSentinels: readonly Pick<FsSentinelRecord, 'secret' | 'snapshots'>[]
-  /** The probe's sealed row delta; `null`: the round sealed none. */
-  readonly dbMutation: Pick<
-    HostDbMutationWitness,
-    'probeExchangeId' | 'ambientTables' | 'capture'
-  > | null
+  readonly fsSentinels: readonly Pick<FsSentinelRecord, 'secret' | 'nonce' | 'snapshots'>[]
+  readonly dbWrite: DbWriteReading
 }
+
+/** What the round's write bracket holds of its probe. */
+export type DbWriteReading =
+  | { readonly kind: 'unbracketed' }
+  | { readonly kind: 'unsealed' }
+  | {
+      readonly kind: 'sealed'
+      /** The probe's sealed delta of the rows the bracket read. */
+      readonly mutation: Pick<
+        HostDbMutationWitness,
+        'probeExchangeId' | 'ambientTables' | 'capture'
+      >
+      /** Whether every table of every lab database read the same before and after the probe. */
+      readonly wholeScopeUnchanged: boolean
+    }
 
 const nonEmpty = <T>([first, ...rest]: readonly T[]): NonEmpty<T> | null =>
   first === undefined ? null : [first, ...rest]
 
 /** The round's live mints: an inert one is the control, so its callback is no effect of the probe. */
-const liveMintsOf = ({ oob }: HostSensorReadings): readonly ProveOobMint[] =>
+const liveMintsOf = ({ oob }: Pick<HostSensorReadings, 'oob'>): readonly ProveOobMint[] =>
   oob.mints.filter(m => m.carrier !== 'inert')
 
 /** Whose callbacks count as the target's on one live mint, given the run's own (live) scope. */
@@ -96,6 +124,19 @@ function callbacksBySender(
   const callbacks = custody.callbacksOn([mint.token])
   const admitted = callbacks.filter(isTarget).length
   return { admitted, unadmitted: callbacks.length - admitted }
+}
+
+/** Callbacks on the live mints whose peer the host does not admit as the target. */
+function unadmittedCallbacksOf(
+  readings: Pick<HostSensorReadings, 'oob'>,
+  scopeOf: MintScopeOf,
+): number {
+  const { custody } = readings.oob
+  if (custody === null) return 0
+  return liveMintsOf(readings).reduce(
+    (sum, m) => sum + callbacksBySender(custody, m, scopeOf).unadmitted,
+    0,
+  )
 }
 
 function oobOf(readings: HostSensorReadings, scopeOf: MintScopeOf): HostSensorDigest['oob'] {
@@ -124,11 +165,26 @@ function oobOf(readings: HostSensorReadings, scopeOf: MintScopeOf): HostSensorDi
 function browserExecOf({ browser }: HostSensorReadings): HostSensorDigest['browserExec'] {
   if (browser.nonces.length === 0) return { kind: 'none' }
   const minted = new Set(browser.nonces.map(n => n.nonce))
-  const fired = browser.navigations.filter(
-    n => n.callbackCount > 0 && minted.has(n.attestationNonce),
-  )
-  const navigationIds = nonEmpty(fired.map(n => n.navigationId))
+  const read = browser.navigations.filter(n => minted.has(n.attestationNonce))
+  if (read.length === 0) return { kind: 'unobserved' }
+  const fired = read.filter(n => n.callbackCount > 0)
+  const navigationIds = nonEmpty([...new Set(fired.map(n => n.navigationId))])
   return navigationIds === null ? { kind: 'minted_silent' } : { kind: 'fired', navigationIds }
+}
+
+/** What the listings of the drop directories show; the latest listing that shows it counts its entries. */
+function fsDropOf(fsSentinels: HostSensorReadings['fsSentinels']): HostSensorDigest['fsSentinel'] {
+  const listed = (reading: 'sentinel' | 'unexpected') =>
+    fsSentinels.flatMap(({ nonce, snapshots }): readonly FsDropListing[] => {
+      const last = snapshots.findLast(s => readFsDrop(s, nonce) === reading)
+      return last === undefined ? [] : [last]
+    })
+  const landed = listed('sentinel').flatMap(l => l.entries.filter(entryCarriesNonce))
+  if (landed.length > 0) return { kind: 'landed', entries: landed.length }
+  const unexpected = listed('unexpected').flatMap(l => l.entries)
+  return unexpected.length > 0
+    ? { kind: 'unexpected_entry', entries: unexpected.length }
+    : { kind: 'planted' }
 }
 
 function fsSentinelOf({
@@ -141,20 +197,26 @@ function fsSentinelOf({
     fsSentinels.some(s => e.responseBody.includes(s.secret) && !e.sentPlaintexts.has(s.secret)),
   )
   const exchangeIds = nonEmpty(disclosing.map(e => e.exchangeId))
-  return exchangeIds === null
-    ? { kind: 'planted', hasSnapshots: fsSentinels.some(s => s.snapshots.length > 0) }
-    : { kind: 'disclosed', exchangeIds }
+  return exchangeIds === null ? fsDropOf(fsSentinels) : { kind: 'disclosed', exchangeIds }
 }
 
-function dbDiffOf({ exchanges, dbMutation }: HostSensorReadings): HostSensorDigest['dbDiff'] {
-  if (dbMutation === null) return { kind: 'unavailable' }
-  const { probeExchangeId, ambientTables, capture } = dbMutation
-  if (capture.kind !== 'complete') return { kind: 'unavailable' }
+const dbUnavailable = (reason: DbDiffUnavailableReason) =>
+  ({ kind: 'unavailable', reason }) as const
+
+function dbDiffOf({ exchanges, dbWrite }: HostSensorReadings): HostSensorDigest['dbDiff'] {
+  if (dbWrite.kind === 'unbracketed') return { kind: 'none' }
+  if (dbWrite.kind === 'unsealed') return dbUnavailable('unsealed')
+  const { probeExchangeId, ambientTables, capture } = dbWrite.mutation
+  if (capture.kind !== 'complete') return dbUnavailable('capture_incomplete')
   // A table that also changed before the probe says nothing about the probe.
   const caused = capture.rows.filter(r => !ambientTables.includes(r.table))
   if (caused.length === 0) {
-    const isWhole = capture.omittedTables.length === 0 && capture.rows.length === 0
-    return { kind: isWhole ? 'no_mutation' : 'unavailable' }
+    if (capture.rows.length > 0) return dbUnavailable('ambient_only')
+    // The whole-scope digest reads every table, so it also answers for one the bracket had to omit.
+    if (dbWrite.wholeScopeUnchanged) return { kind: 'no_mutation' }
+    return capture.omittedTables.length > 0
+      ? dbUnavailable('tables_omitted')
+      : { kind: 'bracket_unchanged' }
   }
   const probe = exchanges.find(e => e.exchangeId === probeExchangeId)
   if (probe === undefined) return { kind: 'mutated_unattributed' }
@@ -177,13 +239,35 @@ export const buildHostSensorDigest = (
   dbDiff: dbDiffOf(readings),
 })
 
-/** The round's sensor records as they stand now. Reads the broker's custody once; sends nothing. */
-function sensorReadingsOf(core: ProveHostCore, state: RoundState): HostSensorReadings {
-  const { oobCustody, evidence } = core
+/** The round's callbacks as the broker holds them now (read once; sends nothing). */
+function oobReadingsOf(
+  { oobCustody, evidence }: ProveHostCore,
+  state: RoundState,
+): HostSensorReadings['oob'] {
   const facts = evidenceFactLog(evidence)?.orderedExchanges() ?? []
   const tokens = state.oobMints.map(m => m.token)
   const own = new Set(state.exchanges.map(e => e.exchangeId))
   const isOobRead = tokens.length > 0 && oobCustody.kind === 'bound'
+  return {
+    mints: state.oobMints,
+    custody: isOobRead ? oobCustody.snapshot(tokens, facts) : null,
+    facts: facts.filter(f => own.has(f.exchangeId)),
+  }
+}
+
+function dbWriteReadingOf({ dbRowSnapshots }: RoundState): DbWriteReading {
+  const { scope, mutationWitness: mutation, wholeScope } = dbRowSnapshots
+  if (scope === null) return { kind: 'unbracketed' }
+  if (mutation === null) return { kind: 'unsealed' }
+  return { kind: 'sealed', mutation, wholeScopeUnchanged: isWholeScopeUnchanged(wholeScope) }
+}
+
+/** The round's sensor records as they stand now. Sends nothing. */
+async function sensorReadingsOf(
+  core: ProveHostCore,
+  state: RoundState,
+): Promise<HostSensorReadings> {
+  const live = await liveExecutionReadingsOf(state, name => core.onCounter?.(name))
   return {
     exchanges: state.exchanges.map(e => ({
       exchangeId: e.exchangeId,
@@ -191,31 +275,87 @@ function sensorReadingsOf(core: ProveHostCore, state: RoundState): HostSensorRea
       responseBody: e.responseBody,
       sentPlaintexts: new Set(e.usedHandles.flatMap(h => state.mints.get(h)?.plaintext ?? [])),
     })),
-    oob: {
-      mints: state.oobMints,
-      custody: isOobRead ? oobCustody.snapshot(tokens, facts) : null,
-      facts: facts.filter(f => own.has(f.exchangeId)),
+    oob: oobReadingsOf(core, state),
+    browser: {
+      nonces: state.browserExecNonces,
+      navigations: [...state.browserAttestations, ...live],
     },
-    browser: { nonces: state.browserExecNonces, navigations: state.browserAttestations },
     fsSentinels: nonAuthzMintLedgerOf(state).fsSentinels,
-    dbMutation: state.dbRowSnapshots.mutationWitness,
+    dbWrite: dbWriteReadingOf(state),
   }
 }
 
+/** A proof round's scope of every mint: on a fork, that fork's own attested peers (`fork.universe.peers`) alone. */
+const proofScopeOf =
+  ({ fork }: RoundState): MintScopeOf =>
+  live =>
+    roundTargetScopeOf(live, fork.universe)
+
 /** The digest of a round about to settle: its sealed facts carry it to every candidate. */
-export const roundSensorDigestOf = (core: ProveHostCore, state: RoundState): HostSensorDigest =>
-  buildHostSensorDigest(sensorReadingsOf(core, state), live =>
-    roundTargetScopeOf(live, state.fork.universe),
-  )
+export const roundSensorDigestOf = async (
+  core: ProveHostCore,
+  state: RoundState,
+): Promise<HostSensorDigest> =>
+  buildHostSensorDigest(await sensorReadingsOf(core, state), proofScopeOf(state))
+
+/** What a settled round counts of its callback sensor: `minted_no_broker` had a canary that no broker could hear. */
+export type OobSensorOutcome = HostSensorDigest['oob']['kind'] | 'minted_no_broker'
+
+/** With no broker bound a mint is an inert string, kept among the round's mints alone. */
+const oobOutcomeOf = ({ oob }: HostSensorDigest, state: RoundState): OobSensorOutcome =>
+  oob.kind === 'none' &&
+  state.oobMints.length === 0 &&
+  [...state.mints.values()].some(m => m.kind === 'oobCanary')
+    ? 'minted_no_broker'
+    : oob.kind
 
 /** Count what each sensor of a settled round saw (`coding_prove.sensors.<sensor>.<outcome>`). Never reads the verdict. */
-export function countHostSensors(core: ProveHostCore, state: RoundState): void {
-  const digest = roundSensorDigestOf(core, state)
+export async function countHostSensors(core: ProveHostCore, state: RoundState): Promise<void> {
+  const readings = await sensorReadingsOf(core, state)
+  const scopeOf = proofScopeOf(state)
+  const digest = buildHostSensorDigest(readings, scopeOf)
   core.onCounter?.('coding_prove.sensors.digest_sealed')
-  core.onCounter?.(`coding_prove.sensors.oob.${digest.oob.kind}`)
+  core.onCounter?.(`coding_prove.sensors.oob.${oobOutcomeOf(digest, state)}`)
+  const unadmitted = unadmittedCallbacksOf(readings, scopeOf)
+  if (unadmitted > 0) core.onCounter?.('coding_prove.sensors.oob_unadmitted', unadmitted)
   core.onCounter?.(`coding_prove.sensors.browser_exec.${digest.browserExec.kind}`)
   core.onCounter?.(`coding_prove.sensors.fs_sentinel.${digest.fsSentinel.kind}`)
-  core.onCounter?.(`coding_prove.sensors.db_diff.${digest.dbDiff.kind}`)
+  const { dbDiff } = digest
+  const dbOutcome = dbDiff.kind === 'unavailable' ? `unavailable.${dbDiff.reason}` : dbDiff.kind
+  core.onCounter?.(`coding_prove.sensors.db_diff.${dbOutcome}`)
+}
+
+/** The databases the round's wire was committed to, and what its write bracket read of them. */
+function dbPlaneOf(core: ProveHostCore, state: RoundState): DbPlaneReading {
+  const db = roundDbUniverseOf(state.fork)
+  if (db.kind === 'none') return { kind: 'unprovisioned' }
+  const port = db.kind === 'canonical' ? core.dbSnapshots : db.port
+  if (port.kind === 'unavailable') return { kind: 'unprovisioned' }
+  return {
+    kind: 'provisioned',
+    plane: dbPlaneNameOf(db),
+    reads: state.dbRowSnapshots.snapshots.map(({ phase, fact }) => ({
+      phase,
+      capture: fact.capture,
+    })),
+  }
+}
+
+function oobPlaneOf(readings: Pick<HostSensorReadings, 'oob'>): OobPlaneReading {
+  const { custody } = readings.oob
+  if (custody === null) return { kind: 'unprovisioned' }
+  const liveMints = liveMintsOf(readings).map(m => custody.custodyOf(m.token))
+  return { kind: 'provisioned', targetScope: custody.targetScope, liveMints }
+}
+
+/**
+ * Count every provisioned plane a proof round asked that could not answer, however the round ended. Runs while the round
+ * still holds its fork. Statement journals and fork sentinel mounts are counted where the host reads them.
+ */
+export function countDegradedSensors(core: ProveHostCore, state: RoundState): void {
+  const db = dbPlaneOf(core, state)
+  const oob = oobPlaneOf({ oob: oobReadingsOf(core, state) })
+  for (const d of degradedProvisionedSensorsOf({ db, oob })) countDegradedSensor(core.onCounter, d)
 }
 
 type ForkDialed = Pick<RoundForkLedger, 'scopes' | 'universe'>
@@ -265,21 +405,38 @@ function oobCreditOf(readings: HostSensorReadings, fork: ForkDialed): ExploreOob
 }
 
 /**
+ * List every drop directory the round planted, so a file the target dropped shows even where the script took no listing.
+ * One the host cannot read whole is counted and adds no listing.
+ */
+function listFsDrops(core: ProveHostCore, state: RoundState): void {
+  for (const rec of nonAuthzMintLedgerOf(state).fsSentinels) {
+    if (rec.access === 'pre_planted_read_only') continue
+    try {
+      snapshotFsSentinel(state, rec)
+    } catch (err) {
+      if (!(err instanceof ProveSandboxApiMisuseError)) throw err
+      core.onCounter?.('coding_prove.explore.fs_sentinel_unlisted')
+      console.warn(`explore fs_sentinel listing failed: ${err.message}`)
+    }
+  }
+}
+
+/**
  * What the sensors of an explore round saw so far. An observation for the script's author: an explore round never settles,
  * so nothing reads it as a proof.
  */
-export function exploreSensorsOf(core: ProveHostCore, state: RoundState): ExploreSensorFacts {
-  const readings = sensorReadingsOf(core, state)
-  const { custody, facts } = readings.oob
-  const scopeOf = exploreScopeOf(facts, state.fork)
-  const unadmitted = liveMintsOf(readings).map(m =>
-    custody === null ? 0 : callbacksBySender(custody, m, scopeOf).unadmitted,
-  )
+export async function exploreSensorsOf(
+  core: ProveHostCore,
+  state: RoundState,
+): Promise<ExploreSensorFacts> {
+  listFsDrops(core, state)
+  const readings = await sensorReadingsOf(core, state)
+  const scopeOf = exploreScopeOf(readings.oob.facts, state.fork)
   core.onCounter?.('coding_prove.explore.sensor_digest_emitted')
   return {
     digest: buildHostSensorDigest(readings, scopeOf),
     universe: state.fork.served.length > 0 ? 'fork' : 'canonical',
     oobCredit: oobCreditOf(readings, state.fork),
-    unadmittedOobCallbacks: unadmitted.reduce((sum, n) => sum + n, 0),
+    unadmittedOobCallbacks: unadmittedCallbacksOf(readings, scopeOf),
   }
 }

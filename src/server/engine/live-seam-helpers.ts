@@ -1,7 +1,7 @@
 /**
  * V9 live-seam helpers (split out of `live-adapters.ts` to keep it under the layer file cap):
  * the broker `Grant` for a v9 run (scope/tier/approval callbacks + lossless denial audit meta),
- * the public Tier-3 state-change policy, Phase-0 `transport_dead` inheritance for the per-host breaker,
+ * the local-lab Tier-3 state-change policy, Phase-0 `transport_dead` inheritance for the per-host breaker,
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
@@ -35,7 +35,7 @@ import type { LabGateway } from '../../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../../domain/lab-vendor-routes.ts'
 import { phase0TransportDeadReason, type Phase0TransportDeadReason } from '../discovery/providers/phase0/edge-wall.ts'
 
-/** Stable, actionable denial code for an unapproved public-target state change (kept in audit meta + events). */
+/** Stable, actionable denial code for an unapproved state change (kept in audit meta + events). */
 export const V9_STATE_CHANGE_DENIAL_CODE = 'state_change_requires_approval'
 
 /** Collapse each run of CR / LF / NUL into one space (audit detail stays single-line). */
@@ -62,33 +62,13 @@ function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly Na
   return Object.fromEntries(out)
 }
 
-/** Public Tier-3 state change: approved only under Tier-3 `yolo` (never `prod_readonly`
- * or race/RCE/compressed/method-override shapes). Denials emit an explicit `state_change_requires_approval` event; never silent. */
-function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[], denied: Set<string>,
-  origin: CanonicalOrigin, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
-  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
-  const readOnlyEnv = host.storage.scopePolicy(f).mode === 'prod_readonly'
-  const hardEscalation = !c || Boolean(c.isRaceBurst || c.isRceProof || c.hasCompressedBody || c.hasMethodOverride), worker = host.storage.worker(assignmentId)
-  if (f.capabilityTier >= 3 && f.approvalPolicy === 'yolo' && !readOnlyEnv && !hardEscalation && worker) {
-    host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null, rationale: 'v9 Option 7 autonomous Tier-3 state change',
-      decision: 'approved', decidedBy: 'auto-yolo', riskLevel: 'medium', policyNote: 'Autonomous (yolo) policy on an approved in-scope origin; broker hard invariants enforced.', secrets })
-    return STATE_CHANGE_APPROVED
-  }
-  const detail = readOnlyEnv ? 'prod_readonly environment never permits state changes' : f.capabilityTier < 3 ? 'run capability tier is below 3' : f.approvalPolicy === 'strict' ? 'strict approval policy'
-    : f.approvalPolicy === 'yolo' ? 'request shape always requires explicit human approval' : 'no approval for this route'
-  const key = `${origin} ${method.toUpperCase()} ${pathAndQuery} ${detail}`
-  if (!denied.has(key) && denied.size < 200 && denied.add(key)) host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${V9_STATE_CHANGE_DENIAL_CODE}): ${preview}`, { assignmentId, origin, method: method.toUpperCase(),
-    path: redact(pathAndQuery, secrets).slice(0, 512), reason: V9_STATE_CHANGE_DENIAL_CODE, code: V9_STATE_CHANGE_DENIAL_CODE, detail })
-  return tier3ApprovalRequired(origin, method, pathAndQuery, c)
-}
-
 /** Local-lab Tier-3 state change through the shared `authorizeStateChange` (as v8), so a shared explore/recon hop's
  * destructive write (`hopCustody: 'shared_explore'`) is refused and audited; an isolated prove round stays approved. */
 function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
   reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort, origin: CanonicalOrigin, method: string,
   pathAndQuery: string, c?: StateChangeApprovalContext,
 ): StateChangeDecision {
-  if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict')
+  if (!isLocalLabAllowed() || f.capabilityTier < 3)
     return tier3ApprovalRequired(origin, method, pathAndQuery, c)
   // Host-stamped (never caller-supplied): only a shared explore hop reads the run-created disposable attestation.
   const disposableTarget = c?.hopCustody === 'shared_explore'
@@ -162,7 +142,7 @@ export function buildV9Grant(
   const allowLocalLab = isLabProject(project)
   const permittedAtAdmission = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   const readMaxRps = (): number => { try { return host.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin } catch { return run.maxRpsPerOrigin } }
-  const deniedStateChanges = new Set<string>(), allowedPorts = v9ApprovedOriginPorts(permittedAtAdmission)
+  const allowedPorts = v9ApprovedOriginPorts(permittedAtAdmission)
   return {
     tier: run.capabilityTier, tenantId: project.tenantId, ...(allowedPorts.length > 0 ? { allowedPorts } : {}),
     get maxRpsPerOrigin() { return readMaxRps() }, getMaxRpsPerOrigin: readMaxRps,
@@ -171,9 +151,8 @@ export function buildV9Grant(
     // live, so routes a mid-run `kovo lab boot` re-registers (a new gate address or CA) apply to the next visit.
     get labVendorRoutes(): LabVendorRoutes { return projectLabVendorRoutes(host.storage, project.id) },
     get labGateway(): LabGateway { return projectLabGateway(host.storage, project.id) },
-    ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
-    scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,
+    scopePolicy: host.storage.scopePolicy(run),
     mintCanary: (purpose, origin) => { const m = host.canaryBroker.mintCanary(run.id, purpose, origin, { storage: host.storage, assignmentId }); return { httpUrl: m.httpUrl, url: m.url } },
     canRead: origin => {
       if (host.signal.aborted) return false
@@ -184,11 +163,9 @@ export function buildV9Grant(
       if (host.signal.aborted) return failClosed()
       try {
         const f = host.storage.run(run.id)
-        if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return failClosed()
-        if (allowLocalLab)
-          return authorizeLocalLabStateChange(
-            host, f, assignmentId, secrets, reconAlternative, disposableObjects, origin, method, pathAndQuery, context)
-        return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
+        if (!allowLocalLab || f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return failClosed()
+        return authorizeLocalLabStateChange(
+          host, f, assignmentId, secrets, reconAlternative, disposableObjects, origin, method, pathAndQuery, context)
       } catch { return failClosed() }
     },
     audit: (action, target, status, meta) => {

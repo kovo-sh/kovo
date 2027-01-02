@@ -3,7 +3,7 @@
  * `restricted_premise_missing` names the unfilled `restrictedFieldPremise` slot (the write, the field, and what the host
  * recorded for each source that can fill it) in its hint and its typed `protocol_custody_gap`. Real
  * `createSeamScanRuntime` -> prove host -> untouched kernel over one 127.0.0.1 app:
- *   - no source, an unparsable citation, a citation of another line, a schema document without custody and one that does not
+ *   - no source, a cited source line (never a premise: KERNEL-AUDIT FP-04), a schema document without custody and one that does not
  *     restrict the field each name their own state, and none confirms;
  *   - filling the named slot on the next attempt confirms, while the clean twin (the server ignores the field) does not;
  *   - a round refused for another reason carries no premise fact, and `--dry-run` lists the params before any request.
@@ -125,7 +125,7 @@ const brief = (o: ProofScriptOutcome) => JSON.stringify(o)
 
 const typedFactOf = (o: ProofScriptOutcome) => {
   const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
-  return witness === null || witness.kind === 'contract_slot' ? null : witness.fact
+  return witness !== null && 'fact' in witness ? witness.fact : null
 }
 
 /** The refused round names the slot with exactly these source states, in its typed facts and its hint. */
@@ -157,11 +157,14 @@ describe('a missing restricted-field premise names its slot', () => {
     assertMissingSlot(await prove({}), { schemaDocument: 'not_recorded', sourceCitation: 'absent' })
   })
 
-  it('an unparsable citation, and a citation of a line that names another field', async () => {
-    const malformed = await prove({ params: cite('src/account.ts') })
-    assertMissingSlot(malformed, { schemaDocument: 'not_recorded', sourceCitation: 'malformed' })
-    const other = await prove({ params: cite(NAME_LINE) })
-    assertMissingSlot(other, { schemaDocument: 'not_recorded', sourceCitation: 'not_restricting' })
+  it('a cited source line, whether or not it names the field', async () => {
+    for (const anchor of ['src/account.ts', NAME_LINE, PLAN_LINE]) {
+      const cited = await prove({ params: cite(anchor) })
+      assertMissingSlot(cited, {
+        schemaDocument: 'not_recorded',
+        sourceCitation: 'not_restricting',
+      })
+    }
   })
 
   it('a schema document the script echoed has no custody', async () => {
@@ -177,11 +180,6 @@ describe('a missing restricted-field premise names its slot', () => {
 })
 
 describe('the named slot is the one the kernel reads', () => {
-  it('TP twin (source line): filling it from the cited source line confirms', async () => {
-    const cited = await prove({ params: cite(PLAN_LINE) })
-    assert.equal(cited.confirmed, true, brief(cited))
-  })
-
   it('TP twin (schema document): filling it from the schema document confirms', async () => {
     const schema = await prove({ first: `await ${fetchOf('/restricting.json')}` })
     assert.equal(schema.confirmed, true, brief(schema))

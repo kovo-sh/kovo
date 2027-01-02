@@ -144,31 +144,23 @@ describe('persona_login', () => {
     ['bearer', (n: number) => ({ authorization: `Bearer bearer-token-value-${n}` })],
     ['custom header', (n: number) => ({ 'x-api-session': `custom-session-${n}` })],
   ] as const) {
-    it(`loginRepeat mints distinct g0/g1 generations over a ${carrier} session`, async () => {
+    it(`repeated logins mint distinct g0/g1 generations over a ${carrier} session`, async () => {
       const h = harness({ logins: { alice: mint } })
       const session = openAuthHandshakeSession(h.port)
-      const r = await runProveAuthHandshake(session, {
-        mode: 'persona_login',
-        persona: 'alice',
-        repeat: 2,
-      })
-      assert.ok(r.ok && r.mode === 'persona_login')
+      const login = async () => {
+        const r = await runProveAuthHandshake(session, { mode: 'persona_login', persona: 'alice' })
+        assert.ok(r.ok && r.mode === 'persona_login')
+        return r
+      }
+      const r = [await login(), await login()]
       assert.deepEqual(
-        r.generations.map(g => g.generation),
+        r.map(g => g.generation),
         ['alice#g0', 'alice#g1'],
       )
-      assert.notEqual(
-        r.generations[0]!.mintedCredentialFingerprint,
-        r.generations[1]!.mintedCredentialFingerprint,
-      )
+      assert.notEqual(r[0]!.mintedCredentialFingerprint, r[1]!.mintedCredentialFingerprint)
       assert.equal(h.counters.get(AUTH_HANDSHAKE_MINTED_GENERATION_COUNTER), 2)
       assert.ok(!JSON.stringify(r).includes('value-0') && !JSON.stringify(r).includes('session-0'))
-      const again = await runProveAuthHandshake(session, {
-        mode: 'persona_login',
-        persona: 'alice',
-      })
-      assert.ok(again.ok && again.mode === 'persona_login')
-      assert.equal(again.generations[0]!.generation, 'alice#g2')
+      assert.equal((await login()).generation, 'alice#g2')
       session.dispose()
       // The ordinal allocator is run-scoped: a released round session never rewinds it.
       assert.equal(h.ordinals.get('alice'), 3)
@@ -196,14 +188,11 @@ describe('persona_login', () => {
       },
     })
     const session = openAuthHandshakeSession(h.port)
-    await assert.rejects(
-      runUnderSignal(
-        session,
-        { mode: 'persona_login', persona: 'alice', repeat: 50 },
-        round.signal,
-      ),
-      /round deadline/,
-    )
+    const loginLoop = async () => {
+      for (let i = 0; i < 50; i += 1)
+        await runUnderSignal(session, { mode: 'persona_login', persona: 'alice' }, round.signal)
+    }
+    await assert.rejects(loginLoop(), /round deadline/)
     // The login in flight at abort settles, but neither it nor any later login mints a generation.
     assert.equal(h.loginCalls.get('alice'), 2)
     assert.equal(h.counters.get(AUTH_HANDSHAKE_MINTED_GENERATION_COUNTER), 1)
@@ -227,10 +216,12 @@ describe('persona_login', () => {
       },
     })
     session = openAuthHandshakeSession(h.port)
-    await assert.rejects(
-      runProveAuthHandshake(session, { mode: 'persona_login', persona: 'alice', repeat: 5 }),
-      /session disposed/,
-    )
+    const live = session
+    const loginLoop = async () => {
+      for (let i = 0; i < 5; i += 1)
+        await runProveAuthHandshake(live, { mode: 'persona_login', persona: 'alice' })
+    }
+    await assert.rejects(loginLoop(), /session disposed/)
     assert.equal(h.loginCalls.get('alice'), 1)
     assert.equal(seen?.aborted, true, 'the port login sees the teardown as an abort')
     assert.equal(h.counters.get(AUTH_HANDSHAKE_MINTED_GENERATION_COUNTER), undefined)
@@ -244,7 +235,7 @@ describe('persona_login', () => {
       runProveAuthHandshake(session, { mode: 'persona_login', persona: 'alice' }),
     ])
     assert.ok(a.ok && a.mode === 'persona_login' && b.ok && b.mode === 'persona_login')
-    const ids = [a.generations[0]!.generation, b.generations[0]!.generation]
+    const ids = [a.generation, b.generation]
     assert.deepEqual([...ids].sort(), ['alice#g0', 'alice#g1'])
     assert.equal(new Set(h.jarKeys).size, 2)
     assert.equal(session.jars.size, 2)
@@ -266,10 +257,7 @@ describe('persona_login', () => {
       }),
     ])
     assert.ok(a.ok && a.mode === 'persona_login' && b.ok && b.mode === 'persona_login')
-    assert.deepEqual(
-      [a.generations[0]!.generation, b.generations[0]!.generation],
-      ['alice#g0', 'alice#g1'],
-    )
+    assert.deepEqual([a.generation, b.generation], ['alice#g0', 'alice#g1'])
   })
 })
 

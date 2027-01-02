@@ -8,7 +8,6 @@ import type {
   LeaseEligibilityResult,
   LeaseMatchContext,
 } from '../../approval-pattern.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { isPrivilegeOrCredentialPath, routeNamesDestructiveAction } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
@@ -56,11 +55,7 @@ function isLabUlaRedirectAddress(ip: ValidatedIpLiteral): boolean {
 }
 
 /** The lease-eligibility view of the canonical host-assembled request facts. */
-function leaseMatchContext(
-  origin: string,
-  facts: ApprovalRequestFacts,
-  environmentMode: ScopePolicy['mode'] | null | undefined,
-): LeaseMatchContext {
+function leaseMatchContext(origin: string, facts: ApprovalRequestFacts): LeaseMatchContext {
   return {
     origin,
     body: facts.bodyPreview ?? null,
@@ -77,7 +72,6 @@ function leaseMatchContext(
       : {}),
     ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
     hostFloor: facts.hostFloor,
-    ...(environmentMode !== undefined ? { environmentMode } : {}),
     ...(facts.confirmedGraphqlEndpoints !== undefined
       ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
       : {}),
@@ -99,7 +93,7 @@ export function sharedReconStateChangeRefusal(
   disposableTarget: DisposableTargetAttestation = NOT_DISPOSABLE_TARGET,
 ): SharedReconStateChangeRefusal | null {
   const leaseInput: LeaseEligibilityInput = {
-    ...leaseMatchContext(origin, facts, facts.environmentMode ?? null),
+    ...leaseMatchContext(origin, facts),
     scope: 'host_nondestructive',
     method: facts.effectiveMethod,
     pathAndQuery,
@@ -155,7 +149,6 @@ function admitsLocalLabDisposableWrite(
 ): boolean {
   if (facts.multipartKind !== 'none' || isPrivilegeOrCredentialPath(pathAndQuery)) return false
   switch (code) {
-    case 'readonly_environment':
     case 'non_overridable_structural':
     case 'worker_glob':
     case 'invalid_prefix_pattern':

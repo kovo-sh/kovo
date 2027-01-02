@@ -12,6 +12,7 @@ import type {
 } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_list_4d7a1f9c3e5b8026ad'
 const OBJ = 'emp-42'
@@ -97,7 +98,7 @@ const listRound = (over: Partial<Round> = {}): Ex[] =>
 
 const graphOf = (exchanges: readonly Ex[]): EvidenceFactGraph =>
   buildEvidenceFactGraph({
-    exchanges,
+    exchanges: withAnonControl(exchanges, 'low'),
     mintedCanaries: [
       {
         value: C,

@@ -521,16 +521,19 @@ describe('prove realm membrane: live page arguments run script code only under t
   /** One explore script over a live page; every load or action reaching the browser port lands in `reached`. */
   async function pageRound(script: string, timeoutMs = 30_000) {
     const reached: unknown[] = []
-    const port = withRenderedLivePages({
-      visitPage: async (_persona, url) => {
-        reached.push(url)
+    const port = withRenderedLivePages(
+      {
+        visitPage: async (_persona, url) => {
+          reached.push(url)
+          throw new Error('port reached')
+        },
+      },
+      undefined,
+      (_persona, actions) => {
+        reached.push(actions)
         throw new Error('port reached')
       },
-      runSession: async (_persona, _url, steps) => {
-        reached.push(steps)
-        throw new Error('port reached')
-      },
-    })
+    )
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'realm-live-page',
@@ -557,7 +560,7 @@ describe('prove realm membrane: live page arguments run script code only under t
       [
         `Object.defineProperty(Date.prototype, 'name', { get() { globalThis.hits++; return 'a' } });
          await page.locator('#f').setInputFiles([new Date(0)])`,
-        /files\[0\] needs string name, mimeType and content/,
+        /files\[0\] needs string name, mimeType and a Uint8Array buffer/,
       ],
       [
         `await page.locator({ toString() { globalThis.hits++; return '#go' } }).click()`,

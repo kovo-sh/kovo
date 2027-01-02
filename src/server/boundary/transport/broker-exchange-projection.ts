@@ -37,7 +37,7 @@ import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
 import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
-import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from './credential-fingerprint.ts'
 import { parseSetCookies } from './broker-helpers.ts'
 import { parseSetCookieHeaderEntries } from './broker-jar.ts'
 import {
@@ -391,7 +391,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: speaker.personaHandle ?? null,
       status: response.status,
       mediaType: obs.mediaType,
-      reqHeaders: brokerHeaderFields(reqPlane.headers),
+      reqHeaders: reqPlane.headers,
       respHeaders: brokerHeaderFields(redactHeaders(rawResponseHeaders, effectiveSecrets)),
       ...brokerTrailerProjection(response.trailers, effectiveSecrets),
       setCookies: parseSetCookies(response.headers),

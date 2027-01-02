@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
 
 /** `/copies` declares its one parameter and its body schema only through the two references. */
@@ -46,7 +46,7 @@ function readCopies(parameterRef: string, schemaRef: string) {
   assert.ok(op)
   return {
     params: op.params,
-    bodyKeys: declaredBodySlots(op.bodies).map(slot => slot.name),
+    bodyKeys: declaredBodyFieldPaths(op.bodies).map(slot => slot.name),
     unresolved: read.unresolvedPathRefs,
   }
 }

@@ -98,7 +98,6 @@ describe('extractDeclaredRouteIR', () => {
       ['http:DELETE /docs/:docId', 'http:GET /docs/:docId', 'http:POST /docs'],
     )
     const get = res.records.find(rec => rec.opKey === 'http:GET /docs/:docId')!
-    assert.equal(get.framework, 'openapi')
     assert.equal(get.sourceFile, 'api/openapi.json')
     assert.equal(
       get.line,
@@ -111,7 +110,6 @@ describe('extractDeclaredRouteIR', () => {
       { name: 'limit', location: 'query' },
       { name: 'x-trace', location: 'header' },
     ])
-    assert.equal(get.provenance, 'proven')
     assert.deepEqual(
       res.records.find(rec => rec.method === 'DELETE')!.security,
       { kind: 'anonymous_only' },

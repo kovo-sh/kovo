@@ -1,12 +1,11 @@
 /**
  * Request admission public types (split from `request-admission.ts`; re-exported by the facade).
  */
-import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
+import type { CapabilityTier } from '../../../domain.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
-import type { ScopePolicy, ScopeSurface } from '../../core/scope/policy.ts'
+import type { ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { AdmissionGrant } from './request-admission.ts'
 import type { MultipartBodyPart, StateChangeApprovalContext } from './approval-judge.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -22,7 +21,7 @@ export type SyntheticAuthMutation =
 
 export type BrokerAuthMutation = AuthMutation | SyntheticAuthMutation
 
-export type AdmissionTier = 'offline' | 'passive' | 'supervised' | 'autonomous'
+export type AdmissionTier = 'passive' | 'supervised' | 'autonomous'
 export type AdmissionOutcome = 'allow' | 'deny' | 'require_approval'
 
 export type AdmissionRequestKind = 'http' | 'browser' | 'websocket' | 'public_root' | 'dns' | 'tls'
@@ -31,12 +30,8 @@ export type AdmissionReasonCode =
   | 'allowed'
   | 'allowed_read_only'
   | 'allowed_graphql_readonly'
-  | 'allowed_environment_contract'
-  | 'allowed_sandbox_allowlist'
   | 'allowed_state_change_approved'
   | 'allowed_local_lab'
-  | 'kill_switch_active'
-  | 'tier_offline'
   | 'tier_insufficient'
   | 'malformed_origin'
   | 'malformed_path'
@@ -49,9 +44,6 @@ export type AdmissionReasonCode =
   | 'origin_role_restricted'
   | 'auth_origin_active_probe'
   | 'asset_origin_active_probe'
-  | 'readonly_environment'
-  | 'staging_denylist'
-  | 'explicit_denylist'
   | 'destructive_payload'
   | 'webshell_signature'
   | 'forbidden_header'
@@ -61,8 +53,6 @@ export type AdmissionReasonCode =
   | 'local_lab_redirect_escape'
   | 'approval_required'
   | 'shared_recon_destructive_refused'
-  | 'budget_exhausted'
-  | 'rate_limited'
   | 'missing_grant'
 
 export type RequestMutationKind =
@@ -188,66 +178,11 @@ export interface AdmissionDecision {
   /** Q4: True when a caller-supplied Authorization header passed via provenance-bound ephemeral digest match. */
   ephemeralObservedAuth?: boolean
   approvalContext?: StateChangeApprovalContext
-  retryAfterMs?: number
-}
-
-export interface AdmissionBudgetContext {
-  origin: string
-  method: string
-  pathAndQuery: string
-  effectiveTier: AdmissionTier
-  capabilityTier: CapabilityTier
-  kind: AdmissionRequestKind
-  weight: number
-  runId?: string
-  assignmentId?: string
-}
-
-export interface AdmissionRateLimitContext extends AdmissionBudgetContext {
-  maxRpsPerOrigin?: number
-}
-
-/** Admission denials meaning "capacity spent / throttled" (budget + rate-limit hooks), not a policy refusal. */
-export type AdmissionBudgetReasonCode = Extract<
-  AdmissionReasonCode,
-  'budget_exhausted' | 'rate_limited'
->
-
-export type AdmissionHookResult =
-  | { allowed: true }
-  | {
-      allowed: false
-      reasonCode?: AdmissionBudgetReasonCode
-      reason: string
-      retryAfterMs?: number
-    }
-
-export interface AdmissionExplicitDenylist {
-  origins?: readonly string[]
-  pathPrefixes?: readonly string[]
 }
 
 export interface RequestAdmissionEngineOptions {
-  grantLookup?: (request: AdmissionRequest) => AdmissionGrant | null | undefined
-  budgetCheck?: (ctx: AdmissionBudgetContext) => AdmissionHookResult
-  rateLimitCheck?: (ctx: AdmissionRateLimitContext) => AdmissionHookResult
-  killSwitchCheck?: (tenantId: string | null) => { active: boolean; reason?: string }
-  explicitDenylist?: AdmissionExplicitDenylist
   scopeHopValidator?: AdmissionScopeHopValidator
   env?: ConfigEnv
-}
-
-export interface GrantApprovalDegradation {
-  kind: 'admission.env_mode_lookup_degraded'
-  runId: string
-  error: string
-}
-
-export interface GrantApprovalContext {
-  effectivePolicy: ApprovalPolicy | undefined
-  liveEnvironmentMode: ScopePolicy['mode'] | undefined
-  explicitEnvironmentMode: boolean
-  degradation?: GrantApprovalDegradation
 }
 
 export interface ValidateCallerHeadersOptions {
@@ -266,10 +201,3 @@ export interface JsonRpcInspection {
   hasDestructiveMethod: boolean
   hasMutationMethod: boolean
 }
-
-/**
- * `matchedRule` of an explicit-denylist hit on one path prefix (the origin stays reachable). Every other
- * `explicit_denylist` rule (`explicit_denylist:origin:<origin>`, redirect-hop `explicit_denylist`) is origin-wide or
- * unscoped, so callers that keep walking an origin past a denial must match this exact rule and fail closed otherwise.
- */
-export const EXPLICIT_DENYLIST_PATH_RULE = 'explicit_denylist:path'

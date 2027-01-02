@@ -496,19 +496,18 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       allowedOrigins: ['https://app.northstar.example'],
       idpOrigins: ['https://idp.northstar-auth.example'],
       scopePolicy: {
-        mode: 'staging_isolated',
+        mode: 'ephemeral_lab',
         targetOrigins: ['https://app.northstar.example'],
         authOrigins: ['https://idp.northstar-auth.example'],
-        routeDenylist: ['/admin/delete-all'],
       },
     })
 
-    // GET & HEAD on target allowed (non-denylisted)
+    // GET & HEAD on target allowed
     assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/dashboard')).allowed, true)
     assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'HEAD', new URL('https://app.northstar.example/health')).allowed, true)
 
-    // Denylisted route blocked even on GET
-    assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/admin/delete-all')).allowed, false)
+    // Ambiguous path blocked even on GET
+    assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/app/..%2fadmin')).allowed, false)
 
     // Arbitrary non-GET/HEAD requests on target origin blocked!
     for (const [method, path] of [
@@ -595,13 +594,13 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     )
   })
 
-  test('production PersonaAuthManager.authenticatePersona forwards ScopePolicy (aborting denylisted route & non-GET target mutations) and blocks run-mutated verifyPath with BrowserSessionRefreshBlockedError', async t => {
+  test('production PersonaAuthManager.authenticatePersona forwards ScopePolicy (aborting ambiguous paths & non-GET target mutations) and blocks run-mutated verifyPath with BrowserSessionRefreshBlockedError', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-r4-h3-contract-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const store = new Store(dir, { ftsMode: 'preview' })
     t.after(() => store.close())
 
-    const targetOrigin = 'https://app.northstar.example'
+    const targetOrigin = 'https://app.northstar.localhost'
     const idpOrigin = 'https://idp.northstar-auth.example'
     const project = store.createProject({
       requestId: randomUUID(),
@@ -613,7 +612,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       cookies: [{
         name: 'app_session',
         value: 'sess_contract_valid_99887766',
-        domain: 'app.northstar.example',
+        domain: 'app.northstar.localhost',
         path: '/',
         expires: -1,
         httpOnly: true,
@@ -650,7 +649,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     }
     const authManager = new PersonaAuthManager({
       launchBrowserSession: makeStubBrowserLauncher(stubCapture),
-      resolveHost: async () => ['93.184.216.34'],
+      resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => authManager.stopAll())
 

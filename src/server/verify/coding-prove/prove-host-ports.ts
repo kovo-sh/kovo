@@ -38,6 +38,7 @@ import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
+import type { ProveStatementJournalPort } from './prove-statement-probe.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { MINT_CONTRACT } from './prove-mint-contract.ts'
 import type {
@@ -415,9 +416,9 @@ export type ProveDbSnapshotPort = DbSnapshotPort
 
 /**
  * KOVO-NEXT-P8B-1: the run's read-only lab ext capture planes (`LabRunner.extPlaneCapturesFor`: SMTP inbox, HTTP sink,
- * physical-sensor journal) a `kovo.bindFromHop(hop, pointer, { from: 'smtp' | 'webhook' })` reads. `bound`: the run's
- * ext host is bound; `unavailable`: no ext host (no lab, a retest, a read-only re-adjudication): every cross-plane
- * bind fails closed as `plane_capture_unavailable`.
+ * physical-sensor journal) a `kovo.delivery('smtp' | 'webhook', { to })` reads. `bound`: the run's
+ * ext host is bound; `unavailable`: no ext host (no lab, a retest, a read-only re-adjudication): every
+ * delivery read fails closed as `plane_capture_unavailable`.
  */
 export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
@@ -458,6 +459,8 @@ export interface ProveForkUniverse {
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
+  /** What THIS fork's own database servers say they ran (`roundStatementJournalOf`), or why it has no such log. */
+  readonly statementJournal: ProveStatementJournalPort
   /** Whose out-of-band callbacks are THIS fork's own (the sensors and the settlement of its round read it). */
   readonly oobPeers: ForkOobPeers
   /** Proof that no round dialed THIS fork: no fork ever serves a second one. */

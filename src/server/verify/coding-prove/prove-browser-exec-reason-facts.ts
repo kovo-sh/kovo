@@ -135,3 +135,17 @@ export function withUnreadPages(
   }
   return { ...sealed, nonceReflection: 'unattested', reasonFacts }
 }
+
+/** Name the script's own pages the host could not arm (`hint`, empty: none) when a sweep judged in their place heard nothing. */
+export function withUnarmedPages(
+  sealed: SealedBrowserExecRound,
+  hint: string,
+): SealedBrowserExecRound {
+  if (sealed.kind !== 'armed' || hint === '') return sealed
+  const reasonFacts = (reason: string): string | null => {
+    const facts = sealed.reasonFacts(reason)
+    if (reason !== BINDING_NOT_INVOKED) return facts
+    return [...(facts === null ? [] : [facts]), hint].join('; ')
+  }
+  return { ...sealed, reasonFacts }
+}

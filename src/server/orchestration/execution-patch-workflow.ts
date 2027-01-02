@@ -74,6 +74,7 @@ export interface PatchWorkflowHost {
   labRunner: LabRunner
   claimRegistry: AssignmentClaimRegistry
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
+  /** The lab that backs the run, adopted or its own. */
   getLabTargetHandle: (runId: string) => LabTargetHandle | undefined
   approvedOriginsSet: (run: Run) => Set<string>
   active: Pick<ActiveJobs, 'admit'>
@@ -264,6 +265,9 @@ async function runPatchWorkflowOnce(
   const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: host.storage.directory })
   custody.registerPersonas(personas)
   const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
+  // The retest may sign in again between two turns of the patch author.
+  using secretScope = new DisposableStack()
+  secretScope.defer(custody.keepCurrent(secrets))
 
   // Until `retestScope` ends the retest is an active job of the run, so no cleanup takes its lab or its permission.
   using retestScope = new DisposableStack()

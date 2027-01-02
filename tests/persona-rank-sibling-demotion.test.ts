@@ -29,6 +29,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TENANT = 'tenant-a'
@@ -123,7 +124,7 @@ function ledgerWith(): {
       status: 200,
       credKey: who,
       tenant: TENANT,
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'prj-owner-77', name: 'roadmap' }),
       attestedAuthHeaders: ['cookie'],

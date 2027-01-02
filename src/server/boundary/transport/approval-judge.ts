@@ -1,9 +1,8 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
+import type { ApprovalPolicy } from '../../../domain.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type {
   ApprovalRequestFacts,
   ApprovalRiskLevel,
@@ -30,7 +29,7 @@ import { sharedReconStateChangeRefusal } from './approval-judge-stages.ts'
 
 // Facade over the state-change authorization sub-modules
 // (`approval-judge-{types,request-shape,state-change,stages}.ts`).
-export type { ApprovalPolicy, ApprovedEndpointPattern }
+export type { ApprovalPolicy }
 export type {
   ApprovalRequestFacts,
   ApprovalRiskLevel,
@@ -71,7 +70,6 @@ export function buildApprovalRequestFacts(input: {
   /** Canonical `classifyRequestMutation` kind (`request-admission-mutation.ts`); the sole JSON-RPC/GraphQL risk source. */
   mutationKind: RequestMutationKind
   hostFloor?: ApprovalRiskLevel | undefined
-  environmentMode?: ScopePolicy['mode'] | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
 }): ApprovalRequestFacts {
   const method = (input.method || 'GET').toUpperCase()
@@ -126,7 +124,6 @@ export function buildApprovalRequestFacts(input: {
     ...(input.isStructuralMutation !== undefined ? { isStructuralMutation: input.isStructuralMutation } : {}),
     mutationKind: input.mutationKind,
     hostFloor,
-    ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
     ...(input.confirmedGraphqlEndpoints !== undefined
       ? { confirmedGraphqlEndpoints: input.confirmedGraphqlEndpoints }
       : {}),
@@ -206,7 +203,6 @@ export function authorizeStateChange(input: {
         confirmedGraphqlEndpoints: ctx.confirmedGraphqlEndpoints,
       }).kind,
       hostFloor: ctx.hostFloor,
-      environmentMode: ctx.environmentMode,
       confirmedGraphqlEndpoints: ctx.confirmedGraphqlEndpoints,
     })
   if (input.localLabAutoApproval) {

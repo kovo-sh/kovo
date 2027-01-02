@@ -95,6 +95,10 @@ const DO = `(${TIMEOUT}): Promise<void>`
 const READ_BOOL = `(${TIMEOUT}): Promise<boolean>`
 const READ_TEXT = `(${TIMEOUT}): Promise<string>`
 const READ_TEXT_OR_NULL = `(${TIMEOUT}): Promise<string | null>`
+const CLICK = 'options?: KovoPageTimeout & { noWaitAfter?: boolean }'
+const CLICK_SELECTOR = `(selector: string, ${CLICK}): Promise<void>`
+const WAIT_FOR =
+  "options?: KovoPageTimeout & { state?: 'attached' | 'detached' | 'visible' | 'hidden' }"
 const BY_TEXT = '(text: string | RegExp, options?: { exact?: boolean }): KovoLocator'
 const MAYBE_RESPONSE = 'Promise<KovoPageResponse | null>'
 
@@ -209,6 +213,39 @@ const PAGE = {
     dts: '(pattern: string, handler: (route: KovoPageRoute) => unknown): Promise<void>',
     doc: '`pattern` is a glob string; the handler continues or aborts the request.',
   },
+  // Playwright's selector shorthands: each is the locator method of the same name on the selector's first match.
+  fill: {
+    args: ['selector', 'value', 'timeout'],
+    out: 'void',
+    transcript: true,
+    dts: `(selector: string, value: string, ${TIMEOUT}): Promise<void>`,
+    doc: '`page.locator(selector).first().fill(value)`; so for each selector shorthand below.',
+  },
+  click: { args: ['selector', 'click'], out: 'void', transcript: true, dts: CLICK_SELECTOR },
+  textContent: {
+    args: ['selector', 'timeout'],
+    out: 'mask',
+    dts: `(selector: string, ${TIMEOUT}): Promise<string | null>`,
+  },
+  innerText: {
+    args: ['selector', 'timeout'],
+    out: 'mask',
+    dts: `(selector: string, ${TIMEOUT}): Promise<string>`,
+  },
+  getAttribute: {
+    args: ['selector', 'name', 'timeout'],
+    out: 'mask',
+    dts: `(selector: string, name: string, ${TIMEOUT}): Promise<string | null>`,
+  },
+  waitForSelector: {
+    args: ['selector', 'waitFor'],
+    out: 'locator',
+    dts: `(selector: string, ${WAIT_FOR}): Promise<KovoLocator>`,
+    doc: 'Waits for the first match (default: visible) and resolves to its locator, never an `ElementHandle`.',
+  },
+  waitForFunction: {
+    deny: `${NO_PAGE_CODE}; wait for what it would check: \`await page.waitForSelector('#done')\``,
+  },
   evaluate: { deny: `${NO_PAGE_CODE}; ${READ_THE_DOM}` },
   evaluateHandle: { deny: `${NO_PAGE_CODE}; ${READ_THE_DOM}` },
   addInitScript: {
@@ -258,7 +295,7 @@ const LOCATOR = {
     args: ['click'],
     out: 'void',
     transcript: true,
-    dts: '(options?: KovoPageTimeout & { noWaitAfter?: boolean }): Promise<void>',
+    dts: `(${CLICK}): Promise<void>`,
   },
   hover: { args: ['timeout'], out: 'void', transcript: true, dts: DO },
   check: { args: ['timeout'], out: 'void', transcript: true, dts: DO },
@@ -312,7 +349,7 @@ const LOCATOR = {
   waitFor: {
     args: ['waitFor'],
     out: 'void',
-    dts: "(options?: KovoPageTimeout & { state?: 'attached' | 'detached' | 'visible' | 'hidden' }): Promise<void>",
+    dts: `(${WAIT_FOR}): Promise<void>`,
   },
   evaluate: { deny: `${NO_PAGE_CODE}; ${READ_THE_DOM}` },
   evaluateAll: {
@@ -452,10 +489,8 @@ export function renderKovoPagePolicyDts(): string {
   return `
 type KovoPageTimeout = { timeout?: number }
 type KovoPageNavigation = KovoPageTimeout & { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' }
-/** In-memory upload file, Playwright's \`{ name, mimeType, buffer }\` (no host path form); \`content\` is the older spelling. */
-type KovoUploadFile =
-  | { name: string; mimeType: string; buffer: Uint8Array }
-  | { name: string; mimeType: string; content: string; encoding: 'utf8' | 'base64' }
+/** In-memory upload file, Playwright's \`{ name, mimeType, buffer }\` (no host path form). */
+type KovoUploadFile = { name: string; mimeType: string; buffer: Uint8Array }
 /** A live page response (minted plaintext masked back to handles). */
 interface KovoPageResponse {
 ${members(RESPONSE)}

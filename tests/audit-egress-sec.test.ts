@@ -48,6 +48,7 @@ import {
   DerivedCustodyError,
   vaultScrubDescriptors,
 } from '../src/server/boundary/custody/derived.ts'
+import { PrincipalCustodyStore } from '../src/server/boundary/custody/principal.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { EgressDeniedError, createLoopbackProxy, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
@@ -490,9 +491,8 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     const tcpPort = (tcpEcho.address() as AddressInfo).port
 
     const scopePolicy: ScopePolicy = {
-      mode: 'staging_isolated',
+      mode: 'ephemeral_lab',
       targetOrigins: [`http://app.local:${target.port}`, `https://app.local:${tcpPort}`],
-      routeDenylist: ['/admin'],
     }
 
     const proxy = await createLoopbackProxy({
@@ -522,10 +522,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
 
     const authHeaders = { 'proxy-authorization': proxy.authorizationHeader }
 
-    // 2) ScopePolicy staging_denylist (on state-changing POST) & out-of-scope origin enforced inside createLoopbackProxy
-    const deniedRoute = await sendProxyHttpRequest(proxy.port, `http://app.local:${target.port}/admin/delete`, authHeaders, 'POST')
-    assert.equal(deniedRoute.status, 403)
-    assert.equal(deniedRoute.headers['x-kovo-egress-denied'], 'scope_denied')
+    // 2) An out-of-scope origin is refused inside createLoopbackProxy
     const deniedOrigin = await sendProxyHttpRequest(proxy.port, `http://other.local:${target.port}/ok`, authHeaders)
     assert.equal(deniedOrigin.status, 403)
     assert.equal(deniedOrigin.headers['x-kovo-egress-denied'], 'scope_denied')
@@ -698,7 +695,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.deepEqual(loopbackFiltered.map(c => c.name), ['secure_on_loopback'])
   })
 
-  test('H9: isolated visitPage routes through classifyBrowserHttpRequest enforcing ScopePolicy (prod_readonly & staging_denylist)', async t => {
+  test('H9: isolated visitPage routes through classifyBrowserHttpRequest and sends only the admitted read', async t => {
     const abortedUrls: string[] = []
     const fulfilledUrls: string[] = []
     const fakeBrowser: PlaywrightBrowserLike = {
@@ -759,10 +756,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     }
 
     const scopePolicy: ScopePolicy = {
-      mode: 'prod_readonly',
+      mode: 'ephemeral_lab',
       targetOrigins: ['https://target.example'],
       authOrigins: ['https://auth.example'],
-      routeDenylist: ['/admin'],
     }
     const grant: Grant = {
       canRead: o => o === 'https://target.example' || o === 'https://auth.example',
@@ -784,14 +780,14 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     t.after(() => scoped.close())
 
     await scoped.visitPage(
-      { requestGuard: UNGUARDED_REQUESTS, origin: 'https://target.example', pathAndQuery: '/app' },
+      { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: 'https://target.example', pathAndQuery: '/app' },
       grant,
       AbortSignal.timeout(10_000),
     )
 
     assert.ok(fulfilledUrls.includes('GET https://target.example/app'))
-    assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'ScopePolicy must block POST /admin in visitPage')
-    assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'prod_readonly must block POST mutation in visitPage')
+    assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'an unapproved POST must be blocked in visitPage')
+    assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'an unapproved POST must be blocked in visitPage')
     assert.ok(abortedUrls.includes('POST https://auth.example/api/probe'), 'ScopePolicy must block active POST on auth origin in visitPage')
     assert.deepEqual(fulfilledUrls, ['GET https://target.example/app'])
     assert.deepEqual(abortedUrls, [
@@ -815,10 +811,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       routeWebSocket: async (_pat, handler) => { wsHandler = handler as unknown as typeof wsHandler },
     }
     const scopePolicy: ScopePolicy = {
-      mode: 'staging_isolated',
+      mode: 'ephemeral_lab',
       targetOrigins: ['https://app.example'],
       assetOrigins: ['https://cdn.example'],
-      routeDenylist: ['/admin'],
     }
     const denied: string[] = []
     const grant = {
@@ -849,9 +844,8 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
 
     assert.deepEqual(await runWs('wss://app.example/ws'), { connected: true, closedCode: undefined })
     assert.deepEqual(await runWs('wss://app.example:8443/ws'), { connected: false, closedCode: 1008 })
-    assert.deepEqual(await runWs('wss://app.example/admin/ws'), { connected: false, closedCode: 1008 })
     assert.deepEqual(await runWs('wss://cdn.example/ws'), { connected: false, closedCode: 1008 })
-    assert.deepEqual(denied, ['https://app.example:8443', 'https://app.example', 'https://cdn.example'])
+    assert.deepEqual(denied, ['https://app.example:8443', 'https://cdn.example'])
   })
 
   test('C5: browser login routes Chromium via authenticated loopback proxy, strips unsafe pinned IPs, checks WS host safety', async t => {
@@ -1081,7 +1075,7 @@ describe('H8: EgressSanitizer, derived-custody.ts, and redact.ts hardening', () 
     assert.equal(values.includes('status'), false, 'common JSON word "status" must not be scrubbed')
     assert.equal(values.includes('pending'), false, 'common JSON word "pending" must not be scrubbed')
 
-    const sanitizer = createEgressSanitizer({ capabilityVaults: [vault] })
+    const sanitizer = createEgressSanitizer({ secrets: new PrincipalCustodyStore({ runId: 'run-h8-short', vault }).scrubDescriptors() })
     const sample = JSON.stringify({ status: 'pending', otp: '482910', t6: 'tok987', t7: 'xK9mP2a' })
     const scrubbed = sanitizer.redactSecrets(sample)
     assert.equal(scrubbed.includes('482910'), false)

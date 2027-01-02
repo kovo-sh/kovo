@@ -44,7 +44,8 @@ describe('4. temporal_revocation oracle doc role layout + non-refuting replay bi
     const text = KOVO_SDK_DOCS['oracles/temporal_revocation.md']!()
     assert.match(text, /## Mode `same_surface_reuse` .*\n\n- recipe: .*roles baselineAuthRead/)
     assert.match(text, /## Mode `revoked_credential_reuse`/)
-    assert.match(text, /\/\/ SAME request: baselineAuthRead, postRevokeReplay, anonControl\n/)
+    assert.match(text, /\/\/ observe runs before and after the logout: the read to replay first, /)
+    assert.match(text, /\n {2}params: \{ revocationKind: 'logout' \},\n/)
     assert.doesNotMatch(text, /no script-mode role contract/)
   })
 

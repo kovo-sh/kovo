@@ -40,6 +40,9 @@ const owned = (pid: number, startTime: string | null, pidNs = HERE, keys = KOVO_
 /** An engine that holds `things` (`<kind> <id>` -> labels). A network in `used` cannot be removed while its user is there. */
 function engineOf(things: Readonly<Record<string, Labels>>, used: Labels = {}) {
   const held = new Map(Object.entries(things))
+  const stopped = new Set<string>()
+  /** Containers that `rm --force` gives the stop grace: they still ran. */
+  const waitedOutGrace: string[] = []
   const docker = async (args: string[]): Promise<string> => {
     await new Promise(setImmediate) // two sweeps take turns
     const [kind, verb] = args
@@ -55,13 +58,18 @@ function engineOf(things: Readonly<Record<string, Labels>>, used: Labels = {}) {
     if (labels === undefined) throw new Error(`Error: No such ${kind}: ${args.at(-1)}`)
     if (verb === 'inspect')
       return `${(args[3] ?? '').replace(/\{\{index \S+ "([^"]+)"\}\}/g, (_, key) => labels[key] ?? '')}\n`
+    if (verb === 'stop') {
+      if (args[2] === '--time' && args[3] === '0') stopped.add(name)
+      return ''
+    }
     assert.equal(verb, 'rm')
+    if (kind === 'container' && !stopped.has(name)) waitedOutGrace.push(name)
     const user = used[name]
     if (user !== undefined && held.has(user)) throw new Error('network has active endpoints')
     held.delete(name)
     return ''
   }
-  return { docker, left: () => [...held.keys()].sort() }
+  return { docker, left: () => [...held.keys()].sort(), stopped, waitedOutGrace }
 }
 
 test('only what a gone process of this host owns is removed, of every kind', async () => {
@@ -101,6 +109,28 @@ test('only what a gone process of this host owns is removed, of every kind', asy
   assert.deepEqual([...removed].sort(), Object.keys(gone).sort())
   assert.deepEqual(kept, [])
   assert.deepEqual(engine.left(), Object.keys(spared).sort())
+})
+
+test('a container of a gone process is stopped without a grace before it is removed, and no other one is stopped', async () => {
+  const engine = engineOf({
+    'container gone-1': owned(300, '7000'),
+    'container gone-2': owned(301, '7000', HERE, STRANGER_OWNER),
+    'container alive': owned(100, '5000'),
+    'network gone': owned(300, '7000'),
+  })
+  await sweepGoneOwners(engine.docker, HOST)
+  assert.deepEqual(engine.left(), ['container alive'])
+  assert.deepEqual(engine.waitedOutGrace, [])
+  assert.deepEqual([...engine.stopped].sort(), ['container gone-1', 'container gone-2'])
+})
+
+test('a stop that fails does not keep the container', async () => {
+  const engine = engineOf({ 'container gone': owned(300, '7000') })
+  const docker = async (args: string[]): Promise<string> => {
+    if (args[1] === 'stop') throw new Error('container is not running')
+    return engine.docker(args)
+  }
+  assert.deepEqual(await sweepGoneOwners(docker, HOST), { removed: ['container gone'], kept: [] })
 })
 
 test('a sweep for some processes leaves what any other one left', async () => {

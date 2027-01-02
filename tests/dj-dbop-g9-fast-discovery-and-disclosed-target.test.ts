@@ -40,6 +40,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { searchExited, sqliteFiles, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -188,7 +189,8 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
     const exec: DbPlantExecutor = {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
-        if (argv[0] === 'ps') return `${ids.join('\n')}\n`
+        if (argv[0] === 'ps')
+          return ids.map(id => (argv.includes('-q') ? `${id}\n` : `${id} ${id} \n`)).join('')
         if (argv[0] === 'inspect') {
           const id = argv.at(-1)!
           return slow(id, JSON.stringify([`/lab-${id}`, [], '/srv', [], {}]))
@@ -449,7 +451,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
             ),
           }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), custody)
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

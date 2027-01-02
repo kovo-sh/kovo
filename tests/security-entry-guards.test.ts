@@ -101,7 +101,7 @@ function makeStubBrowser(capture: {
           cookies: [{
             name: 'app_session',
             value: 'fresh_rotated_cookie_99112233',
-            domain: 'app.northstar.example',
+            domain: 'app.northstar.localhost',
             path: '/',
             expires: -1,
             httpOnly: true,
@@ -182,7 +182,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
     const store = new Store(dir, { ftsMode: 'preview' })
     t.after(() => store.close())
 
-    const origin = 'https://app.northstar.example'
+    const origin = 'https://app.northstar.localhost'
     const project = store.createProject({
       requestId: randomUUID(),
       name: 'R3-08 Entry Guard App',
@@ -199,7 +199,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
         cookies: [{
           name: 'app_session',
           value: 'seed_cookie_val_88776655',
-          domain: 'app.northstar.example',
+          domain: 'app.northstar.localhost',
           path: '/',
           expires: -1,
           httpOnly: true,
@@ -222,7 +222,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
     const capture = { launches: 0, routeHandlers: [] as Array<(route: AuthBrowserRoute) => Promise<void> | void>, visited: [] as string[] }
     const authManager = new PersonaAuthManager({
       launchBrowserSession: makeStubBrowser(capture),
-      resolveHost: async () => ['93.184.216.34'],
+      resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => authManager.stopAll())
 

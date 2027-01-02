@@ -2,6 +2,7 @@
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
 import { agentExitCode } from './agent-envelope.mjs'
+import { npmChannel } from './install-behind.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { takeLabNews } from './lab-news.mjs'
 import { SIGN_IN_VIA } from './lab-persona-labels.mjs'
@@ -50,7 +51,7 @@ Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@latest upgrade, only when you run Kovo with npx)
+Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@${npmChannel()} upgrade, only when you run Kovo with npx)
              Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 scan waits for the user
@@ -72,14 +73,15 @@ const NO_COPIES = 'With KOVO_LAB_COPIES=0 in the environment, Kovo starts withou
 /**
  * `load` imports all the code of a command, and `run` gets it first. An upgrade can replace the installed files while the command
  * works, so nothing is imported later (`tests/kovo-cli.test.ts`). `offline`: it never asks the Kovo server. `helpHere`: what its help says
- * only on some computers.
+ * only on some computers. `movesServer`: with these options it starts or moves the server, so when npx runs it, the installed Kovo does it
+ * (`installedDoes`).
  */
 const COMMANDS = {
   guide: {
     options: { json: bool },
     offline: true,
     load: () => import('./guide.mjs'),
-    run: ({ cmdGuide }, ctx, flags, _overrides, _argv, positionals) => cmdGuide(ctx, flags, positionals),
+    run: ({ cmdGuide }, ctx, flags, _overrides, positionals) => cmdGuide(ctx, flags, positionals),
     positionals: 1,
     help: `Usage: kovo guide [<page>] [--json]
 
@@ -88,6 +90,7 @@ with this Kovo: no network and no setup are needed. The first line says where th
   },
   up: {
     options: { ...DIR, port: str, bind: str, tag: str, pull: bool, 'no-wait': bool, timeout: str, json: bool },
+    movesServer: () => true,
     load: () => import('./stack-up.mjs'),
     run: ({ cmdUp }, ctx, flags, overrides) => cmdUp(ctx, flags, overrides),
     help: `Usage: kovo up [options]
@@ -111,29 +114,34 @@ Options:
   },
   upgrade: {
     options: { ...DIR, port: str, bind: str, tag: str, url: str, force: bool, back: bool, yes: bool, 'no-wait': bool, timeout: str, json: bool },
+    movesServer: () => true,
     load: () => import('./stack-upgrade.mjs'),
     run: ({ cmdUpgrade }, ctx, flags, overrides) => cmdUpgrade(ctx, flags, overrides),
     help: `Usage: kovo upgrade [options]
 
 Move the server of an existing stack to the version of this CLI. When it has that version already,
 the answer names the command that gets a newer Kovo for the way this one was installed. Only when you
-run Kovo with npx, that is \`npx @kovo-sh/cli@latest upgrade\`.
+run Kovo with npx, that is \`npx @kovo-sh/cli@${npmChannel()} upgrade\`. Should there be a Kovo in ~/.kovo/cli too,
+npx first updates that one (a newer one, or one from git, is kept), which then moves the server.
 
-Refuses while a scan is running or queued, refreshes docker-compose.yml +
-docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
-the pinned server + worker images if they are missing, recreates the containers, and waits for
-/health.
+Refuses while a scan is at work: wait for it (\`kovo wait <run-id>\`), or pass --force, which interrupts
+it. A scan that only waits for you, such as a paused one, is kept, and the answer names the command that
+goes on with it. An older server may not tell the two apart: then a paused scan needs --force too.
+
+Refreshes docker-compose.yml + docker/chromium-seccomp.json (your .env, compose.override.yml, and data
+volumes are kept), pulls the pinned server + worker images if they are missing, recreates the containers,
+and waits for /health.
 
 A newer server can change the form of Kovo's database, which an older one then cannot open. It
 saves a copy first, and --back takes the update back: it stops the server, puts the copy in place of
 the database, and names the line that installs the version before. What was done in Kovo since the
-update is not in the copy.
+update is not in the copy, so --back refuses for a paused scan too, unless you pass --force.
 
 Options:
   --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; an image of another version is refused)
   --back            Go back to the database from before the last update that changed it (asks first)
   --yes             With --back: the user has said yes
-  --force           Upgrade or go back even if scans are running (they are interrupted)
+  --force           Upgrade or go back even if scans are at work (they are interrupted)
   --url <url>       Server to check for active scans (default: the local stack)
   --port <n>        Host port (default: saved / 8000)
   --bind <ip>       Host bind address (default: saved / 127.0.0.1)
@@ -162,10 +170,10 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
       'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
     },
-    // `npx @kovo-sh/cli setup` has to install Kovo first.
-    load: () => (isNpxRun() ? import('./self-install.mjs') : import('./setup.mjs')),
-    run: (code, ctx, flags, overrides, argv) =>
-      'installThenSetup' in code ? code.installThenSetup(ctx, flags, argv) : code.cmdSetup(ctx, flags, overrides.setup),
+    // `npx @kovo-sh/cli setup` installs Kovo first.
+    movesServer: () => true,
+    load: () => import('./setup.mjs'),
+    run: ({ cmdSetup }, ctx, flags, overrides) => cmdSetup(ctx, flags, overrides.setup),
     help: `Usage: kovo setup [--json] [--full] [--resume]
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
@@ -216,7 +224,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   wait: {
     options: { ...DIR, ...CONN, json: bool },
     load: () => import('./wait.mjs'),
-    run: ({ cmdWait }, ctx, flags, overrides, _argv, positionals) => cmdWait(ctx, flags, overrides.setup, positionals),
+    run: ({ cmdWait }, ctx, flags, overrides, positionals) => cmdWait(ctx, flags, overrides.setup, positionals),
     positionals: 1,
     help: `Usage: kovo wait [<run-id>] [--json]
 
@@ -237,6 +245,7 @@ Options: --url <url>, --token <hex>, --dir <path>`,
           json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool,
           'same-app': bool,
         },
+        movesServer: flags => !flags.plan,
         // In a terminal it asks about the vendors itself; else its background job does.
         load: flags => (flags.json ? import('./setup-lab-commands.mjs') : withVendors(import('./setup-lab-commands.mjs'))),
         run: ({ cmdLabBoot }, ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
@@ -382,7 +391,7 @@ Options:
   --origin <url>        Origin in the lab to scan (repeatable). It says which lab: a scan covers every address of its project
   --project <id>        Project of the lab to scan (new --origin values are added to it)
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
-  --tier <0-3>          Capability tier (default 2 with --persona, else the server default)
+  --tier <1-3>          Capability tier (default 2 with --persona, else the server default)
   --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
@@ -635,8 +644,7 @@ export async function runCli(argv, overrides = {}) {
   // Test seam for the passive "newer release" hint (doctor/status/upgrade); see maybePrintUpdateHint.
   if (typeof overrides.latestRelease === 'function') plain.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
-  // `npx @kovo-sh/cli setup` passes on the answer of the Kovo it installed, which names itself.
-  const ctx = command === 'setup' && isNpxRun() ? plain : namesKovoHere(plain, COMMAND_NAMES)
+  const ctx = namesKovoHere(plain, COMMAND_NAMES)
   const help = text => plain.out(helpFor(plain, text))
   // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone). A name that is no
   // command has none to answer for: exit 1 and stderr, as without --json.
@@ -646,8 +654,14 @@ export async function runCli(argv, overrides = {}) {
   let stage = 'arguments'
   /** @type {typeof import('./setup-envelope.mjs') | null} what tells an error of a running command with --json */
   let envelope = null
-  const start = async (spec, flags, ...given) => {
+  const start = async (name, spec, flags, ...given) => {
     stage = 'loading'
+    if (isNpxRun() && spec.movesServer?.(flags)) {
+      const { installedDoes } = await import('./self-install.mjs')
+      // Its answer is that of the installed Kovo, which names itself.
+      const code = await installedDoes(plain, flags, name, argv)
+      if (code !== null) return code
+    }
     const [code, answers] = await Promise.all([
       spec.load(flags),
       json ? import('./setup-envelope.mjs') : null,
@@ -687,7 +701,7 @@ export async function runCli(argv, overrides = {}) {
       const maxPositionals = subSpec.positionals ?? 1
       if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
       // One shape for every subcommand: (ctx, flags, positionals, overrides); entries adapt it to their own signature.
-      return await start(subSpec, normalizeFlags(values), positionals, overrides)
+      return await start(`${command} ${sub}`, subSpec, normalizeFlags(values), positionals, overrides)
     }
 
     const maxPositionals = spec.positionals ?? 0
@@ -698,9 +712,8 @@ export async function runCli(argv, overrides = {}) {
       return 0
     }
     if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
-    // One shape for every command: (ctx, flags, overrides, argv, positionals); entries that need a seam read it from overrides, and one that
-    // hands its call on needs the options as they were typed.
-    return await start(spec, normalizeFlags(values), overrides, rest, positionals)
+    // One shape for every command: (ctx, flags, overrides, positionals); entries that need a seam read it from overrides.
+    return await start(command, spec, normalizeFlags(values), overrides, positionals)
   } catch (error) {
     if (stage === 'loading') throw error
     if (json) {

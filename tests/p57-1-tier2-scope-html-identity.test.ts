@@ -166,7 +166,10 @@ describe('1. a server-rendered page can show who the actor is', () => {
     })
     assert.equal(session.graph.trace.get('policy.review.actor_identity_reads'), 1)
     assert.match(caseFile, /GET \/account status=200/)
-    assert.ok(caseFile.includes('member_a-shown') && !caseFile.includes('owner_a-shown'))
+    const [actorPart, otherPart, ...rest] = caseFile.split('other account identity reads (')
+    assert.ok(actorPart!.includes('member_a-shown') && !actorPart!.includes('owner_a-shown'))
+    assert.ok(otherPart!.includes('owner_a-shown') && !otherPart!.includes('member_a-shown'))
+    assert.equal(rest.length, 0)
     assert.ok(!caseFile.includes('/about'))
   })
 })
@@ -220,7 +223,7 @@ describe('2. an excluded lead keeps what polluted it', () => {
     const { entry, pollution, decision } = pollutionOf([sharedOn(LIVE)])
     assert.deepEqual(pollution, [
       {
-        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [SHARED], forkScope: [] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [SHARED] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['g'] },
       },
@@ -249,7 +252,7 @@ describe('2. an excluded lead keeps what polluted it', () => {
     const { pollution } = pollutionOf([attempt()], authority)
     assert.deepEqual(pollution, [
       {
-        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['w'] },
       },

@@ -6,8 +6,8 @@
  * `settleRound` and the untouched kernel (loopback HTTP fixture <- real `RequestBroker` -> real `HostFactLog` -> real
  * `CodingProveHost`; `tests/helpers/universal-prove-loopback.ts`):
  *   F1  C1 opposite verdict: the handle-squat transcript never settles as `tenancy_handle_squat` without
- *       `witness: 'handle_squat'` (only the tenancy candidates settle it), and confirms as `tenancy_handle_squat` with
- *       it; its tenant-scoped clean twin rejects either way.
+ *       `witness: 'handle_squat'` (only the tenancy candidates settle it), and leaves the policy open as
+ *       `tenancy_handle_squat` with it; its tenant-scoped clean twin rejects either way.
  *   F2  C4 role-search trap: a decoy write never binds; the one-tenant round settles the ONE marked probe through the
  *       kernel as `intra_tenant_rbac` alone (no cross-tenant candidate); the clean twin rejects (0 FP). The set
  *       combinator's `premise_conflict` / round-2 agreement rules are pinned as the pure function they are.
@@ -139,12 +139,11 @@ const candidatesOf = (f: SealedRoundFacts): string[] =>
     .filter(([oracle, canSettle]) => mayJudgeRound(f, oracle) && canSettle(f))
     .map(([oracle]) => oracle)
 
-/** The per-candidate rejection list of an unconfirmed universal round's hint. */
+/** The per-candidate rejections (`oracle: code`) of an unconfirmed universal round's hint. */
+const candidateRejects = (hint: string | undefined): string[] =>
+  /^universal candidates rejected \(([^)]*)\)/m.exec(hint ?? '')?.[1]?.split('; ') ?? []
 const rejectedCandidates = (hint: string | undefined): string[] =>
-  /^universal candidates rejected \(([^)]*)\)/m
-    .exec(hint ?? '')?.[1]
-    ?.split('; ')
-    .map(s => s.slice(0, s.indexOf(':'))) ?? []
+  candidateRejects(hint).map(s => s.slice(0, s.indexOf(':')))
 
 // ---------------------------------------------------------------------------------------------------------------
 // F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)
@@ -192,6 +191,14 @@ async function proveSquat(t: T, twin: 'vulnerable' | 'clean', witnessed: boolean
   return { out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }), counters }
 }
 
+/** The squat kernel itself judged the round and found every premise but the policy. */
+function assertSquatOpen(out: { confirmed: boolean; reasonCode?: string; hint?: string }): void {
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+  const open = 'tenancy_handle_squat: effect_policy_open'
+  assert.ok(candidateRejects(out.hint).includes(open), JSON.stringify(out))
+}
+
 describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () => {
   const transcript = [
     ex('x1', 1, 'POST', 'peer'),
@@ -212,14 +219,12 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     }
   })
 
-  it('global-read twin, no witness: the bound commitment alone confirms tenancy_handle_squat', async t => {
+  it('global-read twin, no witness: the bound commitment alone reaches tenancy_handle_squat, an open policy', async t => {
     // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item) nobody was refused, which stays an
     // open policy of its own. The denied `commit` read before the victim's create is what the squat kernel judges.
     const { out, counters } = await proveSquat(t, 'vulnerable', false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.oracle, 'tenancy_handle_squat')
-    assert.equal(out.additionalConfirmations, undefined, JSON.stringify(out))
-    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat'), 2)
+    assertSquatOpen(out)
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
   it('tenant-scoped clean twin, no witness: the tenancy candidates reject it through the kernel (0 FP)', async t => {
@@ -231,12 +236,10 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.ok(settled.includes('tenancy_handle_squat'), JSON.stringify(out))
   })
 
-  it('vulnerable twin, witness handle_squat: confirms as tenancy_handle_squat through the kernel', async t => {
+  it('vulnerable twin, witness handle_squat: the kernel leaves tenancy_handle_squat an open policy', async t => {
     const { out, counters } = await proveSquat(t, 'vulnerable', true)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.oracle, 'tenancy_handle_squat')
-    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
-    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat'), 2)
+    assertSquatOpen(out)
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
   it('clean twin, witness handle_squat: the kernel rejects the 404 prediction (0 FP)', async t => {
@@ -342,7 +345,7 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
   const confirmedBy = (exchangeIds: readonly string[]): RoundExecutionResult => ({
     confirmed: true,
     reasonCode: 'kernel_confirmed',
-    receipt: { exchangeIds },
+    receipt: { decidingExchangeId: exchangeIds.at(-1)!, exchangeIds },
   })
 
   it('set combinator: a tenancy and a same-tenant claim of one probe reject premise_conflict with each raw citation', async () => {

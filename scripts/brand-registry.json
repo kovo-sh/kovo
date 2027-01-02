@@ -78,6 +78,11 @@
     "RawCallerHeaders": {
       "ownerFile": "src/server/core/http/header-planes.ts"
     },
+    "SentRequestHeaders": {
+      "ownerFile": "src/server/boundary/transport/broker-outbound-request-plane.ts",
+      "minter": "sentHeadersOf",
+      "allowedCallersManifest": "scripts/brand-registry.json"
+    },
     "ScrubbedOutboundHeaders": {
       "ownerFile": "src/server/core/http/header-planes.ts"
     },

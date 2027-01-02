@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Api, AssistantMessage, Context, Model } from '@earendil-works/pi-ai'
 import type { ProviderRouting } from '../../src/domain/provider.ts'
-import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { err, ok, type Err, type Result } from '../../src/server/core/fx/result.ts'
 import type {
   LlmCallHold,
@@ -408,9 +407,15 @@ async function liveCall(
 }
 
 /**
+ * Longest wait for OpenRouter's record of who served a reply. A production turn gives up after 3 s and only loses a label;
+ * an eval under a provider pin loses the whole paid reply, so it waits longer.
+ */
+const EVAL_GENERATION_LOOKUP_TIMEOUT_MS = 25_000
+
+/**
  * The host that served `message`. The Responses stream does not name it, so the production provider looks the generation
  * up once in the background; OpenRouter may write that record only after the reply, so it is asked again until the
- * lookup's own time limit.
+ * eval's own time limit, which also replaces the shorter production limit on each request.
  */
 async function servingProviderOf(
   profile: LockedFlashProfile,
@@ -418,9 +423,10 @@ async function servingProviderOf(
   named: () => string | null,
   testSeams: ProviderTestSeams,
 ): Promise<string | null> {
-  const wireFetch = providerWireFetch({}, testSeams, OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS)
+  const wireFetch = providerWireFetch({}, testSeams, EVAL_GENERATION_LOOKUP_TIMEOUT_MS)
+  const signal = AbortSignal.timeout(EVAL_GENERATION_LOOKUP_TIMEOUT_MS)
   const { origin } = new URL(profile.endpoint)
-  const deadline = performance.now() + OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS
+  const deadline = performance.now() + EVAL_GENERATION_LOOKUP_TIMEOUT_MS
   for (let waitMs = 100; named() === null; waitMs *= 2) {
     if (performance.now() + waitMs > deadline) return null
     await sleep(waitMs)
@@ -429,7 +435,7 @@ async function servingProviderOf(
       origin,
       profile.key,
       responseId ?? null,
-      wireFetch,
+      (url, init) => wireFetch(url, { ...init, signal }),
     )
     if (meta !== null) return meta.upstreamProvider
   }

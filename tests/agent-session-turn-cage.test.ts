@@ -63,6 +63,7 @@ async function startToolThenTextModel(t: Parameters<typeof listenDisposable>[0])
 function coordinatorJob(directory: string, endpoint: string, requestId: string) {
   return {
     spend: unlimitedSpend(),
+    secrets: [],
     directory,
     sessionId: 'coordinator-cage',
     requestId,

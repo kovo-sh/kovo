@@ -19,10 +19,7 @@ import type { BrokerDenied } from '../../boundary/transport/broker.ts'
 import { classifyBrokerFailure } from '../../boundary/transport/broker-denial.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-response-custody.ts'
-import {
-  EXPLICIT_DENYLIST_PATH_RULE,
-  type AdmissionReasonCode,
-} from '../../boundary/transport/request-admission-types.ts'
+import type { AdmissionReasonCode } from '../../boundary/transport/request-admission-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
@@ -156,7 +153,6 @@ export interface RuntimeSpecDiscoveryParams extends Pick<
   | 'storage'
   | 'runId'
   | 'scopeRevision'
-  | 'tier'
   | 'budgetRequests'
   | 'broker'
   | 'grant'
@@ -314,13 +310,23 @@ export async function walkMountedSpecPlan<Hit, Stop>(
 }
 
 /**
- * A denial refuses only one location iff admission matched the path-prefix denylist rule (a refused redirect is no
- * denial: it settles as the origin's own 3xx). `explicit_denylist` alone is ambiguous (an origin-wide denylist entry shares the reason code), so any other
- * pre-wire denial fails closed and ends the walk. An origin-wide revocation mid-exchange ends it at the next location.
+ * Whether the gate refused only this path. Every location goes out as the same bare GET (no body, header or account) to
+ * an origin that already answered, so these codes can only come from the path, which the app itself may have named in a
+ * link. Any other refusal (scope, role, egress, or one without a code) may hold for the whole origin and ends its walk.
  */
-const EXPLICIT_DENYLIST: AdmissionReasonCode = 'explicit_denylist'
-const isPathLevelDenial = (err: BrokerDenied): boolean =>
-  err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE
+function refusesOnlyThisPath({ reasonCode }: BrokerDenied): boolean {
+  switch (reasonCode) {
+    case 'malformed_path' satisfies AdmissionReasonCode:
+    case 'malformed_origin' satisfies AdmissionReasonCode: // the path `//` does not parse on any origin
+    case 'destructive_payload' satisfies AdmissionReasonCode:
+    // A query that reads as a write (`?_method=DELETE`): below tier 3, and at tier 3 in a shared lab.
+    case 'tier_insufficient' satisfies AdmissionReasonCode:
+    case 'shared_recon_destructive_refused' satisfies AdmissionReasonCode:
+      return true
+    default:
+      return false
+  }
+}
 
 /**
  * Probe one origin: the locations its root `Link` header declares (the well-known API catalog read as a catalog), one walk
@@ -397,10 +403,8 @@ async function probeOrigin(
           return { kind: 'stop', reason: 'circuit_open' }
         case 'throttled':
           return { kind: 'stop', reason: 'throttled' }
-        // A path-prefix operator denylist refuses only this location: skip it and keep walking the
-        // origin. Every other denial (origin denylist, scope, tier, egress) is origin-wide or unscoped and ends the walk.
         case 'denied':
-          return isPathLevelDenial(failure.denial)
+          return refusesOnlyThisPath(failure.denial)
             ? { kind: 'skip' }
             : { kind: 'stop', reason: 'broker_denied' }
         case 'other':
@@ -462,7 +466,7 @@ async function probeOrigin(
 
 /**
  * Post-approval entry point: project runtime-served declared specs on every live origin, then emit
- * `discovery.static_coverage`. Tier 0 (zero live requests) probes nothing.
+ * `discovery.static_coverage`.
  * Coverage is `runtime_spec` when a served document was projected, `static` when any target origin has static rows,
  * else `none`. Returns the emitted summary.
  */
@@ -484,7 +488,7 @@ export async function runRuntimeDeclaredSpecDiscovery(
     prefixesByOrigin: origin =>
       inferSpecProbeMountPrefixes(handoff.observedPathsByOrigin[origin] ?? []),
   }
-  const origins = params.tier > 0 ? handoff.liveOrigins : []
+  const origins = handoff.liveOrigins
   const outcomes = await mapOriginsWithConcurrency(origins, origin => probeOrigin(input, origin), {
     shouldStop: () => params.signal.aborted,
   })

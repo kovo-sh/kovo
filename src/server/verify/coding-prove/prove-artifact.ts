@@ -13,7 +13,10 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import type {
+  AntiForgeryWrite,
+  SettledProofClaim,
+} from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
@@ -33,6 +36,9 @@ export type ProveArtifactQueryEvidence = 'wire_windows' | 'statement_journal' | 
 
 /** A lab DB plane a confirming round settled on. A trial lab reads neither, so a retest's wire alone cannot refute it. */
 export type ProveArtifactLabPlane = 'statement_journal' | 'db_snapshots'
+
+/** The scan's writes that asked for an anti-forgery token; `unrecorded`: a proof saved before this field. */
+export type ProveArtifactAntiForgeryWrites = readonly AntiForgeryWrite[] | 'unrecorded'
 
 /** One host dialect the confirming settlement routes through, with the mint kinds it consumes. */
 export interface ProveArtifactMintSpec {
@@ -79,6 +85,8 @@ export interface PersistedProveArtifact {
    * row persisted before this field (a retest cannot tell whose confirmation it then sees, so none reads `reproduced`).
    */
   readonly settledClaims: readonly SettledProofClaim[]
+  /** Which writes of the confirming Round 1 carried an anti-forgery token that Kovo added (yes or no, never the token). */
+  readonly antiForgeryWrites: ProveArtifactAntiForgeryWrites
   /** Epoch ms. */
   readonly createdAt: number
 }
@@ -158,6 +166,8 @@ export function buildPersistedProveArtifact(input: {
   readonly receipt?: ProofScriptOutcome['receipt']
   /** The confirming outcome's claim; absent on a universal proof, no retest confirmation reads `reproduced`. */
   readonly settledClaim?: ProofScriptOutcome['settledClaim']
+  /** The confirming outcome's token writes; absent reads `unrecorded`. */
+  readonly antiForgeryWrites?: ProofScriptOutcome['antiForgeryWrites']
   readonly createdAt: number
 }): PersistedProveArtifact {
   const { proof } = input
@@ -186,6 +196,7 @@ export function buildPersistedProveArtifact(input: {
     queryEvidence: queryEvidenceOf(input.receipt),
     confirmingLabPlanes: confirmingLabPlanesOf(input.receipt),
     settledClaims: input.settledClaim === undefined ? [] : [input.settledClaim],
+    antiForgeryWrites: input.antiForgeryWrites ?? 'unrecorded',
     createdAt: input.createdAt,
   })
 }
@@ -222,6 +233,7 @@ const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'queryEvidence',
   'confirmingLabPlanes',
   'settledClaims',
+  'antiForgeryWrites',
   LEGACY_MATRIX_CELL_KEY,
   'createdAt',
 ])
@@ -367,6 +379,21 @@ function parseSettledClaims(v: unknown): readonly SettledProofClaim[] {
   })
 }
 
+/** A row persisted before the field existed carries none: `unrecorded`. */
+function parseAntiForgeryWrites(v: unknown): ProveArtifactAntiForgeryWrites {
+  if (v === undefined || v === 'unrecorded') return 'unrecorded'
+  if (!Array.isArray(v))
+    return fail('prove_artifact_field_invalid', 'antiForgeryWrites must be an array')
+  return v.map((w: unknown, i) => {
+    if (isPlainObject(w)) {
+      const { persona, method, isBound } = w
+      if (typeof persona === 'string' && typeof method === 'string' && typeof isBound === 'boolean')
+        return { persona, method, isBound }
+    }
+    return fail('prove_artifact_field_invalid', `antiForgeryWrites[${i}] is malformed`)
+  })
+}
+
 /** Fail-closed structural validation (unknown version / key / field shape, or a tampered script seal). */
 export function validatePersistedProveArtifact(raw: unknown): PersistedProveArtifact {
   return validateArtifactAtVersion(raw, PROVE_ARTIFACT_VERSION)
@@ -446,6 +473,7 @@ function validateArtifactAtVersion(raw: unknown, currentVersion: number): Persis
       queryEvidence,
     ),
     settledClaims: parseSettledClaims(raw['settledClaims']),
+    antiForgeryWrites: parseAntiForgeryWrites(raw['antiForgeryWrites']),
     createdAt,
   }
 }
@@ -460,13 +488,14 @@ function validateArtifactAtVersion(raw: unknown, currentVersion: number): Persis
  */
 function redactPersistedProveArtifact(artifact: PersistedProveArtifact): PersistedProveArtifact {
   const replayInputs = (a: PersistedProveArtifact) =>
-    JSON.stringify([a.scriptSource, a.args, a.targetPath, a.roleBindings])
+    JSON.stringify([a.scriptSource, a.args, a.targetPath, a.roleBindings, a.antiForgeryWrites])
   const scrubbed: PersistedProveArtifact = {
     ...artifact,
     scriptSource: redact(artifact.scriptSource),
     args: redactJsonValue(artifact.args),
     targetPath: artifact.targetPath === null ? null : redact(artifact.targetPath),
     roleBindings: redactJsonValue(artifact.roleBindings),
+    antiForgeryWrites: redactJsonValue(artifact.antiForgeryWrites),
   }
   const unchanged = replayInputs(scrubbed) === replayInputs(artifact)
   return validatePersistedProveArtifact({

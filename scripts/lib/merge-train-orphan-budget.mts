@@ -16,6 +16,7 @@
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { git, recordOrphanRepairFailure } from './merge-train-orphan-lock.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { assertNever, settleRow } from './merge-infra-verdict.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
@@ -180,6 +181,17 @@ export function chargeRejection(e: Entry): 'refunded' | 'exhausted' {
     default:
       return assertNever(infra)
   }
+}
+
+/**
+ * A repair the dispatcher refused at launch (under the queue lock): no round was spent, and the refusal is written on
+ * the ticket, so this sha is never dispatched again. A new head earns its own repair.
+ */
+export function refuseRepair(e: Entry, d: EscalateDecision): 'refused' {
+  const sha = e.orphanRepairSha ?? e.sha
+  for (const k of REPAIR_MARKERS) delete e[k]
+  e.orphanRepairEscalation = { sha, reason: d.reason, detail: d.detail }
+  return 'refused'
 }
 
 /** One ORPHAN_REPAIR_EXHAUSTED surfacing (print + --status ledger record) for a branch never re-dispatched again. */

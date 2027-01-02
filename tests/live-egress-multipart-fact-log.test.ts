@@ -11,6 +11,7 @@ import { encodeMultipartParts } from '../src/server/boundary/transport/broker-he
 import {
   asRawCallerHeaders,
   asScrubbedOutboundHeaders,
+  sentHeaderFields,
 } from '../src/server/core/http/header-planes.ts'
 import type { EngineMultipartPart } from '../src/server/engine/engine-contracts.ts'
 import {
@@ -32,6 +33,7 @@ import {
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import { decodeRequestArgsMeta } from '../src/server/protocol/operation-args.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app-a.test'
 const TEXT_PARTS: readonly EngineMultipartPart[] = [
@@ -55,14 +57,14 @@ function recorded(parts: readonly EngineMultipartPart[], wireContentType: 'broke
   const outbound: Record<string, string> = { accept: 'application/json', cookie: '[redacted]' }
   if (wireContentType === 'broker') outbound['content-type'] = encoded.contentType
   const plane = asScrubbedOutboundHeaders<PersonaRoutingAttestation>({
-    headers: outbound,
+    headers: sentHeadersOf(outbound),
     routingHeaders: {},
     credentialFingerprint: null,
   })
   return {
     encoded,
     headers: factWireRequestHeaders(req, CALLER, plane),
-    body: recordedRequestBody(req, plane.headers)!,
+    body: recordedRequestBody(req, sentHeaderFields(plane.headers))!,
   }
 }
 

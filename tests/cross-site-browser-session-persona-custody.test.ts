@@ -16,12 +16,13 @@ import { realGrant } from './helpers/real-grant.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const TARGET = 'http://127.0.0.1:9'
-const CUSTODY_GAP = /cross_site_(no_seedable_cookies|persona_not_in_grant)/
+const CUSTODY_GAP =
+  /cross_site_(no_seedable_cookies|persona_not_in_grant|cookie_samesite_unattested)/
 
 /** The grant of a run whose one account, if any, signed in and was left with `cookie`. */
 const grantWith = (
   t: TestContext,
-  cookie?: Pick<PersonaCookieRecord, 'name' | 'sameSite'>,
+  cookie?: Pick<PersonaCookieRecord, 'name' | 'sameSite' | 'issuedSameSite'>,
 ): Grant => {
   const signedIn = cookie && {
     cookies: [{ value: 'v', domain: '127.0.0.1', path: '/', ...cookie }],
@@ -75,8 +76,17 @@ describe('openCrossSiteLiveOrigin newPage persona custody', () => {
     })
   })
 
+  test('a persona whose every cookie the host never saw issued is refused by cookie name', async t => {
+    await withOrigin(grantWith(t, { name: 'sid', sameSite: 'Lax' }), async newPage => {
+      await assert.rejects(
+        newPage('owner'),
+        /cross_site_cookie_samesite_unattested: .*\bsid of "owner"/,
+      )
+    })
+  })
+
   test('control: a seedable persona and the anonymous page pass the custody guard', async t => {
-    const grant = grantWith(t, { name: 'sid', sameSite: 'Lax' })
+    const grant = grantWith(t, { name: 'sid', sameSite: 'Lax', issuedSameSite: 'Lax' })
     await withOrigin(grant, async newPage => {
       // The stub browser cannot open a context: any failure past the guard is not a custody refusal.
       for (const persona of ['owner', null]) {

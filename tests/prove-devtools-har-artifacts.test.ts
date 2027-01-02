@@ -158,7 +158,8 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       redirectCanaryOrigins: () => new Set<string>(),
       universeOf: () => ({ kind: 'canonical' as const }),
       personaCanaries: () => [],
-      sensors: () => UNARMED_SENSORS,
+      sensors: async () => UNARMED_SENSORS,
+      logsOf: () => ({ kind: 'unavailable' as const, reason: 'no_lab_target' as const }),
       // The host mint scrub: a minted plaintext never leaves the round.
       scrub: (t: string) => t.replaceAll(MINT_PLAINTEXT, '__KOVO_MINT_1__'),
     }

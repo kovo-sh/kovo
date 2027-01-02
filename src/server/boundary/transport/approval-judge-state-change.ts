@@ -3,7 +3,6 @@ import { computeApprovalHeadersDigest, normalizeOriginKey } from '../../approval
 import type { LeaseEligibilityCode } from '../../approval-pattern.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { ApprovalRiskLevel } from './approval-judge-types.ts'
 import {
   detectMultipartRequest,
@@ -50,7 +49,6 @@ export interface StateChangeApprovalContext {
   /** Optional mutation-classification hints passed from RequestAdmissionEngine (`R3-03`). */
   isStructuralMutation?: boolean | undefined
   mutationKind?: RequestMutationKind | undefined
-  environmentMode?: ScopePolicy['mode'] | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /** Optional assignment ID binding a grant to a specific worker assignment (`H-4`). */
   assignmentId?: string | undefined
@@ -65,8 +63,8 @@ export interface StateChangeApprovalContext {
 
 /**
  * Host-stamped custody of every broker hop: a prove-host {@link HopCustody}, or `host_choreography` = a host-owned
- * operator/remediation send outside any agent round (operator-declared world setup or teardown, a patch-retest replay
- * of a confirmed proof), unrestricted in local-lab like a prove round. Required on every broker request, so an
+ * operator/remediation send outside any proof round (operator-declared world setup or teardown, a patch trial's own
+ * lab requests), unrestricted in local-lab like a prove round. Required on every broker request, so an
  * unstamped hop (which would skip the local-lab recon guard) is a compile error.
  */
 export type BrokerHopCustody = HopCustody | 'host_choreography'

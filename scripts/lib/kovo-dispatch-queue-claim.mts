@@ -71,7 +71,7 @@ export const Ticket = words({
 export type Ticket = Exclude<keyof typeof Ticket, 'say'>
 
 const claim = live<StoredReservation>('files')
-const Claim = states({
+const Claim = states('scripts.kovo-dispatch-queue-claim.Claim', {
   /** No file. */
   Free: {},
   /** Its job works on the files. */
@@ -80,7 +80,7 @@ const Claim = states({
   Landing: { claim },
 })
 type Claim = AnyOf<typeof Claim>
-const OnClaim = events({
+const OnClaim = events('scripts.kovo-dispatch-queue-claim.OnClaim', {
   Take: { claim },
   /** A job that publishes no claim was at work already. */
   GiveWay: {},

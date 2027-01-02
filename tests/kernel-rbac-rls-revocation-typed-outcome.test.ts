@@ -27,6 +27,7 @@ import {
   type LegacyTemporalArm as WitnessedWireExchange,
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 type Ex = RawFactExchangeInput
 const corpus = <T>(id: string): T =>
@@ -173,13 +174,17 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
       witnessExchangeId: 'bypass',
     }
     return evaluateFieldScopeRls({
-      graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: [mint] }),
+      graph: buildEvidenceFactGraph({
+        exchanges: withAnonControl(exchanges, 'bypass'),
+        mintedCanaries: [mint],
+      }),
       claim,
     })
   }
-  test('TP: cross-tenant JSON 403 masks bracket the bypass and confirm', () => {
+  test('clean twin: cross-tenant JSON 403 masks deny the record, so the policy stays open', () => {
     const v = run(false)
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   test('clean twin: the same JSON 403 masks inside one tenant deny the record, not the field', () => {
     const v = run(false, true)
@@ -231,7 +236,7 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
       ]
       return evaluateFieldScopeRls({
         graph: buildEvidenceFactGraph({
-          exchanges,
+          exchanges: withAnonControl(exchanges, 'bypass'),
           mintedCanaries: [
             {
               value: C,
@@ -255,7 +260,8 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
     const folded = runCt('application/json; charset=utf-8, text/html')
     assert.equal(folded.confirmed, false)
     assert.equal(folded.rejectedBy, 'mask_not_policy')
-    assert.equal(runCt('application/json; charset=utf-8').confirmed, true)
+    // The unfolded media type is the record's own refusal, which reaches the last check.
+    assert.equal(runCt('application/json; charset=utf-8').rejectedBy, 'effect_policy_open')
   })
 })
 

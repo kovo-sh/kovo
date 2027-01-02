@@ -30,10 +30,10 @@ import type { RuntimeWireBody } from '../../core/ports/kovo-scan-runtime-http.ts
 import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { AbsentAnonControls } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
-  ORACLE_SPEC_REGISTRY,
   premiseMintAlternatives,
+  v8FamilySpecOf,
   type OracleModeSpec,
-  type RouteOracleSpec,
+  type OracleSpec,
 } from './oracle-spec-registry.ts'
 import { oracleModeContractsOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import {
@@ -53,7 +53,7 @@ import {
 } from './prove-wire-diff.ts'
 import type { RejectedTacticEnd, RejectedTacticLoop } from './prove-reject-facts-types.ts'
 import { accessDecisionOf } from './prove-rbac-refusal-class.ts'
-import { rejectionFactsOf } from './prove-rejection-facts.ts'
+import { rejectionFactsOf, roundFaultOf } from './prove-rejection-facts.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { diagTextSanitizerOf, rejectionSpanOf } from './unsat-diagnostic-ir.ts'
 import {
@@ -220,27 +220,30 @@ export function roundDiffOf(
 
 /** The registry contract a rejected round is checked against (route spec + resolved script mode). */
 type ResolvedContract =
-  | { readonly kind: 'mode'; readonly spec: RouteOracleSpec; readonly mode: OracleModeSpec }
-  | { readonly kind: 'mode_unresolved'; readonly spec: RouteOracleSpec }
-  | { readonly kind: 'v8_family'; readonly name: string }
-  | { readonly kind: 'unregistered'; readonly name: string }
+  | { readonly kind: 'mode'; readonly spec: OracleSpec; readonly mode: OracleModeSpec }
+  | { readonly kind: 'mode_unresolved'; readonly spec: OracleSpec }
+  /** An unregistered oracle, or a kernel v8 family that registers no sub-rule row. */
+  | { readonly kind: 'no_contract' }
 
 /**
  * Resolve the `ORACLE_SPEC_REGISTRY` contract of `oracle` + `mode` through the preflight's own resolver
  * (`oracleModeContractsOf`), so the rejection checklist reads exactly the mode row the preflight and the
- * settlement read (sibling-settlement modes included); several candidate rows = `mode_unresolved`.
+ * settlement read (sibling-settlement modes included); several candidate rows = `mode_unresolved`. The kernel
+ * infers a v8 family's sub-rule from the bound role fields, so a row whose every role `tags` carries is the mode.
  */
-function resolveContract(oracle: string, mode: string | undefined): ResolvedContract {
-  const spec = resolveOracleRoute(oracle)?.spec
-  if (!spec) {
-    const named = oracle.trim().toLowerCase()
-    const v8 = ORACLE_SPEC_REGISTRY.some(s => s.kind === 'v8_family' && s.canonicalName === named)
-    return { kind: v8 ? 'v8_family' : 'unregistered', name: oracle }
-  }
-  const [picked, ...rest] = oracleModeContractsOf(oracle, mode)
-  return picked && rest.length === 0
-    ? { kind: 'mode', spec, mode: picked }
-    : { kind: 'mode_unresolved', spec }
+function resolveContract(
+  oracle: string,
+  mode: string | undefined,
+  tags: readonly string[],
+): ResolvedContract {
+  const spec = resolveOracleRoute(oracle)?.spec ?? v8FamilySpecOf(oracle)
+  if (spec === null || spec.modes.length === 0) return { kind: 'no_contract' }
+  const rows = oracleModeContractsOf(oracle, mode)
+  const played = (m: OracleModeSpec): boolean =>
+    m.requiredRoles.every(role => roleAltsOf(m, role).some(t => tags.includes(t)))
+  const picked =
+    rows.length === 1 ? rows[0] : spec.kind === 'v8_family' ? rows.find(played) : undefined
+  return picked ? { kind: 'mode', spec, mode: picked } : { kind: 'mode_unresolved', spec }
 }
 
 /** A role and the registry synonyms the settlement also reads (canonical first). */
@@ -262,7 +265,7 @@ interface ChronologyInversion {
 
 /**
  * `contractChecklist`: the rejecting round checked against the resolved registry mode — required roles (with
- * synonyms) matched / missing, required host mints minted / missing (+ steps that sent any host handle), required
+ * synonyms) matched / missing, required host mints minted / missing, required
  * params (`--args` or an in-script `kovo.bind({ params })`), the anonymous-control premise, and the first arm-chronology inversion. Advisory facts only.
  */
 interface ContractChecklist {
@@ -274,7 +277,6 @@ interface ContractChecklist {
     readonly alts: readonly string[]
     readonly minted: boolean
   }[]
-  readonly handleSteps: readonly number[]
   readonly params: readonly { readonly name: string; readonly supplied: boolean }[]
   /** `null` when the mode needs no anonymous control; else whether an unauthenticated step was recorded. */
   readonly anonControlRecorded: boolean | null
@@ -306,12 +308,11 @@ function contractChecklistOf(
   input: ProofScriptInput,
   record: RejectedRoundRecord,
 ): ContractChecklist {
-  const contract = resolveContract(input.oracle, input.mode)
   const exchanges = record.exchanges
-  const handleSteps = exchanges.flatMap((e, i) => (e.usedHandles.length > 0 ? [i + 1] : []))
+  const contract = resolveContract(input.oracle, input.mode, roleTagsOf(record))
   if (contract.kind !== 'mode') {
     const empty = { roles: [], mints: [], params: [], anonControlRecorded: null, chronology: null }
-    return { contract, handleSteps, ...empty }
+    return { contract, ...empty }
   }
   const { mode } = contract
   const args = input.args ?? {}
@@ -330,7 +331,6 @@ function contractChecklistOf(
       const hit = alts.find(k => minted.includes(k))
       return { kind: hit ?? premise, alts, minted: hit !== undefined }
     }),
-    handleSteps,
     params: mode.requiredParams.map(p => ({
       name: p.name,
       supplied: Object.hasOwn(args, p.name) || record.boundParams.includes(p.name),
@@ -342,33 +342,25 @@ function contractChecklistOf(
   }
 }
 
+/** Distinct slot tags `record` carried (exchanges, then attested navigations). */
+const roleTagsOf = (r: Pick<RejectedRoundRecord, 'exchanges' | 'browserRoleTags'>): string[] =>
+  presentRoleTagsOf(
+    r.exchanges.map(e => e.roleTag),
+    r.browserRoleTags,
+  )
+
 /** The `ProofScriptExpectedRoles` projection of a contract checklist (role slots as `canonical|synonym`). */
 function expectedRolesOfChecklist(
   c: ContractChecklist,
   record: Pick<RejectedRoundRecord, 'exchanges' | 'browserRoleTags'>,
 ): ProofScriptExpectedRoles {
-  const kind = c.contract.kind
-  const settlement =
-    kind === 'mode' || kind === 'mode_unresolved' ? c.contract.spec.settlement : 'terminal'
+  const spec = c.contract.kind === 'no_contract' ? null : c.contract.spec
   return {
-    settlement,
+    settlement: spec?.kind === 'route' ? spec.settlement : 'terminal',
     required: c.roles.map(r => r.alts.join('|')),
-    present: presentRoleTagsOf(
-      record.exchanges.map(e => e.roleTag),
-      record.browserRoleTags,
-    ),
+    present: roleTagsOf(record),
     missing: c.roles.filter(roleSlotMissing).map(r => r.alts.join('|')),
   }
-}
-
-/** Registry role slots `oracle` + `mode` needs vs the exchange + navigation tags `record` carried (advisory only). */
-export function expectedRolesOf(
-  oracle: string,
-  record: RejectedRoundRecord,
-  mode: string | undefined,
-): ProofScriptExpectedRoles {
-  const checklist = contractChecklistOf({ oracle, script: '', ...(mode ? { mode } : {}) }, record)
-  return expectedRolesOfChecklist(checklist, record)
 }
 
 /**
@@ -559,7 +551,6 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const clip = clipperOf(ctx.onCounter)
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
-  const roles = expectedRolesOf(input.oracle, rejecting, input.mode)
   const checklist = contractChecklistOf(input, rejecting)
   const wire = proveWireDiffOf({
     rejecting,
@@ -627,7 +618,10 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
       status: ex.status,
     })),
     ...(diff ? { roundDiff: diff } : {}),
-    expectedRoles: roles,
+    // A faulted round never reached its later slots: naming them missing would blame the contract for the fault.
+    ...(roundFaultOf(r) === null
+      ? { expectedRoles: expectedRolesOfChecklist(checklist, rejecting) }
+      : {}),
     console: {
       round1: [...ctx.round1.console],
       round2: ctx.round === 2 ? [...ctx.round2.console] : [],

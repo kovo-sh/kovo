@@ -56,7 +56,8 @@ import { isReaderGate, judgeRecordedRaceRound } from './helpers/parity-recorded-
 import { withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 import { authBypassPinVerdict } from './helpers/parity-auth-bypass-pin.ts'
 import {
-  crossAccountEnrollmentPinVerdict, hasCrossAccountEnrollmentPins, survivingPinRoute, type CrossAccountEnrollmentPin,
+  crossAccountEnrollmentPinVerdict, egressExfilTpPinVerdict, hasCrossAccountEnrollmentPins, hasEgressExfilTpPins,
+  survivingPinRoute, type CrossAccountEnrollmentPin,
 } from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -91,6 +92,8 @@ interface Exchange {
   wireCredentialProvenance?: WireCredentialProvenance
   /** QA-08B119959: host transcript seq for the proof-receipt replay (default: position; equal = concurrent rank). */
   hostSeq?: number
+  /** Run-wide host order of the exchange (`HydratableEntry.runSentOrder`), signed onto the composite entry. */
+  runSentOrder?: number; runDoneOrder?: number
   /** Broker custody the prove host seals on this exchange; its persona credential header is then scrubbed (C104a). */
   wireAuthCustody?: RawFactExchangeInput['wireAuthCustody']
   /** ABN R6/R7: the broker CSRF binder's sealed pre-redaction wire binding (names only), as the host fact log projects it. */
@@ -228,6 +231,8 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
       ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...clock,
+      ...(ex.runSentOrder !== undefined ? { runSentOrder: ex.runSentOrder } : {}),
+      ...(ex.runDoneOrder !== undefined ? { runDoneOrder: ex.runDoneOrder } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })
@@ -694,6 +699,7 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (hasCausalEvalExecPins(c)) return causalEvalExecPinVerdict(c)
   if (hasFileBoundaryPins(c)) return fileBoundaryPinVerdict(c)
   if (hasCrossAccountEnrollmentPins(c)) return crossAccountEnrollmentPinVerdict(c)
+  if (hasEgressExfilTpPins(c)) return egressExfilTpPinVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
   if (isWebhookCase(c)) return webhookVerdict(c)
   if (hasOobBoundaryPins(c)) return oobBoundaryVerdict(c)
@@ -720,6 +726,7 @@ const isPinnable = (c: Case): boolean =>
   c.side !== 'retest' && !needsHostMintedOracle(c) && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt))
     || isTenancyCase(c) || isIntraRbacCase(c.id) || hasIntraRbacPin(c) || isFieldScopeCase(c.id) || c.fieldScopeMembership !== undefined
     || hasUniversalImpactPins(c) || hasCausalEvalExecPins(c) || hasFileBoundaryPins(c) || hasCrossAccountEnrollmentPins(c)
+    || hasEgressExfilTpPins(c)
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,

@@ -27,7 +27,7 @@ import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownershi
 // Facade: composes the free-function modules (state / phase0 / coordinator) over one explicit `PlannerRunState`;
 // every previously exported symbol is re-exported here unchanged.
 export type { ExecReconPlannerHost } from './exec-recon-planner-state.ts'
-export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-planner-phase0.ts'
+export { prioritizePhase0Origins } from './exec-recon-planner-phase0.ts'
 
 type Phase0SkipReason = Parameters<typeof recordSkippedSurfaceMap>[1]
 
@@ -71,7 +71,6 @@ export class ExecReconPlanner {
   phase0SkipReason(run: Run): Phase0SkipReason | null {
     const storage = this.host.storage
     if (run.phase0CompletedAt) return 'already_mapped'
-    if (run.capabilityTier === 0) return 'live_requests_not_allowed'
     const mapped = (origin?: string) =>
       endpointSources.some(
         source =>

@@ -39,6 +39,7 @@
  */
 import { withRecordedNegotiation } from '../../../boundary/transport/broker-request-send.ts'
 import { headerCI } from '../../../core/http/header-read.ts'
+import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import {
   canonicalMethod,
   isBodilessReadMethod,
@@ -362,27 +363,37 @@ function ownerReadTarget(state: RoundState, hop: PreProbeHop, owner: string): bo
     .some(e => isHttp2xx(e.status) && `${e.origin}${e.pathAndQuery}` === hop.resolvedHref)
 }
 
-/** Whether the raw response body of `e` holds one of `values` as an exact leaf, under any key. */
+/**
+ * Whether the raw response body of `e` holds one of `values` as an exact leaf, under any key. Without one, the value may
+ * still stand past the broker's cut (`cut`) or among the leaves the walk left out (`unread`).
+ */
 function servesValue(
   e: RoundState['exchanges'][number],
   values: ReadonlySet<string>,
-): 'served' | 'absent' | 'unreadable' {
+): 'served' | 'absent' | 'cut' | 'unread' {
   const { leaves, truncated } = extractWireLeafSet({ body: e.responseBody })
-  if (truncated) return 'unreadable'
-  return leaves.some(l => l.kind !== 'boolean' && values.has(l.value)) ? 'served' : 'absent'
+  if (!truncated && leaves.some(l => l.kind !== 'boolean' && values.has(l.value))) return 'served'
+  if (carriesBrokerCutMark(e.responseHeaders)) return 'cut'
+  return truncated ? 'unread' : 'absent'
 }
 
-/** The non-empty values the probe addresses (path segments, query values) that `create` did not send itself (none when its body was clipped). */
+/** What the probe addresses beyond its create's own request; `request_unread`: that request was not read whole. */
+type AddressedBeyond =
+  | { readonly kind: 'read'; readonly values: ReadonlySet<string> }
+  | { readonly kind: 'request_unread' }
+
+/** The non-empty values the probe addresses (path segments, query values) that `create` did not send itself. */
 function addressedBeyond(
   hop: PreProbeHop,
   create: RoundState['exchanges'][number],
-): ReadonlySet<string> {
+): AddressedBeyond {
   const reading = requestTargetsReading(create)
-  if (reading.kind === 'clipped') return new Set()
+  if (reading.kind === 'clipped') return { kind: 'request_unread' }
   const sent = new Set(reading.targets)
   const segments = requestPathSegments(hop.resolvedUrl.pathname) ?? []
   const query = queryPairsOf(hop.resolvedUrl).map(([, v]) => v)
-  return new Set([...segments, ...query].filter(v => v !== '' && !sent.has(v)))
+  const values = [...segments, ...query].filter(v => v !== '' && !sent.has(v))
+  return { kind: 'read', values: new Set(values) }
 }
 
 /**
@@ -392,7 +403,8 @@ function addressedBeyond(
  * its content negotiation is copied. Nothing is sent without exactly one owner create, when the owner already read the
  * target, or while the DB bracket is open. A `202` create only promises an object, so the script must show it
  * materialized; a create that returned no probed id, or an id an owner read already showed, leaves the binding to that
- * read (`adopt_get_fallback`). The kernel alone decides whether the read binds.
+ * read (`adopt_get_fallback`). A create or an owner read the host did not read whole may hold that id unseen, so nothing
+ * is sent either, and the cause is counted. The kernel alone decides whether the read binds.
  */
 async function readNonEchoingCreate(
   state: RoundState,
@@ -414,12 +426,22 @@ async function readNonEchoingCreate(
   )
   if (sent.length === 0 || sent.some(c => create.responseBody.includes(c.plaintext))) return
   if (ownerReadTarget(state, hop, owner)) return
-  const probed = addressedBeyond(hop, create)
-  if (servesValue(create, probed) !== 'served') return
+  const unsent = (cause: string): void =>
+    onCounter(`coding_prove.owner_baseline_read.unsent.${cause}`)
+  const beyond = addressedBeyond(hop, create)
+  if (beyond.kind === 'request_unread') return unsent('create_request_unread')
+  const probed = beyond.values
+  if (probed.size === 0) return
+  const created = servesValue(create, probed)
+  if (created === 'absent') return
+  if (created !== 'served') return unsent(`create_answer_${created}`)
   const ownerReads = state.exchanges.filter(
     e => e.actorPersona === owner && isReplaySafeReadMethod(e.method) && isHttp2xx(e.status),
   )
-  if (ownerReads.some(e => servesValue(e, probed) !== 'absent')) return
+  const shown = ownerReads.map(e => servesValue(e, probed))
+  if (shown.includes('served')) return
+  const unread = shown.find(s => s !== 'absent')
+  if (unread !== undefined) return unsent(`owner_read_${unread}`)
   if (dbBracketWindowOpen(state)) return
   const method = canonicalMethod(hop.method)
   const url = hop.resolvedHref

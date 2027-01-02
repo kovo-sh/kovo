@@ -16,6 +16,7 @@ import {
   saveModelProfile,
   setModelProfileEnabled,
 } from '../../src/server/runtime/llm/model-settings.ts'
+import { readProviderAccountId } from '../../src/server/core/ids/provider-account-id.ts'
 import { Store } from '../../src/server/store.ts'
 import { harness, waitingSignIn } from './cli-setup-harness.ts'
 
@@ -137,7 +138,12 @@ export async function withModelServer(t: TestContext, first: string[] = []) {
   const remove = (id: string) => deleteModelProfile(id, store)
   /** The provider refuses the key of this model. */
   const loseKey = (id: string) =>
-    recordProviderKeyFailureOn(store, find(id).providerId, 'auth', NO_SUCH_KEY)
+    recordProviderKeyFailureOn(
+      store,
+      readProviderAccountId(find(id).providerId),
+      'auth',
+      NO_SUCH_KEY,
+    )
 
   const done = await pipe(FIRST, '--app-current', ...first)
   assert.equal(done.data.complete, true, done.stdout)

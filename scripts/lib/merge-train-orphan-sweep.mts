@@ -47,7 +47,8 @@
  * when silent, else `dispatch_never_started <line>`: e.g. a refused systemd scope),
  * is a `setup` head fault (the repair dispatch never ran) settled through the fault-kind table
  * (merge-infra-verdict settleRow, counted in `orphanRepairInfraFaults`): after RETRY_BUDGET of them the branch's
- * budget stays spent and it is surfaced ORPHAN_REPAIR_EXHAUSTED instead of being re-dispatched every sweep.
+ * budget stays spent and it is surfaced ORPHAN_REPAIR_EXHAUSTED instead of being re-dispatched every sweep. A dispatch
+ * refused over the job itself (`launchRefusal`) is no such fault: it escalates `repair_refused` at once.
  *
  * Repair hand-off: once a launched dispatch has exited (no pre-run rejection), a ticket still `failed` at its sha
  * while the branch head moved past it means the repair committed but its head never re-entered the queue. The sweep
@@ -99,7 +100,7 @@ import {
   handOffMovedHead,
   requeueMovedHeads,
 } from './merge-train-requeue-moved-head.mts'
-import { dispatchEnd, dispatchFault } from './merge-train-orphan-dispatch-log.mts'
+import { dispatchEnd, dispatchFault, launchRefusal } from './merge-train-orphan-dispatch-log.mts'
 import { acquireBrokerClaim, type BrokerClaim } from './kovo-dispatch-repair-claim.mts'
 import { kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
@@ -107,7 +108,7 @@ import {
   type EscalationReason,
   unclassifiedBounceRepair,
 } from './kovo-dispatch-gate-repair.mts'
-import { fileEscalationRow } from './merge-train-orphan-escalation-row.mts'
+import { announceEscalation, fileEscalationRow } from './merge-train-orphan-escalation-row.mts'
 import {
   liveDispatchDeclares,
   liveDispatchOwners,
@@ -129,6 +130,7 @@ import {
   exhaustedSurfaced,
   REPAIR_MARKERS,
   rearmConflictRepairs,
+  refuseRepair,
   surfaceExhausted,
 } from './merge-train-orphan-budget.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
@@ -559,6 +561,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
       const logFile = join(dir, `${stream}.log`)
       const unmoved = () => branchHead(repo, entry.branch) === entry.sha
       const end = dispatchEnd(logFile, observation.logOffset, unmoved)
+      const refusal = launchRefusal(end)
       const fault = dispatchFault(end)
       const settled = withQueue(file, q => {
         const current = q.entries.find(e => e.branch === entry.branch)
@@ -573,9 +576,16 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         )
           return false
         delete current.orphanRepairDispatch
+        if (refusal) return refuseRepair(current, refusal)
         return fault ? chargeRejection(current) : 'settled'
       })
       if (!settled) continue
+      if (refusal) {
+        const refused = { ...entry, stream, sha: entry.orphanRepairSha ?? entry.sha }
+        const escalation = escalationOf(refused, refusal)
+        announceEscalation(escalation, fileEscalationRow(escalation))
+        continue
+      }
       if (end.kind === 'log_unreadable')
         reportFailure({ ...entry, stream }, end.detail, JSON.stringify(end.detail))
       if (!fault) {
@@ -604,21 +614,8 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
 
   /** A bounded-repair escalation: one `pull` backlog row, the typed reason on the ticket and the --status ledger. */
   function escalateOrphan(entry: QueueEntry, d: EscalateDecision): void {
-    const at = new Date(nowMs).toISOString()
-    const sha = entry.sha.slice(0, 12)
-    const leaseGlobs = entry.lease?.globs ?? []
-    const row = fileEscalationRow({
-      repo,
-      env,
-      branch: entry.branch,
-      sha: entry.sha,
-      leaseGlobs,
-      decision: d,
-      at,
-    })
-    const item = row.kind === 'filed' ? row.id : 'none'
-    const message =
-      row.kind === 'unwritable' ? `${d.detail} (backlog row not written: ${row.error})` : d.detail
+    const escalation = escalationOf(entry, d)
+    const row = fileEscalationRow(escalation)
     withQueue(file, q => {
       const e = q.entries.find(x => x.branch === entry.branch)
       if (!e || e.orphanRepairPendingSha !== entry.sha) return
@@ -627,13 +624,14 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
       if (e.sha === entry.sha)
         e.orphanRepairEscalation = { sha: e.sha, reason: d.reason, detail: d.detail }
     })
-    const { stream, branch } = entry
-    const rec = { ts: at, stream, streams: [stream], branch, sha: entry.sha, pid: process.pid }
-    const why = { reason: `ORPHAN_REPAIR_ESCALATED:${d.reason}`, message, backlog: item }
-    recordOrphanRepairFailure(env, { ...rec, ...why }, say)
-    say(
-      `merge-train: ORPHAN_REPAIR_ESCALATED branch=${branch} sha=${sha} reason=${d.reason} backlog=${item}`,
-    )
+    announceEscalation(escalation, row)
+  }
+
+  function escalationOf(entry: QueueEntry, decision: EscalateDecision) {
+    const { stream, branch, sha } = entry
+    const leaseGlobs = entry.lease?.globs ?? []
+    const at = new Date(nowMs).toISOString()
+    return { repo, env, stream, branch, sha, leaseGlobs, decision, at, say }
   }
 
   /** Failed CONFLICT_DEFERRED tickets whose family already landed the same file set settle superseded. */

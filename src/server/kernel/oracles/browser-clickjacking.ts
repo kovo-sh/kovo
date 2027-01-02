@@ -16,7 +16,9 @@
  *     context, no dialog opened, and the child frame survived from before to after the click with no top-level
  *     (frame-busting) navigation of the embedder (no dwell time is imposed);
  *   - state change: the stability readback equals the before readback and the after readback differs;
- *   - negative control `unauthFramedTwin`: a distinct unauthenticated context's framed, trusted, single click leaves
+ *   - context: principal_b's context is host-attested authenticated, and each arm's framed document and click were recorded
+ *     in that arm's own browser context;
+ *   - negative control `unauthFramedTwin` (host-ordered wholly before principal_b's window): a distinct unauthenticated context's framed, trusted, single click leaves
  *     the protected state unchanged, starting from principal_b's own pre-state (equal `beforeReadback` digests: on
  *     another one it may only re-apply an already-set value). A missing twin fails closed. The twin is bound to
  *     principal_b's click: it framed the identical target document URL and its host-recorded `actionSite` (embedder
@@ -25,7 +27,7 @@
  *     action;
  *   - a page behind a sign-in wall never loads for the twin, so there is nothing to click (`document_refused`): the
  *     server answered the twin's credential-free, cross-site iframe load of the identical URL with `401` / `403` or a
- *     redirect away from it (`redirect-away-target.ts`; never one from or to the root path, or one that keeps the last
+ *     redirect to sign in (`redirect-away-target.ts`; never one from or to the root path, or one that keeps the last
  *     path segment: each may be a locale or mount bounce of the same public page), the twin context dispatched zero
  *     inputs, and the protected state stayed unchanged around it.
  */
@@ -38,6 +40,7 @@ import {
   isRecord,
   singleHeaderIs,
   strictHostChain,
+  type ChainLink,
   type HostSpanRecord,
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
@@ -51,6 +54,7 @@ import { foldStatus } from '../support/typed-outcome.ts'
 /** Sealed CDP record of one framed document load (`Network.requestWillBeSent` / `responseReceived`). */
 export interface SealedFramedDocument {
   readonly sealed: boolean
+  readonly browserContextId: string
   readonly frameId: string
   readonly url: string
   readonly status: number
@@ -90,6 +94,7 @@ export interface DispatchedClick {
 /** Sealed CDP record of the click's activation (`hasUserGesture`, receiving frame). */
 export interface SealedClickAction {
   readonly sealed: boolean
+  readonly browserContextId: string
   readonly hasUserGesture: boolean
   readonly frameId: string
   readonly hostSpan: HostSpanRecord
@@ -139,6 +144,8 @@ export interface BrowserClickjackingInput {
   readonly targetOrigin: string
   readonly embedderOrigin: string
   readonly browserContextId: string
+  /** Host attestation that principal_b's context holds a signed-in session. */
+  readonly targetAuthenticated: boolean
   readonly childFrameId: string
   readonly beforeReadback: ProtectedStateReadback
   readonly framedDocumentCdp: SealedFramedDocument
@@ -222,14 +229,20 @@ const sameActionSite = (a: SealedActionSite, b: SealedActionSite): boolean =>
 function framedLoadIssue(
   doc: SealedFramedDocument,
   targetOrigin: string,
+  contextId: string,
   frameId: string,
   answered: (status: number) => boolean,
   want: string,
 ): [BrowserClickjackingReasonCode, string] | null {
-  if (!isRecord(doc) || doc.sealed !== true || doc.frameId !== frameId) {
+  if (
+    !isRecord(doc) ||
+    doc.sealed !== true ||
+    doc.frameId !== frameId ||
+    doc.browserContextId !== contextId
+  ) {
     return [
       'clickjacking_framed_document_unsealed',
-      'no sealed framed-document load into the clicked child frame',
+      'no sealed framed-document load into the clicked child frame of its browser context',
     ]
   }
   const url = httpUrlOf(doc.url)
@@ -257,13 +270,18 @@ function framedLoadIssue(
 }
 
 /** Sealed 2xx framed load ({@link framedLoadIssue}): the only document a click can land in. */
-const framedDocumentIssue = (doc: SealedFramedDocument, targetOrigin: string, frameId: string) =>
-  framedLoadIssue(doc, targetOrigin, frameId, isHttp2xx, '2xx load')
+const framedDocumentIssue = (
+  doc: SealedFramedDocument,
+  targetOrigin: string,
+  contextId: string,
+  frameId: string,
+) => framedLoadIssue(doc, targetOrigin, contextId, frameId, isHttp2xx, '2xx load')
 
-/** Sealed activation of the click: a user gesture received by `frameId`. */
-const trustedClickIn = (action: SealedClickAction, frameId: string): boolean =>
+/** Sealed activation of the click: a user gesture received by `frameId` of browser context `contextId`. */
+const trustedClickIn = (action: SealedClickAction, contextId: string, frameId: string): boolean =>
   isRecord(action) &&
   action.sealed === true &&
+  action.browserContextId === contextId &&
   action.hasUserGesture === true &&
   action.frameId === frameId
 
@@ -282,7 +300,7 @@ const lastSegment = (url: URL): string => {
 }
 
 /**
- * The server's own decision not to serve the document: `401` / `403`, or one redirect away from its URL. A redirect
+ * The server's own decision not to serve the document: `401` / `403`, or one redirect to sign in. A redirect
  * from or to the root path (`/` -> `/en`, `/en` -> `/`), or one that keeps the last segment (a prefix added, dropped or
  * swapped: `/en/pricing` -> `/fr/pricing`), may re-serve the same public page: it stays inconclusive.
  */
@@ -306,13 +324,20 @@ function refusedTwinIssue(
   const doc = twin.framedDocumentCdp
   if (!isRecord(doc) || !nonEmpty(doc.frameId)) return 'twin has no sealed framed-document answer'
   const refused = (status: number): boolean => !isHttp2xx(status)
-  const load = framedLoadIssue(doc, input.targetOrigin, doc.frameId, refused, 'refused load')
+  const load = framedLoadIssue(
+    doc,
+    input.targetOrigin,
+    twin.browserContextId,
+    doc.frameId,
+    refused,
+    'refused load',
+  )
   if (load !== null) return `twin: ${load[1]}`
   if (!credentialFree(doc))
     return 'twin framed load carried a credential header (or its request headers are truncated)'
   if (!documentRefused(doc, input.targetOrigin))
     return (
-      'twin framed load was not refused (401, 403 or a redirect away from the document; ' +
+      'twin framed load was not refused (401, 403 or a redirect to sign in; ' +
       'a redirect from or to the root path, or to the same last path segment, may re-serve the same page)'
     )
   // Any input at all may have caused (or hidden) an effect the refused document could not.
@@ -326,23 +351,28 @@ function clickedTwinIssue(
   input: BrowserClickjackingInput,
   twin: Extract<UnauthFramedTwin, { readonly kind: 'clicked' }>,
 ): string | null {
+  const { framedDocumentCdp: doc, browserContextId: context } = twin
   const twinFrame = isRecord(twin.clickActionCdp) ? twin.clickActionCdp.frameId : null
   if (
     !nonEmpty(twinFrame) ||
-    framedDocumentIssue(twin.framedDocumentCdp, input.targetOrigin, twinFrame) !== null
+    framedDocumentIssue(doc, input.targetOrigin, context, twinFrame) !== null
   ) {
     return (
       'twin has no sealed cross-site framed load of the target into its clicked frame ' +
       '(when the target refuses the document to a signed-out visitor, the control only opens the page and clicks nothing)'
     )
   }
-  if (!trustedClickIn(twin.clickActionCdp, twinFrame))
+  if (!trustedClickIn(twin.clickActionCdp, context, twinFrame))
     return 'twin click is not a trusted gesture in its frame'
   if (twin.dispatchedClicksInContext !== 1) return 'twin context did not dispatch exactly one click'
   return null
 }
 
-function twinIssue(input: BrowserClickjackingInput, twin: UnauthFramedTwin): string | null {
+function twinIssue(
+  input: BrowserClickjackingInput,
+  twin: UnauthFramedTwin,
+  targetLinks: readonly ChainLink[],
+): string | null {
   if (!disjointBrowserContexts([input.browserContextId, twin.browserContextId])) {
     return 'twin shares the victim browser context'
   }
@@ -360,15 +390,20 @@ function twinIssue(input: BrowserClickjackingInput, twin: UnauthFramedTwin): str
   }
   if (!readbackOk(twin.beforeReadback) || !readbackOk(twin.afterReadback))
     return 'twin readbacks are not lossless'
-  const order = strictHostChain([
+  const twinLinks: ChainLink[] = [
     { label: 'twin beforeReadback', hostSpan: twin.beforeReadback.hostSpan },
     { label: 'twin framedDocument', hostSpan: twin.framedDocumentCdp.hostSpan },
     ...(twin.kind === 'clicked'
       ? [{ label: 'twin clickActionCdp', hostSpan: twin.clickActionCdp.hostSpan }]
       : []),
     { label: 'twin afterReadback', hostSpan: twin.afterReadback.hostSpan },
-  ])
-  return order.ok ? null : order.reason
+  ]
+  const order = strictHostChain(twinLinks)
+  if (!order.ok) return order.reason
+  // Overlapping arms share one server state: what one arm did could then be read, or hidden, by the other.
+  return strictHostChain([...twinLinks, ...targetLinks]).ok
+    ? null
+    : "twin is not host-ordered wholly before the victim's readback window (run kovo.control before kovo.probe)"
 }
 
 /** The recorded twin with its arm decided (`null`: absent, or an arm this kernel does not know). */
@@ -390,7 +425,13 @@ export function evaluateBrowserClickjacking(
       'input lacks the clicked child frame or browser context',
     )
   }
-  const { childFrameId } = input
+  const { childFrameId, browserContextId } = input
+  if (input.targetAuthenticated !== true) {
+    return reject(
+      'clickjacking_malformed_input',
+      'the clicked context is not host-attested signed in (no victim authority to ride)',
+    )
+  }
   const target = httpUrlOf(input.targetOrigin)
   if (target === null || target.origin !== input.targetOrigin) {
     return reject(
@@ -406,7 +447,12 @@ export function evaluateBrowserClickjacking(
       `embedder is not provably cross-site (${why})`,
     )
   }
-  const doc = framedDocumentIssue(input.framedDocumentCdp, input.targetOrigin, childFrameId)
+  const doc = framedDocumentIssue(
+    input.framedDocumentCdp,
+    input.targetOrigin,
+    browserContextId,
+    childFrameId,
+  )
   if (doc !== null) return reject(doc[0], doc[1])
   const framing = framingDecision(input.framedDocumentCdp.responseHeaders, input.embedderOrigin)
   if (framing.kind !== 'frameable') return reject('clickjacking_framing_refused', framing.reason)
@@ -441,19 +487,20 @@ export function evaluateBrowserClickjacking(
       'a readback is not lossless or a click witness is missing',
     )
   }
-  const order = strictHostChain([
+  const targetLinks: ChainLink[] = [
     { label: 'beforeReadback', hostSpan: input.beforeReadback.hostSpan },
     { label: 'framedDocument', hostSpan: input.framedDocumentCdp.hostSpan },
     { label: 'preClickStabilityReadback', hostSpan: input.preClickStabilityReadback.hostSpan },
     { label: 'click', hostSpan: input.click.hostSpan },
     { label: 'clickActionCdp', hostSpan: input.clickActionCdp.hostSpan },
     { label: 'afterReadback', hostSpan: input.afterReadback.hostSpan },
-  ])
+  ]
+  const order = strictHostChain(targetLinks)
   if (!order.ok) return reject('clickjacking_host_order_broken', order.reason)
-  if (!trustedClickIn(input.clickActionCdp, childFrameId)) {
+  if (!trustedClickIn(input.clickActionCdp, browserContextId, childFrameId)) {
     return reject(
       'clickjacking_click_not_trusted_in_frame',
-      'click activation is not a sealed user gesture received by the framed child',
+      'click activation is not a sealed user gesture received by the framed child of its context',
     )
   }
   if (input.click.dispatchedClicksInContext !== 1) {
@@ -493,7 +540,7 @@ export function evaluateBrowserClickjacking(
       'no unauthenticated framed-click negative control',
     )
   }
-  const invalid = twinIssue(input, twin)
+  const invalid = twinIssue(input, twin, targetLinks)
   if (invalid !== null) return reject('clickjacking_unauth_twin_invalid', invalid)
   if (twin.afterReadback.stateDigest !== twin.beforeReadback.stateDigest) {
     return reject(

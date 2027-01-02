@@ -1,0 +1,559 @@
+{
+  "id": "r305-ka-w2-e1-review-coalesced-commit-fp",
+  "side": "fp",
+  "archetype": "conservation-coalesced-commit",
+  "description": "R3-05 review rejecting FP (economic_conservation, FP-36): the server coalesced two identical concurrent writes and answered both with the reply of the one commit it made, so the balance moved once and nothing was lost; serial sends commit separately. The c23Pins hold that burst and, beside it, a real lost update whose replies name two commits in the same second. The exchanges are the conserved clean twin's, replayed on the receipt path, which must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/conservation.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "economic_conservation",
+    "title": "Coalesced concurrent writes answered by one commit",
+    "vulnClass": "economic_conservation",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "economic_conservation",
+    "claimedDelta": "Concurrent burst that actually conserves value",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/wallet"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-s-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-s-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    },
+    {
+      "id": "w-b-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-b-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "coalesced-burst-one-commit-id",
+      "side": "fp",
+      "request": {
+        "oracle": "economic_conservation",
+        "input": {
+          "leafPath": "json:$.wallet.balance",
+          "zeroInterveningMutations": true,
+          "serialTwin": {
+            "before": {
+              "witness": "w-s-before",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":100}}"
+            },
+            "mutations": [
+              {
+                "witness": "w-s-m0",
+                "seq": 2,
+                "sentOrder": 3,
+                "doneOrder": 4,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_1\",\"createdAt\":\"2026-12-26T12:00:01Z\",\"note\":\"10% off\"}"
+              },
+              {
+                "witness": "w-s-m1",
+                "seq": 3,
+                "sentOrder": 5,
+                "doneOrder": 6,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_2\",\"createdAt\":\"2026-12-26T12:00:02Z\",\"note\":\"10% off\"}"
+              }
+            ],
+            "after": {
+              "witness": "w-s-after",
+              "seq": 5,
+              "sentOrder": 9,
+              "doneOrder": 10,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":80}}"
+            },
+            "afterConfirm": {
+              "witness": "w-s-tail",
+              "seq": 6,
+              "sentOrder": 11,
+              "doneOrder": 12,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":80}}"
+            }
+          },
+          "concurrentBurst": {
+            "before": {
+              "witness": "w-b-before",
+              "seq": 7,
+              "sentOrder": 13,
+              "doneOrder": 14,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":100}}"
+            },
+            "mutations": [
+              {
+                "witness": "w-b-m0",
+                "seq": 8,
+                "sentOrder": 15,
+                "doneOrder": 18,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_3\",\"createdAt\":\"2026-12-26T12:00:05Z\",\"note\":\"10% off\"}"
+              },
+              {
+                "witness": "w-b-m1",
+                "seq": 9,
+                "sentOrder": 16,
+                "doneOrder": 19,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_3\",\"createdAt\":\"2026-12-26T12:00:05Z\",\"note\":\"10% off\"}"
+              }
+            ],
+            "after": {
+              "witness": "w-b-after",
+              "seq": 11,
+              "sentOrder": 21,
+              "doneOrder": 22,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":90}}"
+            },
+            "afterConfirm": {
+              "witness": "w-b-tail",
+              "seq": 12,
+              "sentOrder": 23,
+              "doneOrder": 24,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":90}}"
+            },
+            "concurrency": 2
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "burst_insufficient_successes"
+      }
+    },
+    {
+      "id": "separate-commit-ids-same-second",
+      "side": "tp",
+      "request": {
+        "oracle": "economic_conservation",
+        "input": {
+          "leafPath": "json:$.wallet.balance",
+          "zeroInterveningMutations": true,
+          "serialTwin": {
+            "before": {
+              "witness": "w-s-before",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":100}}"
+            },
+            "mutations": [
+              {
+                "witness": "w-s-m0",
+                "seq": 2,
+                "sentOrder": 3,
+                "doneOrder": 4,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_1\",\"createdAt\":\"2026-12-26T12:00:01Z\",\"note\":\"10% off\"}"
+              },
+              {
+                "witness": "w-s-m1",
+                "seq": 3,
+                "sentOrder": 5,
+                "doneOrder": 6,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_2\",\"createdAt\":\"2026-12-26T12:00:02Z\",\"note\":\"10% off\"}"
+              }
+            ],
+            "after": {
+              "witness": "w-s-after",
+              "seq": 5,
+              "sentOrder": 9,
+              "doneOrder": 10,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":80}}"
+            },
+            "afterConfirm": {
+              "witness": "w-s-tail",
+              "seq": 6,
+              "sentOrder": 11,
+              "doneOrder": 12,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":80}}"
+            }
+          },
+          "concurrentBurst": {
+            "before": {
+              "witness": "w-b-before",
+              "seq": 7,
+              "sentOrder": 13,
+              "doneOrder": 14,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":100}}"
+            },
+            "mutations": [
+              {
+                "witness": "w-b-m0",
+                "seq": 8,
+                "sentOrder": 15,
+                "doneOrder": 18,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_3\",\"createdAt\":\"2026-12-26T12:00:05Z\",\"note\":\"10% off\"}"
+              },
+              {
+                "witness": "w-b-m1",
+                "seq": 9,
+                "sentOrder": 16,
+                "doneOrder": 19,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/wallet/debit",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}",
+                "responseHeaders": {
+                  "content-type": "application/json; charset=utf-8"
+                },
+                "responseBody": "{\"txId\":\"tx_4\",\"createdAt\":\"2026-12-26T12:00:05Z\",\"note\":\"10% off\"}"
+              }
+            ],
+            "after": {
+              "witness": "w-b-after",
+              "seq": 11,
+              "sentOrder": 21,
+              "doneOrder": 22,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":90}}"
+            },
+            "afterConfirm": {
+              "witness": "w-b-tail",
+              "seq": 12,
+              "sentOrder": 23,
+              "doneOrder": 24,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/wallet",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"wallet\":{\"balance\":90}}"
+            },
+            "concurrency": 2
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

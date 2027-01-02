@@ -26,12 +26,12 @@ import {
   personaSecrets,
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
-import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { placeWorker } from './helpers/place-worker.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const northstar = 'https://northstar.example'
 const apiOrigin = 'https://api.northstar.example'
@@ -206,7 +206,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
 // 2. Tier 0-3 Capability Enforcement & Tier 3 Blocking HITL Approve/Deny
 // ============================================================================
 
-test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async t => {
+test('enforces Tiers 1-3 capabilities and Tier 3 HITL approval requests', async t => {
   const broker = new RequestBroker({
     resolve: async () => [publicAddr],
     transport: async (_url, _addr, _sig, opts) => ({
@@ -216,12 +216,6 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
     }),
   })
   const sig = AbortSignal.timeout(5_000)
-
-  // Tier 0 blocks all live traffic
-  await assert.rejects(broker.executeHttp({
-    hopCustody: 'host_choreography',
-    egress: { plane: 'script_http', roundId: null },
-    origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
 
   // Tier 1 allows GET/HEAD/OPTIONS, blocks POST
   const t1 = await broker.executeHttp({
@@ -234,20 +228,14 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
     egress: { plane: 'script_http', roundId: null },
     origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
 
-  // Tier 2 allows an explicitly allowlisted sandbox POST,
-  // blocks non-idempotent/non-allowlisted POST. (The legacy path-substring "idempotent POST"
-  // predicate no longer bypasses authorization: a Tier-2 write needs the operator's explicit
-  // sandboxWriteAllowlist entry, which is what this regression now uses.)
-  const gqlOk = await broker.executeHttp(
-    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
-      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
-    makeGrant({
-      tier: 2,
-      sandboxWriteAllowlist: [{ origin: northstar, method: 'POST', pathPattern: '/graphql' }],
-    }),
-    sig,
+  // Outside a local lab, Tier 2 sends no write, whatever its path or body looks like.
+  await assert.rejects(
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' }, makeGrant({ tier: 2 }), sig),
+    /Tier 3/,
   )
-  assert.equal(gqlOk.status, 200)
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',
@@ -397,7 +385,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
     personaHandle: redirEx.personaHandle,
     status: redirEx.status,
     mediaType: redirEx.mediaType,
-    reqHeaders: redirEx.reqHeaders,
+    reqHeaders: sentHeaderFields(redirEx.reqHeaders),
     respHeaders: redirEx.respHeaders,
     body: redirEx.body,
     extent: 'whole',
@@ -524,57 +512,6 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
   assert.equal(exhausting.status, 429, 'the exhausting 429 is delivered, never a thrown circuit refusal')
   assert.equal(broker429.isCircuitOpen(northstar), false)
   assert.ok((broker429.getCircuitState(northstar).retryAfterUntil ?? 0) > Date.now(), 'origin pacing cooldown armed')
-})
-
-// ============================================================================
-// 7. Retired legacy VM kinds (dns_takeover, tls_audit, browser_dom) fail closed
-//    (the real-Chromium ScopedBrowser third-party-abort half lives in tests/boundaries-docker.test.ts)
-// ============================================================================
-
-test('retires dns_takeover, tls_audit, and browser_dom fail-closed', { timeout: 30_000 }, async () => {
-  const noopBroker = new RequestBroker({
-    resolve: async () => [publicAddr],
-    transport: async () => { throw new Error('retired legacy VM branch must never touch transport') },
-  })
-
-  for (const spec of [
-    {
-      ...replayBaseFields(northstar),
-      kind: 'dns_takeover' as const,
-      title: 'Dangling CNAME Subdomain Takeover',
-      category: 'dns-takeover-infra',
-      cwe: 'CWE-284',
-      targetOrigin: northstar,
-      probePath: '/',
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-    {
-      ...replayBaseFields(northstar),
-      kind: 'tls_audit' as const,
-      title: 'Deprecated TLSv1.1 and Expired Certificate',
-      category: 'crypto-tls-transport',
-      cwe: 'CWE-327',
-      targetOrigin: northstar,
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-    {
-      ...replayBaseFields(northstar),
-      kind: 'browser_dom' as const,
-      title: 'Unchecked postMessage Listener Accepts Untrusted Origins',
-      category: 'cors-client-side',
-      cwe: 'CWE-345',
-      targetOrigin: northstar,
-      controlPath: '/safe',
-      probePath: '/vulnerable',
-      checkKind: 'postmessage' as const,
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-  ]) {
-    const res = await verifyReplaySpec({ spec, broker: noopBroker, grant: makeGrant(), signal: AbortSignal.timeout(10_000) })
-    assert.equal(res.verdict, 'dismissed')
-    assert.equal(res.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
-    assert.equal(res.exchanges.length, 0)
-  }
 })
 
 // ============================================================================

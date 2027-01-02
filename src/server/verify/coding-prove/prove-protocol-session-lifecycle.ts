@@ -60,6 +60,7 @@ export interface SessionLifecycleRound {
 export interface ShapedSessionLifecycle {
   readonly request: ProtocolCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
+  readonly probe: RecordedRoundExchange
   readonly vulnClass: string
 }
 
@@ -177,7 +178,8 @@ export function shapeSessionLifecycle(
         transcript,
       }
       const cited = ROLES_OF[oracle].map(r => (r === 'victimAliveBefore' ? alive : first(r)))
-      return { request: wrap({ oracle, input }), cited, vulnClass: 'forced_session_invalidation' }
+      const request = wrap({ oracle, input })
+      return { request, cited, probe, vulnClass: 'forced_session_invalidation' }
     }
     case 'credential_redemption': {
       // An untagged leak / redemption lineage is wire-derived from the bound own-credential probe (one derivation
@@ -237,6 +239,7 @@ export function shapeSessionLifecycle(
       return {
         request: wrap({ oracle, input }),
         cited: CR_ROLES.map(r => receiptOf(r)),
+        probe: receipt('probe'),
         vulnClass: 'auth_bypass',
       }
     }

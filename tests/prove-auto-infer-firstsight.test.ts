@@ -35,6 +35,7 @@ import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 const TENANTS: Readonly<Record<string, string | null>> = {
   org_a: 'tenant-a',
@@ -373,6 +374,10 @@ describe('pmr-2725b2f7959c: the prior ledger never drops an exchange it cannot o
   })
 })
 
+const CONFIRMED = {
+  ...{ confirmed: true as const, reasonCode: 'confirmed' },
+  receipt: { decidingExchangeId: 'probe' },
+}
 const summaryOf = (inferred: FirstSightInference): RoundFirstSight => ({
   inferred,
   precedence: 'first_sight',
@@ -382,9 +387,9 @@ describe('inferred is emitted on accept and reject', () => {
   it('a confirmed result (and its host-minted receipt) is never copied; a rejection names it (id masked) in hint', () => {
     const inferred = infer([ownerCreate(), probeOf()])
     const confirmed = {
-      confirmed: true,
+      confirmed: true as const,
       reasonCode: 'confirmed',
-      receipt: { exchangeIds: ['probe'] },
+      receipt: { decidingExchangeId: 'probe', exchangeIds: ['probe'] },
     }
     assert.equal(withFirstSightSummary(confirmed, summaryOf(inferred)), confirmed)
     const no = withFirstSightSummary(
@@ -444,7 +449,7 @@ describe('Round 1 -> Round 2 round_diff', () => {
     assert.equal(check.bindingDiverged, true)
     assert.equal(check.diff?.hopIndex, 2)
     assert.equal(check.diff?.divergenceKind, 'status')
-    const settled = withRoundPairCheck({ confirmed: true, reasonCode: 'confirmed' }, check)
+    const settled = withRoundPairCheck(CONFIRMED, check)
     assert.equal(settled.confirmed, false)
     assert.equal(settled.reasonCode, FIRST_SIGHT_ROUND_DIVERGENCE)
     const line = (settled.hint ?? '').split('\n').find(l => l.startsWith('round_diff: '))
@@ -528,7 +533,7 @@ describe('precedence mirrors settleTenancy: a seed-mint-settled read is never ga
     return {
       r1,
       check,
-      settled: withRoundPairCheck({ confirmed: true, reasonCode: 'confirmed' }, check),
+      settled: withRoundPairCheck(CONFIRMED, check),
     }
   }
 
@@ -717,7 +722,7 @@ function brokeredNotesProveHost(origin: string) {
       const ex = { ...sent, durationMs: 5 }
       const exchangeId = `first-sight-twin:x${++seq}`
       // The host seals the persona's attested tenant beside the exchange (A2 reads it back).
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, {
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), {
         actorTenant: TENANTS[actor] ?? null,
         startedAt,
       })

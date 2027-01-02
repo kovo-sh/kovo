@@ -9,6 +9,7 @@ import type {
 import type { ActorLinkWitness, DbRowDiffRejectCode } from './db-row-diff-types.ts'
 import {
   foldSealedOutcome,
+  isCreditedForbidden,
   outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -51,7 +52,6 @@ import {
   crossTenantWitnessArms,
 } from './cross-tenant-control.ts'
 import { codecDocumentOf, sealedRequestBody } from './sealed-owner-read.ts'
-import { isCreditedForbidden } from './policy-toggle.ts'
 import { rehomeArms } from './rehome-move.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
 import type { VisibilityDenial } from './visibility-denial.ts'
@@ -450,7 +450,7 @@ export function controlWitnessArms(control: NegControl<BoundaryDimension>): read
   return control.kind === 'canonical_op_denied' ? crossTenantWitnessArms(control) : []
 }
 
-/** The denied arms a control cites (a policy toggle quiets its own enforcement bracket through the probe). */
+/** The denied arms a control cites. */
 export function controlArms(control: NegControl<BoundaryDimension>): readonly CustodyArm[] {
   switch (control.kind) {
     case 'anon_denied':
@@ -468,8 +468,6 @@ export function controlArms(control: NegControl<BoundaryDimension>): readonly Cu
       return control.dominance.kind === 'wire_witnessed'
         ? [control.dominance.served, control.dominance.denied]
         : []
-    case 'policy_toggle_diff':
-      return []
     default:
       return assertNeverControl(control)
   }

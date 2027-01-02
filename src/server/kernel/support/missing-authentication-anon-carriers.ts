@@ -652,6 +652,8 @@ export type MissingAuthenticationRejectCode =
   | 'mutation_not_persisted'
   | 'missing_non_public_premise'
   | 'publicness'
+  | 'visitor_read_unanswered'
+  | 'create_read_access_unproven'
   | 'existing_entity_mutation'
 
 export interface MissingAuthenticationAssessment {

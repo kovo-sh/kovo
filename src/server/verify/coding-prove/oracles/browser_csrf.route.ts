@@ -20,30 +20,23 @@ export const spec: RouteRow = {
   summary:
     "A real cross-site page's request rides the victim's cookies and changes its protected state.",
   note:
-    'Open one `kovo.crossSite(routes?)` virtual origin and drive it in both blocks: ' +
-    '`kovo.control(fn, { observe })` opens `xs.newPage(anon)` (cookie-less twin), `kovo.probe(fn, { observe })` opens ' +
-    '`xs.newPage(owner)` (victim cookies), and `observe()` reads the victim state before and after each. ' +
-    'Fields carry only cross-site-known values.',
+    'Send the same form in both blocks with `kovo.crossSite.submitForm(user, { action, fields })`: ' +
+    '`kovo.control(fn, { observe })` with `kovo.users.anon` (cookie-less twin), `kovo.probe(fn, { observe })` with ' +
+    '`kovo.users.owner` (victim cookies), and `observe()` reads the victim state before and after each. A request no form sends needs a page of ' +
+    'your own: `kovo.crossSite(routes)`, then `xs.newPage(user)`. ' +
+    'The request must write a `kovo.mint(...)` value (or delete an object you created under one before both blocks) that ' +
+    '`observe()` shows; its other fields carry only cross-site-known values, never a form token.',
   modes: [
     {
       spec: 'browser_csrf_write write | +witness |',
       ex: `const { owner, anon } = kovo.users
 if (!owner) throw new Error('needs an authenticated user')
 const email = kovo.mint('mutationCanary', { format: 'email' })
-const xs = await kovo.crossSite({
-  '/': \`<form method="POST" action="\${kovo.origin}/fixture-a/settings/email">
-    <input name="email" value="\${email}">
-  </form><script>document.forms[0].submit()</script>\`,
-})
+const submit = (user: KovoUser) => () =>
+  kovo.crossSite.submitForm(user, { action: '/fixture-a/settings/email', fields: { email } })
 const observe = () => owner.fetch('/fixture-a/me')
-await kovo.control(async () => {
-  const page = await xs.newPage(anon)
-  await page.goto(xs.origin)
-}, { observe })
-await kovo.probe(async () => {
-  const page = await xs.newPage(owner)
-  await page.goto(xs.origin)
-}, { observe })`,
+await kovo.control(submit(anon), { observe })
+await kovo.probe(submit(owner), { observe })`,
     },
   ],
 }

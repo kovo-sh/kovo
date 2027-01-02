@@ -388,7 +388,7 @@ const runCredentialLinksOf = (
   )
 
 /**
- * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
+ * `broker.send` over a run broker transport (approval grant, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
  * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see) and, beside it, the parameter names
@@ -579,8 +579,12 @@ export function createSeamTranscript(
   let turnsCommitted = 0
   let closed = false
   const secrets = st.seam.transcript?.secrets ?? []
-  const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
-  const clean = (text: string): string => redactWithMatcher(text, matcher)
+  // Compiled per use (cached while the list is unchanged): a login made during the run adds its secrets to the list.
+  const clean = (text: string): string =>
+    redactWithMatcher(
+      text,
+      secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined,
+    )
   /** Exact + heuristic scrub of every turn string: `onTurn` observers get the same scrubbed record the writer persists. */
   const sanitize = (record: Option7TurnRecord): Option7TurnRecord => ({
     ...record,

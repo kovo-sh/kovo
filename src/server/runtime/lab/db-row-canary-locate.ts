@@ -8,12 +8,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowMatch, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { fkColumnsOf, singlePkOf } from './db-plant-reads.ts'
-import type {
-  CanaryCellPolicy,
-  CanaryLocation,
-  DbCanary,
-  DbSnapshotOwnershipContext,
-} from './db-row-snapshot.ts'
+import type { CanaryLocation, DbCanary, DbSnapshotOwnershipContext } from './db-row-snapshot.ts'
 import {
   anchoredCustodyOf,
   fkEdgesOf,
@@ -85,8 +80,8 @@ export function canaryTokenOf(plaintext: string): string | null {
   return at < 0 && isHexDraw(tail) ? tail : null
 }
 
-/** One located row's verdict for the canary's owner: its live standing (only `owned` narrows) and its holding cells. */
-type CanaryHitVerdict = { readonly standing: HitStanding; readonly cellsHolding: number }
+/** One located row's verdict for the canary's owner: its live standing (only `owned` narrows), and if a cell reads the token. */
+type CanaryHitVerdict = { readonly standing: HitStanding; readonly tokenRead: boolean }
 
 /** One single-key row a batched containment scan matched: its FK edges, marker cells and the tokens they hold. */
 interface ScannedRow {
@@ -253,7 +248,7 @@ async function hitsIn(
   const anchors = resolution?.anchorsOf.get(canary.owner)
   const hits: Hit<CanaryHitVerdict>[] = []
   for (const r of rows) {
-    const cellsHolding = r.markers.filter(v => (v ?? '').includes(token)).length
+    const tokenRead = r.holds !== null
     // No owner plane (`scanPlant` resolves it whenever a token is contested here) leaves a row `unowned`: fail closed.
     const standing: HitStanding =
       !contested || resolution === null
@@ -261,24 +256,18 @@ async function hitsIn(
         : await anchoredCustodyOf(plant, resolution.graph, r.ref, anchors, r.cells, signal).then(
             c => (c.kind === 'owned' ? 'owned' : standingOf(c.owner)),
           )
-    hits.push({ ref: r.ref, edges: r.edges, verdict: { standing, cellsHolding } })
+    hits.push({ ref: r.ref, edges: r.edges, verdict: { standing, tokenRead } })
   }
   return { hits, unkeyed }
 }
 
-/** A pick in database `plantIndex` as a location: a hit names its row only when its cells hold the canary as `cells` admits. */
-function locationOf(
-  pick: RequestPick<CanaryHitVerdict>,
-  cells: CanaryCellPolicy,
-  plantIndex: number,
-): CanaryLocation {
+/** A pick in database `plantIndex` as a location: a hit names its row only when some cell reads the canary back. */
+function locationOf(pick: RequestPick<CanaryHitVerdict>, plantIndex: number): CanaryLocation {
   switch (pick.kind) {
-    case 'hit': {
-      const held = pick.hit.verdict.cellsHolding
-      return held === 1 || (cells === 'any_in_one_row' && held > 1)
+    case 'hit':
+      return pick.hit.verdict.tokenRead
         ? { kind: 'row', table: pick.hit.ref.table, pk: pick.hit.ref.pk, plantIndex }
-        : { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' }
-    }
+        : { kind: 'refused', reason: 'row_ambiguous', cause: 'token_unread' }
     case 'absent':
       return { kind: 'refused', reason: 'row_absent' }
     case 'unkeyed':
@@ -321,19 +310,22 @@ async function canaryHitsIn(
 
 /**
  * Each canary's ONE row over every database's {@link canaryHitsIn} (`plantIndex`: the index into `byPlant`): the row
- * holding its kernel token (in the cells `cells` admits), DB-wide unique, or the FK-dominant root of an all-owned set
+ * holding its kernel token (in one cell or several), DB-wide unique, or the FK-dominant root of an all-owned set
  * (`requestVerdict`: a foreign copy refuses `row_ambiguous` with its typed `AmbiguousCause`; a `no_owner_fk` copy beside
  * an owned row stays refused as `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous
- * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. Reads no
- * database.
+ * (`multiple_databases`). A plaintext with no kernel token was never searched for: `canary_untokened`, never
+ * `row_absent`. Reads no database.
  */
 async function settleCanaryLocations(
   canaries: readonly DbCanary[],
   byPlant: readonly (readonly CanaryHits[])[],
-  cells: CanaryCellPolicy,
 ): Promise<CanaryLocation[]> {
   const out: CanaryLocation[] = []
-  for (const c of canaries.keys()) {
+  for (const [c, { plaintext }] of canaries.entries()) {
+    if (canaryTokenOf(plaintext) === null) {
+      out.push({ kind: 'refused', reason: 'canary_untokened' })
+      continue
+    }
     const [db, ...more] = byPlant.flatMap((found, plantIndex) => {
       const { hits, unkeyed } = found[c]!
       return hits.length + unkeyed.length > 0 ? [{ hits, unkeyed, plantIndex }] : []
@@ -349,7 +341,7 @@ async function settleCanaryLocations(
     const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
       kind: 'fk_dominance_only',
     })
-    out.push(locationOf(pick, cells, db.plantIndex))
+    out.push(locationOf(pick, db.plantIndex))
   }
   return out
 }
@@ -365,7 +357,6 @@ export async function locateDbCanaries(
   canaries: readonly DbCanary[],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
-  cells: CanaryCellPolicy,
   knownGraphs?: readonly (DbSchemaGraph | undefined)[],
 ): Promise<CanaryLocation[]> {
   const scanned = canaries.some(c => canaryTokenOf(c.plaintext) !== null) ? plants : []
@@ -376,5 +367,5 @@ export async function locateDbCanaries(
       ),
     ),
   )
-  return settleCanaryLocations(canaries, byPlant, cells)
+  return settleCanaryLocations(canaries, byPlant)
 }

@@ -32,6 +32,7 @@ function bootedTmpfs(serviceName: string, writableTmpfs: string[]): Record<strin
     ...{ runId: 'run-a', serviceName, imageName: 'app-a:lab', cmd: [], internalPort: 8080 },
     ...{ mountArgs: [], env: {}, extraEnv: {}, memoryLimit: '512m', cpus: '1', pidsLimit: 256 },
     ...{ user: '1000:1000', writableTmpfs, networkIdentity: { kind: 'service_aliases' } },
+    extraLabels: { 'dev.kovo.owner-pid': '4242' },
     resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
   })
   const specs = argv.filter((_, at) => argv[at - 1] === '--tmpfs')
@@ -60,7 +61,7 @@ async function forkDiscovery(t: TestContext, app: AppService) {
     run: async argv => {
       const gone = missing(argv)
       if (gone !== null) throw new Error(gone)
-      if (argv[0] === 'ps') return `${APP} \n${DB} \n`
+      if (argv[0] === 'ps') return `${APP} app \n${DB} db \n`
       const id = argv.at(-1) === APP ? APP : DB
       if (argv[0] === 'inspect')
         return JSON.stringify([`/${id}`, env[id], '/app', [], {}, tmpfs[id], 'private'])

@@ -90,6 +90,7 @@ import {
   peerRowOf,
 } from './prove-db-bracket-peer.ts'
 import { httpCanaryPlaneSettles, isReplayCreditable } from './prove-db-peer-deferral.ts'
+import { openWholeScope, settleWholeScope } from './prove-db-whole-scope.ts'
 import { resolveTargetBinding } from './prove-db-target-binding.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
@@ -429,6 +430,7 @@ export async function bracketDbRowPreWindow(
     state.dbRowSnapshots.snapshots.splice(0)
     state.dbRowSnapshots.peerReplay = null
     state.dbRowSnapshots.mutationWitness = null
+    state.dbRowSnapshots.wholeScope = { kind: 'unproven' }
   }
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
@@ -494,7 +496,8 @@ export async function bracketDbRowPreWindow(
   if (peerArm !== null) state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? anon : [...anon, peerArm]
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
-  await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
+  const s1 = await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
+  if (s1?.capture.kind === 'complete') await openWholeScope(core, state, signal)
   return 'opened_on_hop'
 }
 
@@ -631,11 +634,10 @@ export async function armDbRowDiffRequest(
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
   const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
   const landed = controls.some(e => !isReplaySafeReadMethod(e.method) && !isWireRefusedWrite(e))
-  sealRoundMutationWitness(
-    core,
-    state,
-    { exchangeId: probe.exchangeId, controlWrites: landed ? 'may_have_landed' : 'all_refused' },
-    () => originQuiesceOf(core, state, scope.cursor),
+  const controlWrites = landed ? 'may_have_landed' : 'all_refused'
+  await settleWholeScope(core, state, controlWrites, signal)
+  sealRoundMutationWitness(core, state, { exchangeId: probe.exchangeId, controlWrites }, () =>
+    originQuiesceOf(core, state, scope.cursor),
   )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({

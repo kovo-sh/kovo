@@ -16,7 +16,7 @@ import {
 import type { SupervisedTargetState } from '../sandbox/container-supervisor-contract.ts'
 import type { LabLaunchProfile } from './lab-launch-profile.ts'
 
-export const LabFailure = failures({
+export const LabFailure = failures('runtime.lab.LabFailure', {
   /** A step of the boot failed: Docker, the repository, or an app that never answered. */
   NotBooted: { error: cause },
   /** Something of the lab, or of its boot, could not be given back. */
@@ -79,7 +79,7 @@ const stop = {
   failures: live<readonly LabFailure[]>('length'),
 }
 
-export const Lab = states({
+export const Lab = states('runtime.lab.Lab', {
   NotRunning: {},
   Booting: { boot: live<LabBoot>('giveBack'), old: live<Old>('kind') },
   Running: { stack: live<Stack>('proxyDir') },
@@ -94,7 +94,7 @@ export type Lab = AnyOf<typeof Lab>
 type In<K extends Lab['kind']> = Extract<Lab, { kind: K }>
 type Ending = In<'Stopping' | 'StoppingMore'>
 
-export const On = events({
+export const On = events('runtime.lab.On', {
   Start: { boot: live<LabBoot>('giveBack') },
   /** The boot removes the lab it replaces. */
   Replace: {},

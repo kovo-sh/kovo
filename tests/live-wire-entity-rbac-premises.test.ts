@@ -23,6 +23,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4388'
 const E = 'doc_7c41e9'
@@ -115,7 +116,7 @@ async function settle(twin: Twin) {
       status: 200,
       credKey: who,
       tenant: 'tenant-a',
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: JSON_HDR,
       responseBody: JSON.stringify({ id: E, title: 'q3' }),
       attestedAuthHeaders: ['cookie'],
@@ -144,8 +145,17 @@ async function settle(twin: Twin) {
   if (twin.upload) {
     const upload = { method: 'PUT', pathAndQuery: FILE, responseBody: '{"ok":true}' }
     const pdfReq = { accept: 'application/json', 'content-type': 'application/pdf' }
-    live('w-up-own', 'owner', { ...upload, requestHeaders: pdfReq, requestBody: PDF })
-    live('w-up-mem', 'member', { ...upload, ...denied, requestHeaders: pdfReq, requestBody: PDF })
+    live('w-up-own', 'owner', {
+      ...upload,
+      requestHeaders: sentHeadersOf(pdfReq),
+      requestBody: PDF,
+    })
+    live('w-up-mem', 'member', {
+      ...upload,
+      ...denied,
+      requestHeaders: sentHeadersOf(pdfReq),
+      requestBody: PDF,
+    })
   }
   live('w-own', 'owner', {})
   live('w-mem', 'member', denied)

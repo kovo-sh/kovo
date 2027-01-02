@@ -18,6 +18,7 @@ import type {
 } from '../../../src/server/kernel/oracles/anti-abuse-parity.ts'
 import { kernel } from './golden-metamorphs.ts'
 import { ORIGIN, T1, T2, verdictOf, type Raw, type Verdict } from './lattice-cases.ts'
+import { withAnonControl } from '../field-scope-anon-control.ts'
 
 // ---- K2a field-scope differential mask -------------------------------------------------------------------------
 export const K2A_CANARY = 'kovo_k2a_7c1e9b3f5a2d4e86b0'
@@ -126,16 +127,16 @@ export function k2aCases(): K2aCase[] {
     { id: K2A_OBJ, name: 'Alice', salary: K2A_CANARY },
     'priv',
   )
-  // A whole-record 403 masks a field only for a cross-tenant p_low, so the REST round's low reader sits in T2.
-  const restDenied = (seq: number): Raw => ({
+  // The REST round's low reader sits in T2 and is served the record with the field nulled.
+  const restMasked = (seq: number): Raw => ({
     ...k2aEx(
       seq,
       'p_low',
       'GET',
       '/api/employees/emp-42',
-      403,
+      200,
       undefined,
-      { error: 'forbidden' },
+      { id: K2A_OBJ, name: 'Alice', salary: null },
       `mask-${seq}`,
     ),
     tenant: T2,
@@ -171,19 +172,22 @@ export function k2aCases(): K2aCase[] {
   return [
     {
       id: 'k2a-graphql-nested-alias',
-      exchanges: [mint, priv, k2aMasked(3), nested, k2aMasked(5)],
+      exchanges: withAnonControl([mint, priv, k2aMasked(3), nested, k2aMasked(5)], 'bypass'),
       mints: [m],
       claim,
     },
     {
       id: 'k2a-graphql-mutation-returning',
-      exchanges: [mint, priv, k2aMasked(3), returning, k2aMasked(5)],
+      exchanges: withAnonControl([mint, priv, k2aMasked(3), returning, k2aMasked(5)], 'bypass'),
       mints: [m],
       claim,
     },
     {
       id: 'k2a-rest-export-read-bfla',
-      exchanges: [restMint, restPriv, restDenied(3), restBypass, restDenied(5)],
+      exchanges: withAnonControl(
+        [restMint, restPriv, restMasked(3), restBypass, restMasked(5)],
+        'bypass',
+      ),
       mints: [m],
       claim,
     },

@@ -5,6 +5,7 @@
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import { inertText } from './inert-line-text.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 
 export interface PolicySealFact {
@@ -38,14 +39,14 @@ const sealsText = (seals: readonly PolicySealFact[]): string => {
 export const sealedCells = (seals: readonly PolicySealFact[]): string[] =>
   seals.length === 0 ? [] : [`sealed=${sealsText(seals)}`]
 
-/** The board line of a seal, its number left out. */
+/** The board line of a seal, its number left out; the operation is target text, so it is spelled inert. */
 export function policySealedLine(seal: PolicySealFact): string {
   const { origin, operationKey, workerId } = seal
-  const on = anchoredRouteOf({ origin, route: operationKey })
+  const on = inertText(anchoredRouteOf({ origin, route: operationKey }) ?? operationKey, ' ')
   return `policy_sealed access control on ${on} by ${workerId}: ${sealsText([seal])}`
 }
 
-/** One lead a session follows, and the seals of other workers on its routes it was not shown yet. */
+/** One lead a session follows, and the seals on its routes, its own included, it was not shown yet. */
 export interface LeadSealNotice {
   readonly seq: number
   readonly state: string
@@ -56,8 +57,8 @@ export interface LeadSealNotice {
 export function formatLeadSealNotices(notices: readonly LeadSealNotice[]): string | null {
   if (notices.length === 0) return null
   return [
-    '[host seal] access control other workers sealed for the policy review on the routes of your leads (a seal says nothing ' +
-      'of another class of flaw there):',
+    '[host seal] access control sealed for the policy review on the routes of your leads, by you or another worker (a seal ' +
+      'says nothing of another class of flaw there):',
     ...notices.map(n => `#${n.seq} [${n.state}] ${sealedCells(n.seals).join('')}`),
   ].join('\n')
 }

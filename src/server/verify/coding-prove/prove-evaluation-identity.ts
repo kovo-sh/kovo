@@ -49,6 +49,8 @@ export type VerdictSnapshot =
   | { readonly kind: 'missing' }
   /** Snapshots of the probe were kept, and none holds the confirmation the verdict claims. */
   | { readonly kind: 'verdict_mismatch' }
+  /** Every evaluation was by a kernel oracle with no capsule codec. */
+  | { readonly kind: 'without_codec' }
 
 export interface EvaluationLedger {
   /** File what the run holds of evaluation `id`, which judged `probes`; at most once per evaluation. */
@@ -58,8 +60,10 @@ export interface EvaluationLedger {
   /**
    * The snapshot behind a verdict on `probe`: the last evaluation of the verdict's own outcome. A rejection may also
    * rest on a confirmed evaluation, which the host then refused; a confirmation rests on a confirmed one alone.
+   * Some kernels file a round under another of its arms: where none judged `probe` itself, the evaluations on
+   * `proofExchanges` (the exchanges of this proof alone, in host order) answer for it.
    */
-  snapshotOf(probe: string, confirmed: boolean): VerdictSnapshot
+  snapshotOf(probe: string, confirmed: boolean, proofExchanges: readonly string[]): VerdictSnapshot
 }
 
 const ONE_SNAPSHOT_PER_EVALUATION = defineContract(
@@ -86,12 +90,17 @@ export function createEvaluationLedger(): EvaluationLedger {
       for (const probe of new Set(probes)) byProbe.set(probe, [...evaluationsOn(probe), custody])
     },
     evaluationsOn,
-    snapshotOf: (probe, confirmed) => {
-      const kept = evaluationsOn(probe).filter(e => e.kind === 'capsule')
+    snapshotOf: (probe, confirmed, proofExchanges) => {
+      const own = evaluationsOn(probe)
+      const judged = own.length > 0 ? own : proofExchanges.flatMap(evaluationsOn)
+      const kept = judged.filter(e => e.kind === 'capsule')
       const backing = kept.findLast(e => e.confirmed === confirmed)
       if (backing !== undefined) return { kind: 'bound', snapshotId: backing.snapshotId }
       const refused = kept.at(-1)
-      if (refused === undefined) return { kind: 'missing' }
+      if (refused === undefined) {
+        const isCodecless = judged.length > 0 && judged.every(e => e.kind === 'kernel_direct')
+        return { kind: isCodecless ? 'without_codec' : 'missing' }
+      }
       return confirmed
         ? { kind: 'verdict_mismatch' }
         : { kind: 'bound', snapshotId: refused.snapshotId }

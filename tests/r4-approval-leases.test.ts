@@ -10,7 +10,6 @@ import test from 'node:test'
 import {
   deriveApprovalPrefixPattern,
   eligibleApprovalPrefixPattern,
-  evaluateClientApprovalLeaseEligibility,
   isPrefixApprovalPattern,
 } from '../src/domain.ts'
 import { evaluateLeaseEligibility } from '../src/server/approval-pattern.ts'
@@ -56,15 +55,6 @@ test('R4-H-1: prefix derivation requires at least two fixed non-high-risk prefix
   assert.equal(
     eligibleApprovalPrefixPattern({ method: 'POST', pathAndQuery: '/api/v1/notes/create', riskLevel: 'medium' }),
     '/api/v1/**',
-  )
-  assert.equal(
-    evaluateClientApprovalLeaseEligibility({
-      scope: 'prefix',
-      method: 'POST',
-      pathAndQuery: '/api/v1/notes/create',
-      environmentMode: 'prod_readonly',
-    }).eligible,
-    false,
   )
 })
 
@@ -203,40 +193,5 @@ test('R4-H-1: active prefix OR host lease refuses high-risk paths, GraphQL mutat
       assert.equal(dec.reasonCode, 'approval_required')
       assert.equal(counters.judgeHookCalls, beforeCalls + 1, `${leaseMode}: body-destructive payload MUST call Judge`)
     }
-  }
-})
-
-test('R4-H-1: prod_readonly (readonly_environment) is NEVER overridden, whatever an approver says', () => {
-  for (const scope of ['route', 'prefix', 'host_nondestructive', 'any'] as const) {
-    const elig = evaluateLeaseEligibility({
-      scope,
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/v1/notes/42',
-      routePattern: scope === 'prefix' ? '/api/v1/**' : undefined,
-      environmentMode: 'prod_readonly',
-    })
-    assert.equal(elig.eligible, false, `evaluateLeaseEligibility(${scope}) must refuse prod_readonly`)
-    assert.equal(elig.code, 'readonly_environment')
-  }
-
-  const engine = new RequestAdmissionEngine()
-  const prodGrant = {
-    tier: 3 as const,
-    canRead: (o: string) => o === ORIGIN,
-    scopePolicy: { mode: 'prod_readonly' as const, targetOrigins: [ORIGIN] },
-    approvalPolicy: 'auto_review' as const,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-  }
-  for (const path of ['/api/v1/notes/42', '/api/v1/notes/new', '/api/profile']) {
-    const dec = engine.admit({
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: path,
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"ok":true}',
-    }, prodGrant)
-    assert.equal(dec.allowed, false, `prod_readonly MUST refuse ${path} even with a willing approver`)
-    assert.equal(dec.reasonCode, 'readonly_environment')
   }
 })

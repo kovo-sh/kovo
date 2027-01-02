@@ -73,7 +73,9 @@ export type CounterSink = (name: string, delta?: number) => void
  * - `owner_prg_readback` (`pre-probe-spine.ts`, FL-ANCHOR-ID): a tenancy `read` round's bound PRG `302` / `303`
  *   create read back once by its owner at the one `Location` before the probe;
  * - `missing_auth_witness` (`prove-missing-auth-witness.ts`): a recorded create replayed credential-free (then as its own
- *   persona) after a served anonymous probe, the guard denial its kernel names missing.
+ *   persona) after a served anonymous probe, the guard denial its kernel names missing;
+ * - `sender_place_read`, then `owner_place_read` (`sender-read.ts`): the address of a value an outgoing message carried,
+ *   read by the user who triggered the message and then by the value's owner.
  */
 export type ArmDemandCode =
   | 'delete_anon_control'
@@ -95,6 +97,8 @@ export type ArmDemandCode =
   | 'db_read_probe_replay'
   | 'db_insert_bracket_arm'
   | 'missing_auth_witness'
+  | 'sender_place_read'
+  | 'owner_place_read'
 
 /** Where an arm sits relative to the probe on the host order. */
 export type ArmPlacement = 'pre_probe' | 'post_probe' | 'sandwich_replay'

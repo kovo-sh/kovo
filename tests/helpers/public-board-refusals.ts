@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { recordDenialCode } from './field-scope-record-denial.ts'
 import {
   type AppOptions,
   boardApp,
@@ -17,10 +18,11 @@ import {
 } from './public-board-lab.ts'
 
 const BOOLS = [true, false] as const
+/** `record_denial`: the field oracle stops at the refusal of the whole record, the last of its checks. */
 export const RUN_KINDS = [
-  { name: 'field_scope_rls', run: RUNS[0], leak: 'confirmed' },
+  { name: 'field_scope_rls', run: RUNS[0], leak: 'record_denial' },
   { name: 'universal', run: RUNS[1], leak: 'effect_policy_open' },
-  { name: 'universal, field witness', run: WITNESSED, leak: 'confirmed' },
+  { name: 'universal, field witness', run: WITNESSED, leak: 'record_denial' },
 ] as const
 /** `served`: only a served answer re-issues the cookie. `always`: a refusal does too. */
 const RENEWALS = {
@@ -68,10 +70,15 @@ export function assertServedSignedOut(app: ReturnType<typeof boardApp>): void {
     'the board served a signed-out caller',
   )
 }
-export async function assertLeak(rt: Rt, { run, leak }: (typeof RUN_KINDS)[number]) {
+/** A members' board leaks beside a record refused with `denies`: each proof leaves with the code of that refusal. */
+export async function assertLeak(
+  rt: Rt,
+  { run, leak }: (typeof RUN_KINDS)[number],
+  denies: Refusal,
+) {
   const out = await rt.kernel.runProofScript(run)
-  if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
-  else assert.equal(out.reasonCode, leak, why(out))
+  const code = leak === 'record_denial' ? recordDenialCode(denies) : leak
+  assert.equal(out.reasonCode, code, why(out))
 }
 
 /**
@@ -144,7 +151,11 @@ await kovo.control('afterRead', () => kovo.user(a.id).fetch(doc))`
       for (const kind of RUN_KINDS)
         it(`${labelOf(c)} (${kind.name})`, async t => {
           const app = appOf(c, { board: 'members', ends: 'never' })
-          await assertLeak(await rig(t, app, c.themes, { check: c.check, mints: false }), kind)
+          await assertLeak(
+            await rig(t, app, c.themes, { check: c.check, mints: false }),
+            kind,
+            c.denies,
+          )
         })
   })
 }

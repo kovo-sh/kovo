@@ -40,10 +40,8 @@ import {
   recordBrowserAttestation,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import {
-  scopedRenderSweepPort,
-  type RenderSweepWireEvent,
-} from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
+import { type RenderSweepWireEvent } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
@@ -231,7 +229,6 @@ const loopbackRuntime: ScopedBrowserRuntime = {
     }
     return result
   },
-  runSession: () => Promise.reject(new Error('sessions are not driven by the render sweep')),
 }
 
 const proceedUnlessUnsafe = (e: RenderSweepWireEvent) =>

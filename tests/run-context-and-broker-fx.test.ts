@@ -232,11 +232,6 @@ test('broker tryValidateRequestAdmission: allow -> Ok, deny -> Err(denied) with 
   assert.equal(denied.error.meta?.reasonCode, 'out_of_scope')
   assert.deepEqual(grant.audits, ['denied'])
 
-  // tier_offline denials are not audited (unchanged policy).
-  const offline = broker.tryValidateRequestAdmission(decision({ reasonCode: 'tier_offline' }), { pathAndQuery: '/x' }, grant)
-  assert.ok(isErr(offline))
-  assert.deepEqual(grant.audits, ['denied'])
-
   const approval = broker.tryValidateRequestAdmission(
     decision({ outcome: 'require_approval', reason: 'needs operator', normalizedMethod: 'POST' }),
     { pathAndQuery: '/admin' },
@@ -264,13 +259,8 @@ test('broker enforceAdmission keeps its public error types and messages over the
   assert.doesNotThrow(() => broker.enforceAdmission(decision({ outcome: 'allow', allowed: true }), { pathAndQuery: '/x' }, grant))
 })
 
-test('broker tryCheckGrantScope: tier 0, session handle shape, and stale scope revision are typed denials', () => {
+test('broker tryCheckGrantScope: session handle shape, and stale scope revision are typed denials', () => {
   const broker = new RequestBroker()
-
-  const tier0 = broker.tryCheckGrantScope({ runId: 'fx5-run' }, makeGrant({ tier: 0 }))
-  assert.ok(isErr(tier0))
-  assert.equal(tier0.error.kind, 'denied')
-  assert.equal(tier0.error.message, 'Live HTTP requests are disabled in Tier 0 (offline prepared mode).')
 
   const badSession = broker.tryCheckGrantScope({ runId: 'fx5-run', session: 'Bad Session!' }, makeGrant())
   assert.ok(isErr(badSession))
@@ -302,9 +292,5 @@ test('broker executeHttp still throws the exact BrokerDenied messages from the g
   await assert.rejects(
     broker.executeHttp({ runId: 'fx5-exec', origin: ORIGIN, method: 'GET', pathAndQuery: '/', scopeRevision: 4 } as never, makeGrant(), new AbortController().signal),
     (error: unknown) => error instanceof BrokerDenied && error.message === 'Request scopeRevision is stale relative to the current scope revision.',
-  )
-  await assert.rejects(
-    broker.executeHttp({ runId: 'fx5-exec', origin: ORIGIN, method: 'GET', pathAndQuery: '/' } as never, makeGrant({ tier: 0 }), new AbortController().signal),
-    (error: unknown) => error instanceof BrokerDenied && /Tier 0/.test(error.message),
   )
 })

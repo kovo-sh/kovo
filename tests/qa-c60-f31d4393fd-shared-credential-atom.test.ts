@@ -21,6 +21,7 @@ import type {
   MintedCanaryInput,
   RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 /* ─────────────────────────────── egress_exfil ─────────────────────────────── */
 
@@ -83,11 +84,29 @@ function withCredential(
     }),
   }
 }
+/** The host's two reads of the secret's place ride the same sessions as the round. */
+function withReadCredentials(
+  input: EgressExfilInput,
+  attacker: string,
+  seedHeader: string,
+  seed: string,
+): EgressExfilInput {
+  const answer = input.readBySender
+  assert.ok(answer.kind === 'answered')
+  const { reader, owner } = answer.exchange
+  const as = ({ actorId, exchange }: typeof reader, name: string, value: string) => ({
+    actorId,
+    exchange: { ...exchange, requestHeaders: { ...exchange.requestHeaders, [name]: value } },
+  })
+  const exchange = { reader: as(reader, 'cookie', attacker), owner: as(owner, seedHeader, seed) }
+  return { ...input, readBySender: { kind: 'answered', exchange } }
+}
 /** principal_a's probe and control carry `attacker`; principal_b's seed carries `seed` under `seedHeader`. */
 const credentialed = (attacker: string, seed: string, seedHeader = 'cookie'): EgressExfilInput => {
   let input = egressTwin()
   input = withCredential(input, 'probe', 'cookie', attacker)
   input = withCredential(input, 'control', 'cookie', attacker)
+  input = withReadCredentials(input, attacker, seedHeader, seed)
   return withCredential(input, 'setup-b', seedHeader, seed)
 }
 const assertUnseeded = (input: EgressExfilInput): void => {
@@ -200,7 +219,10 @@ function runFieldScope(lowCookie: string, privCookie: string) {
     gql(4, 'bob', lowCookie, NESTED_Q, bypass, 'bypass'),
     gql(5, 'bob', lowCookie, CANON_Q, masked),
   ]
-  const graph = buildEvidenceFactGraph({ exchanges, mintedCanaries: [MINT] })
+  const graph = buildEvidenceFactGraph({
+    exchanges: withAnonControl(exchanges, 'bypass'),
+    mintedCanaries: [MINT],
+  })
   return evaluateFieldScopeRls({ graph, claim: CLAIM })
 }
 

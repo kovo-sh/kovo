@@ -7,7 +7,8 @@
  * relayed verbatim. The mount is host-attested from the sentinel port + the planted record (never the script); the
  * script's return value is never consulted. A mountless challenge (`host_exec_observer`, no sentinel) settles each pair
  * over the exec watch the preparation closed after the ringbuf-drain fence (`buildBlindExecObserverRequest`), on the
- * arms' shared host-order-clock spans.
+ * arms' shared host-order-clock spans. The preparation also attests who sent the arms: a privileged actor's round carries
+ * the lower tier's replay, which this module relays to the kernel (`privileged_actor_exec_only`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { SentinelDropMount } from '../../../../kernel/causal/effects/oob-blind-exec-effect.ts'
@@ -27,6 +28,7 @@ import {
   type HostMsLedgerRow,
   type BlindExecCausalArming,
   type BlindExecCausalPair,
+  type BlindExecHostActor,
   type BlindExecObserverWatchClose,
 } from '../../prove-causal-blind-exec-producer.ts'
 import { causalMissRejection, clockSpanOf } from '../../causal/producer-kit.ts'
@@ -34,12 +36,14 @@ import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, FS_SENTINEL_UNAVAILABLE } from '../../prove-host-ports.ts'
+import { probeSlotOf } from '../../prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { confirmedSettlement, rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
@@ -79,7 +83,12 @@ type BoundBlindExecRound = Extract<BlindExecRound, { readonly kind: 'bound' }>
 /** The round's custody gap, or its bound arms beside the watch the host closed over them. */
 export type BlindExecEvidence =
   | Exclude<BlindExecRound, BoundBlindExecRound>
-  | { readonly kind: 'watched'; readonly round: BoundBlindExecRound; readonly watch: DropWatch }
+  | {
+      readonly kind: 'watched'
+      readonly round: BoundBlindExecRound
+      readonly watch: DropWatch
+      readonly actorBoundary: BlindExecHostActor
+    }
 
 const STAGE = 'blind_exec_sentinel'
 
@@ -184,6 +193,7 @@ function armerOf(
   ctx: ProjectorSettlementContext,
   round: BoundBlindExecRound,
   watch: DropWatch,
+  actorBoundary: BlindExecHostActor,
 ):
   | { readonly arm: (pair: BlindExecCausalPair) => BlindExecCausalArming; readonly mode: string }
   | {
@@ -200,7 +210,11 @@ function armerOf(
       const listings = custody.rec.snapshots
       return {
         mode: 'expression_eval_write',
-        arm: pair => buildBlindExecCausalRequest({ ...{ ledger, mount, literal, pair }, listings }),
+        arm: pair =>
+          buildBlindExecCausalRequest({
+            ...{ ledger, mount, literal, pair },
+            ...{ listings, actorBoundary },
+          }),
       }
     }
     case 'host_exec_observer': {
@@ -212,6 +226,7 @@ function armerOf(
           buildBlindExecObserverRequest({
             ...{ ledger, literal, pair, nsSpanOf },
             watch: watch.close,
+            actorBoundary,
           }),
       }
     }
@@ -228,10 +243,12 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
     return rejectedSettlement(path, code, why, STAGE)
   }
   if (prepared.kind === 'gap') return reject(prepared.code, prepared.path, prepared.why)
-  const { round, watch } = prepared
+  const { round, watch, actorBoundary } = prepared
   const { path, literal, pairs, custody } = round
+  const { state } = ctx
+  adjudicateRoundProbe(state, pairs[0], state.exchanges)
   if (watch.kind === 'exec_closed') count(`exec_observer.${watch.close.kind}`)
-  const armer = armerOf(ctx, round, watch)
+  const armer = armerOf(ctx, round, watch, actorBoundary)
   if ('unlisted' in armer) return reject('missing_fs_snapshots', path, armer.unlisted)
 
   // Both pairs settle on the kernel (each its own capsule); the first refusal is the round's rejection.
@@ -241,11 +258,12 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
       ? { kind: 'settled' as const, result: evaluatePair(core, arming.request) }
       : arming
   })
-  for (const s of settled) {
+  for (const [i, s] of settled.entries()) {
     if (s.kind === 'unarmed')
       return reject('custody_oracle_rejected', path, `causal blind_exec unarmed: ${s.reason}`)
     const r = s.result
     if (!r.ok) {
+      adjudicateRoundProbe(state, pairs[i]!, state.exchanges)
       count(`rejected.${r.rejectCode}`)
       const miss = causalMissRejection(path, r, STAGE)
       return custody.kind === 'fs_sentinel_drop'
@@ -257,12 +275,20 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
   if (last === undefined || last.kind === 'unarmed' || !last.result.ok)
     throw new TypeError('blind_exec settlement: unreachable refusal')
   count(`confirmed.${armer.mode}`)
+  // Both pairs send one operation: the one the script marked as its probe, else the first.
+  const slot = probeSlotOf(state.exchanges)
+  const marked = pairs.find(p => slot.kind === 'one' && p.exchangeId === slot.probe.exchangeId)
+  const lowerIds =
+    actorBoundary.actor === 'privileged' && actorBoundary.lowerReplay.kind === 'observed'
+      ? [actorBoundary.lowerReplay.pair.exchangeId]
+      : []
   if (custody.kind === 'host_exec_observer') count('confirmed.host_exec_observer')
   return confirmedSettlement(last.result.verdict, path, armer.mode, {
     oracle: STAGE,
     mode: armer.mode,
     vulnClass: 'rce',
     causalFamily: last.result.family,
-    exchangeIds: [literal.exchangeId, ...pairs.map(p => p.exchangeId)],
+    decidingExchangeId: (marked ?? pairs[0]).exchangeId,
+    exchangeIds: [literal.exchangeId, ...pairs.map(p => p.exchangeId), ...lowerIds],
   })
 }

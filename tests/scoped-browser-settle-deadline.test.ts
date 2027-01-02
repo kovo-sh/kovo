@@ -20,11 +20,11 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
-const TARGET = 'https://target.example'
+const TARGET = 'https://target.localhost'
 const NONCE = 'settle-deadline-nonce-7f3a9c'
 
 function makeGrant(t: TestContext): Grant {
-  return realGrant(t, { environment: 'public', origins: [TARGET] }).grant
+  return realGrant(t, { origins: [TARGET] }).grant
 }
 
 /** A Playwright-shaped stand-in: named members are explicit, every other method resolves to `undefined`. */
@@ -83,6 +83,7 @@ describe('isolated visit bounds the callback settle by its deadline', () => {
     await assert.rejects(
       scoped.visitPage(
         {
+          runId: null,
           requestGuard: UNGUARDED_REQUESTS,
           origin: TARGET,
           pathAndQuery: '/app',

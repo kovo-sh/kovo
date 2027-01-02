@@ -3,8 +3,8 @@
  * committed write carried a host-minted handle (`browserExecNonce` / `oobCanary`) is re-armed by the host with the
  * second principal the kernel asked for, instead of relaying a reject the script could not have avoided.
  *
- *   - `frame_is_writer_self_render` (and a manual probe's `binding_not_invoked` / `browser_exec_clean_twin_missing`,
- *     which bypassed the host render sweep and its pre-write twins):
+ *   - `frame_is_writer_self_render` (and, on a page the script itself opened, `binding_not_invoked` /
+ *     `browser_exec_clean_twin_missing`: that page bypassed the host render sweep and its pre-write twins):
  *     `render_as` each configured persona that is a host-attested distinct principal (`principal_b`); the sweep
  *     also renders the write's created `Location` document and parent collection.
  *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` each declared `anon` / `low`
@@ -47,7 +47,10 @@ import {
 } from '../prove-persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
-import type { SealedBrowserExecRound } from '../prove-causal-browser-exec-producer.ts'
+import type {
+  BrowserProbeSource,
+  SealedBrowserExecRound,
+} from '../prove-causal-browser-exec-producer.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
@@ -99,6 +102,7 @@ export type StoredSinkDecline =
   | 'write_carries_foreign_seed_marker'
   | 'write_carries_caller_auth_headers'
   | 'write_not_http_replayable'
+  | 'write_has_no_http_status'
   | 'reject_not_rearmable'
 
 export type StoredSinkPlan =
@@ -121,12 +125,19 @@ export interface StoredSinkPersona {
   readonly seedMarkers: readonly string[]
 }
 
+/** A judged view no persona's credential rode. */
+type UncredentialedView = Exclude<StoredSinkView, { readonly kind: 'credentialed_or_unattested' }>
+
 /**
- * The settled surface: a `browser_exec` round (did a manual probe bypass the render sweep?) or an OOB stored flow with
+ * The settled surface: a `browser_exec` round (`probeSource`: did a script page bypass the render sweep?) or an OOB stored flow with
  * the recorded trigger hops a `retrigger_as` would re-send as `principal_b`.
  */
 export type StoredSinkSurface =
-  | { readonly kind: 'browser'; readonly manualProbe: boolean; readonly view: StoredSinkView }
+  | {
+      readonly kind: 'browser'
+      readonly probeSource: BrowserProbeSource
+      readonly view: StoredSinkView
+    }
   | { readonly kind: 'oob'; readonly triggers: readonly RecordedProveExchange[] }
 
 export interface StoredSinkPlanInput {
@@ -259,11 +270,9 @@ const guardedReplantPlan = (
 function visitorPlan(
   write: RecordedProveExchange,
   personas: readonly StoredSinkPersona[],
-  view: StoredSinkView,
+  view: UncredentialedView,
 ): StoredSinkPlan {
   switch (view.kind) {
-    case 'credentialed_or_unattested':
-      return declined('reject_not_rearmable')
     case 'bare_beside_unbound_write':
       return isAnonymousWrite(write)
         ? guardedReplantPlan(write, personas)
@@ -276,48 +285,80 @@ function visitorPlan(
       return { kind: 'steps', steps: [{ kind, persona: ANONYMOUS_PERSONA, probeUrl, twinUrl }] }
     }
     default:
-      return assertNever(view, 'StoredSinkView')
+      return assertNever(view, 'UncredentialedView')
   }
 }
 
-/** Plan the host re-arm of an unconfirmed stored round (pure). */
-export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
-  const code = input.rejectCode
-  if (code === null) return declined('round_confirmed')
-  const write = input.write
-  if (write === null) return declined('no_host_minted_committed_write')
-  const viewers = tenantMatchedFirst(
-    write,
-    input.personas.filter(
-      p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona,
-    ),
-  )
-  const asPrincipalB = (kind: 'render_as' | 'retrigger_as'): StoredSinkPlan =>
-    viewers.length === 0
-      ? declined('no_distinct_principal')
-      : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
-  const surface = input.surface
+/** An outbound-callback rejection that a second principal's trigger could answer. */
+export const asksForPrincipalBTrigger = (code: string): boolean =>
+  code === 'trigger_is_actor' || code === 'oob_control_trigger_missing'
+
+/** The re-arm a reject code asks for on its surface, before the round's write is read. */
+type StoredSinkRearm =
+  | { readonly kind: 'not_rearmable' }
+  | { readonly kind: 'render_as' }
+  | { readonly kind: 'replant_as' }
+  | { readonly kind: 'visitor'; readonly view: UncredentialedView }
+  | { readonly kind: 'retrigger_as'; readonly triggers: readonly RecordedProveExchange[] }
+
+function rearmOf(code: string, surface: StoredSinkSurface): StoredSinkRearm {
   switch (surface.kind) {
-    case 'browser':
-      if (code === 'frame_is_writer_self_render') return asPrincipalB('render_as')
-      // A manual probe bypassed the host sweep (and its pre-write twins): render the created document / parent
+    case 'browser': {
+      if (code === 'frame_is_writer_self_render') return { kind: 'render_as' }
+      // A script page bypassed the host sweep (and its pre-write twins): render the created document / parent
       // collection as `principal_b`, the sweep pairing it with that viewer's own pre-write clean twin.
       const sweepable = code === 'binding_not_invoked' || code === 'browser_exec_clean_twin_missing'
-      if (sweepable && surface.manualProbe) return asPrincipalB('render_as')
+      if (sweepable && surface.probeSource === 'script_page') return { kind: 'render_as' }
       if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared')
-        return guardedReplantPlan(write, input.personas)
-      if (isViewerUnbound(code)) return visitorPlan(write, input.personas, surface.view)
-      return declined('reject_not_rearmable')
+        return { kind: 'replant_as' }
+      const { view } = surface
+      return isViewerUnbound(code) && view.kind !== 'credentialed_or_unattested'
+        ? { kind: 'visitor', view }
+        : { kind: 'not_rearmable' }
+    }
     case 'oob':
-      if (code === 'trigger_is_actor' || code === 'oob_control_trigger_missing') {
-        if (rodeWebsocket(write)) return declined('write_not_http_replayable')
-        if ([write, ...surface.triggers].some(hasCallerAuthHeaders))
-          return declined('write_carries_caller_auth_headers')
-        return asPrincipalB('retrigger_as')
-      }
-      return declined('reject_not_rearmable')
+      return asksForPrincipalBTrigger(code)
+        ? { kind: 'retrigger_as', triggers: surface.triggers }
+        : { kind: 'not_rearmable' }
     default:
       return assertNever(surface, 'StoredSinkSurface')
+  }
+}
+
+/**
+ * Plan the host re-arm of an unconfirmed stored round (pure). The reject code is read first: a round no re-arm answers is
+ * never counted as one that lacks a committed write.
+ */
+export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
+  const { rejectCode, write, personas, surface } = input
+  if (rejectCode === null) return declined('round_confirmed')
+  const rearm = rearmOf(rejectCode, surface)
+  if (rearm.kind === 'not_rearmable') return declined('reject_not_rearmable')
+  if (write === null) return declined('no_host_minted_committed_write')
+  const asPrincipalB = (kind: 'render_as' | 'retrigger_as'): StoredSinkPlan => {
+    const viewers = tenantMatchedFirst(
+      write,
+      personas.filter(p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona),
+    )
+    return viewers.length === 0
+      ? declined('no_distinct_principal')
+      : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
+  }
+  switch (rearm.kind) {
+    case 'render_as':
+      // The kernel reads a stored write's HTTP status, and a WebSocket conversation has none: no render could confirm it.
+      return rodeWebsocket(write) ? declined('write_has_no_http_status') : asPrincipalB('render_as')
+    case 'replant_as':
+      return guardedReplantPlan(write, personas)
+    case 'visitor':
+      return visitorPlan(write, personas, rearm.view)
+    case 'retrigger_as':
+      if (rodeWebsocket(write)) return declined('write_not_http_replayable')
+      return [write, ...rearm.triggers].some(hasCallerAuthHeaders)
+        ? declined('write_carries_caller_auth_headers')
+        : asPrincipalB('retrigger_as')
+    default:
+      return assertNever(rearm, 'StoredSinkRearm')
   }
 }
 

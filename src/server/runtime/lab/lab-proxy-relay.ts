@@ -306,6 +306,20 @@ type ReadinessProbe =
   | { readonly kind: 'mysql_family'; readonly engine: 'mysql' | 'mariadb' }
   | { readonly kind: 'tcp_connect' }
 
+/**
+ * `ping` needs no login. `mongosh` is the shell of current images, `mongo` that of images before 5.0.
+ * - It dials the container's own name: while the image creates its root user, a temporary server answers on loopback only.
+ * - The shell takes about 170 MB of the database's own memory limit: it starts only once the port accepts, and offers itself
+ *   to the kernel's OOM killer first. `/dev/tcp` needs bash, which the image's own entrypoint runs on.
+ */
+const MONGO_PING_SCRIPT = [
+  'set -e; host="$(hostname)"',
+  '(: <>"/dev/tcp/$host/$1")',
+  'echo 1000 >/proc/self/oom_score_adj',
+  'bin=mongosh; command -v "$bin" >/dev/null || bin=mongo',
+  'exec "$bin" --quiet --norc --host "$host" --port "$1" --eval "db.adminCommand({ ping: 1 })"',
+].join('\n')
+
 function readinessProbeOf(kind: LabDatabaseKind | null, port: number): ReadinessProbe {
   switch (kind) {
     case 'postgres':
@@ -316,8 +330,13 @@ function readinessProbeOf(kind: LabDatabaseKind | null, port: number): Readiness
       return { kind: 'mysql_family', engine: kind }
     case 'redis':
       return { kind: 'argv', argv: ['redis-cli', '-h', '127.0.0.1', '-p', String(port), 'ping'] }
-    default:
+    case 'mongo':
+      return { kind: 'argv', argv: ['bash', '-c', MONGO_PING_SCRIPT, 'bash', String(port)] }
+    case 'sqlite':
+    case null:
       return { kind: 'tcp_connect' }
+    default:
+      return assertNever(kind)
   }
 }
 

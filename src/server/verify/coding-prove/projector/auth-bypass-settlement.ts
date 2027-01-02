@@ -26,8 +26,8 @@ import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { proveCausalRunLedger, universeStampOf } from '../prove-prior-run-grants.ts'
 import { priorRunPersonasOf } from '../prove-prior-run-personas.ts'
-import { withSettledProbe } from '../prove-receipt-probe.ts'
 import type { ProofRoundEnvelope, SealedRoundFact } from '../prove-round-envelope.ts'
+import { adjudicateRoundProbe } from '../prove-round-probe.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -279,6 +279,7 @@ export function settleAuthBypassRound(
         'the bypassing request inside kovo.probe(fn).',
       FAILED_STAGE,
     )
+  if (target.kind === 'selected') adjudicateRoundProbe(state, target.target, state.exchanges)
   const taggedIds = (tag: string | undefined): readonly string[] =>
     recorded.filter(e => e.roleTag === tag).map(e => e.exchangeId)
   const tagged = taggedIds('probe')
@@ -361,11 +362,9 @@ export function settleAuthBypassRound(
     })),
   )
   const exchangeIds = cited.kind === 'over_cap' ? [...anchors] : [...cited.exchangeIds]
-  return withSettledProbe(
-    confirmedSettlement(verdict, pathTemplate, 'kernel_confirmed', {
-      oracle: AUTH_BYPASS_ORACLE,
-      exchangeIds,
-    }),
+  return confirmedSettlement(verdict, pathTemplate, 'kernel_confirmed', {
+    oracle: AUTH_BYPASS_ORACLE,
+    exchangeIds,
     probeExchangeId,
-  )
+  })
 }

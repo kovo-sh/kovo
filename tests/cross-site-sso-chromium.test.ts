@@ -43,6 +43,7 @@ import {
   runBearerScript,
   SESSION,
 } from './helpers/cross-site-sso-bearer.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const CLIENT_SECRET = 'confidential-client-secret-0123456789'
 
@@ -199,7 +200,7 @@ function hostFor(app: App) {
   }
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
@@ -232,7 +233,11 @@ function hostFor(app: App) {
         body: await res.text(),
         headerCustody: { locationCount, headerTruncated: false },
         // Wire-request custody (production: `live-egress.ts`): the header names this transport added on the wire.
-        ...responseWireRequestAttestationOf(req.headers ?? {}, {}, { reqHeaders: headers }),
+        ...responseWireRequestAttestationOf(
+          req.headers ?? {},
+          {},
+          { reqHeaders: sentHeadersOf(headers) },
+        ),
       }
     },
   })
@@ -524,6 +529,9 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
     // The broker saw the token in an answer of this run: no callback artifact was presented as a bearer.
     assert.equal(out.admitted, 0)
     assert.ok(out.counters.includes('coding_prove.browser_sso.derived_credential_confirmed'))
+    // The finding names the redemption (`POST /oauth/exchange`), never the profile read it unlocked.
+    assert.equal(out.result.probeMethod, 'POST')
+    assert.equal(out.result.pathTemplate, '/oauth/exchange')
   })
 
   test('3A clean twin: a registered callback origin never hands the token cross-site (0 FP)', async t => {

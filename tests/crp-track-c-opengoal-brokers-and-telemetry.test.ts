@@ -167,7 +167,7 @@ const verdictOf = (
   !r.ok
     ? { confirmed: false, reasonCode: r.code, obligationUnsat: r }
     : holds
-      ? { confirmed: true, reasonCode: 'kernel_confirmed', receipt: { oracle: 'synthetic' } }
+      ? { confirmed: true, reasonCode: 'kernel_confirmed', receipt: { decidingExchangeId: 'x1' } }
       : { confirmed: false, reasonCode: 'claim_not_held' }
 
 async function settle(round: Round, judge: () => Promise<RoundExecutionResult>) {

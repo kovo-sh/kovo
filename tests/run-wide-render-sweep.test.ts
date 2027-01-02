@@ -127,7 +127,6 @@ async function appA(t: TestContext, opts: AppOptions) {
       forRound: () => ({
         openLivePage: unexpectedRuntimeLivePage,
         visitPage,
-        runSession: () => Promise.reject(new Error('no session is driven')),
       }),
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
       crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },

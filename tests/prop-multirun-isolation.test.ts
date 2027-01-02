@@ -28,6 +28,7 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
 import { ok } from '../src/server/core/fx/result.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -158,7 +159,6 @@ function makeScopedGrant(origin: string, runId: string, scopeRevision: number, m
       targetOrigins: [origin],
       authOrigins: [],
       assetOrigins: [],
-      routeDenylist: [],
     },
     canRead: o => o === origin,
     audit: () => undefined,
@@ -1064,7 +1064,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
         pathAndQuery: httpRes.pathAndQuery,
         status: httpRes.status,
         mediaType: httpRes.mediaType,
-        reqHeaders: httpRes.reqHeaders,
+        reqHeaders: sentHeaderFields(httpRes.reqHeaders),
         respHeaders: httpRes.respHeaders,
         body: httpRes.body,
         extent: 'whole',

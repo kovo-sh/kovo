@@ -37,7 +37,7 @@ const Answer = words({
 })
 const held = { review: live<EarlyReview>('sealed'), recordedBy: oneOf(RecordedBy) }
 
-export const Early = states({
+export const Early = states('orchestration.early-review.Early', {
   /** The lead has no early review. */
   None: {},
   /** Its case is paid, and the reviewer is being asked for. */
@@ -53,7 +53,7 @@ export const Early = states({
 export type Early = AnyOf<typeof Early>
 type Held = Exclude<Early, { kind: 'None' | 'Starting' }>
 
-export const On = events({
+export const On = events('orchestration.early-review.On', {
   Paid: {},
   NotStarted: {},
   Started: { review: live<EarlyReview>('sealed') },

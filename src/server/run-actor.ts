@@ -20,7 +20,7 @@
  * C15 split: this file is the backward-compatible facade. The FSM + shared contracts live in
  * `orchestration/run-actor-types.ts`, the `TaskSupervisor` / rejection guard in
  * `orchestration/run-actor-state.ts` and the stateless run helpers in `orchestration/run-actor-helpers.ts`; every
- * public symbol is re-exported here unchanged. `RunActor` and `RunTier3ApprovalCoordinator` stay here.
+ * public symbol is re-exported here unchanged. `RunActor` stays here.
  */
 import { findings } from './storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
@@ -28,6 +28,7 @@ import { RunContext, type RunDrainReport, type RunResourceRegistration } from '.
 import { sendAsHolder } from './assignment-claim.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run, Store } from './store.ts'
+import { workerSubjectOf } from '../shared/worker-subject.ts'
 import { TaskSupervisor } from './orchestration/run-actor-state.ts'
 import {
   canTransition,
@@ -41,7 +42,6 @@ import {
   type SpawnTaskOptions,
   type SupervisedTask,
   type TerminalRunActorState,
-  type Tier3ApprovalCoordinatorHost,
 } from './orchestration/run-actor-types.ts'
 
 export {
@@ -62,7 +62,6 @@ export type {
   SupervisedTask,
   TaskDrainResult,
   TerminalRunActorState,
-  Tier3ApprovalCoordinatorHost,
   TrackedActiveRunChecks,
 } from './orchestration/run-actor-types.ts'
 export {
@@ -325,17 +324,18 @@ export function recordVerificationOrRetestFailure(
       assignmentId: claimed.id,
       attempt: nextAttempt,
     })
-    if (isVerification && claimed.stepId) {
+    const subject = workerSubjectOf(claimed)
+    if (isVerification && subject.kind === 'stored_proof') {
       const latestRun = storage.run(run.id)
       const rows = storage.db.select().from(findings).where(and(
         eq(findings.runId, run.id),
         eq(findings.goalRevision, claimed.goalRevision),
-        eq(findings.replaySpecId, claimed.stepId),
+        eq(findings.replaySpecId, subject.replaySpecId),
       )).all()
       for (const row of rows) {
         if (row.finding.status !== 'pending') continue
         storage.updateProposedFinding(latestRun, row.id, {
-          replaySpecId: claimed.stepId,
+          replaySpecId: subject.replaySpecId,
           verificationTier: null,
           finding: {
             status: 'inconclusive',
@@ -369,51 +369,5 @@ export async function drainTimedOutRunActor(
     resourcesDisposed: 0,
     resourceErrors: [],
     durationMs: drain.durationMs,
-  }
-}
-
-/**
- * Ends the workers that an older Kovo left waiting for an approval. Nothing asks for one any more, so no live job waits:
- * each such worker goes on or ends as its stored request was decided, canceled or ran out of time.
- */
-export class RunTier3ApprovalCoordinator {
-  private readonly host: Tier3ApprovalCoordinatorHost
-
-  constructor(host: Tier3ApprovalCoordinatorHost) {
-    this.host = host
-  }
-
-  private releaseParkedWaiter(worker: Assignment): void {
-    try {
-      this.host.storage.transaction(
-        () => {
-          const current = this.host.storage.worker(worker.id)
-          if (current.status !== 'waiting_approval') return
-          if (current.phase === 'verification' || current.phase === 'retest') {
-            this.host.storage.sendWorker(current.id, OnWorker.PutBack(), {
-              approvalParkedAt: null,
-              outcome: null,
-            })
-            return
-          }
-          this.host.storage.sendWorker(current.id, OnWorker.Cancel(), {
-            approvalParkedAt: null,
-            outcome: 'Reconciled parked worker (no approval request).',
-          })
-        },
-        { behavior: 'immediate' },
-      )
-    } catch {
-      /* worker or run may already be terminal or removed */
-    }
-    this.host.active.remove(worker.id)
-    this.host.scheduleWake()
-  }
-
-  /** Nothing asks an operator any more, so a worker that waits for an approval (an older database) waits for nobody. */
-  reconcileSettledApprovalWorkers(run: Run): void {
-    for (const worker of this.host.storage.workerList(run.id)) {
-      if (worker.status === 'waiting_approval' && !this.host.active.has(worker.id)) this.releaseParkedWaiter(worker)
-    }
   }
 }

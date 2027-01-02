@@ -59,7 +59,7 @@ import {
 } from '../../prove-terminal-evidence.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { type FieldScopeClaimGapFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
-import { withSettledProbe } from '../../prove-receipt-probe.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { roundMembershipDecoys } from '../../prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from '../../oracle-spec-registry.ts'
@@ -95,7 +95,10 @@ export const settle: ProjectorSettle<FieldScopeEvidence> = ctx =>
 
 function settleFieldScope(ctx: ProjectorSettlementContext): RoundExecutionResult {
   const round = fieldScopeRoundOf(ctx)
-  return round.kind === 'settled' ? round.result : round.judge()
+  if (round.kind === 'settled') return round.result
+  const { state } = ctx
+  adjudicateRoundProbe(state, round.anonProbe, state.exchanges)
+  return round.judge()
 }
 
 /**
@@ -388,7 +391,7 @@ function membershipRoundOf(
         verdict.reason,
         ORACLE,
       )
-    const settledRound = confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+    return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
       oracle: verdict.oracleId,
       mechanism: verdict.mechanism,
       vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
@@ -398,8 +401,8 @@ function membershipRoundOf(
         m2.mintExchangeId,
         ...[b0, t1, f1, f2, t2, b1].map(ex => ex.exchangeId),
       ],
+      probeExchangeId: t1.exchangeId,
     })
-    return withSettledProbe(settledRound, t1.exchangeId)
   }
   return { kind: 'armed', anonProbe: t1, judge }
 }
@@ -582,6 +585,7 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
       mechanism: verdict.mechanism,
       vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
       evidence: verdict.evidence,
+      decidingExchangeId: probe.exchangeId,
       exchangeIds: [priv.exchangeId, ...verdict.evidence.maskExchangeIds, probe.exchangeId],
     })
   }

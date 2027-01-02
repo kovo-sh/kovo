@@ -1,9 +1,7 @@
 /**
- * ONE confirmed-finding identity for every confirmation path: `FindingSink.confirm` (kernel / matrix / script proofs)
- * and the replay-confirmation binding (`bindConfirmedFindingIdentity`). Both resolve the protocol opId through
- * {@link resolveConfirmedOpId} and hash through {@link confirmedFindingFingerprint}, so a multiplexed operation
- * (`POST /graphql#gql:mutation:x`, Server Action, JSON-RPC method) keys identically on both paths and distinct
- * operations sharing one URL never collapse into one fingerprint / dedup bucket. REST opIds are dropped, so REST
+ * ONE confirmed-finding identity for every confirmation: `FindingSink.confirm` resolves the protocol opId through
+ * {@link resolveConfirmedOpId} and hashes through {@link confirmedFindingFingerprint}, so distinct operations
+ * (`POST /graphql#gql:mutation:x`, Server Action, JSON-RPC method) sharing one URL never collapse into one fingerprint / dedup bucket. REST opIds are dropped, so REST
  * fingerprints stay byte-identical to the legacy `(origin, cwe, category, endpoint, method)` key, extended only by a
  * host-attested mutated input ({@link MutationIdentity}), so two injectable parameters of one route stay two findings,
  * and by the pairs that chose the handler (`confirmedDispatchOf`), so two actions of one script do too.

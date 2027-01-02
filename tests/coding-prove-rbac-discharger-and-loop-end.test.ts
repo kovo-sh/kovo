@@ -91,7 +91,11 @@ describe('G5: the loop end a rejected round carries', () => {
   })
 
   it('a confirmed round carries no loop end', () => {
-    const confirmed: RoundExecutionResult = { confirmed: true, reasonCode: 'kernel_confirmed' }
+    const confirmed: RoundExecutionResult = {
+      confirmed: true,
+      reasonCode: 'kernel_confirmed',
+      receipt: { decidingExchangeId: 'x1' },
+    }
     assert.equal(withTacticLoopEnd(confirmed, { end: { kind: 'qed' }, discharged: [] }), confirmed)
   })
 })

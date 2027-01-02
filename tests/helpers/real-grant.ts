@@ -63,6 +63,8 @@ export type RealPersona = {
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
+  /** The markers the operator planted in this account's data; none when absent. */
+  readonly canaryMarkers?: readonly string[]
 } & (
   | { readonly authKind: 'cookie' | 'bearer'; readonly secret: string }
   | { readonly authKind: 'header'; readonly headerName: string; readonly secret: string }
@@ -119,6 +121,7 @@ function register(
   const input = createPersona.parse({
     ...{ requestId: randomUUID(), projectId, handle, roleLabel, privilege },
     ...{ tenantRef, originAllowlist: persona.origins ?? origins, authKind: persona.authKind },
+    ...(persona.canaryMarkers ? { canaryMarkers: [...persona.canaryMarkers] } : {}),
     ...(persona.authKind === 'header' ? { headerName: persona.headerName } : {}),
     ...(persona.authKind === 'login'
       ? {
@@ -159,7 +162,10 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
   const ended = new AbortController()
   const canaryBroker = new CanaryBroker({ storage: store })
   // Real TLS to an app of a test never has a certificate that this computer trusts.
-  const broker = new RequestBroker({ storage: store, canaryBroker, rejectUnauthorized: false })
+  const broker = new RequestBroker({
+    ...{ storage: store, canaryBroker, rejectUnauthorized: false },
+    originBudgetBreaker: {}, // as `createBroker` of the product sets it
+  })
   t.after(async () => {
     ended.abort()
     await broker.closeTransport()

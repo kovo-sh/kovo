@@ -11,7 +11,9 @@
 import { channel } from 'node:diagnostics_channel'
 import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
 import { assertNever } from '../../../../shared/run-status.ts'
+import { isErr, tryResultAsync, unwrapOr } from '../../../core/fx/result.ts'
 import {
   resolveWorkerDockerHost,
   workerDockerCliEnv,
@@ -112,11 +114,70 @@ export async function imagesForGuest(
       cachedImages.push(image)
     } catch (err) {
       signal.throwIfAborted()
-      cachedImageNotStaged.publish({ by: 1, image, detail: errorText(err) })
+      reportCachedImageNotStaged(image, errorText(err))
     }
   }
   return { images, cachedImages }
 }
+
+/** The image id the host's engine has for each ref of a stack; `absent` for a cached one it lacks. */
+export type HostImageIds = ReadonlyMap<string, string>
+
+/** Engines spell an id with and without its algorithm. */
+const imageIdOf = (printed: string): string =>
+  z.hash('sha256').parse(printed.trim().replace('sha256:', ''))
+
+/** The id of `image`; rejects when the host's engine has no such image, or does not answer. */
+async function hostImageId(
+  image: string,
+  hostEnv: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string> {
+  const argv = ['image', 'inspect', '--format', '{{.ID}}', image]
+  assertSandboxRuleArgv(argv, 'lab')
+  return imageIdOf(await engineCli(argv, hostEnv, signal))
+}
+
+/** Ask the host's engine for the id of every image of a stack; rejects when one the stack needs has none. */
+export async function hostImageIds(
+  { images, cachedImages }: RunImages,
+  hostEnv: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<HostImageIds> {
+  const needed = new Set(images)
+  const rows = [...new Set([...needed, ...cachedImages])].map(async image => {
+    const ask = () => hostImageId(image, hostEnv, signal)
+    if (needed.has(image)) return [image, await ask()] as const
+    return [image, unwrapOr(await tryResultAsync(ask, errorText), 'absent')] as const
+  })
+  const ids = new Map(await Promise.all(rows))
+  signal.throwIfAborted()
+  return ids
+}
+
+/** Whether the host's engine still has every one of `ids`; rejects when it does not answer at all. */
+export async function hostHasImages(
+  ids: readonly string[],
+  hostEnv: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const asked = ids.map(id =>
+    tryResultAsync(() => hostImageId(`sha256:${id}`, hostEnv, signal), errorText),
+  )
+  const missing = (await Promise.all(asked)).some(isErr)
+  signal.throwIfAborted()
+  if (missing) {
+    // An engine that is down has no answer either: one that lists its images does.
+    const argv = ['image', 'ls', '--quiet']
+    assertSandboxRuleArgv(argv, 'lab')
+    await engineCli(argv, hostEnv, signal)
+  }
+  return !missing
+}
+
+/** Say that the guest goes without the cached `image`. */
+export const reportCachedImageNotStaged = (image: string, detail: string): void =>
+  cachedImageNotStaged.publish({ by: 1, image, detail })
 
 /** The guest's own ref of every staged image, by the ref the host's engine knows it under. */
 export type GuestImages = ReadonlyMap<string, string>
@@ -142,6 +203,9 @@ function loadedImage(output: string, image: string): string {
   assertSafeLabImageReference(ref, 'guest')
   return ref
 }
+
+/** Where a capture's guest had its images from: loaded into it one by one, or already on the disk it started from. */
+export type ImageSource = { readonly kind: 'loaded' } | { readonly kind: 'layer' }
 
 /** What moving one image into the guest cost. It never names the image: that can name a customer's app. */
 export interface ImageStage {
@@ -176,7 +240,7 @@ export async function stageImagesIntoGuest(input: {
       } catch (err) {
         signal.throwIfAborted()
         if (needed.has(image)) throw err
-        cachedImageNotStaged.publish({ by: 1, image, detail: errorText(err) })
+        reportCachedImageNotStaged(image, errorText(err))
         continue
       }
       const saveMs = clock.lap()

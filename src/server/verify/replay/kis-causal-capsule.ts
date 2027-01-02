@@ -112,20 +112,6 @@ const isPremise = (v: unknown): boolean =>
   isStr(v.bIn) &&
   isStr(v.bProbe) &&
   isStrList(v.restorativeWrites)
-const isRestore = (v: unknown): boolean =>
-  isRec(v) &&
-  (v.kind === 'closed' ||
-    v.kind === 'held_open' ||
-    (v.kind === 'quarantined' && (v.by === 'custody_anchor' || v.by === 'persona')))
-const isToggle = (v: unknown): boolean =>
-  isRec(v) &&
-  isStr(v.enforcedBefore) &&
-  isStr(v.toggleOff) &&
-  isStr(v.relaxed) &&
-  isStr(v.toggleOn) &&
-  isStr(v.enforcedAfter) &&
-  isStrList(v.otherWrites) &&
-  isRestore(v.restore)
 const isAnonControl = (v: unknown): boolean => isRec(v) && v.kind === 'anon_denied' && isStr(v.ctrl)
 
 function isIntraControl(v: unknown): boolean {
@@ -146,8 +132,6 @@ function isIntraControl(v: unknown): boolean {
         isTenancy(d.tenancy)
       )
     }
-    case 'policy_toggle_diff':
-      return isToggle(v.toggle)
     case 'same_request_withheld':
       return isStr(v.served) && isStr(v.withheld) && isTenancy(v.tenancy)
     case 'unrecognized':
@@ -463,28 +447,6 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isDisclosure(v.disclosure) &&
         isSealedProberIdentity(v.proberIdentity)
       )
-    case 'stream_wire_event':
-      return v.kind === 'async_poll'
-        ? isStr(v.carrier) &&
-            isBoundary(v.boundary) &&
-            isEffect(v.effect) &&
-            Array.isArray(v.absences) &&
-            v.absences.every(
-              a =>
-                isKinded(a, 'ws_frame', 'sse_event', 'aux_mail') &&
-                isRec(a) &&
-                isStr(a.carrier) &&
-                isStr(a.termination),
-            )
-        : v.kind === 'event_plane' &&
-            isStr(v.carrier) &&
-            isStr(v.victimWrite) &&
-            isRec(v.entitlement) &&
-            isStr(v.entitlement.ownerRead) &&
-            isStr(v.entitlement.actorRead) &&
-            isRec(v.event) &&
-            isRec(v.event.canary) &&
-            isStr(v.event.canary.value)
     case 'browser_exec': {
       const delivery =
         (v.delivery === 'direct_navigation' ||
@@ -588,8 +550,6 @@ const boundaryControls = (b: Boundary): readonly string[] => {
       return [c.ctrl, c.peerOwn]
     case 'capability_dominance':
       return [c.dominance.denied]
-    case 'policy_toggle_diff':
-      return [c.toggle.enforcedBefore, c.toggle.enforcedAfter]
     case 'same_request_withheld':
       return [c.withheld]
     default:
@@ -647,8 +607,6 @@ export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[
       ]
     case 'sensitive_disclosure':
       return secretMints(c.disclosure)
-    case 'stream_wire_event':
-      return c.kind === 'async_poll' ? effectMints(c.effect) : host(c.event.canary.value)
     case 'browser_exec':
       return host(c.sinkCustody.mint.nonce)
     case 'oob_custody': {
@@ -729,14 +687,6 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
       )
     case 'browser_exec':
       return claims(c.probe, null, [c.controlTwin])
-    case 'stream_wire_event':
-      return c.kind === 'async_poll'
-        ? claims(
-            c.carrier,
-            c.boundary.probe,
-            c.absences.map(a => a.carrier),
-          )
-        : claims(c.carrier, c.victimWrite, [])
     case 'oob_custody':
       return claims(c.probe, c.window.kind === 'stored_trigger' ? c.window.trigger : null, [])
     case 'blind_exec':

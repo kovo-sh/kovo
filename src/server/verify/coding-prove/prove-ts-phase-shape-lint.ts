@@ -8,6 +8,7 @@
  * be a named one.
  */
 import type ts from 'typescript-v6'
+import { AFTER_PROBE, ONE_CONTROL, ONE_PROBE } from './prove-sdk-misuse-hints.ts'
 import { blockOptionErrorOf } from './prove-ts-block-options-lint.ts'
 import { compiler } from './ts-compiler.ts'
 
@@ -23,9 +24,13 @@ export interface PhaseShapeFacts {
   readonly failsRound: (n: ts.Node) => boolean
 }
 
+/** What a refused block got wrong: its place among the blocks, or the options it was handed. */
+export type PhaseShapeFault = 'order' | 'options'
+
 export interface PhaseShapeError {
   readonly call: ts.CallExpression
   readonly message: string
+  readonly fault: PhaseShapeFault
 }
 
 type Phase = 'control' | 'probe'
@@ -38,13 +43,13 @@ interface PhaseCall {
 }
 
 const SECOND_PROBE =
-  'kovo.probe: a script proves one probe: call kovo.probe once (keep a single kovo.probe(fn), and prove another ' +
-  'request in its own kovo-run --prove)'
+  `kovo.probe: ${ONE_PROBE} (keep a single kovo.probe(fn), and prove another ` +
+  'request in its own kovo-run)'
 const SECOND_CONTROL =
-  'kovo.control: the unnamed control already ran: a script has one (keep a single kovo.control(fn), or fill distinct ' +
+  `kovo.control: ${ONE_CONTROL} (keep a single kovo.control(fn), or fill distinct ` +
   "slots by name: kovo.control('baseline', fn))"
 const CONTROL_AFTER_PROBE =
-  'kovo.control: ran after kovo.probe: the order is setup, control, probe (move kovo.control(fn) above kovo.probe; to ' +
+  `kovo.control: ${AFTER_PROBE} (move kovo.control(fn) above kovo.probe; to ` +
   "read state after the probe use kovo.probe(fn, { observe }) or kovo.control('afterRead', fn))"
 
 /** The SDK block `call` runs (a named control is one too). */
@@ -108,8 +113,10 @@ export function phaseShapeErrorsOf(
   const add = (call: ts.CallExpression): void => {
     const block = blockOf(facts, call)
     if (block === null || facts.awaitOf(call) === null) return
-    const message = orderErrorOf(block, call) ?? blockOptionErrorOf(block, call)
-    if (message !== null && facts.failsRound(call)) errors.push({ call, message })
+    const order = orderErrorOf(block, call)
+    const message = order ?? blockOptionErrorOf(block, call)
+    if (message === null || !facts.failsRound(call)) return
+    errors.push({ call, message, fault: order === null ? 'options' : 'order' })
   }
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) add(n)

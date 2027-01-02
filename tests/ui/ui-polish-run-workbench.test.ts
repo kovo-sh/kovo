@@ -17,7 +17,7 @@ import { buildRunModel, buildVerdict, normalizeRunDetail } from '../../src/compo
 import type { Detail } from '../../src/components/run/model.ts'
 import { RW, runBtn, runDdItem, runIconBtn } from '../../src/components/run/tw.ts'
 import {
-  CI_MULT, COMBOS, comboName, geometryOffenders, stressViewOffenders, useRunWorkbenchHarness,
+  CI_MULT, COMBOS, comboName, geometryOffenders, shot, stressViewOffenders, useRunWorkbenchHarness,
 } from '../helpers/run-workbench-harness.ts'
 import { startThreadCpuClock } from '../helpers/cpu-time.ts'
 
@@ -64,9 +64,9 @@ function fakeDetail(overrides: Record<string, unknown> = {}, run: Record<string,
       approvalPolicy: 'auto_review', approvedEndpointPatterns: [], approvedPersonaIds: [], roundNo: 1, budgetUsd: 25, budgetRequests: 0, spentUsd: 1,
       spentTokens: 1000, spentRequests: 10, turnsUsed: 2, maxRpsPerOrigin: 5, workerConcurrency: 6, workerMaxTurns: 150, dynamicStepBudget: null,
       multiTrialEnabled: true, phase0CompletedAt: null, reviewPlan: null, candidates, approved: ['asset-1'], authOrigins: [], assetOrigins: [],
-      environmentMode: 'prod_readonly', routeDenylist: [], createdAt, ...run,
+      createdAt, ...run,
     },
-    project: { id: 'proj-1', workspaceId: 'ws-1', tenantId: 'default', name: 'Demo', environment: 'public', seeds: ['https://app.example.test'], defaultScope: ['https://app.example.test'], labConfig: null, sandboxWriteAllowlist: [], createdAt },
+    project: { id: 'proj-1', workspaceId: 'ws-1', tenantId: 'default', name: 'Demo', environment: 'public', seeds: ['https://app.example.test'], defaultScope: ['https://app.example.test'], labConfig: null, createdAt },
     personas: [], specs: [], threatModel: null, chainSteps: [], facts: [], graphEdges: [],
     assignments: [], approvals: [], exchangesSummary: [],
     coverageEntries: [], endpoints: [], endpointParams: [], openProofGaps: [],
@@ -257,6 +257,36 @@ describe('Run workbench rendered geometry (Playwright)', () => {
         assert.equal(rows.overlap, 0, `no overlapping cells at ${comboName(combo)}`)
         assert.ok(rows.grouped, 'stress request counts render grouped')
         assert.ok(rows.pings <= 2, `at most two live pings, got ${rows.pings}`)
+      } finally {
+        await ctx.close()
+      }
+    }
+  })
+
+  it('two queued Verify Fix workers share one "Unplanned" group by plan step', { timeout: 60_000 * CI_MULT }, async t => {
+    const seeded = h.seeded
+    if (h.skip || !seeded) { t.skip(h.skip ?? 'not seeded'); return }
+    h.withDb(db => {
+      const insert = db.prepare(
+        `INSERT INTO assignments (id, run_id, step_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
+           source_origins, title, objective, created_at) VALUES (?, ?, ?, 'retest', 'queued', 1, 1, ?, '[]', '[]', ?, 'Retest', ?)`,
+      )
+      for (const i of [0, 1]) {
+        const [id, title] = [`w-retest-${i}`, `Verify Fix ${i}`]
+        insert.run(id, seeded.emptyRunId, seeded.findingIds[i]!, `s-retest-${i}`, title, Date.now() + i)
+      }
+    })
+    for (const combo of [COMBOS[0]!, COMBOS[3]!]) {
+      const { page, ctx } = await open(combo, `/runs/${seeded.emptyRunId}?view=workflow`)
+      try {
+        const list = page.getByRole('region', { name: 'Worker list' })
+        await list.locator('[data-id="w-retest-1"]').waitFor({ state: 'visible' })
+        await page.keyboard.press('Shift+G')
+        await list.getByText('Unplanned', { exact: true }).first().waitFor({ state: 'visible' })
+        assert.equal(await list.getByText('Unplanned', { exact: true }).count(), 1, 'one group, not one per finding')
+        assert.equal(await list.locator('[data-id^="w-retest-"]').count(), 2, 'both workers stay listed')
+        await shot(page, `workers-by-plan-step__${comboName(combo)}`)
+        assert.deepEqual(await geometryOffenders(page, false), [], comboName(combo))
       } finally {
         await ctx.close()
       }

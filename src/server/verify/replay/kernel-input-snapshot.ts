@@ -22,6 +22,7 @@ import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { claimHeldBy } from './kis-oracle-claim.ts'
 import { KIS_ARM_IDENTITY_SCHEMA_VERSION, kisArmIdentitySchemaOf } from './kis-arm-identity.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith, sanitizeKisArmsWith } from './kis-sanitize.ts'
@@ -97,6 +98,7 @@ import {
   type KisUnfetchedListingPlane,
   type UnfetchedListing,
 } from './kis-unfetched-listing-codec.ts'
+import type { CrossSiteRedirect } from './kis-cross-site-redirect-codec.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
 import {
@@ -297,6 +299,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly zeroMutationPostReads?: readonly SealedZeroMutationPostRead[]
   /** The prober's parent listing the host left unread (`kis-unfetched-listing-codec.ts`); absent: none, or an older capsule. */
   readonly unfetchedListing?: UnfetchedListing
+  /** The open redirect of a cross-site host-gap capsule (`kis-cross-site-redirect-codec.ts`); absent on every other one. */
+  readonly crossSiteRedirect?: CrossSiteRedirect
   /** Every claim a host-gap capsule seals, when several (`kis-sealed-claims-codec.ts`); absent: its `oracle` alone. */
   readonly sealedClaims?: readonly string[]
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
@@ -376,11 +380,12 @@ export type KernelInputSnapshotV1 =
   | NoScenario<KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisCausalSnapshotV3>
 /**
  * The oracle identity a capsule's gates, refutation, confirmation and lead speak for: a causal capsule's causal family
- * (every causal family persists under the one `causal_authz` tag), else the persisted oracle. The one reader: an
- * oracle-scoped check keyed on the raw `oracle` tag silently skips every causal capsule of that family.
+ * (every causal family persists under the one `causal_authz` tag), else the claim its persisted oracle holds
+ * (`claimHeldBy`: an AuthZ core seals under its own name). The one reader: an oracle-scoped check keyed on the raw
+ * `oracle` tag skips every causal capsule of that family, and reads a core's claim as one about any accounts.
  */
 export const kisOracleIdentityOf = (s: KernelInputSnapshotV1): string =>
-  s.causal !== undefined ? s.causal.family : s.oracle
+  s.causal !== undefined ? s.causal.family : claimHeldBy(s.oracle)
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown
   ? T & { readonly scenario?: never; readonly custody?: never }
@@ -619,6 +624,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   }
   // Only a host-gap capsule seals several claims: a kernel judged every other one under its own oracle.
   if (v.sealedClaims !== undefined) return null
+  // Likewise an open cross-site redirect: no codec capsule holds one.
+  if (v.crossSiteRedirect !== undefined) return null
   // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null

@@ -47,6 +47,7 @@ import {
   requestBinaryPayloads,
 } from '../../boundary/transport/broker-wire-body.ts'
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
+import { type SentRequestHeaders, sentHeaderFields } from '../../core/http/header-planes.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { NO_CSRF_BOUND, personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
@@ -55,7 +56,10 @@ import {
   type LiveExchangeWallClock,
   liveExchangeWallClock,
 } from '../coding-prove/oob/custody-snapshot.ts'
-import { originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
+import {
+  originDispatchLedgerOf,
+  type RunHostOrder,
+} from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import { attestBinaryUpload } from '../coding-prove/support/binary-upload-attestation.ts'
 import {
@@ -98,6 +102,7 @@ interface BrokerProveHop {
   readonly grant: Pick<Grant, 'personas' | 'secrets'>
   readonly actorTenant: string | null
   readonly clock: LiveExchangeWallClock
+  readonly order: RunHostOrder
 }
 
 /**
@@ -144,6 +149,7 @@ export async function sendBrokerProveHop(hop: {
       grant: hop.grant,
       actorTenant: hop.actorTenant,
       clock,
+      order: dispatch.landed(),
     })
     if (dispatch.recorded(fact) === 'recorded_unadmitted') hop.onRecordedUnadmitted(fact)
     if (carriesWireBody(brokerRequest)) hop.onWireBodyRecorded(fact)
@@ -164,8 +170,9 @@ const carriesWireBody = (req: BrokerHttpRequest): boolean =>
  */
 function recordedRequestHeaders(
   req: BrokerHttpRequest,
-  outbound: Readonly<Record<string, string>>,
+  sentHeaders: SentRequestHeaders,
 ): Record<string, string> {
+  const outbound = sentHeaderFields(sentHeaders)
   const sent = new Set(Object.keys(outbound).map(k => k.toLowerCase()))
   const names = Object.keys(req.headers ?? {}).map(k => k.toLowerCase())
   const isRecordedAsSent = (name: string) =>
@@ -232,7 +239,8 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
       // As `live-egress.ts`: the answer as the wire spelled it, never its masked octets.
       { status: res.status, body: res.bodyTruncated ? '' : (wire?.body ?? projected) },
     ),
-    rawRequestBody: recordedRequestBody(hop.scriptRequest, res.reqHeaders) ?? null,
+    rawRequestBody:
+      recordedRequestBody(hop.scriptRequest, sentHeaderFields(res.reqHeaders)) ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: factHeaders,
     rawResponseBody: factBody,
@@ -242,6 +250,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     actorPrivilege: actor === null ? null : (hop.grant.personas?.get(actor)?.privilege ?? null),
     durationMs: res.durationMs,
     ...hop.clock,
+    ...hop.order,
     timestampMs: hop.clock.startedAt,
     ...responseEgressAttestationOf(res),
     // One stamp rule with the live seam: an anonymous hop's round jar is broker isolation, never an actor identity. A

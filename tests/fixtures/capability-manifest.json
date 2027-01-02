@@ -36,17 +36,14 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalPolicy",
           "audit",
           "canRead",
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
-        "tier3CoordinatorWired": true,
         "stateChangeLedgerWired": true
       }
     },
@@ -85,17 +82,14 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalPolicy",
           "audit",
           "canRead",
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
-        "tier3CoordinatorWired": true,
         "stateChangeLedgerWired": true
       }
     },
@@ -134,17 +128,14 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalPolicy",
           "audit",
           "canRead",
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
-        "tier3CoordinatorWired": true,
         "stateChangeLedgerWired": true
       }
     }

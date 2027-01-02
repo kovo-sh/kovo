@@ -77,6 +77,7 @@ import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
   reportPreflightRefusal,
+  rejectTelemetryOf,
   reportSeamVerdict,
   seamKernelSnapshotPort,
   seamVerdictPathOf,
@@ -219,6 +220,11 @@ function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEvent
   })
   return [...new Set(ids)]
 }
+
+/** The exchanges the deciding round of a confirmation cites (`[]`: a rejection, or a receipt that cites none). */
+const citedExchangesOf = (outcome: ProofScriptOutcome): readonly string[] => [
+  ...receiptExchangeIdsOf(confirmingRound(outcome)),
+]
 
 /** The run FindingSink's answer to one host-confirmed receipt: its finding id, or the structured refusal code. */
 type HostReceiptPersistence =
@@ -450,11 +456,21 @@ export function createSeamKernelPort(
           reasonCode: settled.reasonCode ?? null,
           failedStage: settled.failedStage ?? 'kernel_prove',
           findingId: settled.receiptId ?? null,
-          witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
+          reject: rejectTelemetryOf(settled),
         },
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-          : seamVerdictPathOf(settled, probeExchangeId, verdicts.kis),
+          : seamVerdictPathOf(
+              settled,
+              {
+                kind: 'kernel',
+                probeExchangeId,
+                proofExchanges: settled.confirmed
+                  ? citedExchangesOf(head!.outcome)
+                  : (decisive.hostGap?.claims.transcript ?? citedExchangesOf(outcome)),
+              },
+              verdicts.kis,
+            ),
         route,
       )
     for (const c of additional) reportAdditionalClaim(c)
@@ -511,9 +527,10 @@ export function createSeamKernelPort(
       'agent_prove',
       {
         ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
-        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
+        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null },
+        reject: rejectTelemetryOf(outcome),
       },
-      { kind: 'kernel', probeExchangeId },
+      { kind: 'kernel', probeExchangeId, proofExchanges: citedExchangesOf(outcome) },
       outcomeTargetRouteOf(factLog, outcome, probeExchangeId),
     )
   }
@@ -580,7 +597,7 @@ export function createSeamKernelPort(
   function persistProveArtifact(
     input: ProofScriptInput,
     findingId: string,
-    { receipt, settledClaim }: ProofScriptOutcome,
+    { receipt, settledClaim, antiForgeryWrites }: ProofScriptOutcome,
     artifacts: ProofArtifacts,
   ): PersistedProveArtifact | null {
     const persist = st.seam.swarmRuntime?.persistProveArtifact
@@ -595,6 +612,7 @@ export function createSeamKernelPort(
         personas,
         receipt,
         ...(settledClaim === undefined ? {} : { settledClaim }),
+        ...(antiForgeryWrites === undefined ? {} : { antiForgeryWrites }),
         createdAt: st.seam.hostRuntime.wallNow(),
       })
       const held = artifacts.get(findingId)
@@ -637,7 +655,7 @@ export function createSeamKernelPort(
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
       exchangeIds: allRoundIds(outcome, 'exchangeIds'),
       oobEventIds: allRoundIds(outcome, 'oobEventIds'),
-      target: hostReceiptTargetOf(confirmingRound(outcome), citedProbeOf(outcome, probeExchangeId)),
+      target: hostReceiptTargetOf(confirmingRound(outcome), probeExchangeId),
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'two_round',
       ...(input.parentReceiptIds?.length ? { parentReceiptIds: input.parentReceiptIds } : {}),
@@ -656,21 +674,6 @@ export function createSeamKernelPort(
       factLog === null ? { kind: 'unrecorded' } : hostReceiptMutationOf(receipt, factLog)
     publishHostConfirmedProof(st.runId, persisted.ref, artifact, mutation)
     return { ...outcome, receiptId, ...calibrationFieldOf(persisted.ref) }
-  }
-
-  /**
-   * P0-PROVE-HOST-PROBE-ATTRIBUTION defense in depth: a decisive probe the confirming receipt never cited (a baseline
-   * read of another route) never names the finding; it resolves within the receipt (its last cited exchange).
-   */
-  function citedProbeOf(
-    outcome: ProofScriptOutcome,
-    probeExchangeId: string | null,
-  ): string | null {
-    const cited = receiptExchangeIdsOf(confirmingRound(outcome))
-    if (probeExchangeId === null || cited.size === 0 || cited.has(probeExchangeId))
-      return probeExchangeId
-    st.bump('kernel.script_probe_outside_receipt')
-    return null
   }
 
   /**

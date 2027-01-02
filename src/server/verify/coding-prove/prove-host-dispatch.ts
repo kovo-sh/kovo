@@ -23,10 +23,10 @@ import {
 } from './choreography/anon-control.ts'
 import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
-import { resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
+import { chainAblationActorOf, hopMintHandlesOf, resolveProveWire } from './prove-chain-ablation.ts'
 import { PERSONA_RIDE, type HopRide, type JarAccountCustody } from './prove-auth-jar-account.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
+import { hopRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { committedHostHopOf } from './prove-host-hop.ts'
@@ -84,7 +84,6 @@ import {
 } from './prove-round-quiesce.ts'
 import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { hopPlantOf } from './prove-quiet-window.ts'
-import { hopMintHandlesOf } from './prove-hop-mint-handles.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
   dispatchPersonaOf,
@@ -191,37 +190,13 @@ async function sendPreparedHop(
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
-    let admission = await roundHopQuiesceOf(
+    const admission = await roundHopQuiesceOf(
       core,
       state,
       prepared.resolvedUrl.origin,
       prepared.signal,
       prepared.plant,
       prepared.dial,
-    )
-    // A chain value hop's ablation decoy is answered strictly before the real request reaches the transport. The real
-    // hop rides the decoy's LIVE admission: a throttled decoy may have yielded the round's hold and re-resolved it.
-    const authenticated = personaInfoOf(core, prepared.persona).authenticated
-    await sendChainDecoyFirst(
-      state,
-      core.targetOrigin,
-      { ...prepared, authenticated },
-      async d => {
-        // P5C: the decoy rides its hop's own dial; a forked twin's wire takes no extra hop.
-        if (prepared.dial.kind === 'fork' && prepared.dial.role !== 'probe')
-          return err({ kind: 'declined', reason: 'fork_scope_unsupported' })
-        // The hop's own `secrets` and `jarBearer` ride along: a decoy refused for its sign-in proves nothing.
-        const decoy: PreparedExchange = { ...prepared, ...d, wireArm: 'chain_ablation_decoy' }
-        const decoySent = await sendAdmittedExchange(core, state, decoy, admission).then(
-          ok,
-          (cause: unknown) => err(proveSendFailureOf(cause, 'http')),
-        )
-        if (isErr(decoySent)) return decoySent
-        admission = decoySent.value.admission
-        const ledger: PreparedExchange = { ...decoy, persona: d.ledgerActor }
-        return recordPreparedExchange(core, state, ledger, decoySent.value.sent)
-      },
-      (name, delta) => core.onCounter?.(name, delta),
     )
     postRead = await openPostReadBracket(core, state, prepared)
     sent = await sendPreparedExchange(core, state, prepared, admission)
@@ -230,13 +205,15 @@ async function sendPreparedHop(
   }
   const { ride } = prepared
   const persona =
-    ride.kind === 'jar'
-      ? ride.account.recordedAs(
-          state,
-          { ...prepared, ...recordedTargetOf(prepared.resolvedUrl) },
-          sent.res,
-        )
-      : prepared.persona
+    prepared.wireArm === 'chain_ablation_decoy'
+      ? chainAblationActorOf(prepared.persona, personaInfoOf(core, prepared.persona).authenticated)
+      : ride.kind === 'jar'
+        ? ride.account.recordedAs(
+            state,
+            { ...prepared, ...recordedTargetOf(prepared.resolvedUrl) },
+            sent.res,
+          )
+        : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
   if (isErr(recorded)) return recorded
   await sealDbBracketsOnArrival(core, state, prepared, recorded.value, postRead)
@@ -336,10 +313,9 @@ async function prepareHop(
   const headerFields = new Map<string, string>()
   for (const [k, v] of Object.entries(rawReq.headers ?? {}))
     headerFields.set(k, harmlessText(state, String(v)))
-  // An unauthenticated or jar hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
-  if (ride.kind === 'jar' || !personaInfoOf(core, persona).authenticated)
-    for (const [k, v] of anonTargetRoutingHeaders(core.personaMap.values(), headerFields.keys()))
-      headerFields.set(k, v)
+  // A hop that rides no vault frame carries the target-wide routing selector every persona's frame sends.
+  const routing = hopRoutingHeaders(core, persona, ride, rawReq.url, headerFields.keys())
+  for (const [k, v] of routing) headerFields.set(k, v)
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {
@@ -391,10 +367,6 @@ async function prepareHop(
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   // A `stepUpFactor` handle resolves on each leg instead, to the code valid when that leg is sent.
-  const carriesFactor = [...usedHandles].some(h => factors.has(h))
-  // The chain's ablation decoy would spend the one-time code first: a refused factor would pass for a refused value.
-  if (carriesFactor && [...usedHandles].some(h => state.mints.get(h)?.kind === 'chainValue'))
-    throw httpMisuse('a hop cannot carry both a stepUpFactor handle and a kovo.bindFromHop value')
   const check = () =>
     prepareHopSecrets(secretPlane, {
       ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
@@ -491,8 +463,7 @@ async function drawHopWire(
 
 /**
  * The wire leg of one prepared hop under its resolved quiesce admission (throttle deferrals paced, never failed). The
- * hop is the last user of `quiesce`: a throttle sleep may yield its hold (the token is then released), so a caller
- * sending a later hop on the same admission threads {@link sendAdmittedExchange}'s live admission instead.
+ * hop is the last user of `quiesce`: a throttle sleep may yield its hold (the token is then released).
  */
 export async function sendPreparedExchange(
   core: ProveHostCore,
@@ -500,16 +471,6 @@ export async function sendPreparedExchange(
   p: PreparedExchange,
   quiesce: ProveHopQuiesce,
 ): Promise<SentExchange> {
-  return (await sendAdmittedExchange(core, state, p, quiesce)).sent
-}
-
-/** {@link sendPreparedExchange} plus the admission the hop was finally answered on (re-resolved after a yield). */
-async function sendAdmittedExchange(
-  core: ProveHostCore,
-  state: RoundState,
-  p: PreparedExchange,
-  quiesce: ProveHopQuiesce,
-): Promise<{ readonly sent: SentExchange; readonly admission: ProveHopQuiesce }> {
   let sentOrder = 0
   let releases: readonly NonceRelease[] = []
   let admission = quiesce
@@ -586,7 +547,7 @@ async function sendAdmittedExchange(
   )
   if (p.secrets.kind === 'carried' && p.secrets.carriesFactor)
     core.onCounter?.(STEP_UP_FACTOR_DISPATCHED_COUNTER)
-  return { sent: { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }, admission }
+  return { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }
 }
 
 /**
@@ -748,7 +709,7 @@ async function sendHostControl(
  * One settlement-time anonymous send. The `absent` jar is released once answered: no absent-object control and no made-up
  * twin shares it.
  */
-async function sendAnonControl(
+export async function sendAnonControl(
   core: ProveHostCore,
   state: RoundState,
   req: ProveHttpRequest,

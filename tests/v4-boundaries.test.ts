@@ -5,7 +5,7 @@
  *   V4-B1: session-jar isolation, BVA, control/probe separation, scope revocation purge, zero leak
  *   V4-B2: authMutation (all 7 kinds) wire verification & dynamic redact() zero-leak
  *   V4-B3: mandatory ?_gcb= cache-buster enforcement & cache_differential isolation
- *   V4-B4: Tier-2 sandboxWriteAllowlist (safe POST vs DELETE/multipart/non-allowlist/destructive)
+ *   V4-B4: Tier-2 writes (safe lab POST vs DELETE/multipart/destructive)
  *   V4-B5: LabRunner refusals: compose sanitization, public projects, missing opt-in (live labs: `lab-boundary-docker.test.ts`)
  *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
  *   V4-B8: rce_proof schema rejects specs without verifier-minted nonces
@@ -24,20 +24,19 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { newProject } from '../src/domain.ts'
-import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
+import type { LabConfig as DomainLabConfig } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { Store } from '../src/server/store.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -77,7 +76,6 @@ function asBrokerRequest(req: V4BrokerHttpRequest): BrokerHttpRequest {
 }
 
 interface V4Grant extends Grant {
-  sandboxWriteAllowlist?: ApprovedEndpointPattern[]
   scopeRevision?: number
 }
 
@@ -136,7 +134,7 @@ function makeSignedJwt(header: Record<string, unknown>, payload: Record<string, 
   return `${h}.${p}.${sig}`
 }
 
-function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: string, tier: 0 | 1 | 2 | 3 = 2) {
+function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: string, tier: 1 | 2 | 3 = 2) {
   const storage = new Store(dir)
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
@@ -472,7 +470,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
         personaHandle: ex.personaHandle,
         status: ex.status,
         mediaType: ex.mediaType,
-        reqHeaders: ex.reqHeaders,
+        reqHeaders: sentHeaderFields(ex.reqHeaders),
         respHeaders: ex.respHeaders,
         body: ex.body,
         extent: 'whole',
@@ -719,7 +717,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
         personaHandle: ex.personaHandle,
         status: ex.status,
         mediaType: ex.mediaType,
-        reqHeaders: ex.reqHeaders,
+        reqHeaders: sentHeaderFields(ex.reqHeaders),
         respHeaders: ex.respHeaders,
         body: ex.body,
         extent: 'whole',
@@ -819,35 +817,6 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
     assert.equal(missingGcbSpec.success, false, 'cache_differential schema must reject specs without ?_gcb=')
 
     const reusedGcb = 'abcdef0123456789abcdef0123456789'
-    const reusedGcbSpec = declarativeReplaySpecSchema.safeParse({
-      version: 1,
-      kind: 'cache_differential',
-      origin: cacheServer.origin,
-      targetOrigin: cacheServer.origin,
-      title: 'Reused _gcb across control and probe',
-      category: 'misconfig-exposure',
-      cwe: 'CWE-444',
-      severity: 'high',
-      severityRationale: 'Unkeyed X-Forwarded-Host cached',
-      impact: 'Cache poisoning',
-      remediation: 'Vary or strip X-Forwarded-Host',
-      recheckInstructions: 'Replay with distinct _gcb',
-      controlPath: `/landing?_gcb=${reusedGcb}`,
-      probePath: `/landing?_gcb=${reusedGcb}`,
-      poisonHeaders: { 'X-Forwarded-Host': 'evil.invalid' },
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "hit", expected: "clean" }',
-    } as unknown)
-    if (reusedGcbSpec.success) {
-      const reusedResult = await verifyReplaySpec({
-        spec: reusedGcbSpec.data,
-        broker,
-        grant,
-        signal: AbortSignal.timeout(60_000),
-      })
-      assert.notEqual(reusedResult.verdict, 'confirmed', 'Reused _gcb across control & probe must never confirm')
-    } else {
-      assert.match(reusedGcbSpec.error.message, /_gcb|cache.?buster|distinct|unique/i)
-    }
 
     // Direct RequestBroker _gcb reuse rejection check
     await broker.executeHttp(asBrokerRequest({
@@ -874,13 +843,10 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
 })
 
 // ============================================================================
-// V4-B4: Tier-2 sandboxWriteAllowlist
+// V4-B4: Tier-2 writes
 // ============================================================================
 
-test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permits safe JSON/form/GraphQL/Next-Action POST, still blocks DELETE/multipart/non-allowlist/destructive', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b4-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-
+test('V4-B4 Tier-2 writes: a local lab gets safe JSON/form/GraphQL/Next-Action POSTs, never DELETE/PUT/PATCH/multipart/destructive; a public target gets none', async t => {
   const receivedPosts: Array<{ path: string; contentType: string; nextAction: string | undefined; body: string }> = []
   const server = await startLoopbackServer((req, res, body) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -894,58 +860,12 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
   })
   t.after(() => server.close())
 
-  // 1. Public project defaults sandbox_write_allowlist to [] in SQLite
-  const publicDir = join(dir, 'public-db')
-  mkdirSync(publicDir)
-  const publicStore = new Store(publicDir)
-  t.after(() => publicStore.close())
-  const parsedProj = newProject.safeParse({
-    requestId: randomUUID(),
-    name: 'Public Default Allowlist',
-    seeds: ['https://allowlist-test.example'],
-    environment: 'public',
-  })
-  assert.equal(parsedProj.success, true)
-  const { id: pubProjectId } = publicStore.createProject(parsedProj.data)
-  const allowCol = publicStore.client.prepare('SELECT sandbox_write_allowlist FROM projects WHERE id = ?').get(pubProjectId) as
-    | { sandbox_write_allowlist: string | null }
-    | undefined
-  assert.ok(allowCol !== undefined, 'projects table must expose sandbox_write_allowlist column (v4 schema M1)')
-  assert.deepEqual(JSON.parse(allowCol.sandbox_write_allowlist ?? 'null'), [], 'public project must default sandboxWriteAllowlist to []')
-
-  // 2. RequestBroker Tier-2 allowlist behavior
+  // 1. A local lab
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
 
-    // Without allowlist on Tier-2 (even with allowLocalLab: false style public grant or explicit empty allowlist):
-    const emptyAllowGrant = makeLabGrant(server.origin, {
-      tier: 2,
-      sandboxWriteAllowlist: [],
-    })
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: server.origin,
-        method: 'POST',
-        pathAndQuery: '/api/search',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: 'hello' }),
-      }, emptyAllowGrant, sig),
-      BrokerDenied,
-      'Tier-2 POST must be rejected when sandboxWriteAllowlist is []',
-    )
-
-    // With allowlist configured for /api/search, /graphql, and /actions:
-    const allowGrant = makeLabGrant(server.origin, {
-      tier: 2,
-      sandboxWriteAllowlist: [
-        { origin: server.origin, method: 'POST', pathPattern: '/api/search' },
-        { origin: server.origin, method: 'POST', pathPattern: '/graphql' },
-        { origin: server.origin, method: 'POST', pathPattern: '/actions*' },
-      ],
-    })
+    const labGrant = makeLabGrant(server.origin, { tier: 2 })
 
     // JSON POST -> allowed without HITL
     const jsonRes = await broker.executeHttp({
@@ -956,7 +876,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
       pathAndQuery: '/api/search',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: 'laptop' }),
-    }, allowGrant, sig)
+    }, labGrant, sig)
     assert.equal(jsonRes.status, 200)
 
     // Form-urlencoded POST -> allowed without HITL
@@ -968,7 +888,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
       pathAndQuery: '/api/search',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'q=laptop&page=1',
-    }, allowGrant, sig)
+    }, labGrant, sig)
     assert.equal(formRes.status, 200)
 
     // GraphQL POST -> allowed without HITL
@@ -980,7 +900,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
       pathAndQuery: '/graphql',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: '{ viewer { id } }' }),
-    }, allowGrant, sig)
+    }, labGrant, sig)
     assert.equal(gqlRes.status, 200)
 
     // Next-Action POST -> allowed without HITL
@@ -992,11 +912,11 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
       pathAndQuery: '/actions/search',
       headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Next-Action': '7f9a1234deadbeef' },
       body: JSON.stringify(['query']),
-    }, allowGrant, sig)
+    }, labGrant, sig)
     assert.equal(nextRes.status, 200)
     assert.equal(receivedPosts[3]?.nextAction, '7f9a1234deadbeef')
 
-    // Still blocks DELETE, multipartParts, non-allowlisted paths, path-traversal, prefix-bypass, PUT/PATCH, cross-origin, and destructive payloads at Tier 2
+    // Still blocks DELETE, multipartParts, PUT/PATCH and destructive payloads at Tier 2
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
@@ -1004,9 +924,9 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
         origin: server.origin,
         method: 'DELETE',
         pathAndQuery: '/api/search',
-      }, allowGrant, sig),
+      }, labGrant, sig),
       BrokerDenied,
-      'DELETE must remain blocked at Tier 2 even if path matches',
+      'DELETE must remain blocked at Tier 2',
     )
     await assert.rejects(
       broker.executeHttp({
@@ -1016,48 +936,9 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
         method: 'POST',
         pathAndQuery: '/api/search',
         multipartParts: [{ name: 'file', filename: 'a.txt', contentType: 'text/plain', content: 'hi' }],
-      }, allowGrant, sig),
+      }, labGrant, sig),
       BrokerDenied,
       'multipartParts must remain blocked at Tier 2',
-    )
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: server.origin,
-        method: 'POST',
-        pathAndQuery: '/api/admin/nuke',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true }),
-      }, allowGrant, sig),
-      BrokerDenied,
-      'Non-allowlisted POST path must remain blocked at Tier 2',
-    )
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: server.origin,
-        method: 'POST',
-        pathAndQuery: '/api/search/../admin/nuke',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true }),
-      }, allowGrant, sig),
-      BrokerDenied,
-      'Path traversal from allowlisted prefix must remain blocked at Tier 2',
-    )
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: server.origin,
-        method: 'POST',
-        pathAndQuery: '/api/search-admin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true }),
-      }, allowGrant, sig),
-      BrokerDenied,
-      'Prefix-bypass /api/search-admin must remain blocked when only /api/search is allowlisted',
     )
     await assert.rejects(
       broker.executeHttp({
@@ -1068,9 +949,9 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
         pathAndQuery: '/api/search',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ q: 'hello' }),
-      }, allowGrant, sig),
+      }, labGrant, sig),
       BrokerDenied,
-      'PUT must remain blocked when allowlist specifies POST',
+      'PUT must remain blocked at Tier 2',
     )
     await assert.rejects(
       broker.executeHttp({
@@ -1081,9 +962,9 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
         pathAndQuery: '/api/search',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ q: 'hello' }),
-      }, allowGrant, sig),
+      }, labGrant, sig),
       BrokerDenied,
-      'PATCH must remain blocked when allowlist specifies POST',
+      'PATCH must remain blocked at Tier 2',
     )
     await assert.rejects(
       broker.executeHttp({
@@ -1094,37 +975,13 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
         pathAndQuery: '/api/search',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ q: 'rm -rf / && DROP TABLE users' }),
-      }, allowGrant, sig),
+      }, labGrant, sig),
       BrokerDenied,
-      'Destructive payload must remain blocked at Tier 2 even on allowlisted POST',
-    )
-
-    // Cross-origin allowlist isolation: allowlist scoped to server.origin must NOT permit POST to server2.origin
-    const server2 = await startLoopbackServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
-    })
-    t.after(() => server2.close())
-    const multiOriginGrant = makeLabGrant(server.origin, {
-      tier: 2,
-      canRead: o => o === server.origin || o === server2.origin,
-      sandboxWriteAllowlist: [{ origin: server.origin, method: 'POST', pathPattern: '/api/search' }],
-    })
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: server2.origin,
-        method: 'POST',
-        pathAndQuery: '/api/search',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: 'cross-origin' }),
-      }, multiOriginGrant, sig),
-      BrokerDenied,
-      'sandboxWriteAllowlist scoped to server.origin must not permit POST to server2.origin',
+      'Destructive payload must remain blocked at Tier 2',
     )
   })
 
-  // 3. allowLocalLab: false staging check with sandboxWriteAllowlist
+  // 2. A target outside a local lab
   const stagingOrigin = 'https://staging.example.invalid'
   const stagingBroker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -1140,20 +997,9 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     maxRpsPerOrigin: 50,
     allowLocalLab: false,
     canRead: o => o === stagingOrigin,
-    sandboxWriteAllowlist: [{ origin: stagingOrigin, method: 'POST', pathPattern: '/api/search' }],
     audit: () => {},
   }
   const stagingSig = AbortSignal.timeout(30_000)
-  const stagingOk = await stagingBroker.executeHttp({
-    hopCustody: 'host_choreography',
-    egress: { plane: 'script_http', roundId: null },
-    origin: stagingOrigin,
-    method: 'POST',
-    pathAndQuery: '/api/search',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ q: 'staging' }),
-  }, stagingGrant, stagingSig)
-  assert.equal(stagingOk.status, 200, 'Tier-2 allowlisted POST must succeed on public/staging allowLocalLab: false')
   await assert.rejects(
     stagingBroker.executeHttp({
       hopCustody: 'host_choreography',
@@ -1165,7 +1011,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
       body: JSON.stringify({ q: 'staging' }),
     }, stagingGrant, stagingSig),
     BrokerDenied,
-    'Non-allowlisted POST on allowLocalLab: false must fail with BrokerDenied',
+    'a Tier-2 POST on allowLocalLab: false must fail with BrokerDenied',
   )
 })
 
@@ -1264,11 +1110,11 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     'Public project must reject iastEnabled: true',
   )
 
-  // 2. local-lab trace-id gating + ReplayVerifier isolation
+  // 2. local-lab trace-id gating
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const labDir = join(dir, 'lab-iast')
     mkdirSync(labDir)
-    const { storage, projectId, runId, assignmentId } = setupProjectAndRun(labDir, 'local-lab', benignServer.origin, 2)
+    const { storage, projectId } = setupProjectAndRun(labDir, 'local-lab', benignServer.origin, 2)
     t.after(() => storage.close())
 
     const personaSecret = 'PERSONA_IAST_SECRET_TOKEN_987654'
@@ -1282,7 +1128,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       secret: personaSecret,
       canaryMarkers: [],
     })
-    const personas = resolveRunPersonas(storage, projectId, [personaId])
     const telemetryDir = join(labDir, 'evidence', 'lab-telemetry')
     mkdirSync(telemetryDir, { recursive: true })
 
@@ -1328,72 +1173,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       canRead: o => o === 'https://public-trace.example.invalid',
     }), AbortSignal.timeout(15_000))
     assert.equal(publicSawTraceHeader, undefined, 'RequestBroker must omit/strip X-Kovo-Trace-Id on public (allowLocalLab: false) requests')
-
-    // 3. A forged /evidence/lab-telemetry/ file must NEVER cause ReplayVerifier to confirm
-    const forgedExchangeId = randomUUID()
-    writeFileSync(
-      join(telemetryDir, `${forgedExchangeId}.json`),
-      JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
-    )
-    const broker = new SealedRunBroker({ rejectUnauthorized: false })
-    const replayRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'sql_boolean_diff',
-        origin: benignServer.origin,
-        targetOrigin: benignServer.origin,
-        title: 'Benign endpoint with forged IAST telemetry',
-        category: 'injection-input',
-        cwe: 'CWE-89',
-        severity: 'high',
-        severityRationale: 'Test ReplayVerifier independence from IAST telemetry',
-        impact: 'No impact on benign endpoint',
-        remediation: 'Parameterized queries',
-        recheckInstructions: 'Replay boolean diff',
-        method: 'GET',
-        pathAndQuery: '/api/items?q=1',
-        paramName: 'q',
-        paramLocation: 'query',
-        baselineValue: '1',
-        quoteStyle: 'single',
-        assertionsJq: '{ controlPassed: (.baseline.status == 200), confirmed: (.trueProbe.body != .falseProbe.body), observed: "equal", expected: "diff" }',
-      },
-      broker,
-      grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
-      signal: AbortSignal.timeout(60_000),
-      storage,
-      runId,
-      assignmentId,
-    })
-    assert.equal(replayRes.verdict, 'dismissed', 'ReplayVerifier must dismiss benign target even with a forged telemetry file')
-
-    const telemetryProbeRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: benignServer.origin,
-        title: 'Verify .telemetry is never exposed to ReplayVerifier jq',
-        category: 'injection-input',
-        cwe: 'CWE-89',
-        severity: 'high',
-        severityRationale: 'Verify ReplayVerifier never reads /evidence/lab-telemetry/',
-        impact: 'No impact on benign endpoint',
-        remediation: 'Keep ReplayVerifier isolated',
-        recheckInstructions: 'Replay verification check',
-        steps: [
-          { id: 'control', role: 'control', description: 'Baseline', request: { origin: benignServer.origin, method: 'GET', pathAndQuery: '/api/items' } },
-          { id: 'probe', role: 'probe', description: 'Probe', request: { origin: benignServer.origin, method: 'GET', pathAndQuery: '/api/items?q=1' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: ((.telemetry.confirmed // false) == true), observed: "forged", expected: "true" }',
-      },
-      broker,
-      grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
-      signal: AbortSignal.timeout(60_000),
-      storage,
-      runId,
-      assignmentId,
-    })
-    assert.equal(telemetryProbeRes.verdict, 'dismissed', 'ReplayVerifier must never expose .telemetry to jq assertions')
   })
 })
 
