@@ -397,6 +397,20 @@ test('runPlacedPreEnqueueCheck: a forced full check tells the one worker that pi
   assert.doesNotMatch(command({}), /KOVO_GATE_FULL/)
 })
 
+test('only a check that came to its container suites is ledgered as whole', t => {
+  const stats = { elapsedMs: 9, selected: 2, deferredBuild: 0, selection: 'scoped' }
+  const pass = { ok: true, tsc: 'ok', ran: [OWN_TEST], ...stats }
+  const isWhole = (runTests: '0' | '1') => {
+    const env = { KOVO_PRE_ENQUEUE_RUN_TESTS: runTests }
+    const remote = () => reply('', 0, `PRE_ENQUEUE_RESULT ${JSON.stringify(pass)}\n`)
+    const { ledgered, said } = placedCheck(t, remote, env)
+    const row = JSON.parse(ledgered[0]!) as { verdict: { kind: string }; isWhole: boolean }
+    assert.equal(row.verdict.kind, 'passed', said.join('\n'))
+    return row.isWhole
+  }
+  assert.deepEqual([isWhole('1'), isWhole('0')], [true, false])
+})
+
 test('a slow test file the branch adds: one warning line under the result, and no other difference', t => {
   const receipt = (slowTests: object) => {
     const stats = { elapsedMs: 9, selected: 2, deferredBuild: 0, selection: 'scoped' }

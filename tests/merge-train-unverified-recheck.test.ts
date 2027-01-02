@@ -206,7 +206,7 @@ const recheck = (file: string, result: PreEnqueueResult, lines: string[] = []) =
     ...{ say: (l: string) => void lines.push(l), check: () => result },
   })
 
-test('a container failure outlives checks that gave way and new heads; a passed check closes it', async t => {
+test('a container failure outlives checks that gave way, new heads and the pass of another head', async t => {
   const { dir, file } = queueOf(t, [])
   const record = (i: number, result: PreEnqueueResult) =>
     recordPreEnqueueVerdict(dir, { branch: X, sha: shaOf(i), result })
@@ -234,10 +234,10 @@ test('a container failure outlives checks that gave way and new heads; a passed 
   assert.equal(factOf(file, X), 'unverified')
   assert.equal((await recheck(file, PASS)).verified, 1)
   record(4, CONTAINERS_LEFT)
-  assert.equal(enqueue(4), 'containers_left', 'its containers passed once')
+  assert.equal(enqueue(4), 'unverified', 'head 3 passed, this one did not')
 })
 
-test('a container failure closes with a landing or a drop after it; one that cannot be read stands', t => {
+test('no landing or drop closes a container failure; one that cannot be read stands', t => {
   const fact = (then: (dir: string, file: string) => void) => {
     const { dir, file } = queueOf(t, [])
     recordPreEnqueueVerdict(dir, { branch: X, sha: shaOf(1), result: DOCKER_FAIL })
@@ -254,11 +254,11 @@ test('a container failure closes with a landing or a drop after it; one that can
     fact(() => {}),
     'unverified',
   )
-  assert.equal(fact(landed(new Date(Date.now() + 60_000).toISOString())), 'containers_left')
+  assert.equal(fact(landed(new Date(Date.now() + 60_000).toISOString())), 'unverified')
   assert.equal(fact(landed('2026-01-01T00:00:00.000Z')), 'unverified', 'it landed before')
   assert.equal(
     fact((_dir, file) => q.dropBranch(X, 'not needed', file)),
-    'containers_left',
+    'unverified',
   )
   const damaged = (dir: string) => {
     const at = join(dir, 'pre-enqueue-open-container-failures')

@@ -167,9 +167,9 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
-      .filter(e => !joins.length || size.mayJoinRetest(e, joins))
+      .filter(e => !joins.length || size.mayJoinRetest(e, joins, dirname(file)))
     const { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready } = composeBatch(q, queued, {
-      ...{ max, now, soloSlots, env, role },
+      ...{ max, now, soloSlots, env, role, queueDir: dirname(file) },
       joined: joins.length,
     })
     if (overdue.kind === 'unreadable') log(overdue.line)
@@ -220,7 +220,7 @@ export function dequeueReadyBatch({
  * tickets, oldest first, of one class and gate lane, cut to that pass-rate lane's own batch size and to `max`, less the
  * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
  */
-function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
+function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined, queueDir }) {
   const queued = [...tickets].sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
   const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
   const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
@@ -237,7 +237,7 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
   // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
   const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
   const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
-  const solo = size.isolateUnverified(claim.tickets, q.lastClaim?.isSolo === true) // at most one ticket without a check verdict is grouped
+  const solo = size.isolateUnverified(claim.tickets, q.lastClaim?.isSolo === true, queueDir) // at most one ticket without a check verdict is grouped
   const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joined))
   return { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready }
 }
@@ -264,7 +264,15 @@ export function fitsNextBatch({
 } = {}) {
   const q = readQueue(file)
   const waiting = claimableIn(q).filter(e => admit(e))
-  const head = { max, now, soloSlots, env, role: lane.HEAD_CLAIM, joined: 0 }
+  const head = {
+    max,
+    now,
+    soloSlots,
+    env,
+    role: lane.HEAD_CLAIM,
+    joined: 0,
+    queueDir: dirname(file),
+  }
   return composeBatch(q, waiting, head).ready.length === waiting.length
 }
 /**

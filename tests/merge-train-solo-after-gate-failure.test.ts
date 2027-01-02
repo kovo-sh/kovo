@@ -67,14 +67,17 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
   prevSettledAt: new Date(NOW - 35 * 60_000).toISOString(),
 })
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
+/** A queue dir without a failure record (branch-failure-record.mts). */
+const NO_RECORDS = join(tmpdir(), 'kovo-solo-after-fail-no-records')
 /** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
 const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
   isolateUnverified(
     [
-      { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
-      { branch: 'agents/v', preEnqueue: VERIFIED },
+      { ...t, branch: 'agents/lead', sha: sha(1), preEnqueue: VERIFIED },
+      { branch: 'agents/v', sha: sha(2), preEnqueue: VERIFIED },
     ],
     false,
+    NO_RECORDS,
   ).isSolo
 const FAILED_ONCE = [enqueueRow('repair')]
 const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
@@ -590,8 +593,9 @@ test('tickets whose container suites alone gave way group like checked ones, as 
   assert.deepEqual(claim(queueOf(t, [rearmed, { branch: 'agents/v' }])).branches, [rearmed.branch])
   // The retest of a red batch takes one too, but not the re-armed one.
   const kept = [{ nonKernel: true }]
-  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue }, kept), true)
-  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue, requeues: REARMED }, kept), false)
+  const waiting = { branch: 'agents/w', sha: sha(9), nonKernel: true, preEnqueue }
+  assert.equal(mayJoinRetest(waiting, kept, NO_RECORDS), true)
+  assert.equal(mayJoinRetest({ ...waiting, requeues: REARMED }, kept, NO_RECORDS), false)
 })
 
 test('a critical ticket left queued is never passed by a normal rider', t => {

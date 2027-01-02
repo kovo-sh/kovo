@@ -67,7 +67,8 @@ import { type RepairBinding, repairEnqueueRefusal } from './merge-train-repair-b
 import * as reslice from './merge-train-reslice.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as superseded from './merge-train-superseded-claim.mts'
-import { afterGateFailure, preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { noteBranchFailure } from './branch-failure-record.mts'
+import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
 
 type Env = Record<string, string | undefined>
@@ -490,6 +491,9 @@ export function enqueueBranch(
         : moved && movedHeadEnqueueRefusal(cur, moved))
     if (refused) return { ...cur, enqueued: false, refused } as EnqueueResult
     if (cur?.sha !== sha) refuseWhileLanding(cur, `enqueue of ${sha.slice(0, 12)}`)
+    if (cur && size.isGateFailure(cur))
+      // settled before there was a record of it
+      noteBranchFailure(dirname(file), branch, { sha: cur.sha, at: cur.updatedAt })
     const standing = preEnqueueStanding(dirname(file), branch, sha)
     if (standing.kind === 'refused') {
       noteRefusedHead(cur, sha, at) // the next admitted head re-queues with cause pre_enqueue_refusal
@@ -548,11 +552,7 @@ export function enqueueBranch(
       landing: landing ?? ticketLanding(cur?.landing),
       slice: reslice.declaredSlice(q, branch, ticket.resliceOf ?? null) ?? cur?.slice ?? null,
       drum: floor.priority === 'high' ? drum : drumLane.NO_DRUM, // only a high ticket feeds a drum lane
-      // Typed pre-enqueue fact of this head (`unverified` gates solo). Of a branch whose gate failed, a new head that
-      // nothing checked, or whose container suites gave way, is unverified too: a repair is no proof.
-      preEnqueue: size.earlierHeadFailedGate(cur, sha)
-        ? afterGateFailure(standing.fact)
-        : standing.fact,
+      preEnqueue: standing.fact, // typed pre-enqueue fact of this head (`unverified` gates solo)
     }
     const self = { branch, stream: fields.stream, slice: fields.slice, state: 'queued' }
     for (const line of reslice.supersedeSameSha(q, same, fields, at)) log(line)

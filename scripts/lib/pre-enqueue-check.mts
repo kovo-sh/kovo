@@ -174,6 +174,14 @@ export interface PreEnqueueStats {
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
   | ({ ok: true; skipped?: string; tsc: string; ran?: string[] } & PreEnqueueStats)
+  /** A pass whose container suites were never asked (a pinned test list, a run without tests): not a whole check. */
+  | ({
+      ok: true
+      skipped?: string
+      tsc: string
+      ran?: string[]
+      containersNotRun: true
+    } & PreEnqueueStats)
   /** A deferral of the container suites only: all else passed (pre-enqueue-deferral.mts `containersLeftResult`). */
   | ({
       ok: true
@@ -437,6 +445,9 @@ export interface PreEnqueuePlace {
   say: (line: string) => void
 }
 
+const withoutContainers = (r: PreEnqueueResult): PreEnqueueResult =>
+  r.ok && !r.skipped ? { ...r, containersNotRun: true } : r
+
 /**
  * Pool-placed entry point: falls back only on a transport failure (`local` disabled: unplaced, inconclusive). A pinned
  * test list runs here while `local` is enabled; on a host whose registry parks `local` it ships to the placed node
@@ -450,7 +461,7 @@ export function runPlacedPreEnqueueCheck(
   const pinned = input.tests
   const env = deps.env ?? process.env
   const localDisabled = () => isLocalNodeDisabled(undefined, env)
-  if (pinned && !localDisabled()) return runPreEnqueueCheck(input, deps)
+  if (pinned && !localDisabled()) return withoutContainers(runPreEnqueueCheck(input, deps))
   const spawn = deps.spawnSync ?? (nodeSpawnSync as SpawnText)
   const post: PostJobDeps = {
     repoRoot: input.repoRoot,
@@ -578,7 +589,7 @@ export function runPlacedPreEnqueueCheck(
     const { main, merged } = prep
     const whole =
       pinned || !runsTests(env)
-        ? checked
+        ? withoutContainers(checked)
         : thenDockerSuites(checked, { repoRoot: input.repoRoot, main, merged, env }, place.say)
     if (!unplacedFanout && ownLeaseMs === null) return whole
     const { macWaitMs, linuxLeaseMs = 0 } = checked
