@@ -35,8 +35,8 @@ import {
   everyOk,
   parseJsonBody,
   recordCaptures,
+  SeedApplyDriftError,
   type SeedDrift,
-  seedDriftError,
 } from './seed-apply-drift.ts'
 import type { LabExternalServicesHost } from './lab-external-host.ts'
 import { expectContains, expectStatus, jarOf, sendSeedRequest } from './seed-apply-http.ts'
@@ -54,7 +54,6 @@ export {
   readJsonPointer,
   recordCaptures,
   type SeedDrift,
-  seedDriftError,
 } from './seed-apply-drift.ts'
 export {
   cookieHeaderOf,
@@ -580,7 +579,7 @@ export function createSeedExploreSession(lab: SeedExploreLabInput): SeedExploreP
     headerJars: new Map<string, Map<string, string>>(),
     minted: new Map<string, string>(),
     // The lab, not a person, names these origins.
-    allowedOrigins: unwrapOrThrow(declaredOrigins(lab), seedDriftError),
+    allowedOrigins: unwrapOrThrow(declaredOrigins(lab), drift => new SeedApplyDriftError(drift)),
     recipeSha256: hex32(),
     counters: { ...EMPTY_APPLY_COUNTERS },
   }
@@ -596,7 +595,7 @@ export function createSeedExploreSession(lab: SeedExploreLabInput): SeedExploreP
     async runStep({ step, draft, signal }) {
       const recipe: SeedRecipe = { version: 1, pin: lab.observedPin, ...draft, steps: [step] }
       const mint = mintRecipeParams(recipe, { applyKey, recipeSha256 })
-      for (const [ref, value] of unwrapOrThrow(mint, seedDriftError))
+      for (const [ref, value] of unwrapOrThrow(mint, drift => new SeedApplyDriftError(drift)))
         if (!minted.has(ref)) minted.set(ref, value)
       let fact: SeedStepFact = { status: null, exitCode: null, headers: {}, body: '' }
       const rollback = snapshotClientSession(session)

@@ -106,8 +106,21 @@ const FETCH_HEADERS = { accept: '*/*', 'accept-language': '*', 'user-agent': 'no
  */
 const NODE_FETCH_LIMITS = { connectTimeoutMs: 10_000, timeoutMs: 300_000 } as const
 
+/** Where the value of the request header `name` comes from: the jar wins over the step, the step over its persona. */
+function headerPlace(state: SeedApplyState, req: SeedRequest, name: string): string {
+  const inStep = `${req.path}.headers.${name}`
+  if (req.identity.kind === 'bare') return inStep
+  const { handle } = req.identity
+  if (name === 'cookie' && jarOf(state, handle).size > 0)
+    return handle === null ? '$cookieJar' : `$cookieJar.${handle}`
+  if (handle === null || Object.hasOwn(req.headers, name)) return inStep
+  const index = state.recipe.personas.findIndex(p => p.handle === handle)
+  return `$.personas[${index}].extraHeaders.${name}`
+}
+
 /** `headers` as they go on the wire; HTTP carries no line break inside a value, for one. */
 function wireHeadersOf(
+  state: SeedApplyState,
   headers: Readonly<Record<string, string>>,
   req: SeedRequest,
 ): Result<Headers, SeedDrift> {
@@ -118,8 +131,8 @@ function wireHeadersOf(
       validateHeaderValue(name, wire.get(name) ?? '')
     } catch {
       // What Node says of it quotes the value, which may be a secret.
-      const at = `${req.path}.headers.${name}`
-      return seedDrift(req.stage, 'HEADER_UNSENDABLE', at, 'HTTP cannot carry the value')
+      const detail = `HTTP cannot carry the value (sent at ${req.path})`
+      return seedDrift(req.stage, 'HEADER_UNSENDABLE', headerPlace(state, req, name), detail)
     }
   return ok(wire)
 }
@@ -165,7 +178,7 @@ export async function sendSeedRequest(
     if (!Object.keys(headers).some(h => h.toLowerCase() === 'content-type'))
       headers['content-type'] = 'application/json'
   }
-  const wire = wireHeadersOf(headers, req)
+  const wire = wireHeadersOf(state, headers, req)
   if (isErr(wire)) return wire
   let res: Response
   try {

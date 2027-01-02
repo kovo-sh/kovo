@@ -26,7 +26,7 @@ import type { SeedManifest } from '../../engine/coding-swarm/shared-plane-surfac
 import { assertLocalLabAllowed } from '../../runtime/lab/lab-runner-base.ts'
 import type { SeededPersonaSummary } from '../../runtime/lab/lab-runner-types.ts'
 import { readSeedManifest } from '../../runtime/lab/lab-seed-orchestrator.ts'
-import { seedDriftError } from '../../runtime/lab/seed-apply-drift.ts'
+import { SeedApplyDriftError } from '../../runtime/lab/seed-apply-drift.ts'
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Store } from '../../store.ts'
 
@@ -207,7 +207,7 @@ export async function loadCliSeedGeneration(input: {
   if (labOrigin === undefined || otherOrigins.length > 0)
     throw new Error('--seed-manifest: a generation must be seeded against exactly one lab origin.')
   const read = await readSeedManifest(input.dir, await input.observeBoot(labOrigin))
-  const manifest = unwrapOrThrow(read, seedDriftError)
+  const manifest = unwrapOrThrow(read, drift => new SeedApplyDriftError(drift))
   if (
     manifest.recipeSha256 !== custody.recipeSha256 ||
     manifest.bootGenerationId !== custody.bootGenerationId

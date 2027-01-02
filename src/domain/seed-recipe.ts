@@ -151,10 +151,7 @@ function forEachString(node: unknown, path: string, visit: StringVisitor): void 
   }
 }
 
-const malformedRef = (path: string, detail: string): Drifted =>
-  seedDrift('secret_leak', 'RECIPE_REF_MALFORMED', path, detail)
-
-/** Every symbolic ref under `node`, which nobody has checked yet, with the JSON path it was found at. */
+/** Every symbolic ref under `node` (keys and values), which nobody has checked yet, with the JSON path it was found at. */
 export function readRecipeRefs(
   node: unknown,
   rootPath: string,
@@ -163,7 +160,8 @@ export function readRecipeRefs(
   const faults: Drifted[] = []
   forEachString(node, rootPath, (path, text) => {
     const { refs, malformed } = scanRefs(text)
-    if (malformed !== null) faults.push(malformedRef(path, malformed))
+    if (malformed !== null)
+      faults.push(seedDrift('secret_leak', 'RECIPE_REF_MALFORMED', path, malformed))
     for (const ref of refs) value.push({ path, ref })
   })
   return faults[0] ?? { ok: true, value }
@@ -451,12 +449,7 @@ function residualTree(
   parentKey: string | null,
   faults: Drifted[],
 ): unknown {
-  const residualOf = (value: string, at: string): string => {
-    const { residual, malformed } = scanRefs(value)
-    if (malformed !== null) faults.push(malformedRef(at, malformed))
-    return residual
-  }
-  if (typeof node === 'string') return residualOf(node, path)
+  if (typeof node === 'string') return scanRefs(node).residual
   if (Array.isArray(node))
     return node.map((item, i) => residualTree(item, `${path}[${i}]`, null, faults))
   if (node === null || typeof node !== 'object') return node
@@ -465,7 +458,6 @@ function residualTree(
   for (const [key, value] of Object.entries(node)) {
     const childPath = `${path}.${key}`
     if (headerSlots && typeof value === 'string' && isSensitiveHttpHeaderName(key)) {
-      residualOf(value, childPath)
       if (!isSymbolicCredentialSlot(value))
         faults.push(plaintext(childPath, 'credential header must be a symbolic $ref slot'))
       out[key] = REF_PLACEHOLDER
@@ -505,6 +497,8 @@ export function checkRecipeSecretFree(recipe: unknown): SeedRecipeResult<void> {
     if (value.split(/[^A-Za-z0-9_-]+/).some(token => HOST_MARKER_RE.test(token)))
       faults.push(plaintext(path, 'raw host marker literal; use $ref(mint:canary:<tenant>:<slug>)'))
   })
+  const refs = readRecipeRefs(recipe, '$')
+  if (!refs.ok) faults.push(refs)
   checkResidual(residualTree(recipe, '$', null, faults), '$', faults)
   return faults[0] ?? { ok: true, value: undefined }
 }

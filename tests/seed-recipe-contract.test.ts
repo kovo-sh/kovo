@@ -254,6 +254,14 @@ describe('checkRecipeSecretFree', () => {
     )
   })
 
+  it('rejects a malformed $ref slot in a JSON key, which the schema lets through', () => {
+    const drift = seedDriftOf(
+      parseSeedRecipe(variant(r => (r.steps[1].body = { '$ref(vault:alice)': 'x' }))),
+    )
+    assert.equal(drift.reason, 'RECIPE_REF_MALFORMED')
+    assert.equal(drift.path, '$.steps[1].body.$ref(vault:alice)')
+  })
+
   it('accepts symbolic cookie pairs and every allowed ref kind', () => {
     const cookie = 'sid=$ref(capture:alice.sid); csrf=$ref(capture:alice.csrf)'
     seedOk(checkRecipeSecretFree(variant(r => (r.steps[1].headers.Cookie = cookie))))

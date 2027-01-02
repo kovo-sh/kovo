@@ -16,19 +16,15 @@
  * Every observation passes through `seed-symbolic-recorder.ts` (host-minted AND app-issued values registered as
  * needles before the text is returned). A proposed recipe is accepted ONLY after the clean-room gate: the injected
  * lifecycle discards the dirty stack and boots a fresh one, then the real `$0` `applySeedRecipe` + `verifySeededState`
- * run and `checkRecipeSecretFree` re-checks the bytes. A failed replay feeds its typed drift site back as a host fact.
+ * run on its exact bytes (the apply parses them through the secret-free gate). A failed replay feeds its typed drift site back as a host fact.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import {
-  checkRecipeSecretFree,
-  parseSeedRecipe,
-  type SeedRecipeStep,
-} from '../../../domain/seed-recipe.ts'
+import { parseSeedRecipe, type SeedRecipeStep } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { isErr, ok, type Result } from '../../core/fx/result.ts'
+import { isErr, mapResult, type Result } from '../../core/fx/result.ts'
 import { applySeedRecipe, type SeedApplyInput } from './seed-apply.ts'
 import type { SeedDrift } from './seed-apply-drift.ts'
 import {
@@ -317,7 +313,7 @@ function hashHead(messages: readonly SeedSynthMessage[]): string {
   return createHash('sha256').update(JSON.stringify(head), 'utf8').digest('hex')
 }
 
-/** Clean-room `$0` gate: fresh stack -> applySeedRecipe -> verifySeededState -> checkRecipeSecretFree. */
+/** Clean-room `$0` gate: fresh stack -> applySeedRecipe (schema + secret-free gate) -> verifySeededState. */
 async function cleanRoomGate(
   port: SeedCleanRoomPort,
   recipeText: string,
@@ -330,9 +326,7 @@ async function cleanRoomGate(
     const state = await applySeedRecipe({ ...stack.applyInput, recipeText, signal })
     if (isErr(state)) return state
     const report = await verifySeededState(state.value)
-    if (isErr(report)) return report
-    const secretFree = checkRecipeSecretFree(JSON.parse(recipeText) as unknown)
-    return isErr(secretFree) ? secretFree : ok({ recipeText, report: report.value })
+    return mapResult(report, value => ({ recipeText, report: value }))
   } finally {
     await stack.dispose()
   }

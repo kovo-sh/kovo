@@ -46,10 +46,10 @@ export type SeedApplyDriftReason =
  */
 export type SeedDrift = SeedDriftOf<SeedRecipeDriftReason | SeedApplyDriftReason>
 
-/** A drift for a caller whose own contract is to reject. */
-export const seedDriftError = ({ detail }: SeedDrift): Error => new Error(detail)
-
-/** The drift of a lab's boot env, thrown through `LabRunner.startLabTarget`; the seed's lab port returns it again. */
+/**
+ * A drift for a caller whose own contract is to reject. `LabRunner.startLabTarget` throws the drift of a lab's boot env;
+ * the seed's lab port returns it again.
+ */
 export class SeedApplyDriftError extends Error {
   static {
     brandAcrossModuleCopies(this, 'SeedApplyDriftError')
