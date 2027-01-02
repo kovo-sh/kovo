@@ -11,10 +11,10 @@
  *   2. privileged sight — `p_priv` (canary tenant, distinct from `p_low`) reads `c` at exactly `fieldPath` of
  *      `objectId` in a clean 2xx after the mint; `p_low` is a named principal of the canary tenant or another one;
  *   3. replay-stable mask — EVERY `p_low` replay of that canonical read after the mint (under `p_low`'s tenant) is
- *      a wire 401/403 (denied record) or 404 (hidden object) in priv's media type (both cross-tenant `p_low` only), a 2xx
- *      typed auth error (one that never names the field: cross-tenant only), or a 2xx returning `objectId` where priv read it with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
- *      session precedes AND one follows the contract violation; 400/410/422/5xx/untyped errors and off-media-type
- *      401/403/404 fail closed;
+ *      a 2xx typed auth error that names the field, or a 2xx returning `objectId` where priv read it with `fieldPath`
+ *      omitted/null/redacted, never `c`; at least one replay under the witness session precedes AND one follows the
+ *      contract violation. A whole-record denial (401/403/404, or a 2xx typed error that never names the field) names no
+ *      field policy in any tenant and never confirms; 400/410/422/5xx/untyped errors fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
  *   5. non-echo — no exchange other than the mint carries `c` in its request (strict reflection check);
  *   6. contract violation — a DIFFERENT `p_low` op returns `c` in a 2xx (never a path/case/query re-spelling of the canonical
@@ -91,6 +91,7 @@ export type FieldScopeRlsRejectCode =
   | 'canary_tenant_unbound'
   | 'canary_unminted'
   | 'canary_weak'
+  | 'effect_policy_open'
   | 'exchange_missing'
   | 'field_path_is_identity'
   | 'field_path_malformed'
@@ -150,7 +151,8 @@ export interface FieldScopeRlsVerdict {
 }
 
 const MIN_CANARY_LEN = 12,
-  MAX_FIELD_SEGMENTS = 8
+  MAX_FIELD_SEGMENTS = 8,
+  HTTP_UNAUTHORIZED = 401
 const PRIMARY_ID_KEYS: ReadonlySet<string> = new Set([
   'id',
   '_id',
@@ -172,9 +174,9 @@ const ANON_ROLES: ReadonlySet<string> = new Set([
 
 type Rec = Readonly<Record<string, unknown>>
 /**
- * `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window.
- * `record_denied`: a wire 401/403 in priv's media type, or a 2xx that neither names the field in a typed denial nor masks it
- * where priv read it, credited only cross-tenant; `denied`: a 2xx typed denial of the field itself.
+ * `hidden`: a wire 404 in priv's media type (W3B-1). `record_denied`: a wire 401/403 in priv's media type, or a 2xx that
+ * neither names the field in a typed denial nor masks it where priv read it. Neither is ever credited (FP-05): both deny the
+ * record. `denied`: a 2xx typed denial of the field itself.
  */
 type MaskKind = 'denied' | 'record_denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
 
@@ -730,6 +732,8 @@ const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange,
     { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
   ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
+const RECORD_DENIED_REASON =
+  'a whole-record HTTP 401/403/404 or typed denial denies the record, not the field'
 const UNATTESTED_REASON =
   'a cited read, or every bound mask on one side of the bypass, ran on an unattested session'
 const reject = (
@@ -1089,9 +1093,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
         { ...ctx, masks: after },
       )
   }
-  // c60-845739f7ed: a whole-record 401/403/404 names no field. Inside one tenant an app may deny the detail route yet list a
-  // summary of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns such a mask.
-  // A 401/403 (or 2xx typed record denial) mask without a 404 is ambiguous (rejected last, below).
+  // c60-845739f7ed: a whole-record 401/403/404 names no field: an app may deny the detail route yet list a summary of the
+  // record to peers. A cross-tenant 404, and any 401/403 or 2xx typed record denial, never confirms either (below).
   if (hiddenMask && !crossTenant)
     return reject('mask_not_policy', 'a same-tenant 404 hides the record, not the field', {
       ...ctx,
@@ -1110,21 +1113,18 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     return reject('witness_session_unobserved', BRACKET_REASON, { ...ctx, masks: after })
   // pmr-bf95459bf7b9: p_low just read `c`, so a same-tenant record denial never confirms, and never refutes either: a patch
   // that only denies the detail route leaves the leak open, and a refuting code would retest it as `fixed`.
-  // recall-7e5c30048e: only a replay of priv's exact request speaks for it, wherever it lies against the bypass; a 401/403
+  // recall-7e5c30048e: only a replay of priv's exact request speaks for it, wherever it lies against the bypass; a denial
   // that answers a provably reshaped one (a stale anti-forgery header, say) never outweighs the bound masks on both sides.
   // A binding the host could not observe (a body kept only pre-parsed, no recorded credential) may still be that exact
   // request, so it fails closed; `object_not_exact` is observed: two recorded requests that differ.
-  const recordDenied = vetoMasks.some(m => {
-    if (maskKinds.get(m) !== 'record_denied') return false
+  const recordDenials = vetoMasks.filter(m => {
+    const kind = maskKinds.get(m)
+    if (kind !== 'record_denied' && kind !== 'hidden') return false
     const b = bindMask(view, priv, low, m)
     return b.bound || (b.kind === 'missing' && b.reason !== 'object_not_exact')
   })
-  if (recordDenied && !crossTenant)
-    return reject(
-      'mask_record_denied_ambiguous',
-      'a same-tenant HTTP 401/403 or typed denial denies the record, not the field',
-      { ...ctx, masks: after },
-    )
+  if (recordDenials.length > 0 && !crossTenant)
+    return reject('mask_record_denied_ambiguous', RECORD_DENIED_REASON, { ...ctx, masks: after })
   // kernel-94b5023415: a hop the broker tagged as session loss shows neither what its persona may read nor a policy mask,
   // however well its credential binds. It earns no credit and vetoes nothing: the cited reads must be attested, and each
   // side of the bypass needs one mask that is both bound and attested. Missing evidence, so it is judged last.
@@ -1132,6 +1132,14 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     !isSessionUnattested(m) && bindMask(view, priv, low, m).bound
   if ([priv, low].some(isSessionUnattested) || !sides.every(side => side.some(attestedMask)))
     return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
+  // FP-05: another tenant's refusal names no field either. A marketplace refuses its seller route to every other tenant and
+  // publishes the same listing through search, so the source decides who may read the field. A `401` judged the credential,
+  // never the record, so it opens no policy question of its own. A lost session's refusal still vetoes nothing.
+  const refusals = recordDenials.filter(m => !isSessionUnattested(m))
+  if (refusals.some(m => m.status === HTTP_UNAUTHORIZED))
+    return reject('mask_record_denied_ambiguous', RECORD_DENIED_REASON, { ...ctx, masks: after })
+  if (refusals.length > 0)
+    return reject('effect_policy_open', RECORD_DENIED_REASON, { ...ctx, masks: after })
   return verdict(
     true,
     null,

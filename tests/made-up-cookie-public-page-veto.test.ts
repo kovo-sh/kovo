@@ -197,6 +197,7 @@ function failingBoard(failure: (typeof FAILURES)[number]) {
   const failsStrangers = failure === '500' ? 500 : failure === '503' ? 503 : 429
   const app = boardApp({
     ...{ renews: false, clears: false, board: 'public', ends: 'never' },
+    denies: 'nulled',
     ...(failure === 'dropped' ? {} : { failsStrangers }),
   })
   let strangers = 0
