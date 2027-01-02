@@ -9,7 +9,7 @@ import type {
   RoleAffinity,
   ThinkingLevel,
 } from '../../../domain.ts'
-import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import type { EgressRefusal } from '../../boundary/egress/gateway-types.ts'
 import {
   LLM_CHARS_PER_TOKEN,
   LLM_REQUEST_DEFAULT_MAX_BYTES,
@@ -479,8 +479,8 @@ export interface ProviderAttemptState {
   } | null
   /** The exact request no longer fitted the run's budget, so it was never sent (no provider failure). */
   overBudget?: LlmCallOverBudget
-  /** The gateway's own denial, never a provider failure, so it is carried apart from `failure`; `null`: none so far. */
-  egressDenied: EgressDeniedError | null
+  /** Why our own gateway sent nothing or cut the exchange; a failed name lookup is a `failure` too. `null`: none so far. */
+  egressDenied: EgressRefusal | null
   /** Proactive cooldown declared by the headers of a 2xx response. */
   burstCooldown?: ProviderResponseCooldown
   /** The provider answered with a 2xx event stream: a later fault may fail over, but never re-sends to this profile. */
