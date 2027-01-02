@@ -37,6 +37,8 @@ import {
   type JobEnd,
   settleEnding,
 } from './coord-backlog-drainer-endings.mts'
+import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
+import { gateGitRead } from './gate-git.mts'
 import {
   type DagSummaryRow,
   neverRan,
@@ -52,6 +54,7 @@ import {
   readOwners,
   type Worked,
 } from './coord-backlog-orphans.mts'
+import { commitInHistory, spawnGitRun } from './landed-on-main.mts'
 
 /** Exits of a job that a stop signal ended: SIGINT, and SIGTERM. */
 const STOPPED: ReadonlySet<string> = new Set(['130', '143'])
@@ -162,9 +165,24 @@ interface Ended {
   readonly ending: Ending
 }
 
+/** A transient exit can leave an empty branch behind. Keep a branch with unpublished commits in place. */
+function retryBranchIsEmpty(repoDir: string, id: string): boolean {
+  const refs = gateGitRead(repoDir, [
+    'for-each-ref',
+    '--format=%(objectname)',
+    `refs/heads/agents/${id}`,
+    `refs/remotes/*/agents/${id}`,
+  ]).trim()
+  const git = spawnGitRun(repoDir)
+  return refs
+    .split('\n')
+    .filter(Boolean)
+    .every(sha => commitInHistory(sha, TRUSTED_MAINLINE_REFS, git) !== null)
+}
+
 /**
- * How the jobs of the drainer's claims ended that nothing works on any more. The branch of the job itself is no work: a
- * refused one is what the next try starts from. It only holds back an end that needs a person, who may work on it.
+ * How the jobs of the drainer's claims ended that nothing works on any more. The job's own branch holds a claim when
+ * a person needs to act or a transient exit left unpublished commits.
  */
 function endedClaims(o: AskedOfBacklog): Result<readonly Ended[], OwnersUnread> {
   const own = ownClaims(o)
@@ -181,13 +199,20 @@ function endedClaims(o: AskedOfBacklog): Result<readonly Ended[], OwnersUnread> 
     }),
   )
   if (isErr(ended) || ended.value.length === 0) return ended
-  return mapResult(readClaimOwners(o.env, o.repoDir), owners => {
-    return ended.value.filter(({ item, ending }) => {
-      const branches = new Set(owners.branches)
-      if (ending.kind !== 'needs_person') branches.delete(item.id)
-      return ownerOf(item, { ...owners, branches }) === null
-    })
-  })
+  return flatMapResult(readClaimOwners(o.env, o.repoDir), owners =>
+    readOwners('branches', () =>
+      ended.value.filter(({ item, ending }) => {
+        const branches = new Set(owners.branches)
+        const canIgnoreBranch =
+          ending.kind !== 'needs_person' &&
+          (ending.kind !== 'retry' ||
+            !branches.has(item.id) ||
+            retryBranchIsEmpty(o.repoDir, item.id))
+        if (canIgnoreBranch) branches.delete(item.id)
+        return ownerOf(item, { ...owners, branches }) === null
+      }),
+    ),
+  )
 }
 
 type Emit = (event: object, line: string) => unknown

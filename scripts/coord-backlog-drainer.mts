@@ -599,11 +599,14 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     ].map(pass => ({ ...pass, keep: (id: string) => !waits(id) && pass.keep(id) }))
     // A dry run dispatches nothing, so its planned Lane 0 streams are reserved for the later pass by hand.
     const dryRunReserved: StartingWave[] = []
-    let started = false
+    // A job that has already ended still counts as part of this tick's QA wave.
+    const startedThisTick = new Set<string>()
     for (const [index, { lane, keep }] of passes.entries()) {
       const recallLane = lane === 'recall'
       const passFleet =
-        index === 0 ? fleet : readDrainerFleet(env, [...childWaves(), ...dryRunReserved], REPO_DIR)
+        index === 0
+          ? fleet
+          : readDrainerFleet(env, [...childWaves(), ...dryRunReserved], REPO_DIR, startedThisTick)
       if (lane === 'backfill') {
         // Waves the earlier lanes started this tick are not leased yet: fold them in as planWave does.
         const nodes = await probe()
@@ -640,7 +643,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         }
         blocked(reason, detail)
         // The read-only backfill only fills a tick that started nothing.
-        if (started || backfill === null) return
+        if (startedThisTick.size > 0 || backfill === null) return
         if (reason !== 'no-eligible-items') return
         const result = await backfill.check({ nodes: probe, leases: fleet.pool.leases, now })
         if (result.settled)
@@ -699,7 +702,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         const refused = await launch(wave, ids, event)
         if (refused !== null) return void blocked(refused.reason, refused.detail)
       }
-      started = true
+      for (const id of ids) startedThisTick.add(id)
     }
   }
 
