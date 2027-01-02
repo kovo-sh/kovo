@@ -382,11 +382,28 @@ export function paramCells(params: ParamKnowledge): string[] {
 }
 
 /** Whose a row is, as its reader sees it: nobody's, the reader's, or the named worker's. */
-export type FrontierRowState = 'open' | 'held_by_you' | `held_by:${string}`
+export type FrontierRowState =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'held_by_you' }
+  | { readonly kind: 'held_by_other'; readonly workerId: string }
+
+/** The state cell, as `kovo-board open` prints it. */
+function stateCellOf(state: FrontierRowState): string {
+  switch (state.kind) {
+    case 'open':
+    case 'held_by_you':
+      return state.kind
+    case 'held_by_other':
+      return `held_by:${state.workerId}`
+    default:
+      return assertNever(state, 'FrontierRowState')
+  }
+}
 
 /** One row as tab-separated cells: `OP` or `GQL`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: FrontierRowState): string {
   const name = claimNameOf(claimOf(item))
+  const held = stateCellOf(state)
   switch (item.kind) {
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations, untestedPersonas } = item.row
@@ -426,22 +443,22 @@ export function renderFrontierItem(item: FrontierItem, state: FrontierRowState):
         ...(item.isGetOnly ? [NO_WRITE_SENT] : []),
         ...paramCells(item.row.params),
       ]
-      return ['OP', name, state, ...facts].join('\t')
+      return ['OP', name, held, ...facts].join('\t')
     }
     case 'unsent_sibling':
       return [
-        ...['OP', name, state, 'answered=none', `declared_by=${declarerOf(item.basis)}`],
+        ...['OP', name, held, 'answered=none', `declared_by=${declarerOf(item.basis)}`],
         ...paramCells(item.params),
       ].join('\t')
     case 'get_only_path':
       return [
-        ...['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT],
+        ...['OP', name, held, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT],
         ...anomalyCells(item.wireAnomalies),
       ].join('\t')
     case 'wire_anomaly':
-      return ['OP', name, state, ...anomalyCells(item.wireAnomalies)].join('\t')
+      return ['OP', name, held, ...anomalyCells(item.wireAnomalies)].join('\t')
     case 'unplaced_graphql':
-      return ['GQL', name, state, ...unplacedGraphqlCells(item)].join('\t')
+      return ['GQL', name, held, ...unplacedGraphqlCells(item)].join('\t')
     default:
       return assertNever(item, 'FrontierItem')
   }

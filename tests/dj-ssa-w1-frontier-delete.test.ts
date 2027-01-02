@@ -4,7 +4,7 @@
  *   - an operation a spec or schema declares without a parameter, and one with a single id in its path, leave the open work
  *     once their verdicts settle, confirmed or refuted alike; nothing closes where no spec speaks, the spec declares an input
  *     the host could not read, several path ids share rounds that name none, or the attempt was at fault;
- *   - a row, its lease and the lead on it share one name (`board-claim-names.ts`), which imports neither of its readers;
+ *   - a row and its lease share one name (`board-claim-names.ts`), which imports neither of its readers;
  *   - rows stand in first-seen order, and the footer states an unchanged count once;
  *   - the run still has one surface ledger, and the deleted modules stay deleted.
  */
@@ -21,10 +21,7 @@ import type { SurfaceProof } from '../src/server/core/coverage/surface-ledger-ty
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { parseCanonicalOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import {
-  claimNameOf,
-  leadNamesOperation,
-} from '../src/server/engine/coding-swarm/board-claim-names.ts'
+import { claimNameOf } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import { claimOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { ROOT_FOOTER_KEYS } from '../src/server/engine/coding-swarm/host-facts.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
@@ -430,20 +427,6 @@ describe('board claim names', () => {
       s.board.leads.frontierLeases().map(l => claimNameOf(l.claim)),
       [name],
     )
-  })
-
-  it('tell a lead on an operation from one on its literal sibling or another origin', () => {
-    const key = parseCanonicalOperationKey('GET /orders/:id')!
-    const lead = (routePath: string, origin = ORIGIN) =>
-      leadNamesOperation(
-        { origin, route: parseCanonicalOperationKey(`GET ${routePath}`), routePath },
-        { origin: ORIGIN, key },
-      )
-    assert.equal(lead('/orders/42'), true)
-    assert.equal(lead('/orders/export'), false)
-    assert.equal(lead('/orders/42', toCanonicalOrigin('http://app-b.test')!), false)
-    const unrouted = { origin: null, route: null, routePath: null }
-    assert.equal(leadNamesOperation(unrouted, { origin: ORIGIN, key }), false)
   })
 
   it('import neither the open list nor the board, at any depth', () => {

@@ -180,7 +180,7 @@ describe('kovo-board claim on a GQL row', () => {
     for (const file of [FILE, OTHER_FILE]) assert.ok(short.reason.includes(`(${file}:`), file)
     const full = frontierItemNamed(items, UPDATE)
     assert.ok(full.kind === 'found')
-    assert.ok(renderFrontierItem(full.item, 'open').startsWith(`GQL\t${UPDATE}\t`))
+    assert.ok(renderFrontierItem(full.item, { kind: 'open' }).startsWith(`GQL\t${UPDATE}\t`))
     assert.equal(h.run('w1', 'claim', 'mutation updateItem').exitCode, 2)
     assert.equal(h.board.leads.frontierLeases().length, 0)
   })
