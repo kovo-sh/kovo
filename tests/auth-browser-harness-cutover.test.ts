@@ -10,7 +10,6 @@ import { test, type TestContext } from 'node:test'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { pinnedHostResolver } from '../src/server/boundary/auth/auth-browser-session.ts'
 import {
-  BrowserSessionRefreshBlockedError,
   refreshBrowserSession,
   startInteractiveLoginCapture,
   type AdmittedRefreshTarget,
@@ -323,7 +322,7 @@ test('a target nobody admitted opens no browser, not even a copy of an admitted 
   const options = refreshOptions(browser)
   await assert.rejects(
     refreshBrowserSession({ ...options, target: { ...options.target } as AdmittedRefreshTarget }),
-    err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'TARGET_NOT_ADMITTED',
+    { name: 'TypeError', message: /was not admitted by admitRefreshTarget/ },
   )
   assert.deepEqual([browser.args, browser.log], [[], []])
 })

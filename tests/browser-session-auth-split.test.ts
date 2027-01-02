@@ -22,7 +22,6 @@ import { describe, test } from 'node:test'
 import * as facade from '../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
-  BrowserSessionRefreshBlockedCode,
   CaptureSnapshot,
   CaptureKeyInput,
   CaptureMouseInput,
@@ -43,13 +42,11 @@ import type {
 import * as interactive from '../src/server/boundary/auth/browser-session-auth-interactive.ts'
 import * as origins from '../src/server/boundary/auth/auth-origin-policy.ts'
 import * as refresh from '../src/server/boundary/auth/browser-session-auth-refresh.ts'
-import * as types from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 // Compile-time pin: every pre-split type export still resolves through the facade.
 type PreSplitFacadeTypes = [
   BrowserSessionChromiumLaunchOptions,
-  BrowserSessionRefreshBlockedCode,
   CaptureSnapshot,
   CaptureKeyInput,
   CaptureMouseInput,
@@ -75,7 +72,6 @@ type PreSplitFacadeTypes = [
 
 const FACADE_VALUE_EXPORTS = [
   'BrowserCaptureManager',
-  'BrowserSessionRefreshBlockedError',
   'CaptureEscrowStore',
   'admitRefreshTarget',
   'classifyInteractiveCapturedOrigins',
@@ -213,7 +209,6 @@ describe('browser-session-auth facade split', () => {
     assert.equal(facade.summarizeCapture, interactive.summarizeCapture)
     assert.equal(facade.wwwSiblingOrigin, origins.wwwSiblingOrigin)
     assert.equal(facade.isVerifyPathModifiedByRun, refresh.isVerifyPathModifiedByRun)
-    assert.equal(facade.BrowserSessionRefreshBlockedError, types.BrowserSessionRefreshBlockedError)
   })
 
   test('capture runner clamps geometry/input, admits navigation via facade guards, and cleans up', async () => {

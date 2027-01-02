@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { newRun } from '../src/domain.ts'
 import {
-  BrowserSessionRefreshBlockedError,
   isVerifyPathModifiedByRun,
   registerBrowserSessionPersonaFromAction,
   type BrowserSessionChromiumLaunchOptions,
@@ -28,6 +27,7 @@ import {
 import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { isHeldFor } from './helpers/browser-session-test-factory.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN_A = 'https://app.alpha.localhost'
@@ -196,7 +196,7 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
     insertExchange(ORIGIN_A, ORIGIN_A, 'POST', '/', 201)
     await assert.rejects(
       () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id).then(succeeded),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+      isHeldFor('check_page_changed'),
     )
   })
 })

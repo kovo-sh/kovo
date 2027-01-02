@@ -30,7 +30,6 @@ import {
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import { admitRefreshTarget, refreshBrowserSession } from './browser-session-auth-refresh.ts'
-import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
 import { labVendorRelayPin } from '../browser/lab-vendor-relay.ts'
 import {
   buildLabVendorRelayPlaywrightChromiumLaunchOptions,
@@ -454,13 +453,14 @@ export async function installFormLoginRouteGuard(
   }
 }
 
-/** Whether `failure` proves the session over; a check that could not tell, or that nobody answered, does not. */
+/** Whether `failure` proves the session over; a check that could not tell, that nobody answered or that Kovo held back does not. */
 function provesEnd(failure: FailedSessionRefresh): boolean {
   switch (failure.kind) {
     case 'session_ended':
       return true
     case 'session_undecided':
     case 'session_unchecked':
+    case 'renewal_held':
     case 'origin_refused':
       return false
     default:
@@ -535,13 +535,15 @@ export async function browserSessionLoginStrategy(
           )
           const revocationEpoch = personaRevocationEpoch(revocationRunKey, persona.id)
           throwIfRefreshAborted(flight.signal, 'before replaying the stored storageState')
+          // Run-modified paths are read right before this refresh, so its verify path is judged against the run as it is.
+          const admitted = admitRefreshTarget({
+            ...{ targetOrigin, allowLocalLab, scopePolicy, modifiedPaths },
+            verifyPath: explicitVerifyPath,
+            livenessCalibration: capture.livenessCalibration ?? undefined,
+          })
+          if (isErr(admitted)) return admitted
           const refreshed = await refreshBrowserSession({
-            // Run-modified paths are read right before this refresh, so its verify path is judged against the run as it is.
-            target: admitRefreshTarget({
-              ...{ targetOrigin, allowLocalLab, scopePolicy, modifiedPaths },
-              verifyPath: explicitVerifyPath,
-              livenessCalibration: capture.livenessCalibration ?? undefined,
-            }),
+            target: admitted.value,
             containment: { killSwitch: deps.killSwitch, tenantId: effectiveTenantId },
             timers: deps.signInTimers,
             beginWrites: deps.beginWrites,
@@ -568,7 +570,6 @@ export async function browserSessionLoginStrategy(
           return refreshed
         } catch (err) {
           if (err instanceof KillSwitchTrippedError) throw err
-          if (err instanceof BrowserSessionRefreshBlockedError) throw err
           if (deps.killSwitch.isActive(effectiveTenantId))
             deps.killSwitch.assertAllowed(effectiveTenantId)
           if (isBrowserRefreshAbortedError(err) || err instanceof PersonaAuthError) throw err // never re-labelled AUTH_FAILED

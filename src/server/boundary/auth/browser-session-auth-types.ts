@@ -7,7 +7,6 @@ import type { AuthContainment } from './auth-loopback-proxy.ts'
 import type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
 import type { EndSignInWrites } from './sign-in-marks.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import type { CustodyHeaderMap } from '../custody/vault-bundle.ts'
 import type { SignInHeaderCustody } from '../custody/custody-manifest-schema.ts'
@@ -21,25 +20,6 @@ import type {
 import type { CaptureKeyInput, CaptureMouseInput } from './browser-session-auth-capture-input.ts'
 
 export type BrowserSessionChromiumLaunchOptions = Readonly<PlaywrightChromiumLaunchOptions>
-
-export type BrowserSessionRefreshBlockedCode =
-  | 'VERIFY_PATH_MODIFIED'
-  | 'SCOPE_POLICY_REQUIRED'
-  | 'VERIFY_PATH_REQUIRED'
-  | 'TARGET_NOT_ADMITTED'
-
-export class BrowserSessionRefreshBlockedError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BrowserSessionRefreshBlockedError')
-  }
-  readonly code: BrowserSessionRefreshBlockedCode
-
-  constructor(message: string, code: BrowserSessionRefreshBlockedCode = 'VERIFY_PATH_MODIFIED') {
-    super(message)
-    this.name = 'BrowserSessionRefreshBlockedError'
-    this.code = code
-  }
-}
 
 export interface ScreencastFrame {
   /** Base64-encoded JPEG image frame. */

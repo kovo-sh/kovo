@@ -89,10 +89,29 @@ function wordsOf(why: RenewalError): string {
   return why.kind === 'grant_unanswered' ? why.why.message : why.message
 }
 
-/** Whether it is about somebody who gave no answer: that goes on until they are back, and is told once. */
-function saysUnreachable(why: RenewalError): boolean {
-  if (why.kind !== 'grant_unanswered')
-    return why.kind === 'unreachable' || why.kind === 'session_unchecked'
+/** Whether it goes on until somebody answers again, or another run ends: then it is told once, not at each request. */
+function isToldOnce(why: RenewalError): boolean {
+  switch (why.kind) {
+    case 'unreachable':
+    case 'session_unchecked':
+    case 'renewal_held':
+      return true
+    case 'threw':
+    case 'rate_limited':
+    case 'no_turn':
+    case 'credentials_refused':
+    case 'blocked':
+    case 'origin_refused':
+    case 'headers_unproven':
+    case 'not_completed':
+    case 'session_ended':
+    case 'session_undecided':
+      return false
+    case 'grant_unanswered':
+      break
+    default:
+      return assertNever(why)
+  }
   switch (why.why.kind) {
     case 'not_connected':
     case 'cut_off':
@@ -300,8 +319,8 @@ export async function startPersonaRunRefreshers(
               const why = 'was renewed, but the account holds no session: it was changed meanwhile'
               throw new PersonaAuthError('AUTH_FAILED', `The session of ${persona.handle} ${why}.`)
             }
-            /** What was said of addresses that cannot be reached: once until the session is renewed, not at each request. */
-            const saidUnreachable = new Set<string>()
+            /** What {@link isToldOnce} said since the session was last renewed. */
+            const toldOnce = new Set<string>()
             const onRefreshError = (why: RenewalError) => {
               if (runController.signal.aborted) return
               if (why.kind === 'threw') {
@@ -310,9 +329,9 @@ export async function startPersonaRunRefreshers(
                   return
               }
               const said = wordsOf(why)
-              if (saysUnreachable(why)) {
-                if (saidUnreachable.has(said)) return
-                saidUnreachable.add(said)
+              if (isToldOnce(why)) {
+                if (toldOnce.has(said)) return
+                toldOnce.add(said)
               }
               const safeMsg = shown(said).slice(0, 320)
               try {
@@ -363,7 +382,7 @@ export async function startPersonaRunRefreshers(
               // a credential refused here is the login itself.
               if (isErr(ended)) return ended
               if (ended.value === 'unchanged') return ok('unchanged')
-              saidUnreachable.clear()
+              toldOnce.clear()
               return ok(renewedSession())
             }
             const seeded = accountNow()?.session ?? result.session ?? null

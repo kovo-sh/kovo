@@ -4,9 +4,9 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
+import { isHeldFor } from './helpers/browser-session-test-factory.ts'
 import { APP, refresherInputsStore } from './helpers/refresher-inputs-store.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
 
@@ -28,8 +28,7 @@ function lab(t: TestContext) {
   return { ...stored, manager, refresh, launches: () => launches }
 }
 
-const blocked = (err: unknown): boolean =>
-  err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED'
+const blocked = isHeldFor('check_page_changed')
 
 test('a write confined to a lab fork bars no live refresh, of its own run or any other', async t => {
   const { startRun, write, inputs, refresh, launches } = lab(t)

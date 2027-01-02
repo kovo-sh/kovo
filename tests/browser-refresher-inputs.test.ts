@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
-import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { runs } from '../src/server/storage/schema.ts'
+import { isHeldFor } from './helpers/browser-session-test-factory.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { APP, refresherInputsStore as setup } from './helpers/refresher-inputs-store.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
@@ -28,8 +28,7 @@ test('a write of an older active run bars its path from every refresh, before an
   for (const runId of [undefined, newer])
     await assert.rejects(
       manager.authenticatePersona(store, projectId, personaId, undefined, runId).then(succeeded),
-      err =>
-        err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+      isHeldFor('check_page_changed'),
     )
 })
 

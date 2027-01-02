@@ -26,7 +26,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { newRun } from '../src/domain.ts'
 import {
-  BrowserSessionRefreshBlockedError,
   admitRefreshTarget,
   registerBrowserSessionPersonaFromAction,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
@@ -59,6 +58,7 @@ import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { isHeldFor } from './helpers/browser-session-test-factory.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
 
 function streamFromText(text: string, chunkSize = 11): ReadableStream<Uint8Array> {
@@ -484,7 +484,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
           allowLocalLab,
           scopePolicy: undefined as unknown as ScopePolicy,
         }),
-        err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'SCOPE_POLICY_REQUIRED',
+        { name: 'TypeError', message: /without a host-derived ScopePolicy/ },
       )
     }
   })
@@ -594,7 +594,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     )
   })
 
-  test('production PersonaAuthManager.authenticatePersona forwards ScopePolicy (aborting ambiguous paths & non-GET target mutations) and blocks run-mutated verifyPath with BrowserSessionRefreshBlockedError', async t => {
+  test('production PersonaAuthManager.authenticatePersona forwards ScopePolicy (aborting ambiguous paths & non-GET target mutations) and holds back a refresh on a run-mutated verifyPath', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-r4-h3-contract-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const store = new Store(dir, { ftsMode: 'preview' })
@@ -737,15 +737,15 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     }).run()
 
     // 3. Subsequent refresh (both via authRes.refresh() and fresh authenticatePersona without explicit runId)
-    //    MUST raise BrowserSessionRefreshBlockedError WITHOUT launching Chromium!
+    //    MUST be held back WITHOUT launching Chromium!
     const launchesBeforeMutationBlock = stubCapture.launchCount
     await assert.rejects(
       () => authRes.refresh!().then(succeeded),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+      isHeldFor('check_page_changed'),
     )
     await assert.rejects(
       () => authManager.authenticatePersona(store, project.id, persona.id).then(succeeded),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+      isHeldFor('check_page_changed'),
     )
     assert.equal(
       stubCapture.launchCount,

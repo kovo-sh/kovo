@@ -540,6 +540,7 @@ export class PersonaSessionPool {
         return failure.signInTried ? PersonaSessionPool.pauseSignIns(entry) : undefined
       case 'no_turn':
       case 'session_unchecked':
+      case 'renewal_held':
         return PersonaSessionPool.pauseSignIns(entry)
       // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
       case 'rate_limited': {
@@ -562,7 +563,7 @@ export class PersonaSessionPool {
     }
   }
 
-  /** A whole sign-in that nobody judged: the next one waits a moment, and it counts as no failure of the account. */
+  /** A sign-in that nobody judged, or that Kovo held back: the next one waits a moment, and it counts as no failure of the account. */
   private static pauseSignIns(entry: PersonaSessionPoolEntry): void {
     entry.nextRetryAt = entry.policy.now() + entry.policy.failureBackoffBaseMs
   }

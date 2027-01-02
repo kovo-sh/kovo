@@ -7,7 +7,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveRefreshVerifyPath } from '../src/server/boundary/auth/browser-session-auth-refresh.ts'
-import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import { mergeRefreshObservedHeaders } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import {
@@ -16,11 +15,12 @@ import {
   PersonaSessionKeeper,
 } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
-import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import { isHeldFor, refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { observedOnRefresh } from './helpers/refresh-observed-headers.ts'
 import { ok } from '../src/server/core/fx/result.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = requireCanonicalOrigin('https://app.example.test')
 const API = 'https://api.example.test'
@@ -31,21 +31,22 @@ function jwt(claims: Record<string, unknown>): string {
   return `${seg({ alg: 'HS256', typ: 'JWT' })}.${seg(claims)}.c2ln`
 }
 
-const isVerifyPathRequired = (err: unknown) =>
-  err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_REQUIRED'
+const isVerifyPathRequired = isHeldFor('no_check_page')
+const resolvedPath = (...args: Parameters<typeof resolveRefreshVerifyPath>) =>
+  succeeded(resolveRefreshVerifyPath(...args))
 
-test('refresh verify path: explicit, else same-origin calibration URL, else typed VERIFY_PATH_REQUIRED', () => {
+test('refresh verify path: explicit, else same-origin calibration URL, else held back for want of a check page', () => {
   const calibration = {
     url: `${APP}/account/home?tab=1`,
     expectedStatus: 200,
     anonymousStatus: 302,
     authenticatedBodyFp: 'fp',
   }
-  assert.equal(resolveRefreshVerifyPath('/me', calibration, APP), '/me')
-  assert.equal(resolveRefreshVerifyPath(undefined, calibration, APP), '/account/home?tab=1')
-  assert.throws(() => resolveRefreshVerifyPath(undefined, calibration, API), isVerifyPathRequired)
-  assert.throws(() => resolveRefreshVerifyPath(undefined, undefined, APP), isVerifyPathRequired)
-  assert.throws(() => resolveRefreshVerifyPath('   ', undefined, APP), isVerifyPathRequired)
+  assert.equal(resolvedPath('/me', calibration, APP), '/me')
+  assert.equal(resolvedPath(undefined, calibration, APP), '/account/home?tab=1')
+  assert.throws(() => resolvedPath(undefined, calibration, API), isVerifyPathRequired)
+  assert.throws(() => resolvedPath(undefined, undefined, APP), isVerifyPathRequired)
+  assert.throws(() => resolvedPath('   ', undefined, APP), isVerifyPathRequired)
 })
 
 test('refresh with only a loginUrl fails closed before launching Chromium (never verifies on the login page)', async () => {

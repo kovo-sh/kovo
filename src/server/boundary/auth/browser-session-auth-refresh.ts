@@ -42,7 +42,6 @@ import type {
   RefreshBrowserSessionOptions,
   RefreshedBrowserSession,
 } from './browser-session-auth-types.ts'
-import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
 import { normalizeRefreshAbortError, throwIfRefreshAborted } from './refresh-abort.ts'
 import { attestIssuedSameSite, cookiesIssuedBy } from './issued-same-site.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
@@ -58,6 +57,7 @@ import {
   sessionLivenessEvidence,
   unprovenSession,
   type FailedSessionRefresh,
+  type HeldRenewal,
   type UnprovenSession,
 } from './session-liveness-refusal.ts'
 import { err, isErr, ok, type Err, type Result } from '../../core/fx/result.ts'
@@ -89,22 +89,21 @@ function boundDocumentStatus(document: unknown, settledUrl: string): number | un
 /**
  * The ONE refresh verify-path resolver: an explicit operator `verifyPath`, else the path of a same-origin captured
  * liveness calibration URL. It never falls back to `loginUrl` (a login page renders `2xx` for a dead session) or `/`:
- * with neither, the refresh fails closed with a typed `VERIFY_PATH_REQUIRED` refusal.
+ * with neither, the renewal is held back (`no_check_page`).
  */
 export function resolveRefreshVerifyPath(
   explicit: string | undefined,
   calibration: BrowserLivenessCalibration | undefined,
   targetOrigin: string,
-): string {
-  if (explicit !== undefined && explicit.trim()) return normalizeVerifyPath(explicit)
+): Result<string, HeldRenewal> {
+  if (explicit !== undefined && explicit.trim()) return ok(normalizeVerifyPath(explicit))
   const calibrated = calibration && URL.canParse(calibration.url) ? new URL(calibration.url) : null
   if (calibrated && calibrated.origin === new URL(targetOrigin).origin) {
-    return normalizeVerifyPath(`${calibrated.pathname}${calibrated.search}`)
+    return ok(normalizeVerifyPath(`${calibrated.pathname}${calibrated.search}`))
   }
-  throw new BrowserSessionRefreshBlockedError(
-    'Refusing browser session refresh: no explicit verifyPath and no same-origin liveness calibration URL.',
-    'VERIFY_PATH_REQUIRED',
-  )
+  const message =
+    'Refusing browser session refresh: no explicit verifyPath and no same-origin liveness calibration URL.'
+  return err({ kind: 'renewal_held', why: 'no_check_page', message, observation: null })
 }
 
 /** What `admitRefreshTarget` judges: every field is required, so an absent guard input is a compile error. */
@@ -137,37 +136,35 @@ export interface AdmittedRefreshTarget {
 
 function assertAdmittedRefreshTarget(target: AdmittedRefreshTarget): void {
   if (target !== null && typeof target === 'object' && admittedTargets.has(target)) return
-  throw new BrowserSessionRefreshBlockedError(
+  throw new TypeError(
     'Refusing browser session refresh: its target was not admitted by admitRefreshTarget.',
-    'TARGET_NOT_ADMITTED',
   )
 }
 
-/** Admit a refresh destination, or throw a typed refusal. The inputs may come from untyped callers, so both are checked. */
-export function admitRefreshTarget(candidate: RefreshTargetCandidate): AdmittedRefreshTarget {
+/** Admit a refresh destination, or hold the renewal back. Throws for a guard input the types forbid to be absent. */
+export function admitRefreshTarget(
+  candidate: RefreshTargetCandidate,
+): Result<AdmittedRefreshTarget, HeldRenewal> {
   const { allowLocalLab, scopePolicy, modifiedPaths } = candidate
   const targetUrl = admitBrowserHttpUrl(candidate.targetOrigin, allowLocalLab, 'targetOrigin')
   if (!scopePolicy || typeof scopePolicy !== 'object') {
-    throw new BrowserSessionRefreshBlockedError(
+    throw new TypeError(
       'Refusing unattended browser session refresh without a host-derived ScopePolicy.',
-      'SCOPE_POLICY_REQUIRED',
     )
   }
   if (modifiedPaths == null) {
-    throw new BrowserSessionRefreshBlockedError(
-      'Refusing automated browser session refresh: modifiedPaths is required.',
-      'VERIFY_PATH_MODIFIED',
-    )
+    throw new TypeError('Refusing automated browser session refresh: modifiedPaths is required.')
   }
-  const verifyPath = resolveRefreshVerifyPath(
+  const resolved = resolveRefreshVerifyPath(
     candidate.verifyPath,
     candidate.livenessCalibration,
     targetUrl.origin,
   )
+  if (isErr(resolved)) return resolved
+  const verifyPath = resolved.value
   if (isVerifyPathModifiedByRun(verifyPath, targetUrl.origin, modifiedPaths)) {
-    throw new BrowserSessionRefreshBlockedError(
-      `Refusing automated browser session refresh on "${verifyPath}": path was modified by the active run.`,
-    )
+    const message = `Refusing automated browser session refresh on "${verifyPath}": path was modified by the active run.`
+    return err({ kind: 'renewal_held', why: 'check_page_changed', message, observation: null })
   }
   const verifyUrl = new URL(verifyPath, targetUrl.origin)
   const calibration = candidate.livenessCalibration
@@ -176,7 +173,7 @@ export function admitRefreshTarget(candidate: RefreshTargetCandidate): AdmittedR
     livenessCalibration: calibration?.url === verifyUrl.href ? calibration : undefined,
   }) as AdmittedRefreshTarget
   admittedTargets.add(target)
-  return target
+  return ok(target)
 }
 
 /** A refresh seed cookie; `_crHasCrossSiteAncestor` is Playwright's spelling of the CHIPS key's ancestor bit. */
@@ -545,10 +542,7 @@ export function isVerifyPathModifiedByRun(
   modifiedPaths: readonly string[] | ReadonlySet<string>,
 ): boolean {
   if (modifiedPaths == null) {
-    throw new BrowserSessionRefreshBlockedError(
-      'Refusing automated browser session refresh: modifiedPaths is required.',
-      'VERIFY_PATH_MODIFIED',
-    )
+    throw new TypeError('Refusing automated browser session refresh: modifiedPaths is required.')
   }
   const entries = Array.isArray(modifiedPaths) ? modifiedPaths : [...modifiedPaths]
   if (entries.length === 0) return false
