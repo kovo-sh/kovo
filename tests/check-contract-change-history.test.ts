@@ -423,6 +423,8 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // live producers) were deleted outright; the FP pins that cover them alongside live files keep citing them.
     'src/server/kernel/causal/adapters/stream-wire-event-adapter.ts',
     'src/server/kernel/causal/policy-toggle.ts',
+    // KERNEL-AUDIT-WIDE W2-E2C (FP41A-XFF: a): Tier-1 xff_ratelimit_bypass removed outright; rounds route to Tier-2 policy review.
+    'src/server/kernel/oracles/xff-ratelimit-bypass.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export
