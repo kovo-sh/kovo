@@ -266,7 +266,11 @@ async function proveLab(
     ...([RUN, { kind: 'lab' }, labForkDbSnapshots] as const),
   )
   const forkUniverse = universe.kind === 'bound' ? universe : assert.fail(universe.kind)
-  const rt = await createSeamScanRuntime({ target: lab.origin, personas: PREDICTED_REF_PERSONAS, forkUniverse })
+  const rt = await createSeamScanRuntime({
+    target: lab.origin,
+    personas: PREDICTED_REF_PERSONAS,
+    forkUniverse,
+  })
   t.after(() => rt.dispose())
   const prove = () =>
     rt.kernel.runProofScript({ oracle: 'identity_binding', script: PREDICTED_REF })

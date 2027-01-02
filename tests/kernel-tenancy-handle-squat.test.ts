@@ -660,7 +660,10 @@ describe('tenancy_handle_squat non-interference with tenancy_canary', () => {
 
 describe('tenancy_handle_squat pool custody', () => {
   it('a named hop repeated verbatim in the transcript folds; a conflicting repeat fails integrity', () => {
-    assert.equal(evaluateTenancyHandleSquat(seqInput({ transcript: [m1()] })).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      evaluateTenancyHandleSquat(seqInput({ transcript: [m1()] })).rejectedBy,
+      'effect_policy_open',
+    )
     rejects(
       evaluateTenancyHandleSquat(seqInput({ transcript: [m1({ status: 403 })] })),
       'graph_integrity',

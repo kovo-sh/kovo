@@ -224,7 +224,10 @@ describe('R3-05 review pin (r305-handle-squat-grant-malformed-stamp-fp): grantIn
     }
     // Clean twins: share absent, or wholly unstamped after the probe.
     assert.equal(evaluateTenancyHandleSquat(build({}, [])).rejectedBy, 'effect_policy_open')
-    assert.equal(evaluateTenancyHandleSquat(build({}, [hop('share')])).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      evaluateTenancyHandleSquat(build({}, [hop('share')])).rejectedBy,
+      'effect_policy_open',
+    )
   })
 
   it('an in-window grant completing after the probe vetoes, its after-window twin stays open; zero-width stamps order nothing', () => {
@@ -271,7 +274,10 @@ describe('R3-05 review pin (r305-handle-squat-grant-malformed-stamp-fp): grantIn
         ...o,
       })
     // Clean unstamped pre-anchor sibling grant on an unrelated order does not reach ord7731.
-    assert.equal(evaluateTenancyHandleSquat(build({}, [siblingShare()])).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      evaluateTenancyHandleSquat(build({}, [siblingShare()])).rejectedBy,
+      'effect_policy_open',
+    )
     // Half-stamped pre-anchor sibling grant is unplaceable in host order and must veto as in-window.
     const v = evaluateTenancyHandleSquat(build({}, [siblingShare({ sentOrder: 2 })]))
     assert.equal(v.confirmed, false, v.reason)
@@ -332,7 +338,10 @@ describe('QA-D3B9C4FCF-2: handle-squat witness chains, control and veto windows 
       path: '/api/orders/list',
       responseJson: { next: Number(P) },
     })
-    assert.equal(evaluateTenancyHandleSquat(seqWith(cleanOrders, [bAfter])).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      evaluateTenancyHandleSquat(seqWith(cleanOrders, [bAfter])).rejectedBy,
+      'effect_policy_open',
+    )
     // Handoff to principal_a straddling M2 (completes after M2 in factLogSeq, sent while M2 in flight)
     const handoffStraddle = ex('inbox', 35, [6, 9], 'member_a', {
       path: '/api/inbox',
@@ -346,7 +355,10 @@ describe('QA-D3B9C4FCF-2: handle-squat witness chains, control and veto windows 
       path: '/api/inbox',
       responseJson: { items: [{ order: Number(P) }] },
     })
-    assert.equal(evaluateTenancyHandleSquat(seqWith(cleanOrders, [handoffAfter])).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      evaluateTenancyHandleSquat(seqWith(cleanOrders, [handoffAfter])).rejectedBy,
+      'effect_policy_open',
+    )
   })
 
   it('pre_registration rejects chain straddles and Wa/D control straddle while clean twin stays open', () => {

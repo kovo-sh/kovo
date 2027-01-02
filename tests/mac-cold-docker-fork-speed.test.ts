@@ -14,11 +14,7 @@ import {
   readHostAvailMemBytes,
 } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import {
-  ONE_WORKSPACE,
-  proveOnForks,
-  useAuthzLoopbackHost,
-} from './helpers/authz-core-loopback.ts'
+import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 import { forkOf, GIB, scriptedForkPool, settle } from './helpers/lab-fork-pool-harness.ts'
 import {
   PREDICTED_REF,
