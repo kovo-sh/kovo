@@ -33,7 +33,11 @@ import {
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
-import type { CapturedExchange, CapturedRequestBody } from './credential-provenance.ts'
+import type {
+  CapturedExchange,
+  CapturedRequestBody,
+  CredentialProvenance,
+} from './credential-provenance.ts'
 import { cookieCodec, decodeJwtClaims } from './auth-credential-codec.ts'
 import type {
   CustodyTuple,
@@ -198,6 +202,7 @@ export function captureCustodyManifest(params: {
   const loginRoutes = [...refreshTuples, ...loginEntryRoutes]
   const redirectTargets = redirectTargetsOf(params.exchanges)
   const guestEntryRoutes = guestEntryRoutesOf(params.exchanges, refreshTuples, nowMs)
+  const sessionCookieNames = sessionCookieNamesOf(params.exchanges, trace.links)
   return {
     v: 1,
     capturedAt: nowMs,
@@ -206,6 +211,7 @@ export function captureCustodyManifest(params: {
     sessionEndRoutes: sessionEndRoutesOf(params.exchanges, authCookies, loginRoutes, nowMs),
     ...(redirectTargets.length > 0 ? { redirectTargets } : {}),
     ...(guestEntryRoutes.length > 0 ? { guestEntryRoutes } : {}),
+    ...(sessionCookieNames.length > 0 ? { sessionCookieNames } : {}),
     ...(schedule
       ? {
           expRefresh: {
@@ -217,6 +223,25 @@ export function captureCustodyManifest(params: {
       : {}),
     truncated: Boolean(params.truncated) || trace.truncated,
   }
+}
+
+/**
+ * The traced cookies that a write handed out and the app then sent. A page read hands a guest its cookies (anti-forgery,
+ * statistics), and a value the write itself already carried is only set again: neither is a session.
+ */
+function sessionCookieNamesOf(
+  exchanges: readonly CapturedExchange[],
+  links: readonly CredentialProvenance[],
+): string[] {
+  const names = links.flatMap(({ minter, sink, value }) => {
+    if (sink.kind !== 'cookie' || isBodilessReadMethod(minter.method)) return []
+    const sent = headerCI(exchanges[minter.exchangeIndex]!.requestHeaders, 'cookie')
+    const carried = cookieCodec.parseCookieHeader(sent, minter.origin)
+    return carried.some(c => c.name === sink.cookieName && c.value === value)
+      ? []
+      : [sink.cookieName]
+  })
+  return [...new Set(names)]
 }
 
 const routeKey = (route: CustodyTuple): string =>
@@ -414,7 +439,7 @@ function isIdpBoundRequest(request: AuthWireRequest): boolean {
 }
 
 /**
- * Frozen, secret-free `ObservedAuthCustodyFacts` from vault custody (the persisted manifest's minting tuples) and one
+ * Frozen, secret-free `ObservedAuthCustodyFacts` from vault custody (the saved minting tuples and session cookie names) and one
  * login capture's exchanges: credential minters (verified login targets), the carriers their credentials rode in,
  * salted digests of JWT `sub` principals, IdP origins proved by RFC 6749 / SAML wire grammar on a request or a 3xx
  * redirect target, and bodiless reads that answered 2xx with no credential carrier. Nothing is defaulted: an empty
@@ -426,7 +451,11 @@ export function deriveObservedAuthCustodyFacts(params: {
 }): ObservedAuthCustodyFacts {
   const trace = traceCredentialProvenance(params.exchanges)
   const verifiedLoginTargets: AuthCustodyRoute[] = [...(params.manifest?.refreshTuples ?? [])]
-  const namespaces = new Set<string>()
+  const namespaces = new Set(
+    (params.manifest?.sessionCookieNames ?? [])
+      .map(name => `cookie:${name}`)
+      .filter(isAuthCarrierNamespace),
+  )
   const principals = new Set<string>()
   for (const { minter, sink, shape, value } of trace.links) {
     const origin = normalizeScopeOrigin(minter.origin)

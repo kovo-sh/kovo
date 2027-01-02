@@ -217,7 +217,7 @@ describe('planStoredSinkArm: a write sent without an account', () => {
     const all = [...roster, guest]
     // No account has sent anything yet, so the host attests no credential of any.
     const personas = storedSinkPersonasOf({ run: all, round: all }, write, () => null)
-    const surface = { kind: 'browser', manualProbe: true, view } as const
+    const surface = { kind: 'browser', probeSource: 'script_page', view } as const
     return planStoredSinkArm({ rejectCode, write, personas, surface })
   }
   const replants = {

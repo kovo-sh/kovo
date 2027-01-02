@@ -88,6 +88,8 @@ interface NodeCfg {
   readonly hold?: string
   /** Its non-retry runs, or those of these shard specs, print `also` and end as on a node that is lost. */
   readonly unreachable?: true | readonly string[]
+  /** So do its re-runs of these kinds. */
+  readonly lostAgain?: readonly ('retry' | 'last')[]
   /** Its timed-out files are handed off (`CONTENDED_RETRY_CROSS_HOST`), and its manifest ends in a cut line. */
   readonly corrupt?: boolean
   /** A failed run prints no `GATE_FILE_FAIL_CAUSE` line, or names this cause for its timeouts. */
@@ -171,7 +173,7 @@ function run(list) {
 }
 async function main() {
   if (cfg.waitFor && kind === 'first') await settled(cfg.waitFor)
-  if (kind === 'first' && (cfg.unreachable === true || cfg.unreachable?.includes(spec))) {
+  if (kind === 'first' ? cfg.unreachable === true || cfg.unreachable?.includes(spec) : cfg.lostAgain?.includes(kind)) {
     for (const l of cfg.also ?? []) say(l)
     say('[pool-scheduler] remote-gate: no verdict @' + node + ' reason=ssh_unreachable error=timeout (exit 75)')
     return void (process.exitCode = 75)
@@ -1281,6 +1283,46 @@ test('countedRunProblems: a run that also timed out counts only for the passes i
     countedRunProblems('1/2', [{ ...run, passed: [PASSED, QUEUED] }], aggregate).join(),
     /shard 1\/2@kovo-worker-3: no proven pass of tests\/queued\.test\.ts$/,
   )
+})
+
+test('the node of a retry is lost: its timeouts get the last try, and no branch is blamed for the node', async t => {
+  const cfg = {
+    'kovo-worker-1': { timeout: [TIMED[0], TIMED[1]], aloneOk: true },
+    'kovo-worker-2': { lostAgain: ['retry'] },
+  } satisfies Record<string, NodeCfg>
+  const { r, runs, log } = await gate(t, cfg, TWO, null, { 'kovo-worker-2': 2 })
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.match(log, /to=kovo-worker-2 exit=75 files=2 passed=0 .* decides=last_try$/m)
+  assert.deepEqual(
+    runs.filter(x => x.kind === 'last').map(x => [x.node, x.files]),
+    [['kovo-worker-1', [TIMED[0], TIMED[1]]]],
+  )
+  assert.deepEqual(failingTestFilesFromGateLog(log), [])
+})
+
+test('the node of the last try is lost too: no verdict. A lost node that named a failure: the FAIL stands', async t => {
+  const lost = await gate(
+    t,
+    {
+      'kovo-worker-1': { timeout: [TIMED[0]], lostAgain: ['last'] },
+      'kovo-worker-2': { lostAgain: ['retry'] },
+    },
+    TWO,
+    null,
+    { 'kovo-worker-2': 2 },
+  )
+  assert.deepEqual([lost.r?.ok, lost.r?.unavailable], [false, true], lost.log)
+  assert.match(
+    lost.log,
+    /INCONCLUSIVE \(no_verdict\): .*last try of shard 1\/2: kovo-worker-1 was lost/,
+  )
+  const also = [`  FAIL ${TIMED[0]} (1 unlisted / 2 cases, 9ms) — x — boom`]
+  const named = await gate(t, {
+    'kovo-worker-1': { timeout: [TIMED[0]], aloneOk: true },
+    'kovo-worker-2': { lostAgain: ['retry'], also },
+  })
+  assert.deepEqual([named.r?.ok, named.r?.unavailable], [false, false], named.log)
+  assert.match(named.log, /exit=75 .* decides=fail_stands/)
 })
 
 test('a lost retry (out-of-order batch WANT, cancelled): the FAIL stands', async t => {

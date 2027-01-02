@@ -60,11 +60,7 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
             write,
             credentialOf,
           ),
-    surface: {
-      kind: 'browser',
-      manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),
-      view,
-    },
+    surface: { kind: 'browser', probeSource: round.probeSource, view },
   })
   const rearmed = await armStoredSink(state, plan, {
     write,
