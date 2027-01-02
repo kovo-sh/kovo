@@ -64,7 +64,7 @@ export function requireMethod<T extends (...args: never[]) => unknown>(
 }
 
 // ============================================================================
-// Structural v4 Interface Contracts (mirrors PROJECT.md & SPEC-v4.md)
+// Structural v4 Interface Contracts
 // ============================================================================
 
 export type RoleAffinity = 'reasoning' | 'tactical' | 'fast' | 'any'

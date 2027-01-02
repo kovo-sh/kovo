@@ -6,10 +6,18 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
 import { Readable } from 'node:stream'
+import { err, ok } from '../../src/server/core/fx/result.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
-import { sqliteFilesShownBy } from '../../src/server/runtime/lab/lab-sqlite-archive.ts'
+import {
+  type SqliteListing,
+  sqliteFilesShownBy,
+} from '../../src/server/runtime/lab/lab-sqlite-archive.ts'
 
 type ListSqliteFiles = DbPlantExecutor['listSqliteFiles']
+
+/** The answer of a search command that exited with `code` and said `stderr`. */
+export const searchExited = (code: number, stderr: string): SqliteListing =>
+  err({ kind: 'exited', code, stderr, message: stderr })
 
 /** The path an archive command is about; null for another command. */
 export const archivedPath = (argv: readonly string[]): string | null => {
@@ -38,13 +46,16 @@ export const sqliteFiles =
     const below = (folder: string) =>
       files.filter(file => file === folder || file.startsWith(`${folder}/`))
     const roots = searchedRoots(argv)
-    if (roots !== null) return [...new Set(roots.flatMap(below))]
+    if (roots !== null) return ok([...new Set(roots.flatMap(below))])
     // One file: `find -L <path>`, or an archive of it.
     const path = archivedPath(argv) ?? argv[4] ?? ''
     if (shows === 'folder')
-      return below(path).map(file => posix.basename(path) + file.slice(path.length))
-    if (files.includes(path)) return [shows === 'file' ? 'itself' : path]
-    throw new Error(`Error response from daemon: Could not find the file ${path} in container x`)
+      return ok(below(path).map(file => posix.basename(path) + file.slice(path.length)))
+    if (files.includes(path)) return ok([shows === 'file' ? 'itself' : path])
+    return searchExited(
+      1,
+      `Error response from daemon: Could not find the file ${path} in container x`,
+    )
   }
 
 /**
@@ -72,16 +83,22 @@ export const treeFiles =
   async query => {
     const { argv, shows } = query
     if (shows === 'heads') {
-      const heads = await treeProgram(argv, hostOf)
-      return sqliteFilesShownBy(query, Readable.from([Buffer.from(heads ?? '')]))
+      try {
+        const heads = await treeProgram(argv, hostOf)
+        return ok(await sqliteFilesShownBy(query, Readable.from([Buffer.from(heads ?? '')])))
+      } catch (error) {
+        const { status, stderr } = error as { readonly status?: unknown; readonly stderr?: unknown }
+        if (typeof status !== 'number') throw error
+        return searchExited(status, String(stderr))
+      }
     }
     const host = hostOf(archivedPath(argv) ?? '')
     const follow = shows === 'file' ? ['-h'] : []
     const packed = ['-C', posix.dirname(host), ...follow, '-cf', '-', posix.basename(host)]
     const { stdout, stderr } = spawnSync('tar', packed, { maxBuffer: Infinity })
     // `tar` packs an empty archive when there is nothing at the path; the engine says so.
-    if (String(stderr).includes('Cannot stat')) throw new Error(String(stderr))
-    return sqliteFilesShownBy(query, Readable.from([stdout]))
+    if (String(stderr).includes('Cannot stat')) return searchExited(1, String(stderr))
+    return ok(await sqliteFilesShownBy(query, Readable.from([stdout])))
   }
 
 /** Source of a `docker` program (its words in `argv`) that answers the listing commands over the SQLite `files`, and exits. */

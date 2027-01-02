@@ -16,6 +16,7 @@ import {
   listSqliteFiles,
   runEngineArgv,
 } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
@@ -157,9 +158,9 @@ test(
   async t => {
     const name = start(t, 'alpine:3.24.0', '/usr/bin:/bin')
     docker('rm', '-f', name)
-    await assert.rejects(
-      exec.listSqliteFiles(folderOnDisk(name, '/tmp/app'), t.signal),
-      /No such container/,
-    )
+    const listing = await exec.listSqliteFiles(folderOnDisk(name, '/tmp/app'), t.signal)
+    assert.ok(isErr(listing) && listing.error.kind === 'exited')
+    assert.equal(listing.error.code, 1)
+    assert.match(listing.error.stderr, /No such container/)
   },
 )

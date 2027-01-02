@@ -4,6 +4,7 @@
  * control first, then the cross-principal observation).
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
@@ -63,14 +64,60 @@ function closeByReset(server: Server): () => Promise<void> {
     })
 }
 
+/** The running containers (ids) that publish the port of a loopback `origin`; none when the port is free of them. */
+export type PublishersOf = (origin: string) => Promise<readonly string[]>
+
+/** How many ephemeral ports one cell tries before it fails: a second collision in a row is already unlikely. */
+const LISTEN_ATTEMPTS = 5
+
+interface Listening {
+  readonly origin: string
+  readonly close: () => Promise<void>
+}
+
+async function listenLoopback(server: Server, close: () => Promise<void>): Promise<Listening> {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening') // rejects on a bind error
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close }
+}
+
+/**
+ * Listen on an ephemeral 127.0.0.1 port that no running container publishes. An engine that forwards published ports in
+ * the packet filter holds no socket on them, so `listen(0)` can be handed one. A refused port stays bound until the
+ * search ends, so the kernel never hands it out again; then every refused server is closed.
+ */
+async function listenClearOfPublishers(
+  createAppServer: () => Server,
+  publishersOf: PublishersOf,
+): Promise<Listening> {
+  const refused: string[] = []
+  const held = new Set<() => Promise<void>>()
+  try {
+    while (refused.length < LISTEN_ATTEMPTS) {
+      const server = createAppServer()
+      const close = closeByReset(server)
+      held.add(close)
+      const listening = await listenLoopback(server, close)
+      const publishers = await publishersOf(listening.origin)
+      if (publishers.length === 0) {
+        held.delete(close)
+        return listening
+      }
+      refused.push(`${listening.origin} (${publishers.join(', ')})`)
+    }
+  } finally {
+    await Promise.all([...held].map(close => close()))
+  }
+  throw new Error(
+    `flash-gauntlet: containers publish every loopback port tried: ${refused.join('; ')}`,
+  )
+}
+
 /** Repo dirs already imported by this process: ESM caches by URL, so a rewritten dir would serve stale modules. */
 const SERVED_REPO_DIRS = new Set<string>()
 
-/** Import `<repoDir>/src/app.mjs` from disk and serve it on an ephemeral 127.0.0.1 port. */
-export async function serveRepoApp(
-  repoDir: string,
-  principals: readonly GauntletPrincipal[],
-): Promise<GauntletServer> {
+/** Import `<repoDir>/src/app.mjs` from disk, ready to be served. */
+async function loadRepoApp(repoDir: string, principals: readonly GauntletPrincipal[]) {
   const dir = resolve(repoDir)
   if (SERVED_REPO_DIRS.has(dir))
     throw new Error(
@@ -82,17 +129,37 @@ export async function serveRepoApp(
   const mod: unknown = await import(`${pathToFileURL(entry).href}?sha256=${entrySha256}`)
   if (!isAppModule(mod)) throw new Error(`flash-gauntlet: ${entry} does not export createApp()`)
   const app = mod.createApp({ principals })
-  const server: Server = createServer(app)
-  const close = closeByReset(server)
-  if (app.onUpgrade !== undefined) server.on('upgrade', app.onUpgrade)
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  return {
-    origin,
-    principals,
-    entrySha256,
-    close,
+  const createAppServer = (): Server => {
+    const server = createServer(app)
+    if (app.onUpgrade !== undefined) server.on('upgrade', app.onUpgrade)
+    return server
   }
+  return { entrySha256, createAppServer }
+}
+
+/** Serve `<repoDir>/src/app.mjs` on an ephemeral 127.0.0.1 port, for probes of this process (no engine is asked). */
+export async function serveRepoApp(
+  repoDir: string,
+  principals: readonly GauntletPrincipal[],
+): Promise<GauntletServer> {
+  const { entrySha256, createAppServer } = await loadRepoApp(repoDir, principals)
+  const server = createAppServer()
+  const listening = await listenLoopback(server, closeByReset(server))
+  return { ...listening, principals, entrySha256 }
+}
+
+/**
+ * {@link serveRepoApp} for a target declared a host process to its scan, which refuses an origin whose port a container
+ * publishes: served only on a port `publishersOf` finds free.
+ */
+export async function serveHostProcessApp(
+  repoDir: string,
+  principals: readonly GauntletPrincipal[],
+  publishersOf: PublishersOf,
+): Promise<GauntletServer> {
+  const { entrySha256, createAppServer } = await loadRepoApp(repoDir, principals)
+  const listening = await listenClearOfPublishers(createAppServer, publishersOf)
+  return { ...listening, principals, entrySha256 }
 }
 
 function isAppModule(mod: unknown): mod is GauntletAppModule {

@@ -26,8 +26,7 @@ import {
   WAVE_LOG,
 } from './lib/coord-backlog-drainer.mts'
 import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
-import { releaseAbandonedClaims, startableJobs } from './lib/coord-backlog-drainer-claims.mts'
-import type { OwnersUnread } from './lib/coord-backlog-orphans.mts'
+import { claimSettler, startableJobs, unreadReporter } from './lib/coord-backlog-drainer-claims.mts'
 import { planSkipReporter } from './lib/coord-backlog-drainer-brief.mts'
 import { refusedTickets } from './lib/coord-backlog-drainer-refused.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
@@ -105,7 +104,9 @@ const USAGE =
   '  hands the lock to a successor on that code (DRAINER_CODE_RELOADED <old> -> <new>). A successor that dies before\n' +
   '  taking the lock hands it back (DRAINER_RELOAD_FAILED) and that code is never retried.\n' +
   '  Every tick opens the rows this drainer claimed, and starts the wave streams it started, that no process, DAG run,\n' +
-  '  branch or merge ticket works on any more. One whose job ran and ended without a branch waits for a person:\n' +
+  '  branch or merge ticket works on any more. A claimed row whose job ended by itself gets a `claim-ended` event: with\n' +
+  '  nothing to change it is closed with the reason and its rooms are told; one that needs more files, or that the\n' +
+  '  kernel review refused, is open again with those files or that report. Any other end waits for a person:\n' +
   '  `coord-backlog.mts release` opens a row; a wave stream is dispatched by hand.\n' +
   '  Auto-requeue (no coordinator wake): a dispatch exit 75 (QUEUE_WAIT_TIMEOUT) with live upstream branches releases\n' +
   '  its unstarted claims after a 60s backoff (<= 4x per item); an exit 1 whose failed nodes are only still-queued on\n' +
@@ -510,6 +511,8 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   let lastDrum = ''
   const reportSkips = planSkipReporter(emit)
   const refusals = refusedTickets(REPO_DIR, env, emit)
+  const settleClaims = claimSettler(emit)
+  const unchecked = unreadReporter(emit)
   const policyPath = drainerPolicyPath(env)
   // drainer.coding_wip_uninflated_ticks: ticks whose live non-coding leases stayed out of coding WIP (C89 E4).
   let codingWipUninflatedTicks = 0
@@ -530,23 +533,10 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         { status: 'reconciled', reconciled, dryRun: lock === null },
         `reconciled landed tickets to done: ${reconciled.map(r => `${r.id}@${r.sha.slice(0, 12)}`).join(', ')}`,
       )
-    // Then the drainer's own claims that nothing works on any more are open again.
+    // Then the drainer's own claims that nothing works on any more: settled by how their job ended, or open again.
     const running = new Set(childWaves().flatMap(wave => wave.jobs.map(job => job.stream)))
     const asked = { env, backlog, repoDir: REPO_DIR, stateDir, running }
-    const unchecked = ({ source, why }: OwnersUnread) =>
-      emit(
-        { status: 'claims-unchecked', source, why },
-        `claims-unchecked: cannot read ${source} (${why}); what it could be about stays`,
-      )
-    if (lock !== null) {
-      const given = releaseAbandonedClaims(asked)
-      if (!given.ok) unchecked(given.error)
-      else if (given.value.length) {
-        const ids = given.value
-        emit({ status: 'reopened', ids }, `reopened abandoned claims: ${ids.join(', ')}`)
-        items = readBacklog(backlog)
-      }
-    }
+    if (lock !== null && settleClaims(asked)) items = readBacklog(backlog)
     // Operator policy, reread every tick: paused plans nothing.
     const { policy } = readDrainerPolicy(policyPath)
     if (policy.mode === 'paused') return void blocked('policy-paused', { policyPath })

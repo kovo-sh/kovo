@@ -20,8 +20,12 @@ import {
   runEngineArgv,
 } from '../src/server/runtime/lab/container-engine-runner.ts'
 import { createLabDbExecutor } from '../src/server/runtime/lab/db-plant-read-session.ts'
+import { err, isErr, ok } from '../src/server/core/fx/result.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
+import {
+  engineArgvError,
+  type EngineArgvFailure,
+} from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import {
   folderOnDisk,
@@ -29,6 +33,7 @@ import {
   namedFile,
   sqliteFilesShownBy,
   type SqliteFileQuery,
+  type SqliteListing,
 } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
 import { labTargetLogEngine } from '../src/server/runtime/lab/target-log-reader.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
@@ -56,32 +61,45 @@ ${body}
   chmodSync(join(dir, 'docker'), 0o755)
   return { ...process.env, PATH: `${dir}:${process.env.PATH}`, DOCKER_HOST: 'unix:///x.sock' }
 }
-const ask = (t: TestContext, body: string, query: SqliteFileQuery): Promise<readonly string[]> =>
+const ask = (t: TestContext, body: string, query: SqliteFileQuery): Promise<SqliteListing> =>
   listSqliteFiles(query, t.signal, engineOf(t, body))
+/** The search must fail as `kind`, for the reason `why`. */
+const failsAs = async (
+  asked: Promise<SqliteListing>,
+  kind: 'exited' | 'killed' | 'cut_output',
+  why: RegExp,
+): Promise<void> => {
+  const listing = await asked
+  assert.ok(isErr(listing))
+  assert.equal(listing.error.kind, kind)
+  assert.match(listing.error.message, why)
+}
 
 test('a whole archive counts, though the program that packed it complains', async t => {
   const body = `process.stdout.write(Buffer.concat([file('data/app.db'), end]))
     process.stderr.write('a file changed as it was read')
     process.exitCode = 1`
-  assert.deepEqual(await ask(t, body, folderOnDisk('app', '/data')), ['data/app.db'])
+  assert.deepEqual(await ask(t, body, folderOnDisk('app', '/data')), ok(['data/app.db']))
 })
 
 test('an archive that is cut is an error, though the command ends well', async t => {
   const cut = `process.stdout.write(file('data/app.db'))`
-  await assert.rejects(ask(t, cut, folderOnDisk('app', '/data')), /no end marker/)
+  await failsAs(ask(t, cut, folderOnDisk('app', '/data')), 'cut_output', /no end marker/)
   const inside = `process.stdout.write(file('data/app.db').subarray(0, 700))`
-  await assert.rejects(ask(t, inside, folderOnDisk('app', '/data')), /ended inside an entry/)
+  await failsAs(ask(t, inside, folderOnDisk('app', '/data')), 'cut_output', /ended inside an entry/)
   const refused = `process.stderr.write('No such container: app'); process.exitCode = 1`
-  await assert.rejects(ask(t, refused, folderOnDisk('app', '/data')), /No such container: app/)
+  await failsAs(ask(t, refused, folderOnDisk('app', '/data')), 'exited', /No such container: app/)
+  const killed = `process.stdout.write(file('data/app.db'), () => process.kill(process.pid, 'SIGKILL'))`
+  await failsAs(ask(t, killed, folderOnDisk('app', '/data')), 'killed', /no end marker/)
 })
 
 test('of a folder that a setting names, nothing is read after its first file', async t => {
   const endless = `const more = err => err ? process.exit(1) : process.stdout.write(file('data/app.db'), more)
     process.stdout.on('error', () => process.exit(1))
     more()`
-  assert.deepEqual(await ask(t, endless, namedFile('app', '/data')), [])
+  assert.deepEqual(await ask(t, endless, namedFile('app', '/data')), ok([]))
   const itself = `process.stdout.write(Buffer.concat([file('app.db'), end]))`
-  assert.deepEqual(await ask(t, itself, namedFile('app', '/data/app.db')), ['itself'])
+  assert.deepEqual(await ask(t, itself, namedFile('app', '/data/app.db')), ok(['itself']))
 })
 
 const listing = headsFound('app', ['/srv'], '+')
@@ -98,7 +116,7 @@ test('batch boundaries: a glued next-batch header parses exactly; file bytes lis
   const body = `const [part, ...parts] = ${JSON.stringify(out).replaceAll('\\\\', '\\')}
     const next = part => part && process.stdout.write(part, () => setTimeout(next, 20, parts.shift()))
     next(part)`
-  assert.deepEqual(await ask(t, body, listing), ['/srv/x/live', '/srv/x/täil'])
+  assert.deepEqual(await ask(t, body, listing), ok(['/srv/x/live', '/srv/x/täil']))
 })
 
 test('a listing of more files than the log reader keeps bytes is whole for it, and a find that fails is an error', async t => {
@@ -106,11 +124,13 @@ test('a listing of more files than the log reader keeps bytes is whole for it, a
     process.stdout.write('==> /srv/first.db <==\\nSQLite format 3\\0\\n')
     for (let n = 0; n < 9000; n++) process.stdout.write(line(n))`
   const logs = labTargetLogEngine(engineOf(t, body))
-  assert.deepEqual(await logs.listSqliteFiles(listing, t.signal), ['/srv/first.db'])
+  assert.deepEqual(await logs.listSqliteFiles(listing, t.signal), ok(['/srv/first.db']))
   const printed = await logs.run(listing.argv, t.signal, TARGET_LOG_READ_MAX_BYTES)
   assert.equal(printed.truncated, true, 'the output itself is longer than that')
   const denied = `process.stderr.write('find: /srv/x: Permission denied'); process.exitCode = 1`
-  await assert.rejects(ask(t, denied, listing), /Permission denied/)
+  await failsAs(ask(t, denied, listing), 'exited', /Permission denied/)
+  const killed = `process.kill(process.pid, 'SIGKILL')`
+  await failsAs(ask(t, killed, listing), 'killed', /signal SIGKILL/)
 })
 
 test('a command that looks like a search is a command: run gives what it printed', async t => {
@@ -128,15 +148,17 @@ test('a command that looks like a search is a command: run gives what it printed
 
 /** An executor that shares nothing with the engine runner but the reader of what a search shows. */
 function ownExecutor(t: TestContext, env: NodeJS.ProcessEnv): DbPlantExecutor {
-  const failure = (code: unknown, stderr: string): Error =>
-    new EngineArgvExitError(stderr, typeof code === 'number' ? code : null, stderr)
+  const failure = (code: unknown, stderr: string): EngineArgvFailure =>
+    typeof code === 'number'
+      ? { kind: 'exited', code, stderr, message: stderr }
+      : { kind: 'killed', message: stderr }
   return {
     run: async (argv, signal) => {
       try {
         return (await promisify(execFile)('docker', [...argv], { env, signal })).stdout
-      } catch (err) {
-        const { code, stderr = '' } = err as { readonly code?: unknown; readonly stderr?: string }
-        throw failure(code, stderr)
+      } catch (error) {
+        const { code, stderr = '' } = error as { readonly code?: unknown; readonly stderr?: string }
+        throw engineArgvError(failure(code, stderr))
       }
     },
     listSqliteFiles: async (query, signal) => {
@@ -145,11 +167,11 @@ function ownExecutor(t: TestContext, env: NodeJS.ProcessEnv): DbPlantExecutor {
       const stderr: Buffer[] = []
       child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
       const closed = once(child, 'close')
-      const files = await sqliteFilesShownBy(query, child.stdout).catch((err: Error) => err)
+      const files = await sqliteFilesShownBy(query, child.stdout).catch((why: Error) => why)
       const [code] = await closed
       if (files instanceof Error || (code !== 0 && query.shows === 'heads'))
-        throw failure(code, Buffer.concat(stderr).toString() || String(files))
-      return files
+        return err(failure(code, Buffer.concat(stderr).toString() || String(files)))
+      return ok(files)
     },
     readSession: HERMETIC_READS,
   }

@@ -17,9 +17,11 @@
  *  - for good, once a response clears or replaces a credential of the proving read (a logout, a second login, a session
  *    that rolls on every response) or mints another bearer. The persona is tombstoned then: no host replay rides a jar
  *    that may hold someone else's session;
- *  - for good, after the first request that follows a `401` and is no replay of a read the account already sent. A `401` of
- *    the account's own credentials (the read after a logout the target enforces) is still the account's answer, but a new
- *    request after it may sign somebody else in on the same session value;
+ *  - after a `401`, from the first request that is no replay of a read the account already sent. A `401` of the account's
+ *    own credentials (the read after a logout the target enforces) is still the account's answer, and so are such replays.
+ *    A session ends for good after that new request: it may sign somebody else in on the same session value. The account of
+ *    a minted token ({@link JarAccountCustody.adopt}) is suspended before it is recorded: its persona is tombstoned until
+ *    the jar proves the very same token again, as above;
  *  - for good, on a jar that ever sent a persona's vault value or factor code: that is the persona's account, no fresh one;
  *  - a credential any exchange outside this jar carried (a shared or static value names no one account).
  */
@@ -34,6 +36,7 @@ import { assertNever } from '../../run-status.ts'
 import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
 import {
   NO_MINTED_BEARER,
+  type JarBearerHeaderSpec,
   type JarBearerOutcome,
   type MintedBearerProvenance,
 } from './prove-auth-jar-bearer.ts'
@@ -65,6 +68,9 @@ export { isJarAccountPersona, jarAccountPersonaOf } from './persona-aliases.ts'
 export const JAR_ACCOUNT_ATTESTED_COUNTER = 'coding_prove.auth_jar.account_attested'
 export const JAR_ACCOUNT_HOP_COUNTER = 'coding_prove.auth_jar.account_hop'
 export const JAR_ACCOUNT_ENDED_COUNTER = 'coding_prove.auth_jar.account_ended'
+/** A `401` suspended the account; the jar proved it again. */
+const JAR_ACCOUNT_SUSPENDED_COUNTER = 'coding_prove.auth_jar.account_suspended'
+const JAR_ACCOUNT_RESUMED_COUNTER = 'coding_prove.auth_jar.account_resumed'
 
 interface JarAccount {
   readonly persona: string
@@ -87,7 +93,9 @@ type JarSentHop = Pick<
 type JarStanding =
   | { readonly kind: 'signed_out' }
   /** `isRefused`: the target answered the account's own credentials `401`. */
-  | { readonly kind: 'signed_in'; readonly account: JarAccount; readonly isRefused: boolean }
+  | { readonly kind: 'active'; readonly account: JarAccount; readonly isRefused: boolean }
+  /** A minted token's account after a `401`: nothing is recorded as it until that token is proven again. */
+  | { readonly kind: 'suspended'; readonly account: JarAccount }
   /** Never attested again: the jar held an account, or a persona's own secret. */
   | { readonly kind: 'closed' }
 
@@ -104,6 +112,8 @@ const SIGNED_OUT: JarStanding = Object.freeze({ kind: 'signed_out' })
 const CLOSED: JarStanding = Object.freeze({ kind: 'closed' })
 
 const atomKey = (a: WireCredentialAtom): string => `${a.carrier}\0${a.name}\0${a.valueHmac}`
+const sameKeys = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a.size === b.size && [...a].every(key => b.has(key))
 const atomsOf = (fact: HostExchangeFact | undefined): readonly WireCredentialAtom[] | null =>
   fact?.wireAuthCustody?.wireCredentialAtoms ?? null
 
@@ -120,6 +130,16 @@ type ReadRequest = Pick<
   RecordedProveExchange,
   'method' | 'origin' | 'pathAndQuery' | 'rawRequestBody' | 'rawRequestHeaders'
 >
+
+const readOf = (sent: JarSentHop): ReadRequest => ({
+  ...sent,
+  rawRequestBody: sent.rawBody,
+  rawRequestHeaders: sent.rawHeaders,
+})
+
+/** Whether the host saw the account's token minted, so its value names one account for good. */
+const isMintedToken = ({ incarnation }: JarAccount): boolean =>
+  incarnation.mintedBearer.kind === 'minted_bearer'
 
 /** Whether the hop's headers or body carry a persona's vault value or factor code, by the custody of the jar's round. */
 export const hopCarriesPersonaSecret = (
@@ -193,6 +213,8 @@ export class JarAccountCustody {
   readonly #sessionKey: string
   /** The jar's bearer as a request header, once one is held. */
   readonly #bearerHeaders: () => ReadonlyMap<string, string>
+  /** The lowercased name of the header that bearer rides in. */
+  readonly #bearerHeaderName: string
   /** Every credential a response minted on this jar, by {@link atomKey}. */
   readonly #minted = new Set<string>()
   readonly #hopIds = new Set<string>()
@@ -203,11 +225,13 @@ export class JarAccountCustody {
     state: RoundState,
     sessionKey: string,
     bearerHeaders: () => ReadonlyMap<string, string>,
+    { header = 'authorization' }: Pick<JarBearerHeaderSpec, 'header'> = {},
   ) {
     this.#core = core
     this.#state = state
     this.#sessionKey = sessionKey
     this.#bearerHeaders = bearerHeaders
+    this.#bearerHeaderName = header.toLowerCase()
   }
 
   /** Whom the jar's next hop is prepared as: its account, or `anonymous`. */
@@ -225,6 +249,7 @@ export class JarAccountCustody {
     const fact = id === undefined ? undefined : this.#factLog()?.getExchange(id)
     const atoms = atomsOf(fact)
     if (fact === undefined || atoms === null) return ANONYMOUS_PERSONA
+    this.#suspendBefore(sent)
     if (on === this.#state) this.#proveBy(sent, fact, res.status)
     const account = this.#live()
     if (account === undefined) return ANONYMOUS_PERSONA
@@ -249,7 +274,7 @@ export class JarAccountCustody {
     const { tokenHmac: valueHmac } = provenance
     // Only the token's HMAC reaches this seam, so its shape is unread; the atom is compared by value, never sealed.
     const bearer: WireCredentialAtom = {
-      ...{ carrier: 'header', name: 'authorization', valueHmac },
+      ...{ carrier: 'header', name: this.#bearerHeaderName, valueHmac },
       jwsCustody: 'non_jws',
     }
     this.#minted.add(atomKey(bearer))
@@ -257,41 +282,62 @@ export class JarAccountCustody {
     this.#signIn(origin, [bearer], [bearer], provenance, after)
   }
 
-  /** Read one recorded hop: what it minted, and whether the jar's account ends with it. */
+  /** Read one recorded hop: what it minted, and whether the jar's account is suspended or ends with it. */
   settle({ exchange, personaSecret, bearer }: JarAccountHop): void {
     this.#hopIds.add(exchange.exchangeId)
     if (this.#standing.kind === 'closed') return
     if (personaSecret) return this.#end()
     const fact = this.#factLog()?.getExchange(exchange.exchangeId)
     const minted = this.#noteMints(fact, bearer)
+    if (this.#standing.kind === 'suspended') {
+      if (!minted.keeps(this.#standing.account)) this.#end()
+      return
+    }
     const account = this.#live()
-    if (account === undefined || this.#standing.kind !== 'signed_in') return
-    const { isRefused } = this.#standing
-    if (!minted.keeps(account) || (isRefused && !this.#isReplay(account, exchange)))
-      return this.#end()
+    if (account === undefined || this.#standing.kind !== 'active') return
+    if (!minted.keeps(account)) return this.#end()
+    if (this.#standing.isRefused && !this.#isReplay(account, exchange, exchange.seq))
+      return isMintedToken(account) ? this.#suspend(account) : this.#end()
     if (exchange.status === 401 && exchange.actorPersona === account.persona)
-      this.#standing = { kind: 'signed_in', account, isRefused: true }
+      this.#standing = { kind: 'active', account, isRefused: true }
   }
 
-  /** Whether `exchange` repeats a read the account sent before it. */
-  #isReplay({ persona }: JarAccount, exchange: RecordedProveExchange): boolean {
+  /** Whether `read` repeats a read the account sent before `beforeSeq`. */
+  #isReplay({ persona }: JarAccount, read: ReadRequest, beforeSeq: number): boolean {
     return (
-      isReplaySafeReadMethod(exchange.method) &&
+      isReplaySafeReadMethod(read.method) &&
       this.#state.exchanges.some(
-        e => e.seq < exchange.seq && e.actorPersona === persona && sameRead(e, exchange),
+        e => e.seq < beforeSeq && e.actorPersona === persona && sameRead(e, read),
       )
     )
   }
 
-  /** Sign a signed-out jar in when the answered hop `sent` is its proving read. */
+  /** Suspend a refused token's account when the answered hop `sent` is a new request, so it is not recorded as it. */
+  #suspendBefore(sent: JarSentHop): void {
+    const account = this.#live()
+    if (account === undefined || this.#standing.kind !== 'active') return
+    if (!this.#standing.isRefused || !isMintedToken(account)) return
+    if (!this.#isReplay(account, readOf(sent), Infinity)) this.#suspend(account)
+  }
+
+  /**
+   * Sign the jar in when the answered hop `sent` is its proving read. A suspended account resumes on its own proven
+   * credentials alone, and keeps the provenance of its mint.
+   */
   #proveBy(sent: JarSentHop, fact: HostExchangeFact, status: number): void {
     if (this.#standing.kind === 'closed' || this.#live() !== undefined) return
     if (hopCarriesPersonaSecret(this.#state, sent)) return
     this.#hopIds.add(fact.exchangeId)
-    const proven = this.#provenBy(sent, fact, status)
-    if (proven === null) return
-    const { presented, fresh } = proven
-    this.#signIn(sent.origin, presented, fresh, NO_MINTED_BEARER, fact.seq - 1)
+    const proof = this.#provenBy(sent, fact, status)
+    if (proof === null) return
+    const { presented, fresh } = proof
+    const after = fact.seq - 1
+    if (this.#standing.kind !== 'suspended')
+      return this.#signIn(sent.origin, presented, fresh, NO_MINTED_BEARER, after)
+    const { proven, incarnation } = this.#standing.account
+    if (!sameKeys(proven, new Set(fresh.map(atomKey)))) return
+    this.#signIn(sent.origin, presented, fresh, incarnation.mintedBearer, after)
+    if (this.#live() !== undefined) this.#core.onCounter?.(JAR_ACCOUNT_RESUMED_COUNTER)
   }
 
   /** Round end, or a jar whose account ended: its persona becomes a tombstone, as an ended `user.loginAs` does. */
@@ -305,7 +351,7 @@ export class JarAccountCustody {
 
   /** The standing account, while its persona is registered (a race twin's re-run drops the sign-ins before it). */
   #live(): JarAccount | undefined {
-    if (this.#standing.kind !== 'signed_in') return undefined
+    if (this.#standing.kind !== 'active') return undefined
     const { account } = this.#standing
     const slot = this.#core.hostPersonaSessions.get(account.persona)
     return slot?.kind === 'registered' && slot.incarnation === account.incarnation
@@ -329,7 +375,7 @@ export class JarAccountCustody {
     const mintedHere = presented.filter(a => this.#minted.has(atomKey(a)))
     if (mintedHere.length === 0) return null
     const factLog = this.#factLog()
-    const read = { ...sent, rawRequestBody: sent.rawBody, rawRequestHeaders: sent.rawHeaders }
+    const read = readOf(sent)
     const scopes = [
       ...this.#state.fork.scopes,
       ...forkScopesOf(fact.exchangeId, sent.dial, UNREAD_FORK_SESSION),
@@ -368,7 +414,9 @@ export class JarAccountCustody {
         this.#minted.add(atomKey({ carrier: 'cookie', name: t.name, valueHmac: t.valueHmac }))
     if (bearer?.kind === 'minted')
       this.#minted.add(
-        atomKey({ carrier: 'header', name: 'authorization', valueHmac: bearer.valueHmac }),
+        atomKey({
+          ...{ carrier: 'header', name: this.#bearerHeaderName, valueHmac: bearer.valueHmac },
+        }),
       )
     return {
       keeps: ({ cookies }) =>
@@ -424,7 +472,7 @@ export class JarAccountCustody {
     }
     const keys = (atoms: readonly WireCredentialAtom[]) => new Set(atoms.map(atomKey))
     this.#standing = {
-      kind: 'signed_in',
+      kind: 'active',
       isRefused: false,
       account: {
         ...{ persona, incarnation, cookies },
@@ -438,13 +486,25 @@ export class JarAccountCustody {
     const account = this.#live()
     this.#standing = CLOSED
     if (account === undefined) return
+    this.#release(account)
+    this.#core.onCounter?.(JAR_ACCOUNT_ENDED_COUNTER)
+  }
+
+  /** A `401` speaks of this moment alone (a lapsed or rotated token), so what was proven is kept for a new proof. */
+  #suspend(account: JarAccount): void {
+    this.#release(account)
+    this.#standing = { kind: 'suspended', account }
+    this.#core.onCounter?.(JAR_ACCOUNT_SUSPENDED_COUNTER)
+  }
+
+  /** Nothing is sent or recorded as the account's persona from here on. */
+  #release(account: JarAccount): void {
     const { hostPersonaSessions: sessions, personaMap } = this.#core
     const slot = sessions.get(account.persona)
     const after = slot && slotAfterRelease(slot)
     if (after === undefined) sessions.delete(account.persona)
     else sessions.set(account.persona, after)
     if (personaMap instanceof Map) personaMap.delete(account.persona)
-    this.#core.onCounter?.(JAR_ACCOUNT_ENDED_COUNTER)
   }
 }
 

@@ -75,9 +75,8 @@ export const SECURITY_OPTION_REGISTRY: ReadonlySet<string> = new Set([
   'egressGuard',
   'egressPolicy',
   'killSwitch',
-  // Approval & judge guards
+  // Approval judge guard
   'judge',
-  'approvalLease',
   // Host-minted oracle / stamp / challenge inputs
   'hostMintedOracle',
   'stampedChallenge',
@@ -115,7 +114,7 @@ export const SECURITY_GUARD_ENTRY_REGISTRY: readonly SecurityGuardEntrySpec[] = 
     entryPoint: 'createBrowserSessionPersona / registerBrowserSessionPersonaFromAction',
   },
   {
-    id: 'approval-lease-authority',
+    id: 'state-change-approval-authority',
     symbol: 'authorizeStateChange',
     file: 'src/server/boundary/transport/approval-judge.ts',
     entryPoint: 'authorizeStateChange',

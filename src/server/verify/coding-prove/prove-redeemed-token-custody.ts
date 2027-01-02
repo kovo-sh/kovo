@@ -50,12 +50,16 @@ export type ProveRedeemedTokenPort =
         /** The copy of the target that minted the tokens. */
         forkScope: RedeemedForkScope,
       ) => RedeemedTokenRegistration
-      /** The wire atom a hop presenting registered `token` as `Authorization: Bearer` carries; `null`: not registered. */
+      /**
+       * The HMAC of the wire atom a hop presenting registered `token` carries; `null`: not registered, or run custody.
+       */
       readonly bindBearer: (
         session: string,
         origin: string,
         token: string,
         forkScope: RedeemedForkScope,
+        /** The auth-scheme before the token, in whichever header it rides; `null`: the header holds the token alone. */
+        scheme: string | null,
       ) => WireBindingHmac | null
     }
   | { readonly kind: 'unavailable'; readonly reason: string }

@@ -7,7 +7,7 @@
  * test-only safety switches:
  *   1. `browser-session-refresher` (`refreshBrowserSession` via `PersonaAuthManager.authenticatePersona`)
  *   2. `scope-origin-admission` (`assertOriginsWithinProjectScope` via `createBrowserSessionPersona` / `registerBrowserSessionPersonaFromAction`)
- *   3. `approval-lease-authority` (`authorizeStateChange` via `authorizeStateChange` with lease spy)
+ *   3. `state-change-approval-authority` (`authorizeStateChange` with the one-request approval ledger)
  *   4. `provider-stream-sanitizer` (`sanitizeProviderStream` + `scrubOutboundProviderRequest`)
  *   5. `persona-secret-needles` (`buildPersonaSecretNeedles` via `VerifyRpcServer` live RPC)
  *   6. `host-minted-oracle-stamps` (`verifyReceipt` + `HostMintedOracle`)

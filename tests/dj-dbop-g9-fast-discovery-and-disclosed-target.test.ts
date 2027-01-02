@@ -17,6 +17,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
+import type { SqliteListing } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
 import type { HttpMethod } from '../src/domain.ts'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -25,7 +27,6 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
@@ -38,7 +39,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
-import { sqliteFiles, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
+import { searchExited, sqliteFiles, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -114,15 +115,15 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
   it('an image without find, or with a head that prints no first bytes, is read from outside, and is asked once', async () => {
     const app = appTree()
     const listing =
-      (why: Error): typeof tree =>
+      (why: SqliteListing): typeof tree =>
       async (query, on) => {
-        if (query.shows === 'heads') throw why
+        if (query.shows === 'heads') return why
         return tree(query, on)
       }
     const gone = 'exec: "find": executable file not found in $PATH'
-    const noFind = await find(app, listing(new EngineArgvExitError(gone, 127, '')))
+    const noFind = await find(app, listing(searchExited(127, gone)))
     assert.deepEqual(noFind.programs, ['find', 'cp'])
-    const noFirstBytes = listing(new Error("head: invalid option -- 'v'"))
+    const noFirstBytes = listing(searchExited(1, "head: invalid option -- 'v'"))
     const noHead = await find(app, noFirstBytes, async () => '')
     assert.deepEqual(noHead.programs, ['find', 'find', 'cp'])
     for (const [{ found }, program] of [
@@ -135,10 +136,10 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
   })
 
   it('a real EACCES failure of the root user fails closed, its Permission denied diagnostic kept', async () => {
-    const denied = async () => {
-      throw new Error("find: '/srv/app/private': Permission denied")
-    }
-    const { found, programs } = await find('/srv/app', denied, async argv => {
+    const why = "find: '/srv/app/private': Permission denied"
+    const denied = async () => Promise.reject(new Error(why))
+    const refused = async () => searchExited(1, why)
+    const { found, programs } = await find('/srv/app', refused, async argv => {
       if (argv[2] === 'id') return '0\n'
       return argv[3] === '/dev/null' ? '==> /dev/null <==\n' : denied()
     })
@@ -156,7 +157,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
     for (const path of [locked, folder, join(app, 'data', 'secret.key')]) chmodSync(path, 0)
     t.after(() => chmodSync(folder, 0o700))
     const { found, log } = await find(app, async (query, on) =>
-      query.shows === 'file' ? ['itself'] : tree(query, on),
+      query.shows === 'file' ? ok(['itself']) : tree(query, on),
     )
     const [plain, store] = databasesOf(app)
     assert.deepEqual(found, {
@@ -164,7 +165,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
       notes: [`unsearchable ${folder}`],
     })
     const heads = log.filter(argv => argv.includes('+15c')).map(argv => argv.at(-1))
-    assert.deepEqual(heads, ['+', '+'], 'never a process for each file')
+    assert.deepEqual(heads, ['+', '+', '+', '+'], 'never a process for each file')
     const asked = log.filter(argv => argv[0] === 'cp')
     assert.deepEqual(asked, [['cp', '-L', `ctr-app:${locked}`, '-']])
   })

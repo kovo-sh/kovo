@@ -15,14 +15,13 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import {
   labDbConnections,
   runLabDbPlantStartup,
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
+import { searchExited, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-lab-db-header-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -56,7 +55,7 @@ function labContainer(opts: {
   write(TEXT_DB, 'application/json;json\ntext/plain;txt\n')
   write('/data/short.db', 'SQLite')
   write('/data/empty.db', '')
-  const notFound = () => new EngineArgvExitError('exec: "find": executable file not found', 127, '')
+  const notFound = 'exec: "find": executable file not found'
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
@@ -66,7 +65,7 @@ function labContainer(opts: {
           ...['/lab-app-1', [], '/app', [{ Destination: '/data', RW: true }]],
           ...[null, null, 'none'], // no networks, no tmpfs, no `/dev/shm`
         ])
-      if (opts.archive === 'refused') throw notFound()
+      if (opts.archive === 'refused') throw new Error(notFound)
       const listing = await treeProgram(argv, host)
       if (listing !== null) return listing
       if (argv[2] === 'sqlite3') {
@@ -78,7 +77,9 @@ function labContainer(opts: {
     },
     listSqliteFiles: async (query, on) => {
       if (opts.archive !== 'refused') return treeFiles(host)(query, on)
-      throw query.shows === 'heads' ? notFound() : new Error('the engine is busy')
+      return query.shows === 'heads'
+        ? searchExited(127, notFound)
+        : searchExited(1, 'the engine is busy')
     },
     readSession: HERMETIC_READS,
   }

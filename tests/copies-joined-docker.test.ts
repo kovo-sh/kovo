@@ -204,7 +204,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
   /** The driver of step 2's test inside the running server, over the server's own modules and settings. */
   async function driver(t: TestContext, origin: string): Promise<Server> {
     const at = '/tmp/driver'
-    const links = ['src', 'packages', 'node_modules', 'package.json', 'drizzle', 'scripts']
+    const links = ['src', 'packages', 'node_modules', 'package.json', 'scripts']
     const make = `mkdir -p ${at} && cd ${at} && for f in ${links.join(' ')}; do ln -sfn /app/$f $f; done && tar -x`
     const copy = `tar -C '${REPO}' -c tests/helpers tests/fixtures/source-repo | docker exec -i ${server} sh -c '${make}'`
     await promisify(execFile)('sh', ['-c', copy])
