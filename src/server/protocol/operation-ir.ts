@@ -9,9 +9,11 @@
  * Defensive QA framing: outcomes are triage labels for control vs. variant differentials, never verdicts.
  * Pure, synchronous, zero I/O, zero external dependencies — importable by the confirmation kernel.
  */
+import { createHash } from 'node:crypto'
 import {
   OVERSIZED_OP_ID,
   operationKeySuffixOf,
+  oversizedCarriedOpId,
   serializeOperationKey,
   type CanonicalOperationKey,
 } from './operation-key-serializer.ts'
@@ -21,6 +23,7 @@ import {
   graphqlOverlapSets,
   graphqlResponseHasTypedTargetDenial,
   inspectGraphqlRequestView,
+  oversizedGraphqlUpload,
   type GraphqlSlotInfo,
   type GraphqlSlotSelection,
 } from './codecs/graphql.ts'
@@ -33,7 +36,11 @@ import {
   rpcStreamServesBeside,
   type RpcEventStream,
 } from './codecs/jsonrpc.ts'
-import { decodeNextActionRequest, decodeNextActionResponse } from './codecs/next-action.ts'
+import {
+  decodeNextActionRequest,
+  decodeNextActionResponse,
+  oversizedFormActionOpId,
+} from './codecs/next-action.ts'
 import { decodeSocketIoRequest, decodeSocketIoResponse } from './codecs/socketio.ts'
 import {
   decodeRestRequest,
@@ -263,6 +270,15 @@ function batchViewOf(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 's
   }
 }
 
+/** The key opId of a request: a REST upload past the parse bound is keyed by the digest of what it carries. */
+function keyOpIdOf(view: ProtocolRequestView, match: CodecRequestMatch): string {
+  if (match.transport !== 'rest') return match.opId
+  const carried = oversizedFormActionOpId(view) ?? oversizedGraphqlUpload(view)?.opId
+  return carried === undefined
+    ? match.opId
+    : oversizedCarriedOpId(createHash('sha256').update(carried, 'utf8').digest('hex'))
+}
+
 /** Decode a request into its canonical logical operation. Pure; never throws on malformed bodies (falls back to REST). */
 export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest {
   const view = toRequestView(req)
@@ -272,7 +288,7 @@ export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest
     transport: match.transport,
     method: method ?? view.method,
     pathTemplate: pathTemplate ?? view.pathTemplate,
-    opId: match.opId,
+    opId: keyOpIdOf(view, match),
   }
   const repeats = carrierRepeatsKey(view, match.transport)
   const fidelity: OperationFidelity = repeats

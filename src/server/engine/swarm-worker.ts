@@ -3,6 +3,7 @@ import {
   resolvePromptPrefixChars,
   resolveToolOutputMaxBytes,
 } from '../core/budgets/run-safety-budgets-llm.ts'
+import type { UsageCostSource } from '../core/ports/llm-judge.ts'
 import { type ContextBudget } from '../provider-runtime-policy.ts'
 
 export type SwarmWorkerRole = 'scout' | 'hunter' | 'sibling_sweep'
@@ -72,6 +73,10 @@ export interface ContextTurnUsage {
   readonly reasoningTokens?: number
   /** Provider-reported USD of the turn's served request(s). */
   readonly costUsd?: number
+  /** Where `costUsd` came from; of several requests, the least certain one. */
+  readonly costSource?: UsageCostSource
+  /** The upstream a router's response stream named. */
+  readonly upstreamProvider?: string
 }
 
 const TURN_USAGE = new WeakMap<readonly object[], ContextTurnUsage>()

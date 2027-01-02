@@ -8,7 +8,7 @@
  *   - the bus log (`defaultMainLandingLogPath()`, the merge-train queue dir merge-batch writes) via the bus's own
  *     closed-schema reader (scripts/lib/main-landing-bus.mts):
  *     24h landing count, P0 vs non-P0, kernel vs host; malformed log lines are counted, never hidden.
- *   - `<state>/recall-flywheel-state.json`: `{ spend?: { utcDate, usd }, lastCanary10?: { sha, at, exact?, expected?,
+ *   - `<state>/recall-flywheel-state.json`: `{ dailySpendUsd?: { "<YYYY-MM-DD>": usd }, lastCanary10?: { sha, at, exact?, expected?,
  *     decoyFp? }, lastRescore?: { at, apps } }`. Spend is compared to the operator's $100/day cap.
  *   - `<state>/recall-funnel-latest.json` via the detector's own decoder (scripts/recall-cliff-detector.mts): real-world
  *     recall and the Top 3 Recall Cliffs (lattice codes / stage keys only). A truncated death map reads unreadable.
@@ -179,7 +179,22 @@ function subSection<T>(raw: unknown, decode: (o: Record<string, unknown>) => T):
   }
 }
 
-function readFlywheel(path: string): Section<Flywheel> {
+/** Today's spend out of the amounts by UTC day, else the last recorded day (shown as such); no day at all: not measured. */
+function readSpend(raw: unknown, today: string): Section<Spend> {
+  const section = subSection(raw, o => {
+    const days = Object.entries(o).map(([utcDate, amount]) => ({
+      utcDate: UTC_DATE_RE.test(utcDate) ? utcDate : bad('dailySpendUsd keys must be YYYY-MM-DD'),
+      usd: usd(amount, 'dailySpendUsd amount'),
+      capUsd: DAILY_SPEND_CAP_USD,
+    }))
+    days.sort((a, b) => a.utcDate.localeCompare(b.utcDate))
+    return days.find(d => d.utcDate === today) ?? days.at(-1) ?? null
+  })
+  if (section.kind !== 'measured') return section
+  return section.value === null ? notMeasured : measured(section.value)
+}
+
+function readFlywheel(path: string, today: string): Section<Flywheel> {
   let root: unknown
   try {
     const text = readBoundedText(path, FLYWHEEL_STATE_BYTES)
@@ -192,14 +207,7 @@ function readFlywheel(path: string): Section<Flywheel> {
   }
   if (!isRecord(root)) return unreadable('root must be an object')
   return measured({
-    spend: subSection(root.spend, o => ({
-      utcDate:
-        typeof o.utcDate === 'string' && UTC_DATE_RE.test(o.utcDate)
-          ? o.utcDate
-          : bad('spend.utcDate must be YYYY-MM-DD'),
-      usd: usd(o.usd, 'spend.usd'),
-      capUsd: DAILY_SPEND_CAP_USD,
-    })),
+    spend: readSpend(root.dailySpendUsd, today),
     canary10: subSection(root.lastCanary10, o => ({
       sha: gitSha(o.sha, 'lastCanary10.sha'),
       at: iso(o.at, 'lastCanary10.at'),
@@ -472,10 +480,11 @@ function main(argv: readonly string[]): number {
   const out = resolve(values.out ?? join(homedir(), 'runs', 'fleet-velocity.md'))
   const stateDir = resolveKovoStateDir()
   const nowMs = Date.now()
+  const generatedAt = new Date(nowMs).toISOString()
   const model: Model = {
-    generatedAt: new Date(nowMs).toISOString(),
+    generatedAt,
     landings: readLandings(defaultMainLandingLogPath(), nowMs),
-    flywheel: readFlywheel(join(stateDir, FLYWHEEL_STATE)),
+    flywheel: readFlywheel(join(stateDir, FLYWHEEL_STATE), generatedAt.slice(0, 10)),
     funnel: readFunnel(join(stateDir, RECALL_FUNNEL_SNAPSHOT)),
     fleet: readFleet(join(homedir(), 'runs', 'fleet-saturation', 'last.md')),
   }

@@ -100,7 +100,7 @@ import { landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
-import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
+import { batchCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
@@ -313,7 +313,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const envHooks = consumeMergeHookEnv(o.push)
   const landing = createCycleLanding({ push: envHooks.push,
     remoteGate: o.remoteGate || 'auto', syncWarmFarm: envHooks.syncWarmFarm }, (l) => process.stderr.write(`merge-batch: ${l}\n`),
-  { localCeiling: adaptiveCeiling(null).ceiling }) // the solo ceiling a local (`off`) cycle's fan-out actually has
+  { localCeiling: batchCeiling(null).ceiling }) // the solo ceiling a local (`off`) cycle's fan-out actually has
   let specGate = null // speculative gates run only after the head claim fixed the cycle landing
   const gate = deps.gate || ((req) => (specGate ??= makeDefaultGate({ repo, base, remoteGate: landing.resolved().remoteGate, stateDir,
     dryRun: !!o.dryRun }, { planned }))(req))

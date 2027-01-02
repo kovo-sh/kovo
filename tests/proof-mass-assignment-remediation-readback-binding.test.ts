@@ -140,3 +140,26 @@ test("the owner's reads of the record the path names still show a clean fix", ()
   assert.equal(code(bracket(MEMBER)), 'remediation_mutation_idempotent')
   assert.equal(code(bracket({ ...MEMBER, role: 'admin' })), 'oracle_disagreement')
 })
+
+test('every acknowledged write needs its own readbacks: one ignored write never vouches for another', () => {
+  const [first, second] = ['/api/accounts/acct_7001', '/api/accounts/acct_7002']
+  const sibling = { ...MEMBER, id: 'acct_7002' }
+  const ignored = [read('b1', first, MEMBER), write(first), read('a1', first, MEMBER)]
+  const again = (path: string) => write(path, { id: 'probe2' })
+  const unread = [...ignored, again(second)]
+  assert.equal(code(unread), 'oracle_disagreement')
+  assert.equal(receiptCode(unread), 'oracle_disagreement')
+  const landed = { ...MEMBER, role: 'admin' }
+  assert.equal(code([...ignored, again(first), read('a2', first, landed)]), 'oracle_disagreement')
+
+  const bothRead = [read('b2', second, sibling), ...unread, read('a2', second, sibling)]
+  assert.equal(code(bothRead), 'remediation_mutation_idempotent')
+  assert.equal(receiptCode(bothRead), 'remediation_mutation_idempotent')
+  const sameObject = [
+    read('b', first, MEMBER),
+    write(first),
+    again(first),
+    read('a', first, MEMBER),
+  ]
+  assert.equal(code(sameObject), 'remediation_mutation_idempotent')
+})

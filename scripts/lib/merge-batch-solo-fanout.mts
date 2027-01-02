@@ -34,7 +34,7 @@ export type LocalGate = 'enabled' | 'disabled'
  * remote (null) — the legacy bisect pair (`remote` hint + `local` hint) on the gate's own placement. With `local`
  * disabled no slot is ever local: a lone `remote` slot (the gate's own remote-only placement), and a `local` host
  * the caller resolved is dropped. `local` defaults to 'enabled' only for callers with no registry view
- * (merge-train-batch-size `adaptiveCeiling` sizing); merge-batch always passes `localGateState()`.
+ * (merge-train-batch-size `batchCeiling` sizing); merge-batch always passes `localGateState()`.
  */
 export function soloFanoutSlots(
   hosts: readonly string[] | null,

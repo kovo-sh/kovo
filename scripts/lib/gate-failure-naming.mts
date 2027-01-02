@@ -5,7 +5,7 @@
  * branch's own until something explains it. `readGateFailures` is the one reader such a verdict may use; the guard
  * scripts/static-invariants/gate-verdict-reads-unattributed.mts holds every other reader of the failing-file list.
  */
-import { hostTimeoutClearedFiles, SINGLE_NODE_GATE_LINE } from './merge-batch-gate-log-lines.mts'
+import { hostTimeoutClearedFiles } from './merge-batch-gate-log-lines.mts'
 import { GATE_SUMMARY_RE, gateFailFile } from './merge-train-red-lock.mts'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -42,10 +42,9 @@ export function gateExcerptLines(text: string): string[] {
 /** Sorted unique failing test files named by a gate log (no traversal segments). Pure. */
 export function failingTestFilesFromGateLog(text: string): string[] {
   const log = String(text || '')
-  let cleared = hostTimeoutClearedFiles(log)
+  const cleared = hostTimeoutClearedFiles(log)
   const files = new Set<string>()
   for (const raw of log.split('\n')) {
-    if (raw === SINGLE_NODE_GATE_LINE) cleared = new Set()
     const file = gateFailFile(raw)
     if (file && !cleared.has(file)) files.add(file)
   }

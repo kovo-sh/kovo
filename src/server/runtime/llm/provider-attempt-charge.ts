@@ -1,7 +1,14 @@
 /** What one provider attempt is known to have cost: nothing when it never connected, else what its stream reported. */
 import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
-import type { LlmCharge } from '../../core/ports/llm-spend.ts'
+import type { LlmCharge, LlmChargeOrigin } from '../../core/ports/llm-spend.ts'
 import type { AttemptUsageSettlement } from './provider-core-options.ts'
+
+/** A charge the host estimated itself, because the attempt ended before the provider answered. */
+export const estimatedOrigin = (cachedInputTokens: number): LlmChargeOrigin => ({
+  upstreamProvider: null,
+  costSource: 'abort_delta_estimate',
+  cachedInputTokens,
+})
 
 /** The connection never opened, or the gateway refused it: the provider got no byte of the request. */
 export function neverConnected(error: unknown): boolean {
@@ -31,6 +38,11 @@ export function chargeOfStream(
   const spent = {
     usd: reported ? usage.costUsd : 0,
     tokens: reported ? usage.inputTokens + usage.outputTokens : 0,
+    origin: {
+      upstreamProvider: usage.upstreamProvider ?? null,
+      costSource: usage.costSource,
+      cachedInputTokens: reported ? (usage.cachedInputTokens ?? 0) : 0,
+    },
   }
   const final =
     usage.costSource === 'provider_reported' ||

@@ -3,8 +3,7 @@
  * `basis_enum` is the name documented commands and recorded trials know it by.
  */
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { defenseAttorneySystemPromptOf } from '../../src/server/verify/policy-corroboration/case-file.ts'
-import { submitVerdictTool } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { briefOfCase } from '../../src/server/verify/policy-corroboration/prepared-pass.ts'
 import type { ScreenCase } from './tier2-stratified-census.mts'
 
 export const ARM_IDS = ['basis_enum'] as const
@@ -24,12 +23,5 @@ export function parseArmIds(csv: string | undefined): readonly ArmId[] {
   return [...new Set(arms)]
 }
 
-export const briefOf = (c: ScreenCase, arm: ArmId): AttorneyBrief => ({
-  leadId: `${c.key}.${arm}`,
-  system: defenseAttorneySystemPromptOf(),
-  caseFile: c.caseFile,
-  priorBodies: c.priorBodies,
-  verdictTool: submitVerdictTool(c.offer),
-  ...c.omitted,
-  ...c.offer,
-})
+export const briefOf = (c: ScreenCase, arm: ArmId): AttorneyBrief =>
+  briefOfCase(c.sealed, { leadId: `${c.key}.${arm}`, confidenceOrder: c.confidenceOrder })

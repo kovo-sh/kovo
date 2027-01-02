@@ -103,16 +103,14 @@ const CITED_BEFORE_BASE_PREFIX = 'already-on-main claim: '
 const CITED_BEFORE_BASE_SEPARATOR = ' is not a commit made after base '
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
-/** Decode the dispatch detail that records a citation rejected for predating the dispatch base. */
-export function citedBeforeBase(detail: string): { claim: string; base: string } | null {
+/** Whether the dispatch detail records a citation rejected for predating the dispatch base. It proves no landing. */
+export function citedBeforeBase(detail: string): boolean {
   const prefix = `${FAIL_SLUG.empty_unexpected}: ${CITED_BEFORE_BASE_PREFIX}`
-  if (!detail.startsWith(prefix)) return null
+  if (!detail.startsWith(prefix)) return false
   const [claim = '', base = '', ...extra] = detail
     .slice(prefix.length)
     .split(CITED_BEFORE_BASE_SEPARATOR)
   return extra.length === 0 && COMMIT_SHA.test(claim) && COMMIT_SHA.test(base)
-    ? { claim, base }
-    : null
 }
 
 /** The job-done `{ exit, detail }` for an outcome: exit 0 only for host-verified `already_on_main`. */

@@ -21,6 +21,7 @@ import {
   type UnfinishedChecks,
 } from '../../shared/unfinished-checks.ts'
 import type { AccessPolicySnapshot } from '../../access-policy.ts'
+import type { UsageCostSource } from '../core/ports/llm-judge.ts'
 import type {
   ApprovalPolicy,
   ApprovedEndpointPattern,
@@ -311,6 +312,27 @@ export const runs = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   table => [index('runs_project').on(table.projectId), index('runs_tenant').on(table.tenantId)],
+)
+
+/**
+ * What the charged model calls of a run cost, by the upstream that served them and where the figure came from, written
+ * with `runs.spentUsd` (`recordLlmSpend`). Calls made before step v23 have no row. `upstreamProvider` is '' while no
+ * response named one (a key column cannot be NULL).
+ */
+export const runLlmCosts = sqliteTable(
+  'run_llm_costs',
+  {
+    runId: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    upstreamProvider: text('upstream_provider').notNull(),
+    costSource: text('cost_source').$type<UsageCostSource>().notNull(),
+    calls: integer('calls').notNull(),
+    /** Measured by the provider, except in the rows of `abort_delta_estimate`. */
+    cachedInputTokens: integer('cached_input_tokens').notNull(),
+    costUsd: real('cost_usd').notNull(),
+  },
+  table => [primaryKey({ columns: [table.runId, table.upstreamProvider, table.costSource] })],
 )
 
 // Append-only record of every persona a run EVER approved; trigger-maintained (`store-run-persona-keyring.ts`).
