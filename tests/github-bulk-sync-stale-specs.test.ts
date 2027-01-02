@@ -13,7 +13,10 @@ import { type TestContext, test } from 'node:test'
 import { newProject } from '../src/domain.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { githubRpc } from '../src/server/app/rpc/github.ts'
-import { resyncProjectRepoInStore } from '../src/server/app/rpc/sources.ts'
+import {
+  resyncProjectRepoInStore,
+  updateProjectSpecInStore,
+} from '../src/server/app/rpc/sources.ts'
 import {
   type GithubSyncOptions,
   RepoFileLimitExceededError,
@@ -171,6 +174,62 @@ for (const mode of ['bulk', 'single'] as const) {
     if ('staleSpecsRemoved' in result) assert.equal(result.staleSpecsRemoved, 1)
   })
 }
+
+for (const mode of ['bulk', 'single'] as const) {
+  test(`${mode} sync refreshes spec content but keeps the operator-set Target origin`, async t => {
+    const fx = syncFixture(t)
+    fx.commit('openapi.yaml', spec('Before'))
+    await fx[mode]()
+    const stored = () => {
+      const [summary] = fx.store.listProjectSpecs(fx.project.id)
+      assert.ok(summary)
+      return fx.store.getProjectSpec(fx.project.id, summary.id)
+    }
+    const imported = stored()
+    assert.equal(imported.origin, null)
+    const edit = (origin: string | null) =>
+      updateProjectSpecInStore(fx.store, {
+        requestId: randomUUID(),
+        projectId: fx.project.id,
+        specId: imported.id,
+        name: imported.name,
+        kind: imported.kind,
+        origin,
+        content: stored().content,
+      })
+
+    edit('https://app.example.test')
+    fx.commit('openapi.yaml', spec('After'))
+    await fx[mode]()
+    assert.equal(stored().id, imported.id)
+    assert.match(stored().content, /title: After/)
+    assert.equal(stored().origin, 'https://app.example.test')
+
+    // An origin the operator cleared stays cleared.
+    edit(null)
+    fx.commit('openapi.yaml', spec('Later'))
+    await fx[mode]()
+    assert.match(stored().content, /title: Later/)
+    assert.equal(stored().origin, null)
+  })
+}
+
+test('importing a spec again without an origin clears the stored one', t => {
+  const { store, project } = syncFixture(t)
+  const upload = (origin?: string) =>
+    store.importProjectSpec({
+      requestId: randomUUID(),
+      projectId: project.id,
+      name: 'manual.yaml',
+      kind: 'openapi',
+      content: spec('Manual'),
+      ...(origin ? { origin } : {}),
+    })
+  const { id } = upload('https://app.example.test')
+  assert.equal(store.getProjectSpec(project.id, id).origin, 'https://app.example.test')
+  upload()
+  assert.equal(store.getProjectSpec(project.id, id).origin, null)
+})
 
 test('a sync that stops before the walk completes deletes nothing', async t => {
   const fx = syncFixture(t)

@@ -59,7 +59,8 @@ function unreadableReasonText(reason: SyncedGithubRepo['unreadableSpecs'][number
 
 /**
  * Make a project's `<fullName>:*` specs match a fresh checkout: upsert every spec found in it, then purge the ones
- * that no longer exist upstream. A stored spec whose file is present but unreadable is kept as is, with a warning.
+ * that no longer exist upstream. The upsert omits `origin`, so the operator's Target origin survives.
+ * A stored spec whose file is present but unreadable is kept as is, with a warning.
  */
 export function replaceRepoDerivedSpecs(
   db: StorePart<'projectsRepo' | 'upsertProjectSpecRaw'>,
