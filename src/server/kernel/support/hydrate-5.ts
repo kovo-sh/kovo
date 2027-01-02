@@ -16,6 +16,7 @@ import {
 } from '../../oracle-spec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import {
+  concreteTarget,
   evaluateJsonPathNumber,
   scanTenantMarkers,
   normalizeGuardPath,
@@ -538,7 +539,10 @@ function hydrateEconomicOperands(
       !strictlyBeforeByHostOrder(baseArm, finArm, clockStrictlyBefore)
     )
       return
-    const baseAct = normLow(c.baseRec.actorId)
+    const recPath = (r: HRec, p = cleanExactPath(r.route ?? r.pathAndQuery)): string =>
+        p && `${p} ${concreteTarget(r)}`, // raw path AND normalized target (no alias sibling)
+      basePath = recPath(c.baseRec),
+      baseAct = normLow(c.baseRec.actorId)
     if (
       cbE.step.arm !== 'control' ||
       cfE.step.arm !== 'control' ||
@@ -548,9 +552,18 @@ function hydrateEconomicOperands(
       !stepReadsState(cfE.step)
     )
       return
-    // c60-f214e4ad81: all four reads are one request (`ctlRead`): a header may select another account on the same path.
+    // c60-f214e4ad81: all four reads are one request: a header may select another account on the same path. `recPath`
+    // binds the target, query order included; `ctlRead` every other plane, over one shared target, as its own target
+    // reading never binds a repeated query key or a bare `%`, not even to the identical request.
+    const offTarget = (e: HEntry): HEntry => ({
+      ...e,
+      step: { ...e.step, pathAndQuery: '/', route: '/' },
+    })
     if (
-      ![cbE, cfE, baseE].every(r => ctlRead(r, finE)) ||
+      !basePath ||
+      recPath(cb) !== basePath ||
+      recPath(cf) !== basePath ||
+      ![cbE, cfE, baseE].every(r => ctlRead(offTarget(r), offTarget(finE))) ||
       (baseAct && (normLow(cb.actorId) !== baseAct || normLow(cf.actorId) !== baseAct))
     )
       return
