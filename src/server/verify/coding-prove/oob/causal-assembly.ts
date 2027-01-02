@@ -11,6 +11,8 @@
 import { createHmac } from 'node:crypto'
 import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
 import { err, isErr, mapResult, ok, type Result } from '../../../core/fx/result.ts'
+import { foldHostMarkers } from '../../../core/url/host-marker-path.ts'
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { HostExchangeFact, HostFactLog } from '../../../host-fact-log.ts'
 import {
   LISTENER_DROPPED_RECEIPT_KIND,
@@ -310,7 +312,10 @@ const KERNEL_TOKEN_SCHEME = 'kovo-oob1'
 
 /** The too deep body of `fact` holds an address of ours, and no one can say in which field. */
 export interface CarrierUnplaced extends BodyTooDeep {
-  readonly fact: Readonly<HostExchangeFact>
+  readonly exchangeId: string
+  readonly method: string
+  /** The path of the request, a segment that holds an address of ours as `:id`: a hint never shows one. */
+  readonly pathTemplate: string
 }
 
 /** The body holds an address of ours: in its recorded text, or spelled with JSON escapes that only parsing shows. */
@@ -330,7 +335,12 @@ function carrierSlotsOf(
   const slots = requestSlots(fact)
   if (!isErr(slots)) return slots
   const { kind, maxDepth, besideBody } = slots.error
-  return bodyHoldsCarrier(fact, collector) ? err({ kind, maxDepth, fact }) : ok(besideBody)
+  if (!bodyHoldsCarrier(fact, collector)) return ok(besideBody)
+  const { exchangeId, method } = fact
+  const segments = pathOnly(fact.pathAndQuery).split('/')
+  const shown = segments.map(s => (collector.carriersIn(s).length > 0 ? ':id' : s)).join('/')
+  const pathTemplate = normalizePathTemplate(foldHostMarkers(shown))
+  return err({ kind, maxDepth, exchangeId, method, pathTemplate })
 }
 
 function carriersOf(

@@ -140,7 +140,7 @@ describe('a deep body that holds our address', () => {
       `const { token } = await (await post('/token', { url: live })).json()
       await post('/docs/' + token, { body: doc(live) })${PAIR}`,
     )
-    assertRefused(r, /POST \/docs/)
+    assertRefused(r, /POST \/docs\/:id /)
   })
 
   it('an inert address is refused too: the control may not be dropped unseen', async t => {
