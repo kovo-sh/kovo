@@ -226,7 +226,11 @@ export function factWireRequestHeaders(
   plane: ScrubbedOutboundHeaders<PersonaRoutingAttestation>,
 ): RawCallerHeaders {
   const sent = sentHeaderFields(plane.headers)
-  const out = factRequestHeadersWithDeclaredRouting(callerHeaders, plane.headers, plane.routingHeaders)
+  const out = factRequestHeadersWithDeclaredRouting(
+    callerHeaders,
+    plane.headers,
+    plane.routingHeaders,
+  )
   if (!hasParts(req) || wireMultipartBoundary(sent) === null) return out
   const unframed = Object.entries(out).filter(([k]) => k.toLowerCase() !== 'content-type')
   return asRawCallerHeaders({
