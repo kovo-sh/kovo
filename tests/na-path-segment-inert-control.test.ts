@@ -78,6 +78,7 @@ function browserOf(landing: Landing, callbackCount = 0, status = 200) {
       },
     },
     budget: { remainingMs: () => 30_000 },
+    log: undefined,
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
   }

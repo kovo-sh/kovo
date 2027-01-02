@@ -17,6 +17,7 @@
 import { randomBytes } from 'node:crypto'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -638,6 +639,8 @@ export type InertControlBrowser =
       readonly kind: 'bound'
       readonly port: RenderSweepBrowserPort
       readonly budget: RenderSweepBudget
+      /** The run's fact log, which holds the documents the round's pages loaded (`undefined`: unbound evidence). */
+      readonly log: HostFactLog | undefined
       /** The round's live-write seal for the control page about to open. */
       readonly openWriteSeal: () => LivePageWriteSeal
       readonly emitCounter: (name: string) => void
