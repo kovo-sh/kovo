@@ -295,3 +295,18 @@ for (const [id, table] of Object.entries(ROUTES))
         assert.equal(got, p.expected.confirmed ? 'confirmed' : p.expected.reason)
       })
   })
+
+describe('the confirming twin beside each rejecting case', () => {
+  test('TP twin: t1-2a-oob-graphql-multifield-control-fp, the control changed the URL value alone', () => {
+    const r = settleCausalProofRequest(graphqlRound(graphql(INERT_URL, 'news')))
+    assert.equal(r.ok, true, reasonOf(r))
+  })
+  test('TP twin: t1-2a-oob-cross-persona-cookie-fp, the control itself renewed the probe session', () => {
+    const r = settleCausalProofRequest(jarRound())
+    assert.equal(r.ok, true, reasonOf(r))
+  })
+  test('TP twin: t1-2a-oob-cohosted-public-internal-fp, the two address classes are disjoint', () => {
+    const r = settleCausalProofRequest(readbackRound('disjoint_public_external_private_internal'))
+    assert.equal(r.ok, true, reasonOf(r))
+  })
+})
