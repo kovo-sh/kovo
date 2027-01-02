@@ -25,7 +25,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://app-a.test'
 const REACH = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
-const ALL = `(authz,input_execution,header_contract) ${REACH} proves=0`
+const ALL = `(authz,input_execution,header_contract,disclosure) ${REACH} proves=0`
 
 function run() {
   const ledger = new RunSurfaceLedger()
@@ -123,7 +123,7 @@ describe('the open-work list of served reads', () => {
     r.answer('/reports', 'alice', 200, ['ownerId'])
     assert.equal(
       r.claims(),
-      `2 [GET /reports?accountId=:id (input_execution,header_contract) ${REACH} proves=1; ` +
+      `2 [GET /reports?accountId=:id (input_execution,header_contract,disclosure) ${REACH} proves=1; ` +
         `GET /reports?ownerId=:id ${ALL}]`,
       'the verdict on one parameter closes nothing on the other',
     )
@@ -137,7 +137,8 @@ describe('the open-work list of served reads', () => {
     assert.equal(r.claims(), null)
     r.answer('/profile', 'alice', 200)
     r.bound('/profile')
-    r.judge('/profile', 'alice', [], 'intra_tenant_rbac', 'xss_stored', 'header_contract')
+    const oracles = ['intra_tenant_rbac', 'xss_stored', 'header_contract', 'sensitive_disclosure']
+    r.judge('/profile', 'alice', [], ...oracles)
     assert.equal(r.claims(), null)
   })
 })

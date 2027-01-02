@@ -270,7 +270,12 @@ describe('(c) finish facts name every unproved served write', () => {
     /** Settle every family of an operation whose inputs a spec declares. */
     const settle = (method: string, path: string, persona: string) => {
       declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
-      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+      for (const oracle of [
+        'intra_tenant_rbac',
+        'xss_stored',
+        'header_contract',
+        'sensitive_disclosure',
+      ])
         judge(method, path, persona, oracle)
     }
     return { adapter, judge, settle }
@@ -286,7 +291,9 @@ describe('(c) finish facts name every unproved served write', () => {
     '\n[host facts] probed_unserved_ops=2 [DELETE /orders/:id answered=bob:403 untested=anonymous,alice; ' +
     'POST /moved answered=alice:302 untested=anonymous,bob]'
   /** The read one persona was served: no verdict below is on it, so it stays named. */
-  const READ = `GET /orders/:id ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
+  const READ =
+    'GET /orders/:id (authz,input_execution,header_contract,disclosure) ' +
+    'coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0'
   const NOTE = `POST /notes ${FAMILIES} ${NOTED} proves=0`
   const claimsOf = (...rows: string[]) =>
     `\n${NO_PROVES_LINE}\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}${UNSERVED}`

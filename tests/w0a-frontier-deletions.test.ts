@@ -208,12 +208,17 @@ test('served twin reports only frontier changes and shows raw facts for untouche
   const tally = adapter.tally()
   const item = tally.open.find(row => row.method === 'PUT' && row.pathTemplate === '/api/items/:id')
   assert.equal(item?.proveAttempts, 0)
-  assert.deepEqual(item.params, { kind: 'undeclared' })
+  assert.deepEqual(item.params, { kind: 'undeclared', sentCount: 0, unreadRequests: 0 })
   const changed = push()
   assert.deepEqual(changed.split('\n'), [
     '[worker events e3] reports=0 running=0',
     `frontier_added ${JSON.stringify({
       untriedServedWrites: [`POST ${SHIPMENTS}`, `POST ${CONFIRM}`, 'PUT /api/items/:id'],
+      untriedFamilyWrites: [
+        `POST ${SHIPMENTS} ${FAMILIES}`,
+        `POST ${CONFIRM} ${FAMILIES}`,
+        `PUT /api/items/:id ${FAMILIES}`,
+      ],
       unprovedNonAuthzOps: [
         `POST ${SHIPMENTS} ${FAMILIES}`,
         `POST ${CONFIRM} ${FAMILIES}`,

@@ -49,7 +49,7 @@ const SEALED: ProofSettlementState = {
 }
 /** The counts of the two other families over `appA`, whose rounds are all access-control ones. */
 const OTHER_FAMILIES =
-  'unproved_input_execution=3 unproved_header_contract=3 ' +
+  'unproved_input_execution=3 unproved_header_contract=3 unproved_disclosure=1 ' +
   'untried_input_execution_writes=2 untried_header_contract_writes=2'
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
 
@@ -199,6 +199,7 @@ describe('open_work', () => {
     const s = frontier()
     assert.deepEqual(s.untriedServedWrites, ['POST /invoices'])
     assert.deepEqual(s.untriedFamilyWrites, [
+      'POST /invoices (input_execution,header_contract)',
       'PATCH /accounts/:id (input_execution,header_contract)',
     ])
     assert.deepEqual(
@@ -232,7 +233,7 @@ describe('open_work', () => {
     const ops = ['POST /invoices', 'PATCH /accounts/7', 'GET /invoices']
     declareClosedSchema(ledger, A, ...ops)
     for (const op of ops)
-      for (const oracle of ['xss_stored', 'header_contract']) {
+      for (const oracle of ['xss_stored', 'header_contract', 'sensitive_disclosure']) {
         const { verdict, reasonCode } = closingVerdictOf(oracle)
         prove(op, 'mia', verdict, reasonCode, oracle)
       }

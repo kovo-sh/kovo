@@ -159,7 +159,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
     ...{ kind: 'policy_sealed', outcome: 'open' },
     ...{ sealed: { kind: 'unnamed' }, rounds: [] },
   }
-  const ALL = ['authz', 'input_execution', 'header_contract']
+  const ALL = ['authz', 'input_execution', 'header_contract', 'disclosure']
   for (const [reasonCode, verdict] of [
     ['baseline_already_authorized', JUDGED_OPEN], // a refuted-table code that faults the attempt
     ['probe_empty_data', REJECTED],
@@ -177,11 +177,16 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       const s = surface()
       s.source(OP)
       s.answer('GET /reports/7', 'ada', 200)
-      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+      for (const oracle of [
+        'intra_tenant_rbac',
+        'xss_stored',
+        'header_contract',
+        'sensitive_disclosure',
+      ])
         s.judge('GET /reports/7', 'ada', verdict, oracle, reasonCode)
       assert.deepEqual([s.openServed(), s.openSource(), s.outstanding()], [[OP], [OP], [ALL]])
       assert.deepEqual(s.unjudged(OP), ['ada'])
-      assert.equal(s.adapter.tally().open[0]?.proveAttempts, 3)
+      assert.equal(s.adapter.tally().open[0]?.proveAttempts, 4)
     })
 
   it('a sealed effect retires access control, and no other family', () => {
@@ -198,7 +203,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
     ] as const) {
       seal(persona)
       assert.deepEqual([s.openServed(), s.openSource(), s.unjudged(OP)], [[], [], []])
-      assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract']])
+      assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract', 'disclosure']])
       assert.deepEqual(s.facts(OP), facts)
     }
     const proofs = s.adapter.coverage().operations.flatMap(o => o.proofs)
@@ -220,7 +225,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       ] as const) {
         s.judge('GET /reports/7', persona, verdict, 'intra_tenant_rbac', reasonCode)
         assert.deepEqual([s.openServed(), s.openSource(), s.unjudged(OP)], [[], [], []])
-        assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract']])
+        assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract', 'disclosure']])
         assert.deepEqual(s.facts(OP), facts)
       }
     })
@@ -296,12 +301,13 @@ describe('prompt facts, never gates', () => {
     const work = () => ({ ...s.adapter.tally().openWork, openLeadsCount: 0 })
     assert.equal(
       renderOpenWorkCounts(work()),
-      'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1',
+      'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 unproved_disclosure=1',
     )
     s.answer('POST /summary', 'mia', 201)
     const counts =
       'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 unproved_input_execution=2 ' +
-      'unproved_header_contract=2 untried_input_execution_writes=1 untried_header_contract_writes=1'
+      'unproved_header_contract=2 unproved_disclosure=1 untried_input_execution_writes=1 ' +
+      'untried_header_contract_writes=1'
     assert.equal(renderOpenWorkCounts(work()), counts)
     assert.equal(renderOpenWorkCounts({ ...work(), openLeadsCount: 3 }), `${counts} open_leads=3`)
   })
