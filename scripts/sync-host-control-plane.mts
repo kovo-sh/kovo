@@ -472,7 +472,10 @@ export function planHostControlPlaneSync(
       continue
     }
     const have = state.units.get(unit.name) ?? { service: null, timer: null }
-    const want = { service: renderLines(unit.service, repo), timer: unit.timer === null ? null : renderLines(unit.timer, repo) }
+    const want = {
+      service: renderLines(unit.service, repo),
+      timer: unit.timer === null ? null : renderLines(unit.timer, repo),
+    }
     let changed = false
     for (const file of ['service', 'timer'] as const) {
       const content = want[file]

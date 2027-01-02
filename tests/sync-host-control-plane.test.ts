@@ -18,11 +18,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type TestContext, test } from 'node:test'
-import { DRAINER_WAKE_STAMP } from '../scripts/lib/drainer-wake.mts'
-import {
-  dispatchMainLandingSubscribers,
-  loadMainLandingSubscribers,
-} from '../scripts/lib/main-landing-bus.mts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/sync-host-control-plane.mts')
@@ -44,6 +39,21 @@ interface Manifest {
 const SHIM = `#!/bin/sh
 echo "$*" >> "$SHIM_LOG"
 [ "$*" != "$SHIM_FAIL" ]
+`
+
+/** A landing in its own process: the real bus dispatches the wake rule of the synced hooks file. */
+const LANDING = `
+import { DRAINER_WAKE_STAMP } from './scripts/lib/drainer-wake.mts'
+import { dispatchMainLandingSubscribers, loadMainLandingSubscribers } from './scripts/lib/main-landing-bus.mts'
+const [hooksPath, statePath, id] = process.argv.slice(1)
+const { invalid, subscribers: all } = loadMainLandingSubscribers(hooksPath)
+const subscribers = all.filter(s => s.id === id)
+const event = {
+  schemaVersion: 1, sha: 'a'.repeat(40), branch: 'agents/x', stream: 'x', priority: 'normal',
+  changedFiles: [], touchesKernel: false, mergedAt: new Date().toISOString(),
+}
+const { outcomes } = dispatchMainLandingSubscribers(event, { subscribers, statePath })
+console.log(JSON.stringify({ stampName: DRAINER_WAKE_STAMP, invalid, subscribers, outcomes }))
 `
 
 function makeHost(t: TestContext, edit: (m: Manifest) => void = () => {}) {
@@ -97,26 +107,25 @@ test('the wake subscriber runs /usr/bin/touch: a landing writes the stamp the dr
   const r = h.run()
   assert.equal(r.code, 0, r.stderr)
   assert.equal(wakeDecision(r.report), 'enabled')
-  const stamp = join(h.state, DRAINER_WAKE_STAMP)
-  const loaded = loadMainLandingSubscribers(join(h.state, 'main-landing-hooks.json'))
-  assert.deepEqual(loaded.invalid, [])
-  const wake = loaded.subscribers.filter(s => s.id === WAKE)
+  const hooks = join(h.state, 'main-landing-hooks.json')
+  const landing = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', LANDING, hooks, join(h.state, 'hooks-state.json'), WAKE],
+    { cwd: REPO_ROOT, encoding: 'utf8' },
+  )
+  assert.equal(landing.status, 0, landing.stderr)
+  const sent = JSON.parse(landing.stdout) as {
+    stampName: string
+    invalid: unknown[]
+    subscribers: { enabled: boolean; command: string[] }[]
+    outcomes: { kind: string }[]
+  }
+  const stamp = join(h.state, sent.stampName)
+  assert.deepEqual(sent.invalid, [])
   assert.deepEqual(
-    wake.map(s => [s.enabled, s.command]),
+    sent.subscribers.map(s => [s.enabled, s.command]),
     [[true, ['/usr/bin/touch', stamp]]],
   )
-  const event = {
-    schemaVersion: 1,
-    sha: 'a'.repeat(40),
-    branch: 'agents/x',
-    stream: 'x',
-    priority: 'normal',
-    changedFiles: [],
-    touchesKernel: false,
-    mergedAt: new Date().toISOString(),
-  } as const
-  const statePath = join(h.state, 'hooks-state.json')
-  const sent = dispatchMainLandingSubscribers(event, { subscribers: wake, statePath })
   assert.equal(sent.outcomes[0]?.kind, 'spawned')
   while (!existsSync(stamp) && !t.signal.aborted) await delay(10, undefined, { signal: t.signal })
 })
