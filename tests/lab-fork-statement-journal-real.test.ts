@@ -6,7 +6,7 @@
  * The loopback cases always run: the engine is the only fake, and the witness sink is its real script in a local process.
  * The container cases run every exported in-container command on the real images, the canary plant's grants included.
  * Gate: only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS them (never pulled).
- * @landing-docker-images postgres:16-alpine mysql:8.4.2 node:24-bookworm-slim
+ * @landing-docker-images postgres:16-alpine postgres:16 mysql:8.4.2 node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -34,6 +34,7 @@ import { bindColdDockerWitness } from '../src/server/runtime/lab/lab-fork-cold-w
 import { bindForkStatementJournals } from '../src/server/runtime/lab/lab-fork-journal-binding.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import {
+  clonePgServerArgs,
   pgStatementCsvlogPath,
   pgStatementJournalArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
@@ -490,6 +491,40 @@ describe('real containers', { concurrency: true, skip }, () => {
       const app = { ...on, user: 'app', auth }
       await assertCanary(t, { ...on, user: 'postgres', auth }, app, sql => psql('app', sql))
     })
+
+  it('Postgres whose live server speaks German: the clone journals every statement', async t => {
+    const name = `kovo-lab-forkpg-${randomBytes(6).toString('hex')}`
+    const locale = 'de_DE.utf8'
+    const live = ['-c', `lc_messages=${locale}`]
+    // The Debian image ships the server's German messages, but not the locale that selects them.
+    const compile = `localedef -i de_DE -f UTF-8 "$LOCPATH/${locale}"`
+    await start(t, name, [
+      ...['--network', 'none', '--user', '999:999', '--tmpfs', `${DATA}:uid=999,gid=999,mode=0700`],
+      ...['--tmpfs', '/var/run/postgresql:uid=999,gid=999', '--tmpfs', '/locales:uid=999,gid=999'],
+      ...['--env', 'LOCPATH=/locales', '--env', `LANG=${locale}`, '--env', 'POSTGRES_PASSWORD=pw'],
+      ...['--entrypoint', 'sh', '--', 'postgres:16', '-c'],
+      ...[`${compile} && exec docker-entrypoint.sh "$@"`, 'sh', 'postgres'],
+      ...[...clonePgServerArgs(live), ...pgStatementJournalArgs('')],
+    ])
+    const psql = (user: string, sql: string) =>
+      docker(
+        [
+          ...['exec', '--env', 'PGPASSWORD=pw', name, 'psql', '-qAt', '--host=127.0.0.1'],
+          ...[`--username=${user}`, '--dbname=postgres', `--command=${sql}`],
+        ],
+        t.signal,
+      )
+    await until(t, name, async () => (await psql('postgres', 'SELECT 1')).trim() === '1')
+    await psql('postgres', "CREATE ROLE app LOGIN PASSWORD 'pw'")
+    const run = (argv: string[], signal: AbortSignal) => docker(argv, signal)
+    const bracket = await openForkStatementBracket(run, { ...PG, container: name }, t.signal)
+    await psql('app', "SELECT 'from the app'")
+    await assert.rejects(psql('app', "SELEC 'rejected'"))
+    const read = await bracket.close(t.signal)
+    const journal = await docker(['exec', name, 'cat', pgStatementCsvlogPath(DATA)], t.signal)
+    assert.equal(read.kind, 'complete', JSON.stringify(read))
+    assert.deepEqual(sqlOf(read), ["SELECT 'from the app'", "SELEC 'rejected'"], journal)
+  })
 
   it('MySQL: an admin session that mutes itself, and the canary', async t => {
     const name = `kovo-lab-forkmy-${randomBytes(6).toString('hex')}`
