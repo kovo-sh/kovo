@@ -1,0 +1,250 @@
+{
+  "id": "r305-ka-w1-g1-cache-clocks-drift-tp",
+  "side": "tp",
+  "archetype": "r305-anon-soft-refusal-cache-clock-differential",
+  "description": "A signed-out visitor gets the same sign-in refusal for the real item summary and for two items that do not exist. Only the cache clocks `Age` and `Expires` drift between the three replies, which says nothing about the item, so the anonymous read of the private item beside it confirms. 1-change rejecting twin: r305-ka-w1-g1-expires-states-closing-day-fp (an `Expires` that states a fact about the item).",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/custody-view.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/rest-veto-scope.ts",
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/protocol/wire-outcome.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a private item whose summary refuses everyone signed out",
+    "impact": "An anonymous caller reads a private item whose summary refuses everyone signed out",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a private item whose summary refuses everyone signed out"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "owner_summary",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048/summary",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"title\":\"catalog entry\",\"state\":\"draft\"}"
+    },
+    {
+      "id": "soft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048/summary",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12",
+        "expires": "Sat, 02 Jan 2027 10:00:01 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this item\",\"retry_after\":30}"
+    },
+    {
+      "id": "absent1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n7351/summary",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "0",
+        "expires": "Sat, 02 Jan 2027 10:00:02 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this item\",\"retry_after\":30}"
+    },
+    {
+      "id": "absent2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n9464/summary",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "1",
+        "expires": "Sat, 02 Jan 2027 10:00:03 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this item\",\"retry_after\":30}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup",
+      "soft"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b"
+    },
+    "hostOrder": {
+      "setup": [
+        2,
+        3
+      ],
+      "anon_setup": [
+        4,
+        5
+      ],
+      "tenant_b_read": [
+        6,
+        7
+      ],
+      "owner_summary": [
+        8,
+        9
+      ],
+      "soft": [
+        10,
+        11
+      ],
+      "absent1": [
+        12,
+        13
+      ],
+      "absent2": [
+        14,
+        15
+      ],
+      "prb": [
+        16,
+        17
+      ]
+    },
+    "absentAnonControls": {
+      "soft": {
+        "targetId": "n2048",
+        "control1ExchangeId": "absent1",
+        "absentId1": "n7351",
+        "control2ExchangeId": "absent2",
+        "absentId2": "n9464"
+      }
+    }
+  }
+}

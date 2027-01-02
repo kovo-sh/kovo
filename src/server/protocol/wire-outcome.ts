@@ -542,6 +542,9 @@ export const outcomeIsClientRejection = (o: TypedOutcome): boolean =>
   o.kind === 'refused' ||
   o.kind === 'throttled' ||
   (o.kind === 'ambiguous' && o.band === 'client')
+/** A status that refuses a write: the whole `4xx` band. The one reading every intervening-write check shares. */
+export const statusRefusesWrite = (status: number | null | undefined): boolean =>
+  outcomeIsClientRejection(foldStatus(status))
 /**
  * Business-logic refusal control (single-use / limit enforcement): forbidden, conflict, well-formed validation
  * refusal, or throttling — never an anonymous 401, a not-found, a malformed-request 400, or a precondition miss.

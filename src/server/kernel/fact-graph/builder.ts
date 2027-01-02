@@ -75,6 +75,7 @@ import {
   requestWireJson,
   type RequestWireBody,
 } from '../support/typed-outcome.ts'
+import { statusRefusesWrite } from '../../protocol/wire-outcome.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -226,7 +227,7 @@ export function gqlPartialSurvivingData(
 export function mutationMayHaveCommitted(f: FactExchange): boolean {
   const s = f.status
   if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
-  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && decodesDenied(f))) return false
+  if (statusRefusesWrite(s) || (s >= 300 && s < 400 && decodesDenied(f))) return false
   if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
   // QA-CF0E-A (Leak 6): a `data` root, tRPC / JSON-RPC `result` or REST record served beside the typed refusal in ANY
   // sealed reading or batch member is a commit.
@@ -379,9 +380,9 @@ function freezeReadonlyMap<K, V>(source: Map<K, V>): FrozenReadonlyMap<K, V> {
   }
   return Object.freeze(view)
 }
-function addObjectId(ids: Set<string>, val: string | null | undefined): void {
+function addObjectId(ids: Set<string>, val: string | null | undefined, maxLength = 128): void {
   const n = normLower(val)
-  if (n && n.length <= 128) ids.add(n)
+  if (n && n.length <= maxLength) ids.add(n)
 }
 const splitPathQuery = (pq: string): readonly [string, string] => {
   const noHash = pq.split('#', 1)[0] ?? '',
@@ -413,38 +414,45 @@ const VETO_TOKEN_SPLITS: readonly RegExp[] = [
   /(?:%[0-9a-f]{2}|[^\w-])+/i,
   /[\s"'`<>()[\]{},;|\\/?#&]+/,
 ]
+/** A reply of data records (decoded, oversized or declared JSON, or an event stream): every scalar in it may be an id. */
+const isRecordSource = (ex: FactExchange, roots: readonly unknown[], oversizedJson: boolean) =>
+  roots[1] !== undefined ||
+  roots[2] !== undefined ||
+  oversizedJson ||
+  mediaTypeOf(ex).includes('json') ||
+  mediaTypeOf(ex) === 'text/event-stream' // C91 SG-6: SSE `data:` lines are records
+const mediaTypeOf = (ex: FactExchange): string =>
+  (ex.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.toLowerCase()
 const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
-// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request/JSON-family-or-decoded response bodies, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) hid a link source, so it counts as linked.
+// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isRecordSource` response bodies, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut event stream hid a link source, so it counts as linked. A cut JSON capture links what it shows: an unrelated document cut short names no object.
 function publicVetoObjectIds(
   ex: FactExchange,
   roots: readonly unknown[],
   oversizedJson: boolean,
 ): { readonly objectIds: readonly string[]; readonly linksTruncated: boolean } {
-  const ids = new Set(ex.objectIds)
+  const ids = new Set(ex.objectIds),
+    records = isRecordSource(ex, roots, oversizedJson)
+  // No length bound: a long id links exactly, and a long token (a JWT, a data URI) names only itself.
+  const addId = (val: string): void => addObjectId(ids, val, Infinity)
   const addText = (val: string, nested: boolean): void => {
     for (const s of new Set([val, canonicalizeReflectionText(val).text]))
       for (const t of new Set([s, ...VETO_TOKEN_SPLITS.flatMap(re => s.split(re))])) {
-        for (const u of [t, t.slice(t.indexOf('=') + 1)]) addObjectId(ids, u)
+        for (const u of [t, t.slice(t.indexOf('=') + 1)]) addId(u)
         if (!nested && t !== s) addText(t, true)
       }
   }
   const add = (v: string | number | boolean): void =>
-    typeof v === 'string' ? addText(v, false) : addObjectId(ids, String(v))
+    typeof v === 'string' ? addText(v, false) : addId(String(v))
   add(ex.pathAndQuery)
   new URLSearchParams(splitPathQuery(ex.pathAndQuery)[1]).forEach((v, k) => (add(k), add(v)))
   const rh = ex.responseHeaders,
-    ct = (rh['content-type'] ?? '').split(';', 1)[0]!.toLowerCase(),
-    textLinked = ct.includes('json') || ct === 'text/event-stream', // C91 SG-6: SSE `data:` lines are records
-    resSrc =
-      roots[1] !== undefined || roots[2] !== undefined || oversizedJson || textLinked
-        ? ex.responseBody
-        : null,
+    resSrc = records ? ex.responseBody : null,
     rawCut = resSrc !== null && resSrc.length > MAX_WIRE_BODY_CHARS,
     raw = [ex.requestBody, rawCut ? null : resSrc, rh.link],
     // C91-W1 veto polarity: dispatched events + trailing fragment link; a broker cut / trailing fragment counts as linked.
     sse =
-      ct === 'text/event-stream' && resSrc !== null && !rawCut
+      mediaTypeOf(ex) === 'text/event-stream' && resSrc !== null && !rawCut
         ? sseVetoLinkScan(resSrc, carriesBrokerCutMark(rh) ? BROKER_CUT : COMPLETE_EOF)
         : null
   for (const v of [...raw, rh['content-location'], rh.location, rh['content-disposition']])
