@@ -6,10 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type {
-  BaseAnswer,
-  CaseEnds,
-} from '../scripts/lib/merge-batch-known-red-container.mts'
+import type { BaseAnswer, CaseEnds } from '../scripts/lib/merge-batch-known-red-container.mts'
 import { BOTH, git as gitIn, inTurn, lib, sandbox } from './helpers/docker-suite-rig.ts'
 import { fakeTool } from './helpers/fake-tool.ts'
 import { FAILS, macRig } from './helpers/mac-docker-rig.ts'
@@ -26,7 +23,6 @@ const ends = (failed: readonly string[], passed: readonly string[] = []): readon
 const answered = (failed: readonly string[], passed: readonly string[] = []): BaseAnswer => ({
   ...{ kind: 'answered', cases: ends(failed, passed) },
 })
-
 
 /** What a run of the suite prints at its end. */
 const names = (...cases: string[]) =>
