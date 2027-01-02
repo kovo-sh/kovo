@@ -2,7 +2,7 @@
  * The one classifier of an HTTP request target: `canonical` (every parser reads the same path) or `ambiguous` (a dot
  * segment or an encoded separator, which the target's own router may read differently than the host does). An ambiguous
  * target is written to the wire verbatim, on a single local-lab hop only, and every policy that decides on a path
- * (denylists, destructive-content screen) decides on all of its {@link AdmittedRequestTarget} `readings`.
+ * (the destructive-content screen) decides on all of its {@link AdmittedRequestTarget} `readings`.
  */
 import { posix } from 'node:path'
 import {

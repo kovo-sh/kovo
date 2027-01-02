@@ -17,7 +17,6 @@ import {
 } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { personaSessionKeeperKey } from '../src/server/boundary/auth/broker-session-keys.ts'
 import { routeCircuitKey, routeScopeForHop } from '../src/server/boundary/transport/broker-types.ts'
-import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isBrokerDenied } from '../src/server/boundary/transport/broker-denial.ts'
@@ -474,16 +473,15 @@ describe("what the scan's guards refuse", () => {
     assert.notEqual(await waiting, 'no_turn')
   })
 
-  test('a place that the scan leaves out, for one document of many as for an ordinary write', async t => {
-    const closed = { explicitDenylist: { pathPrefixes: [`/v1/${DATABASE}/documents/kc_notes`] } }
-    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0, {
-      admissionEngine: new RequestAdmissionEngine(closed),
-    })
-    assert.notEqual(await ordinary('eve', NOTE.join('/')), 'sent')
+  test('a place that the broker sends nothing to, for one document of many as for an ordinary write', async t => {
+    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0)
+    // The word is on the broker's list of destructive commands.
+    const closed = ['kc_notes', 'reboot']
+    assert.equal(await ordinary('eve', closed.join('/')), 'destructive_payload')
     assert.deepEqual(seen, [])
-    assert.equal(await begins('eve', [OTHER, NOTE]), 'not_allowed')
+    assert.equal(await begins('eve', [OTHER, closed]), 'not_allowed')
     assert.equal(await ordinary('eve', OTHER.join('/')), 'sent')
-    assert.equal(await begins('eve', [OTHER, ['kc_notes2', '1']]), 'begun')
+    assert.equal(await begins('eve', [OTHER, ['kc_notes', 'reboots']]), 'begun')
   })
 
   test('a change like the one that ended a session of the scan before', async t => {
