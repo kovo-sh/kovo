@@ -123,21 +123,24 @@ the answer names the command that gets a newer Kovo for the way this one was ins
 run Kovo with npx, that is \`npx @kovo-sh/cli@latest upgrade\`. Should there be a Kovo in ~/.kovo/cli too,
 npx first updates that one (a newer one, or one from git, is kept), which then moves the server.
 
-Refuses while a scan is running or queued, refreshes docker-compose.yml +
-docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
-the pinned server + worker images if they are missing, recreates the containers, and waits for
-/health.
+Refuses while a scan is at work: wait for it (\`kovo wait <run-id>\`), or pass --force, which interrupts
+it. A scan that only waits for you, such as a paused one, is kept, and the answer names the command that
+goes on with it. An older server may not tell the two apart: then a paused scan needs --force too.
+
+Refreshes docker-compose.yml + docker/chromium-seccomp.json (your .env, compose.override.yml, and data
+volumes are kept), pulls the pinned server + worker images if they are missing, recreates the containers,
+and waits for /health.
 
 A newer server can change the form of Kovo's database, which an older one then cannot open. It
 saves a copy first, and --back takes the update back: it stops the server, puts the copy in place of
 the database, and names the line that installs the version before. What was done in Kovo since the
-update is not in the copy.
+update is not in the copy, so --back refuses for a paused scan too, unless you pass --force.
 
 Options:
   --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; an image of another version is refused)
   --back            Go back to the database from before the last update that changed it (asks first)
   --yes             With --back: the user has said yes
-  --force           Upgrade or go back even if scans are running (they are interrupted)
+  --force           Upgrade or go back even if scans are at work (they are interrupted)
   --url <url>       Server to check for active scans (default: the local stack)
   --port <n>        Host port (default: saved / 8000)
   --bind <ip>       Host bind address (default: saved / 127.0.0.1)
