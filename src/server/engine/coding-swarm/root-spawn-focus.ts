@@ -21,6 +21,10 @@ import {
   type SwarmBoardEvent,
 } from './swarm-board.ts'
 import { boardLeadRows } from './root-finish-telemetry.ts'
+import {
+  formatConfirmedFootholdsLine,
+  formatPolicySealedFootholdsLine,
+} from './root-open-work-lines.ts'
 import type { LiveWorkerSlots } from './root-worker-slots.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -113,7 +117,19 @@ export const focusedWorkerBrief = (
   brief: string,
 ): string => briefOn(workerDutyLine(f.duty), f, lease, brief)
 
-/** The same for a prover whose history already holds the source reading of the worker it forks: no step of it reads that again. */
+/**
+ * Whether the forked worker read the source its prover needs: it posted the followed lead, or no lead is followed, so none
+ * of another worker is. A lead somebody else posted is on code the inherited history may not hold.
+ */
+export function isSameAreaLeadFork(
+  parentWorkerId: string | undefined,
+  leadWorkerId: string | undefined,
+): boolean {
+  if (parentWorkerId === undefined) return false
+  return leadWorkerId === undefined || leadWorkerId === parentWorkerId
+}
+
+/** The same for a prover whose history already holds that source reading ({@link isSameAreaLeadFork}): no step of it reads that again. */
 export const forkedProverBrief = (
   f: SpawnFocus,
   lease: AttemptLease | null,
@@ -132,6 +148,28 @@ function briefOn(
   })
   const source = f.packet === null ? [] : [renderAnchorPacket(f.packet)]
   return [dutyLine, ...lines, ...source, brief].join('\n')
+}
+
+/**
+ * `brief`, then what `parent` proved, as the Root's own lines spell it: a prover that could not open on its context still
+ * reads what it is to build on. Unchanged when `parent` is `null` or proved nothing.
+ */
+export function withParentFootholds(
+  brief: string,
+  parent: string | null,
+  { leads }: Pick<SwarmBoard, 'leads'>,
+): string {
+  const ofParent = (row: { readonly workerId: string }): boolean => row.workerId === parent
+  const lines = [
+    formatConfirmedFootholdsLine(leads.confirmations.filter(ofParent)),
+    formatPolicySealedFootholdsLine(leads.sealedFootholds.filter(ofParent)),
+  ].filter(line => line !== null)
+  if (lines.length === 0) return brief
+  const head =
+    `[host facts] ${parent}'s context was too long to hand on, so you start without it. What it proved is below. Its ` +
+    'objects and tokens do not exist in your rounds: create them again in `kovo.setup`. ' +
+    'A policy_sealed round id is never a `--parent-receipt`.'
+  return [brief, head, ...lines].join('\n')
 }
 
 /** ` attempt_fork_room=<n>`: how many forks of the attempt group the live slots still hold (empty: no attempt). */
