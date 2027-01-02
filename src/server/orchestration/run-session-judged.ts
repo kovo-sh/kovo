@@ -46,7 +46,13 @@ import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { judgedAttemptOf } from './judged-attempt.ts'
-import { relabelJarAccountDenialRows, siblingFactReaderOf } from './jar-denial-relabel.ts'
+import {
+  relabelJarAccountDenialRows,
+  relabelledBy,
+  settlingReadsOf,
+  siblingFactReaderOf,
+  type SiblingFactReader,
+} from './jar-denial-relabel.ts'
 import { caseFundingOf, judgingPricesOf } from './judging-money.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
@@ -56,7 +62,6 @@ import type { RunEvidence } from './run-evidence.ts'
 import type { ReviewLeadSet } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
-  witnessesOf,
   type AbstainedOutcome,
   type AttorneyInvocation,
   type AttorneyPort,
@@ -378,13 +383,16 @@ export const observedDenialsReaderOf = (
   { personas }: Tier2JudgedSession,
   evidence: RunEvidence,
   routes: readonly GridRoute[],
-): ReturnType<typeof siblingFactReaderOf> => {
+): SiblingFactReader => {
   const rows = evidence.wire()
   const identities = deriveVaultProberIdentities(personas)
   const { authority, readExchange } = evidence
   return siblingFactReaderOf(
     { ...{ rows, routes, personas, identities }, flips: authority.flips, readExchange },
-    lead => relabelJarAccountDenialRows(rows, evidence, [lead]),
+    (lead, capsules) =>
+      capsules === undefined
+        ? relabelJarAccountDenialRows(rows, evidence, [lead])
+        : relabelledBy(rows, capsules),
   )
 }
 
@@ -410,7 +418,7 @@ export const reviewChoicesOf = (
   }: {
     readonly evidence: RunEvidence
     readonly routes: readonly GridRoute[]
-    readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
+    readonly observedDenialsOf: SiblingFactReader
   },
   open: readonly StoredVerificationLead[],
   intakeHeadSha: string,
@@ -420,8 +428,7 @@ export const reviewChoicesOf = (
 ): ReturnType<typeof oneReviewPerProbeExchange> =>
   oneReviewPerProbeExchange(
     {
-      witnessesOf: lead => witnessesOf({ snapshotOf: (_, w) => evidence.snapshotOf(w) }, lead),
-      observedDenialsOf,
+      ...settlingReadsOf(evidence, observedDenialsOf),
       effects: sealedEffectsOf(session),
       authority: evidence.authority,
       source: { routes },

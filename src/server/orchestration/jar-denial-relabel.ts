@@ -16,7 +16,9 @@ import type { StoredVerificationLead } from '../storage/repos/verification-leads
 import type { RunWireSummary } from '../verify/leads/run-wire-rows.ts'
 import { askedKeyOf } from '../verify/policy-corroboration/authority-flips.ts'
 import { custodyOf } from '../verify/policy-corroboration/credential-free.ts'
+import { witnessesOf } from '../verify/policy-corroboration/prepared-pass.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/sibling-facts.ts'
+import type { WitnessChoiceInput } from '../verify/policy-corroboration/unified-intake.ts'
 import type { KernelInputSnapshotV1 } from '../verify/replay/kernel-input-snapshot.ts'
 import { observedDenialIndexOf, siblingFactIndexOf } from './judged-observed-denials.ts'
 import type { RunEvidence } from './run-evidence.ts'
@@ -40,9 +42,20 @@ export function relabelJarAccountDenialRows(
   evidence: Pick<RunEvidence, 'snapshotOf'>,
   leads: readonly StoredVerificationLead[],
 ): readonly ObservedWireRow[] {
+  return relabelledBy(
+    rows,
+    leads.flatMap(l => capsulesOf(l, evidence)),
+  )
+}
+
+/** {@link relabelJarAccountDenialRows} over capsules already read. */
+export function relabelledBy(
+  rows: readonly ObservedWireRow[],
+  capsules: readonly KernelInputSnapshotV1[],
+): readonly ObservedWireRow[] {
   const tokensOf = new Map<string, Set<string>>()
   const accountOf = new Map<string, string>()
-  for (const { facts, runGrantCustody } of leads.flatMap(l => capsulesOf(l, evidence)))
+  for (const { facts, runGrantCustody } of capsules)
     for (const { persona, provenance } of runGrantCustody?.mintedBearers ?? []) {
       const { tokenHmac } = provenance
       tokensOf.set(persona, (tokensOf.get(persona) ?? new Set()).add(tokenHmac))
@@ -71,19 +84,50 @@ export function relabelJarAccountDenialRows(
 type IndexInput = Parameters<typeof siblingFactIndexOf>[0]
 type IndexedLead = Parameters<ReturnType<typeof siblingFactIndexOf>>[0]
 
+/** The sibling facts of a lead. `capsules`: its readable witnesses, when the caller has just read them; absent: read here. */
+export type SiblingFactReader = (
+  lead: IndexedLead | StoredVerificationLead,
+  capsules?: readonly KernelInputSnapshotV1[],
+) => readonly ObservedDenialFact[]
+
+/** What settling a lead reads: its witnesses, each capsule asked for once, then its sibling facts off those capsules. */
+export function settlingReadsOf(
+  { snapshotOf }: Pick<RunEvidence, 'snapshotOf'>,
+  observedDenialsOf: SiblingFactReader,
+): Pick<WitnessChoiceInput, 'witnessesOf' | 'observedDenialsOf'> {
+  const readOf = new Map<StoredVerificationLead, readonly KernelInputSnapshotV1[]>()
+  return {
+    witnessesOf: lead => {
+      const read: KernelInputSnapshotV1[] = []
+      const keeping = (_: StoredVerificationLead, ref: Parameters<typeof snapshotOf>[0]) => {
+        const snapshot = snapshotOf(ref)
+        if (snapshot !== null) read.push(snapshot)
+        return snapshot
+      }
+      const witnesses = witnessesOf({ snapshotOf: keeping }, lead)
+      readOf.set(lead, read)
+      return witnesses
+    },
+    observedDenialsOf: lead => observedDenialsOf(lead, readOf.get(lead)),
+  }
+}
+
 /**
  * `siblingFactIndexOf`, where a lead whose capsules seal a minted token reads its denials off `rowsFor` that lead.
  */
 export function siblingFactReaderOf(
   input: IndexInput,
-  rowsFor: (lead: StoredVerificationLead) => readonly ObservedWireRow[],
-): (lead: IndexedLead | StoredVerificationLead) => readonly ObservedDenialFact[] {
+  rowsFor: (
+    lead: StoredVerificationLead,
+    capsules: readonly KernelInputSnapshotV1[] | undefined,
+  ) => readonly ObservedWireRow[],
+): SiblingFactReader {
   const shared = siblingFactIndexOf(input)
   const byAccounts = new Map<string, ReturnType<typeof observedDenialIndexOf>>()
-  return lead => {
+  return (lead, capsules) => {
     const facts = shared(lead)
     // A confirmed finding's operation names no stored lead, so no capsule to read a token off.
-    const rows = 'kisSnapshotId' in lead ? rowsFor(lead) : input.rows
+    const rows = 'kisSnapshotId' in lead ? rowsFor(lead, capsules) : input.rows
     if (rows === input.rows) return facts
     const renamed = rows.filter((row, i) => row !== input.rows[i])
     const key = JSON.stringify(renamed.map(r => [r.id, r.personaHandle]))

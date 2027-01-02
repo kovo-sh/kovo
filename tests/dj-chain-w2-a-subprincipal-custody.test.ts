@@ -25,6 +25,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   type ObservedWireRow,
   relabelJarAccountDenialRows,
+  settlingReadsOf,
 } from '../src/server/orchestration/jar-denial-relabel.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { observedDenialsReaderOf } from '../src/server/orchestration/run-session-judged.ts'
@@ -586,7 +587,7 @@ ${PROBE_WRITE}`,
   })
   const text = projectDefenseCaseFile(doc)
   const referenced = text.split('\n').filter(line => line.includes(' denial=D'))
-  return { out, why, evidence, snapshot, lead, doc, text, referenced }
+  return { out, why, evidence, snapshot, lead, denialsOf, doc, text, referenced }
 }
 
 const HISTORY = `${ITEM}/history`
@@ -605,6 +606,30 @@ describe('what the application refused a minted token, in the case file of its p
       [denial?.refusedParty, denial?.scope, denial?.refused.status],
       ['self', 'same_object', 403],
     )
+  })
+
+  it('TP (1): a settlement reads D1 off the capsule it was settled on, asked for once', async t => {
+    const { evidence, lead, denialsOf, doc } = await reviewed(t, SIBLING, {
+      refuses: refusesHistory,
+    })
+    const asked: (string | null)[] = []
+    const reads = settlingReadsOf(
+      {
+        snapshotOf: ref => {
+          asked.push(ref.kisSnapshotId)
+          return evidence.snapshotOf(ref)
+        },
+      },
+      (settled, capsules) => {
+        assert.deepEqual(capsules, [evidence.snapshotOf({ kisSnapshotId: lead.kisSnapshotId })])
+        return denialsOf(settled, capsules)
+      },
+    )
+    assert.equal(reads.witnessesOf(lead).kind, 'complete')
+    const denials = reads.observedDenialsOf(lead)
+    assert.deepEqual(asked, [lead.kisSnapshotId])
+    assert.equal(denials.length, doc.observedDenials.length)
+    assert.deepEqual(denials, denialsOf(lead), 'the same facts as when the reader reads the capsule itself')
   })
 
   it('TP (10): the same on a custom header', async t => {
