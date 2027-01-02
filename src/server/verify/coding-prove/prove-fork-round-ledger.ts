@@ -11,7 +11,12 @@ import { take } from '../../interlock/machine.ts'
 import type { ColdRestartAttestation } from '../../kernel/index.ts'
 import type { RoundPrewriteTwins } from './prove-browser-exec-twin-controls.ts'
 import type { ForkRows } from './prove-fork-rows.ts'
-import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
+import {
+  copySiteOf,
+  newForkSentinelLedger,
+  type ForkSentinelLedger,
+  type RoundMarkerSite,
+} from './prove-fork-sentinel.ts'
 import type {
   ProveDbSnapshotPort,
   ProveForkUniverse,
@@ -46,6 +51,11 @@ export interface ForkHopDial {
   readonly fork: RuntimeForkDial
 }
 
+/** The dial of a copy the round's state knows by its dial alone, so the dial says where that copy keeps its markers. */
+export interface CopyDial extends ForkHopDial {
+  readonly fsSentinel: ProveForkUniverse['fsSentinel']
+}
+
 /** Where one prepared hop's socket dials: the live target, or one host-checked-out fork universe. */
 export type HopDial = { readonly kind: 'canonical' } | ForkHopDial
 
@@ -67,6 +77,17 @@ export const forkHopDialOf = (
     s0Epoch,
     templateId: templateIdOf(fork.entropy),
   },
+})
+
+/** {@link forkHopDialOf}, with where the copy keeps its markers. */
+export const copyDialOf = (
+  role: ForkScopeRole,
+  fork: Pick<ProveForkUniverse, 'forkId' | 'origin' | 'entropy' | 'fsSentinel'>,
+  targetOrigin: string,
+  s0Epoch: RuntimeForkDial['s0Epoch'],
+): CopyDial => ({
+  ...forkHopDialOf(role, fork, targetOrigin, s0Epoch),
+  fsSentinel: fork.fsSentinel,
 })
 
 /** One recorded round exchange that dialed a fork. */
@@ -208,7 +229,7 @@ export interface RoundForkLedger {
   raceTwins: RaceTwinReplay
   /** The round's place in a harmless-sibling replay ({@link SiblingReplayPass}). */
   sibling: SiblingReplayPass
-  /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
+  /** The FS sentinels the round planted (`prove-fork-sentinel.ts`); {@link roundMarkerSiteOf} says where they are. */
   readonly sentinels: ForkSentinelLedger
   /** Run `reach` on the VM clone the round dials now, and on each one it dials later, as it is dialed. */
   readonly onEachClone: (reach: (cloneId: string) => void) => void
@@ -402,6 +423,32 @@ export function roundStatementJournalOf(
     case 'explore_fork':
     case 'fork_spent':
       return NO_ROUND_JOURNAL
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
+}
+
+const siteOfDial = ({ fork: { forkId }, fsSentinel }: CopyDial): RoundMarkerSite =>
+  copySiteOf({ forkId, fsSentinel })
+
+/** Which world holds the round's file markers now: the lab, the copy the round is on, or none. */
+export function roundMarkerSiteOf({
+  universe,
+}: Pick<RoundForkLedger, 'universe'>): RoundMarkerSite {
+  switch (universe.kind) {
+    case 'uncommitted':
+    case 'live':
+    case 'twins_live':
+      return { kind: 'lab' }
+    case 'prove_auto_fork':
+    case 'fork_settling':
+      return copySiteOf(universe.fork)
+    case 'explore_fork':
+      return siteOfDial(universe.dial)
+    case 'fork_scope':
+      return universe.dial.kind === 'canonical' ? { kind: 'left' } : siteOfDial(universe.dial)
+    case 'fork_spent':
+      return { kind: 'left' }
     default:
       return assertNever(universe, 'RoundUniverseState')
   }

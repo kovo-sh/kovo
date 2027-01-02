@@ -51,8 +51,10 @@ describe('pollFsSentinel on a fake clock', () => {
     mode: FsSnapshotPollMode,
     writes: readonly { readonly atMs: number; readonly name: string; readonly data: string }[],
   ) {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-async-fs-'))
-    disposers.push(() => rmSync(dir, { recursive: true, force: true }))
+    const root = mkdtempSync(join(tmpdir(), 'kovo-async-fs-'))
+    const dir = join(root, 'drop')
+    mkdirSync(dir)
+    disposers.push(() => rmSync(root, { recursive: true, force: true }))
     let now = 0
     const landDue = () => {
       for (const w of writes) if (w.atMs <= now) writeFileSync(join(dir, w.name), w.data)
@@ -66,8 +68,9 @@ describe('pollFsSentinel on a fake clock', () => {
       },
     }
     const rec: FsSentinelRecord = {
-      ...{ access: 'planted', hostSecretPath: '', secret: '', nonce: NONCE, path: '', dir },
-      ...{ hostDropDir: dir, mountedName: null, webRoot: '/srv', mintedSeq: 0, plantedAtMs: 0 },
+      place: { kind: 'host_tmp', root, secretName: 'secret-a' },
+      ...{ secret: '', nonce: NONCE, path: '', dir },
+      ...{ webRoot: '/srv', mintedSeq: 0, plantedAtMs: 0 },
       snapshots: [],
     }
     const state = { ...newRoundExecLedgers(), seq: 0, mints: new Map() } as unknown as RoundState

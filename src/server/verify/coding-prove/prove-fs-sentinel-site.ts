@@ -1,6 +1,6 @@
 /**
  * Where `kovo.mint('fsSentinel')` lands for the prove host's `ProveFsSentinelPort` (`layer: verify`): a host dir the host
- * plants a fresh per-round tree in (`plant`: a writable lab mount or the host-colocated temp dir), or the read sentinel a
+ * plants a fresh per-round tree in (a writable lab mount or the host-colocated temp dir), or the read sentinel a
  * warm / pre-started lab already carries (`pre_planted_read_only`: read proofs only). Every other case refuses the mint
  * with a typed machine code (`fs_sentinel_unavailable` / `fs_sentinel_read_only`), never an unreachable host temp file.
  */
@@ -23,14 +23,13 @@ export const FS_SENTINEL_USAGE =
 export const isFsSentinelWriteMode = (mode: ProofScriptInput['mode']): boolean =>
   mode === 'out_of_root_write' || mode === 'archive_slip'
 
-/** A host-planted per-round tree (`hostParent` on the host, `targetParent` as the target resolves it) or a read-only one. */
+/**
+ * A host-planted per-round tree (in the lab's shared folder, which the target sees as `targetParent`, or in a folder host
+ * and target share under one path), or a read-only one.
+ */
 export type FsSentinelPlantSite =
-  | {
-      readonly kind: 'plant'
-      readonly hostParent: string
-      readonly targetParent: string
-      readonly shared: boolean
-    }
+  | { readonly kind: 'shared_dir'; readonly labDir: string; readonly targetParent: string }
+  | { readonly kind: 'host_tmp'; readonly targetParent: string }
   | { readonly kind: 'pre_planted_read_only'; readonly mount: LabFsSentinelMount }
 
 /** The plant site of the core's sentinel port for a round in `mode`; a port that cannot serve `mode` throws (typed). */
@@ -42,10 +41,9 @@ export function fsSentinelPlantSiteOf(
   switch (port.kind) {
     case 'mounted_lab':
       return {
-        kind: 'plant',
-        hostParent: realpathSync(join(port.mount.hostDir, 'write')),
+        kind: 'shared_dir',
+        labDir: join(port.mount.hostDir, 'write'),
         targetParent: port.mount.writeDir,
-        shared: true,
       }
     case 'mounted_lab_read_only':
       if (isFsSentinelWriteMode(mode)) {
@@ -59,10 +57,8 @@ export function fsSentinelPlantSiteOf(
         )
       }
       return { kind: 'pre_planted_read_only', mount: port.mount }
-    case 'host_local_tmp': {
-      const parent = realpathSync(tmpdir())
-      return { kind: 'plant', hostParent: parent, targetParent: parent, shared: false }
-    }
+    case 'host_local_tmp':
+      return { kind: 'host_tmp', targetParent: realpathSync(tmpdir()) }
     case 'unavailable':
       core.onCounter?.('coding_prove.fs_sentinel.unavailable_refused')
       throw new ProveSandboxApiMisuseError(

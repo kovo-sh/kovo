@@ -4,12 +4,13 @@
  * settles each host operand pair over the drop-tree watch the host already closed
  * (`preparations/blind-exec-sentinel.ts`): `prove-causal-blind-exec-producer.ts` -> `judgeKernelWithKis` ->
  * `kernel.evaluateCausalProof`. The round confirms only when the kernel confirms BOTH pairs; the first kernel miss is
- * relayed verbatim. The mount is host-attested from the sentinel port + the planted record (never the script); the
+ * relayed verbatim. The mount is host-attested from the planted record + the world the round is on (never the script); the
  * script's return value is never consulted. A mountless challenge (`host_exec_observer`, no sentinel) settles each pair
  * over the exec watch the preparation closed after the ringbuf-drain fence (`buildBlindExecObserverRequest`), on the
  * arms' shared host-order-clock spans. The preparation also attests who sent the arms: a privileged actor's round carries
  * the lower tier's replay, which this module relays to the kernel (`privileged_actor_exec_only`).
  */
+import { isErr } from '../../../../core/fx/result.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { SentinelDropMount } from '../../../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { BlindExecCausalRequest } from '../../../../kernel/index.ts'
@@ -33,6 +34,8 @@ import {
 } from '../../prove-causal-blind-exec-producer.ts'
 import { causalMissRejection, clockSpanOf } from '../../causal/producer-kit.ts'
 import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
+import { roundMarkerSiteOf } from '../../prove-fork-round-ledger.ts'
+import { markerOnHost, type RoundMarkerSite } from '../../prove-fork-sentinel.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, FS_SENTINEL_UNAVAILABLE } from '../../prove-host-ports.ts'
@@ -92,19 +95,22 @@ export type BlindExecEvidence =
 
 const STAGE = 'blind_exec_sentinel'
 
-/** The host-attested sentinel mount: the port's reach plus the planted record's access (never the script's claim). */
-function attestedMount(core: ProveHostCore, rec: FsSentinelRecord): SentinelDropMount {
-  const port = core.fsSentinels
-  switch (port.kind) {
-    case 'unavailable':
-      return { kind: 'unavailable' }
-    case 'mounted_lab_read_only':
+/**
+ * Whether the app could write into the marker's drop dir, in the world the round is on. A round that left its copy can
+ * have listed only a writable dir of that copy: entering another one drops the listings.
+ */
+function attestedMount(rec: FsSentinelRecord, site: RoundMarkerSite): SentinelDropMount {
+  const { drop } = markerOnHost(rec.place, site)
+  if (!isErr(drop)) return { kind: 'writable' }
+  switch (drop.error.kind) {
+    case 'read_only':
       return { kind: 'read_only' }
-    case 'mounted_lab':
-    case 'host_local_tmp':
-      return rec.access === 'planted' ? { kind: 'writable' } : { kind: 'read_only' }
+    case 'copy_without_dir':
+      return { kind: 'unavailable' }
+    case 'copy_released':
+      return { kind: rec.snapshots.length > 0 ? 'writable' : 'unavailable' }
     default:
-      return assertNever(port, 'ProveFsSentinelPort')
+      return assertNever(drop.error, 'MarkerOnHost.drop')
   }
 }
 
@@ -206,7 +212,7 @@ function armerOf(
     case 'fs_sentinel_drop': {
       if (watch.kind === 'exec_closed') throw mismatch()
       if (watch.kind === 'unlisted') return { unlisted: watch.why }
-      const mount = attestedMount(ctx.core, custody.rec)
+      const mount = attestedMount(custody.rec, roundMarkerSiteOf(ctx.state.fork))
       const listings = custody.rec.snapshots
       return {
         mode: 'expression_eval_write',

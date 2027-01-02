@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { roundMarkerSiteOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -104,9 +105,9 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   assert.deepEqual(fork.sibling, { kind: 'none' })
   // Data, never a port: what `kovo.coldRestart()` did to the round's fork.
   assert.deepEqual(fork.coldRestart, { kind: 'none' })
-  // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
-  const sentinels = { universe: { kind: 'live' }, planted: [], readsPrePlanted: false }
-  assert.deepEqual(fork.sentinels, sentinels)
+  // A ledger, never a port: the round's planted FS sentinel trees. Which world holds them is asked of the universe above.
+  assert.deepEqual(fork.sentinels, { planted: [], readsPrePlanted: false })
+  assert.deepEqual(roundMarkerSiteOf(fork), { kind: 'lab' })
   // A listener of this ledger's own transitions, never a port: a round on the live target reaches no VM clone.
   fork.onEachClone(cloneId => assert.fail(`no clone was dialed: ${cloneId}`))
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by

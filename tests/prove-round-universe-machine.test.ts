@@ -21,7 +21,7 @@ const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as cons
 const WAITING: RoundForkPlan = { kind: 'fork_checkout', checkout }
 const { dial, roles, epochs } = (({ universe }) =>
   universe.kind === 'prove_auto_fork' ? universe : assert.fail())(proofForkLedger(fork, TARGET))
-const on = { dial, peers: fork.oobPeers }
+const on = { dial: { ...dial, fsSentinel: fork.fsSentinel }, peers: fork.oobPeers }
 
 const after = (plan: RoundForkPlan, ...path: On[]) => {
   const ledger = newRoundForkLedger(plan)

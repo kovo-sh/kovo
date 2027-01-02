@@ -52,7 +52,7 @@ import type { CheckoutFailure, ForkCheckout } from './prove-fork-checkout.ts'
 import { peerAttestationAdmits } from './oob/custody-snapshot.ts'
 import { creditsForkCallbacks, roundTargetScopeOf } from './oob/fork-target-scope.ts'
 import { carriedMints } from './oob/trigger-lineage.ts'
-import { enterForkSentinels } from './prove-fork-sentinel.ts'
+import { carryMarkersInto } from './prove-fork-sentinel.ts'
 import { forkHopDialOf, type ForkHopDial, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -330,7 +330,7 @@ export function installProveFork(
   entry: 'auto' | 'explicit',
 ): ForkHopDial {
   const dial = forkHopDialOf('probe', fork, core.targetOrigin, s0Epoch)
-  enterForkSentinels(ledger.sentinels, fork, core.onCounter)
+  carryMarkersInto(ledger.sentinels, fork, core.onCounter)
   ledger.send(
     On.ProofForkInstalled({
       ...{ entry, fork, dial, installedAt: hostClock.tick, peers: fork.oobPeers },

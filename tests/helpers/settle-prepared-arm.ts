@@ -16,8 +16,14 @@ export async function settlePrepared(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
+  /** What happens to the round between its preparation and its judgement. */
+  beforeJudged: () => void = () => undefined,
 ): Promise<RoundExecutionResult> {
   const plan = resolveAutoArmerPlan(input, () => undefined)
   if (plan.kind !== 'resolved') throw new Error(`${input.oracle} has no settlement arm`)
-  return settlePreparedArm({ core, state, input, usedPlaintexts: new Set(), plan }, RECORDED_ROLES)
+  const ctx = { core, state, input, usedPlaintexts: new Set<string>(), plan }
+  return settlePreparedArm(ctx, exchanges => {
+    beforeJudged()
+    return RECORDED_ROLES(exchanges)
+  })
 }

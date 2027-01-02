@@ -17,14 +17,22 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import {
-  enterForkSentinels,
+  carryMarkersInto,
   newForkSentinelLedger,
   trackPrePlantedSentinel,
 } from '../src/server/verify/coding-prove/prove-fork-sentinel.ts'
+import { installProveFork } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
+import {
+  newRoundForkLedger,
+  roundMarkerSiteOf,
+} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bootedForkLab, type LabSensors } from './helpers/booted-fork-lab.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
-import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD, FRESH_STATE, NO_FORK_DB } from './helpers/fork-db-ports.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { flagValues, idOf } from './helpers/pg-fork-server-engine.ts'
@@ -151,7 +159,25 @@ describe('the sentinel a fork mounts', () => {
     assert.equal(out.reasonCode, 'sentinel_absent_from_variant')
   })
 
-  const forkWith = (fsSentinel: ProveForkUniverse['fsSentinel']) => ({ forkId: 'f-1', fsSentinel })
+  const forkWith = (fsSentinel: ProveForkUniverse['fsSentinel']): ProveForkUniverse => ({
+    ...{ forkId: 'f-1', origin: 'http://127.0.0.1:4202', fsSentinel, dbSnapshots: NO_FORK_DB },
+    ...{ ...FRESH_FORK_POD, ...FORK_IDLE, dispose: async () => undefined },
+  })
+
+  /** A round in the lab, and its first hop's step onto `fork`. */
+  const roundBefore = (fork: ProveForkUniverse) => {
+    const ledger = newRoundForkLedger({ kind: 'fork_on_first_hop' })
+    const out = { kind: 'forked', fork, s0Epoch: null } as const
+    ledger.send(On.CheckoutStarted({ checkout: Promise.resolve(out) }))
+    const enter = (onCounter: (name: string) => void) =>
+      installProveFork(
+        testProveHostCore({ onCounter }),
+        { fork: ledger, hostClock: newRoundOrderClock() },
+        out,
+        'auto',
+      )
+    return { ledger, enter }
+  }
 
   test('a fork that lacks the read file is refused before the round enters it', () => {
     const counted: string[] = []
@@ -161,21 +187,26 @@ describe('the sentinel a fork mounts', () => {
       { kind: 'not_armed' },
       { kind: 'template_clone' },
     ] as const) {
-      const before = newForkSentinelLedger()
-      trackPrePlantedSentinel(before, onCounter)
+      const before = roundBefore(forkWith(site))
+      const inLab = roundMarkerSiteOf(before.ledger)
+      assert.deepEqual(inLab, { kind: 'lab' })
+      trackPrePlantedSentinel(before.ledger.sentinels, inLab, onCounter)
       const refused = { reasonCode: 'fs_sentinel_unavailable' }
-      assert.throws(() => enterForkSentinels(before, forkWith(site), onCounter), refused)
-      assert.deepEqual(before.universe, { kind: 'live' }, 'no hop dials it')
+      assert.throws(() => before.enter(onCounter), refused)
+      assert.deepEqual(roundMarkerSiteOf(before.ledger), { kind: 'lab' }, 'no hop dials it')
       // Minted inside the fork, it is refused there.
-      const inside = newForkSentinelLedger()
-      enterForkSentinels(inside, forkWith(site), onCounter)
-      assert.throws(() => trackPrePlantedSentinel(inside, onCounter), refused)
+      const inside = roundBefore(forkWith(site))
+      inside.enter(() => undefined)
+      const at = roundMarkerSiteOf(inside.ledger)
+      assert.deepEqual(at, { kind: 'copy', forkId: 'f-1', site })
+      const mint = () => trackPrePlantedSentinel(inside.ledger.sentinels, at, onCounter)
+      assert.throws(mint, refused)
     }
     assert.equal(counted.length, 4, 'a missing mount is a degraded sensor; a VM clone is replayed')
-    const carried = newForkSentinelLedger()
-    trackPrePlantedSentinel(carried, onCounter)
-    enterForkSentinels(carried, forkWith({ kind: 'read_only_mounted' }), onCounter)
-    assert.equal(carried.universe.kind, 'fork')
+    const carried = roundBefore(forkWith({ kind: 'read_only_mounted' }))
+    trackPrePlantedSentinel(carried.ledger.sentinels, { kind: 'lab' }, onCounter)
+    carried.enter(onCounter)
+    assert.equal(roundMarkerSiteOf(carried.ledger).kind, 'copy')
   })
 
   test('a VM clone has no sentinel dir, and the refusal says to mint before the fork', async t => {
@@ -209,9 +240,9 @@ describe('the sentinel a fork mounts', () => {
     assert.equal(lab.forks[1]?.entropy.kind, 'independent_boot')
 
     const ledger = newForkSentinelLedger()
-    trackPrePlantedSentinel(ledger, undefined)
+    trackPrePlantedSentinel(ledger, { kind: 'lab' }, undefined)
     assert.throws(
-      () => enterForkSentinels(ledger, forkWith({ kind: 'template_clone' }), undefined),
+      () => carryMarkersInto(ledger, forkWith({ kind: 'template_clone' }), undefined),
       /mint before kovo\.fork\(\)/,
     )
   })

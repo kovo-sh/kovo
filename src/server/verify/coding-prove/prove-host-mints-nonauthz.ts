@@ -30,15 +30,16 @@ import {
 import { handshakeActorOf } from './prove-handshake-ledger.ts'
 import type { HostPersonaSession } from './prove-host-persona-sessions.ts'
 import {
+  type MarkerPlace,
+  markerOnHost,
   noDropDirMisuse,
   type NoSentinelDropDir,
-  sentinelDropDirOf,
   trackPlantedSentinel,
   trackPrePlantedSentinel,
   writeSentinelTree,
 } from './prove-fork-sentinel.ts'
 import type { JarTakeoverOutcome } from './prove-auth-jar-takeover.ts'
-import { activeDialOf, type HopDial } from './prove-fork-round-ledger.ts'
+import { activeDialOf, type HopDial, roundMarkerSiteOf } from './prove-fork-round-ledger.ts'
 import { plansFork } from './prove-round-universe-machine.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
@@ -70,20 +71,15 @@ const FS_SENTINEL_MIN_DISTINCT_HEX = 12
 
 /**
  * One out-of-root FS sentinel: a secret file (`path`) and an empty write-drop directory (`dir`), both as the TARGET
- * resolves them (container paths on a `mounted_lab` mount); `hostDropDir` is where the host attests `dir`. A
- * `pre_planted_read_only` sentinel is a read-only lab's existing read file (no drop dir / nonce: read proofs only).
+ * resolves them (container paths on a `mounted_lab` mount); `markerOnHost` says where the host finds them. A
+ * `pre_planted` sentinel is a read-only lab's existing read file (no drop dir / nonce: read proofs only).
  */
 export interface FsSentinelRecord {
-  readonly access: 'planted' | 'pre_planted_read_only'
-  /** Host-side file holding the secret (the host attests it is still present when a read proof misses it). */
-  readonly hostSecretPath: string
+  readonly place: MarkerPlace
   readonly secret: string
   readonly nonce: string
   readonly path: string
   readonly dir: string
-  readonly hostDropDir: string
-  /** The tree's entry in the lab's shared write dir, which a fork carries a mirror of; `null`: no lab mount. */
-  readonly mountedName: string | null
   readonly webRoot: string
   readonly mintedSeq: number
   /**
@@ -215,7 +211,8 @@ export function plantFsSentinel(
   }
   const site = fsSentinelPlantSiteOf(core, mode)
   // The kernel rejects a sentinel inside the served root (`sentinel_inside_web_root`): refuse it before planting.
-  const sentinelParent = site.kind === 'plant' ? site.targetParent : site.mount.readPath
+  const sentinelParent =
+    site.kind === 'pre_planted_read_only' ? site.mount.readPath : site.targetParent
   const servedRoot = resolve(webRoot)
   if (isPathWithin(sentinelParent, servedRoot)) {
     throw new ProveSandboxApiMisuseError(
@@ -230,7 +227,8 @@ export function plantFsSentinel(
   if (site.kind === 'pre_planted_read_only')
     return readOnlyFsSentinel(core, state, site.mount, webRoot)
   const { ledger, roots } = nonAuthzSlotOf(state)
-  const root = realpathSync(mkdtempSync(join(site.hostParent, 'kovo-fs-')))
+  const hostParent = site.kind === 'shared_dir' ? realpathSync(site.labDir) : site.targetParent
+  const root = realpathSync(mkdtempSync(join(hostParent, 'kovo-fs-')))
   roots.push(root)
   const secret = sentinelHex()
   const secretName = `secret-${randomBytes(6).toString('hex')}`
@@ -238,21 +236,24 @@ export function plantFsSentinel(
   const handle = mintHandle(secret)
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: secret })
-  const mountedName = site.shared ? basename(root) : null
   const snapshots: FsDropListing[] = []
   // The target may run as its own uid (a lab container, a colocated service): every bit is pinned past the host umask.
   writeSentinelTree(root, secretName, secret)
-  if (mountedName !== null) {
-    const tree = { name: mountedName, secretName, secret, snapshots }
-    trackPlantedSentinel(state.fork.sentinels, tree, core.onCounter)
+  const name = basename(root)
+  if (site.kind === 'shared_dir') {
+    const tree = { name, secretName, secret, snapshots }
+    const at = roundMarkerSiteOf(state.fork)
+    trackPlantedSentinel(state.fork.sentinels, at, tree, core.onCounter)
     core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
   }
-  const targetRoot = mountedName === null ? root : posix.join(site.targetParent, mountedName)
+  const targetRoot = posix.join(site.targetParent, name)
   const rec: FsSentinelRecord = {
-    ...{ access: 'planted', hostSecretPath: join(root, secretName), secret, webRoot },
-    ...{ nonce: roundNonceHex(core, state), hostDropDir: join(root, 'drop') },
+    place:
+      site.kind === 'shared_dir'
+        ? { kind: site.kind, labDir: site.labDir, name, secretName }
+        : { kind: site.kind, root, secretName },
+    ...{ secret, webRoot, nonce: roundNonceHex(core, state) },
     ...{ path: posix.join(targetRoot, secretName), dir: posix.join(targetRoot, 'drop') },
-    mountedName,
     mintedSeq: ++state.seq,
     plantedAtMs: Date.now(),
     snapshots,
@@ -293,10 +294,10 @@ function readOnlyFsSentinel(
   const handle = mintHandle(mount.readSecret)
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: mount.readSecret })
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: mount.readSecret })
-  trackPrePlantedSentinel(state.fork.sentinels, core.onCounter)
+  trackPrePlantedSentinel(state.fork.sentinels, roundMarkerSiteOf(state.fork), core.onCounter)
   const rec: FsSentinelRecord = {
-    ...{ access: 'pre_planted_read_only', hostSecretPath: join(mount.hostDir, 'read') },
-    ...{ secret: mount.readSecret, nonce: '', webRoot, hostDropDir: '', mountedName: null },
+    place: { kind: 'pre_planted', file: join(mount.hostDir, 'read') },
+    ...{ secret: mount.readSecret, nonce: '', webRoot },
     ...{ path: mount.readPath, dir: '', mintedSeq: ++state.seq, snapshots: [] },
     plantedAtMs: Date.now(),
   }
@@ -373,15 +374,12 @@ export function listFsSentinel(
   state: RoundState,
   rec: FsSentinelRecord,
 ): Result<FsDropListing, FsNotListed> {
-  if (rec.access === 'pre_planted_read_only') return err({ kind: 'read_only' })
+  const { drop } = markerOnHost(rec.place, roundMarkerSiteOf(state.fork))
+  if (isErr(drop)) return drop
+  const { hostDir, entry } = drop.value
   // Descriptor-pinned O_NOFOLLOW walk. A file past the registered slice bound is scanned for the nonce, its bytes never
   // retained.
-  const dropDir =
-    rec.mountedName === null
-      ? ok(rec.hostDropDir)
-      : sentinelDropDirOf(state.fork.sentinels, rec.mountedName, rec.hostDropDir)
-  if (isErr(dropDir)) return dropDir
-  const tree = snapshotFsSentinelTree(dropDir.value, {
+  const tree = snapshotFsSentinelTree(join(realpathSync(hostDir), entry), {
     maxCanonicalExpectedBytes: RUN_FS_BUDGETS.defaultSliceBytes,
     nonce: rec.nonce,
     inUserns: walkInRootlessUserns,

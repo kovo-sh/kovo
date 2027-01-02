@@ -49,6 +49,8 @@ type Mode =
   | 'disclosing'
   /** Clean: opens the file, then the guard answers `403`. */
   | 'open_then_403'
+  /** Opens the file once; asked again, it removes it and answers `403`. */
+  | 'gone_on_rerun'
   /** Clean: strips the path to its basename and opens the same-named file inside the root. */
   | 'basename'
   /** Clean: only resolves the path (`O_PATH`), never opens its content. */
@@ -103,6 +105,7 @@ async function labRun(
   /** One target "container" whose mount of the sentinel write dir is `hostWrite`. */
   const startApp = async (hostWrite: string): Promise<string> => {
     let remembered: string | null = null
+    let isOpenedOnce = false
     const srv = createServer((req, res) => {
       const file = new URL(req.url ?? '/', 'http://app').searchParams.get('file') ?? ''
       files.push(file)
@@ -112,7 +115,11 @@ async function labRun(
       if (mode === 'control_touched') {
         if (outside === null && remembered !== null) opened(remembered, 0, true)
         else if (outside !== null) opened((remembered = outside), 0, true)
+      } else if (outside !== null && mode === 'gone_on_rerun' && isOpenedOnce) {
+        rmSync(outside)
+        ;[status, body] = [403, '{"error":"forbidden"}']
       } else if (outside !== null) {
+        isOpenedOnce = true
         if (mode === 'basename') {
           const twin = join(inRoot, posix.basename(file))
           writeFileSync(twin, 'an in-root file of the same name\n')
@@ -229,6 +236,15 @@ describe('C2 W2C M5: blind out_of_root_read over the lab VFS inode sensor (real 
     assert.equal(run.count('fs_sentinel.fork_mounted'), 1)
     assert.equal(run.count(CONFIRMED), 1)
   })
+
+  for (const fork of [false, true])
+    it(`a re-run that finds the file gone says so (${fork ? 'copy' : 'lab'})`, async t => {
+      const run = await labRun(t, 'gone_on_rerun', { fork })
+      const out = await run.prove()
+      assertRejected(out, 'variant_not_2xx')
+      assert.equal(run.count(RERUN), 1)
+      assert.match(out.hint ?? '', /\(MISSING on the host\)/)
+    })
 
   it('clean twin: open-then-403 rejects though the sensor saw the sentinel opened', async t => {
     const run = await labRun(t, 'open_then_403')

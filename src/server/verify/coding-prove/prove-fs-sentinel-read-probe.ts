@@ -16,7 +16,7 @@ export function probeReadsFsSentinel(state: RoundState): boolean {
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   const probe = soleArm(state, 'probe', 'variant')
   // A pre-planted read-only sentinel has no nonce and no drop dir to list, so its rounds are never writes.
-  if (rec === undefined || rec.access !== 'planted' || probe === null) return false
+  if (rec === undefined || rec.place.kind === 'pre_planted' || probe === null) return false
   // A byte body may hold the nonce where no text scan sees it (an archive entry): never called a read.
   if (probe.wireRequestBody !== undefined) return false
   const sent = [
