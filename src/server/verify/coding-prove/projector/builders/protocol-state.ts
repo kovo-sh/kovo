@@ -190,22 +190,22 @@ export function settleProtocolState(
   const targetGap = shaped.targetGap ? `${shaped.targetGap}. ` : ''
   const targetMismatch = kernelRejected(out, 'target_mismatch')
   const mismatch = targetMismatch ? ` ${citedArmsOf(cited)}${targetGap}` : ' '
-  const premiseHint =
-    shaped.premiseGap && kernelRejected(out, 'restricted_premise_missing')
-      ? `${shaped.premiseGap}. `
-      : ''
+  const premiseGap = kernelRejected(out, 'restricted_premise_missing')
+    ? shaped.premiseGap
+    : undefined
+  const premiseHint = premiseGap ? `${premiseGap.gap}. ` : ''
   const tokenHint =
     shaped.tokenGap && kernelRejected(out, 'probe_token_not_bypassed') ? `${shaped.tokenGap}. ` : ''
   const rejectionHint = out.confirmed
     ? out.reason
     : `${out.reason}${mismatch}${premiseHint}${tokenHint}${armHintOf(oracle)}`
-  // The kernel's obligation diff stays its own; the control-vs-probe operation (or the hint's arm gap) rides beside it.
+  // The kernel's obligation diff stays its own; the unfilled premise slot or the control-vs-probe operation (or the hint's arm gap) rides beside it.
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
     : null
   return withRejectFacts(
     relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
-    custody(targetFacts ?? armGap()),
+    custody(premiseGap?.subGap ?? targetFacts ?? armGap()),
   )
 }
 

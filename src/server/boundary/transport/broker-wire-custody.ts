@@ -267,10 +267,12 @@ export function projectRequestBody(
   const scrubbed = Buffer.from(
     redact(typeof body === 'string' ? body : body.toString('utf8'), secrets),
   )
-  const truncated = scrubbed.byteLength > maxBytes
+  if (scrubbed.byteLength <= maxBytes)
+    return { text: scrubbed.toString('utf8'), wireBytes, truncated: false }
   return {
-    text: (truncated ? scrubbed.subarray(0, maxBytes) : scrubbed).toString('utf8'),
+    text: scrubbed.subarray(0, maxBytes).toString('utf8'),
     wireBytes,
-    truncated,
+    truncated: true,
+    wireSha256: createHash('sha256').update(body).digest('hex'),
   }
 }

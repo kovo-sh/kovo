@@ -32,8 +32,9 @@ export const TOP_LEVEL_KEYS: Set<string> = new Set(Object.keys(TOP_LEVEL_KEY_TAB
  * Compose-spec service keys accepted by the parser. Intent-bearing keys the lab may not honour (`env_file`, `tmpfs`,
  * `deploy`, `profiles`, `secrets`, `configs`) are shape-validated here and stay on the raw `config`, so
  * `lab-proxy-compose.ts` lowers or rejects them with an explicit reason instead of a parse-time "unsupported key".
+ * That module's handling table is keyed by {@link ComposeServiceKey}: a key added here fails `tsc` until it is handled.
  */
-const SERVICE_KEYS: Readonly<Record<string, true>> = {
+const SERVICE_KEYS = {
   image: true,
   build: true,
   command: true,
@@ -87,7 +88,8 @@ const SERVICE_KEYS: Readonly<Record<string, true>> = {
   dns_search: true,
   domainname: true,
   mac_address: true,
-}
+} as const satisfies Readonly<Record<string, true>>
+export type ComposeServiceKey = keyof typeof SERVICE_KEYS
 
 const DEPENDS_ON_CONDITIONS: Readonly<Record<string, true>> = {
   service_started: true,

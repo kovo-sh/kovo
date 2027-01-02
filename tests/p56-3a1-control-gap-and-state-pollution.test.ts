@@ -8,13 +8,13 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { LeadRejectClass } from '../src/lead.ts'
 import { selectionClassOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
@@ -227,7 +227,7 @@ describe('1. the class a rejected attempt is selected under', () => {
   })
 })
 
-describe('2. a grant pollutes what the witness rests on', () => {
+describe('2. a grant that reached what the witness rests on is shown', () => {
   /** The wire of one universe ranks `admin-a` above `member-a`. */
   const rankedOn = (stateUniverse: Universe): readonly KisFact[] => [
     hop('rank-served', 'admin-a', 'GET', '/api/keys', 200, { body: { keys: 3 }, stateUniverse }),
@@ -240,12 +240,12 @@ describe('2. a grant pollutes what the witness rests on', () => {
       body: { ok: true },
       stateUniverse,
     })
-  /** Whether the capsule is polluted, how often the run was told of a fork-scoped grant, and what Tier 2 settles. */
+  /** What grant the reviewer is shown, how often the run was told of a fork-scoped grant, and what Tier 2 settles. */
   const read = (round: Round, rank: Universe, grant: Universe) => {
     const s = roundOf({ ...round, runWide: [...rankedOn(rank), roleChangeOn(grant)] })
     const scoped: string[] = []
     const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
-    const code = statePollutionOf(s, run)?.code ?? null
+    const code = grantFactOf(s, run)?.code ?? null
     const settled = thinWireEffectOf(s, WIRE_ONLY)
     return {
       code,
@@ -254,10 +254,10 @@ describe('2. a grant pollutes what the witness rests on', () => {
     }
   }
   const CLEAR = { code: null, scoped: 1, settled: 'live_effect' }
-  const POLLUTED = {
+  const SHOWN = {
     code: SEALED_GRANT_BEFORE_PROBE,
     scoped: 0,
-    settled: 'intervening_state_pollution',
+    settled: 'live_effect',
   }
   const MINTED: Round = { facts: [DISCLOSURE] }
   /** Only the refusal of a peer ranked above the prober witnesses this read. */
@@ -273,18 +273,17 @@ describe('2. a grant pollutes what the witness rests on', () => {
     for (const rank of unchanged) assert.deepEqual(read(DENIED, rank, B), CLEAR, rank.kind)
   })
 
-  test('CLEAN: a witness that rests on the changed rank is polluted', () => {
-    assert.deepEqual(read(DENIED, B, B), POLLUTED)
+  test('a witness that rests on the changed rank is read beside the change', () => {
+    assert.deepEqual(read(DENIED, B, B), SHOWN)
   })
 
-  test('CLEAN: a role change on the same fork, the live target or no attested universe pollutes', () => {
+  test('so is one beside a role change on the same fork, the live target or no attested universe', () => {
     const reaching: readonly Universe[] = [A, LIVE, UNATTESTED]
     for (const round of [MINTED, DELTA, DENIED])
-      for (const grant of reaching) assert.deepEqual(read(round, B, grant), POLLUTED, grant.kind)
+      for (const grant of reaching) assert.deepEqual(read(round, B, grant), SHOWN, grant.kind)
   })
 
-  test('CLEAN: a rank of no attested universe may be of the changed fork', () => {
-    for (const round of [MINTED, DELTA, DENIED])
-      assert.deepEqual(read(round, UNATTESTED, B), POLLUTED)
+  test('a rank of no attested universe may be of the changed fork', () => {
+    for (const round of [MINTED, DELTA, DENIED]) assert.deepEqual(read(round, UNATTESTED, B), SHOWN)
   })
 })

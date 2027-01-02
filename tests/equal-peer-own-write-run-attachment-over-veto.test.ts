@@ -11,6 +11,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
@@ -86,7 +87,7 @@ test('TP: the own write of an equal peer costs a write probe neither its verdict
   assert.equal(settledOf(beside(sealed, [...PEER_WRITE, ACTOR_REFUSED])), 'state_delta')
 })
 
-test('CLEAN: a grant naming the actor sealed before the probe still rejects', () => {
+test('CLEAN: a grant naming the actor that lifted its refusal still rejects', () => {
   const grant: Step = [
     'peer',
     `POST ${INVITES}`,
@@ -94,7 +95,11 @@ test('CLEAN: a grant naming the actor sealed before the probe still rejects', ()
     { ok: true },
     { email: 'actor', role: 'admin' },
   ]
-  const sealed = sealedOf(3, [grant, ...ROUND])
+  const refused: Step = ['actor', `POST ${INVITES}`, 403, { error: 'forbidden' }, SENT]
+  const unlifted = beside(sealedOf(3, [grant, ...ROUND]), PEER_WRITE)
+  assert.equal(settledOf(unlifted), 'state_delta')
+  assert.ok(grantReadingOf(unlifted).shown, 'TP: across no refusal it is shown')
+  const sealed = sealedOf(4, [refused, grant, ...ROUND])
   for (const run of [[], PEER_WRITE])
     assert.equal(settledOf(beside(sealed, run)), 'intervening_state_pollution')
 })

@@ -1,6 +1,6 @@
 // Record one loop of the replay hero (window.hero.duration, ~51 s) at 1080p.
 //
-//   node docs/lab/replay-hero/record.mjs [--out hero.webm] [--frames] [--fps 30]
+//   node docs/replay/record.mjs [--out hero.webm] [--frames] [--fps 30]
 //
 // Default mode uses Playwright's recordVideo (real time, WebM) and, when ffmpeg
 // is on PATH, also writes an H.264 MP4 next to it. --frames steps the timeline

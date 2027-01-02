@@ -27,6 +27,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
+import type { UnresolvedRestrictedPremise } from './prove-mass-assign-premise.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import {
   protocolWireCredentialsOf,
@@ -300,8 +301,8 @@ export interface ShapedRequest {
   readonly request: ProtocolCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
   readonly vulnClass: string
-  /** Host premise-sourcing gap rendered in a rejection hint (the kernel still decides the verdict). */
-  readonly premiseGap?: string
+  /** The unfilled restricted-field premise, rendered on a kernel `restricted_premise_missing` (the kernel still decides). */
+  readonly premiseGap?: UnresolvedRestrictedPremise
   /** Host target-selection gap rendered on a kernel `target_mismatch` (the kernel still decides). */
   readonly targetGap?: string
   /** Kept-value gap rendered on a kernel `probe_token_not_bypassed` (the kernel still decides). */

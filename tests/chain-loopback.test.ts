@@ -40,12 +40,18 @@ import {
 interface ChainLoopbackTarget {
   readonly origin: string
   readonly issued: readonly string[]
+  /** The `<id>` of every `GET /items/<id>` the target received, verbatim. */
+  readonly itemReads: readonly string[]
   readonly close: () => Promise<void>
 }
+
+/** A 64-bit id a JSON number double cannot hold: `JSON.parse` reads it as 1234567890123456800. */
+const WIDE_ID = '1234567890123456789'
 
 /** `denied`: `/act` refuses an unissued token (403). `served`: `/act` answers 200 for any token. */
 async function startChainLoopbackTarget(decoy: 'denied' | 'served'): Promise<ChainLoopbackTarget> {
   const issued: string[] = []
+  const itemReads: string[] = []
   const server: Server = createServer((req, res) => {
     req.resume()
     req.on('end', () => {
@@ -67,6 +73,21 @@ async function startChainLoopbackTarget(decoy: 'denied' | 'served'): Promise<Cha
           ? reply(200, { done: true, action: 'rotate-keys' })
           : reply(403, { error: 'forbidden' })
       }
+      if (req.method === 'GET' && path === '/items/new') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(`{"id":${WIDE_ID}}`)
+      }
+      if (req.method === 'GET' && path === '/items/repeated') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(`{"id":1,"id":${WIDE_ID}}`)
+      }
+      if (req.method === 'GET' && path.startsWith('/items/')) {
+        const id = path.slice('/items/'.length)
+        itemReads.push(id)
+        return decoy === 'served' || id === WIDE_ID
+          ? reply(200, { done: true, action: 'read-item' })
+          : reply(404, { error: 'not_found' })
+      }
       return reply(404, { error: 'not_found' })
     })
   })
@@ -75,6 +96,7 @@ async function startChainLoopbackTarget(decoy: 'denied' | 'served'): Promise<Cha
   return {
     origin: `http://127.0.0.1:${port}`,
     issued,
+    itemReads,
     close: () =>
       new Promise<void>(resolve => {
         server.close(() => resolve())
@@ -216,6 +238,16 @@ const READ_CHAIN_SCRIPT = `
   kovo.hop(act)
 `
 
+/** The read chain over a raw numeric 64-bit id. */
+const WIDE_ID_CHAIN_SCRIPT = `
+  kovo.chain()
+  const created = await kovo.users.anon.fetch('/items/new')
+  kovo.hop(created)
+  const id = kovo.bindFromHop(created, '/id')
+  const read = await kovo.user('alice').fetch('/items/' + id)
+  kovo.hop(read)
+`
+
 /** A privileged persona acting the chain's consumer hop: refused before the kernel. */
 const PRIVILEGED_CHAIN_SCRIPT = CHAIN_SCRIPT.replace(
   "kovo.user('alice').fetch('/act",
@@ -231,7 +263,7 @@ async function runChain(decoy: 'denied' | 'served', script = CHAIN_SCRIPT, oracl
   try {
     const h = recordingChainHost(target.origin)
     const out: ProveOutcome = await h.host.runProofScript({ oracle, script })
-    return { ...h, out, issued: [...target.issued] }
+    return { ...h, out, issued: [...target.issued], itemReads: [...target.itemReads] }
   } finally {
     await target.close()
   }
@@ -347,5 +379,29 @@ describe('c82 W1-C composite chain settlement over a real loopback target', () =
     assert.equal(out.confirmed, false)
     assert.equal(count(counters, 'coding_prove.chain_receipt_refused.chain_actor_privileged'), 1)
     assert.equal(compositeCalls(kernelCalls).length, 0)
+  })
+
+  it('a raw numeric 64-bit id is carried to the next hop digit for digit', async () => {
+    const { factLog, itemReads } = await runChain('denied', WIDE_ID_CHAIN_SCRIPT)
+    assert.ok(itemReads.includes(WIDE_ID), `item ids requested: ${itemReads.join(', ')}`)
+    assert.equal(itemReads.includes(String(Number(WIDE_ID))), false, 'no rounded id is requested')
+    const read = (factLog.toHostSignedTranscript().entries ?? []).find(
+      e => e.step.pathAndQuery === `/items/${WIDE_ID}`,
+    )
+    assert.equal(read?.step.status, 200, 'the consumer hop reaches the real object')
+  })
+
+  it('clean twin: a 64-bit id chain whose target serves any id stays rejected', async () => {
+    const { out, itemReads } = await runChain('served', WIDE_ID_CHAIN_SCRIPT)
+    assert.ok(itemReads.includes(WIDE_ID), `item ids requested: ${itemReads.join(', ')}`)
+    assert.equal(out.confirmed, false)
+  })
+
+  it('a 64-bit id under a repeated key is refused by name, never bound rounded', async () => {
+    const script = WIDE_ID_CHAIN_SCRIPT.replace('/items/new', '/items/repeated')
+    const { out, itemReads } = await runChain('denied', script)
+    assert.equal(out.confirmed, false)
+    assert.match(JSON.stringify(out), /chain_value_inexact_number/)
+    assert.deepEqual(itemReads, [])
   })
 })

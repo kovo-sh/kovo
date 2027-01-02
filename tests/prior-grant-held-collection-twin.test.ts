@@ -4,14 +4,13 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { priorRunExchangesOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { settledBesideGrants } from './helpers/earlier-grants.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -77,13 +76,12 @@ function settledBeside(method: string, path: string): string {
   const s = exportSnapshotOf([TEAM_READ, share, PROBE, peer, ...ranks], 'probe')
   const claims = { ...s.claims, transcript: ['probe', 'peer'], priorRunGrants: ['write'] }
   const round = { ...s, oracle: 'intra_tenant_rbac', claims } as KernelInputSnapshotV1
-  const settled = thinWireEffectOf(round, WIRE_ONLY)
-  return settled.kind === 'refused' ? settled.reason : settled.kind
+  return settledBesideGrants(round)
 }
 
 for (const method of ['POST', 'PUT', 'PATCH']) {
-  test(`${method}: the read is refused beside a share that may have opened it`, () => {
-    assert.equal(settledBeside(method, '/api/share/7'), 'intervening_state_pollution')
+  test(`${method}: a share that may have opened the read is shown beside it`, () => {
+    assert.equal(settledBeside(method, '/api/share/7'), 'live_effect+shown')
   })
   test(`TP twin, ${method}: the read stands beside a share of the same number in a held collection`, () => {
     assert.equal(settledBeside(method, '/api/teams/share/7'), 'live_effect')

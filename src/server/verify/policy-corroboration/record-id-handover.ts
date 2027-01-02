@@ -64,7 +64,7 @@ export const sentLeavesOf = perFact((f): readonly ScalarLeaf[] | null => {
 })
 
 /** The kernel reads the argument name `key` as a grant for some value: `isPublic`, `visibility`, `members`, `inviteId`. */
-export const isGrantKey = (key: string): boolean =>
+const isGrantKey = (key: string): boolean =>
   shareyKey(key) ||
   isOutsiderAudienceKey(key) ||
   keyHasPublicHead(key) ||
@@ -184,6 +184,3 @@ export const madeIdsOf = perFact((f): readonly string[] =>
       )
     : [],
 )
-
-/** `f` is a served write that may make a record, and its answer gives the id of one. */
-export const madeRecord = (f: KisFact): boolean => madeIdsOf(f).length > 0

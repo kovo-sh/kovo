@@ -38,7 +38,6 @@ import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
 import { quiesceWorkerId } from './broker-origin-quiesce.ts'
-import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { resolveJarKey, type SessionJar, type StoredCsrfToken } from './broker-jar.ts'
@@ -87,7 +86,7 @@ import type {
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { forgedSessionBindingOf, forgedSessionDigestOf } from './broker-host-cookie-custody.ts'
 import { vaultAtomBindingOf } from './broker-vault-atom.ts'
-import { cloneDrawnOn, forkCookieGapOf } from './broker-fork-session.ts'
+import { forkCookieGapOf } from './broker-fork-session.ts'
 import {
   captureJarSnapshot,
   type JarSnapshotHop,
@@ -647,24 +646,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     ])
     s.vaultCookies = vaultCookies
     s.vaultCookieScopes = vaultCookieScopes
-    // A session cookie is the server's handle on one identity. Two different personas presenting
-    // the *same* login-minted session cookie are the same server session, so at most one of them
-    // can be served its declared scope. Record it, withhold nothing (the credential is the
-    // declared persona's own), and mark the exchange evidence-invalid.
-    if (personaHandle && s.vaultCookies.size > 0 && !s.isMadeUpTwin) {
-      const sharing = this.notePersonaSessionSharing({
-        origin: requireCanonicalOrigin(url.origin),
-        persona: personaHandle,
-        cookies: s.vaultCookies,
-        drawnOn: cloneDrawnOn(req, s.effectivePersona),
-        runId: this.resolveScopeRunKey(req, grant),
-        ...((this.options.storage ?? grant.storage)
-          ? { storage: (this.options.storage ?? grant.storage)! }
-          : {}),
+    if (personaHandle && !s.isMadeUpTwin) {
+      const refusal = this.personaSessionRefusal(req, grant, {
+        ...{ url, persona: personaHandle, cookies: vaultCookies, login: s.effectivePersona },
       })
-      // Fail closed: the request would (or, with cookies left uncompared, could) be answered from another persona's
-      // session, so both the bytes on the wire and any claim drawn from them belong to the wrong actor. Send nothing.
-      const refusal = sessionShareRefusal(sharing, personaHandle)
       if (refusal !== null) hop.deny(refusal)
     }
     // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.

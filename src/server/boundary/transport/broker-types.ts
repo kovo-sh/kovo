@@ -492,14 +492,16 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
 }
 
 /** Redacted request-body projection: scrubbed BEFORE clipping to the exchange's body ceiling (`maxBodyBytes`). */
-export interface BrokerRequestBodyProjection {
+export type BrokerRequestBodyProjection = {
   /** Secret-scrubbed UTF-8 text, clipped to `min(maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)` bytes. */
   readonly text: string
   /** Byte length of the body actually written on the wire (pre-redaction). */
   readonly wireBytes: number
-  /** True when `text` was clipped at the body ceiling (truncation telemetry). */
-  readonly truncated: boolean
-}
+} & (
+  | { readonly truncated: false }
+  /** `text` lost a part of the body; `wireSha256` (hex) names the whole body written on the wire (pre-redaction). */
+  | { readonly truncated: true; readonly wireSha256: string }
+)
 
 /** Attested quiesce attribution of one exchange (persisted as `broker_exchanges` attribution columns). */
 export interface OriginQuiesceStamp {

@@ -67,9 +67,9 @@
       "Description=Kovo Guardian ops slice: one CPU/memory ceiling for every guardianUnits service (scripts/host-control-plane.json)",
       "",
       "[Slice]",
-      "CPUQuota=200%",
-      "MemoryHigh=8G",
-      "MemoryMax=12G",
+      "CPUQuota=800%",
+      "MemoryHigh=24G",
+      "MemoryMax=32G",
       "MemorySwapMax=0"
     ]
   },

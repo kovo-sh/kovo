@@ -22,6 +22,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -77,12 +78,12 @@ const attempt = (
   }
 }
 /** The owner shares the probed document on the fork the probe reads it on. */
-const polluted = (at: StateUniverse, probed: Partial<KisFact> = {}): KernelInputSnapshotV1 =>
-  attempt(
-    at,
-    [fact('g', 'owner_a', 'POST', `${DOC}/shares`, 201, at, { requestBody: { to: 'viewer' } })],
-    probed,
-  )
+const shared = (at: StateUniverse): KernelInputSnapshotV1 =>
+  attempt(at, [
+    fact('g', 'owner_a', 'POST', `${DOC}/shares`, 201, at, { requestBody: { to: 'viewer' } }),
+  ])
+/** The actor was refused the document before that share, and served it after: a flip the host proves. */
+const polluted = (at: StateUniverse): KernelInputSnapshotV1 => withProvenFlip(shared(at), 'g')
 const publicOn = (at: StateUniverse): KernelInputSnapshotV1 =>
   attempt(at, [
     fact('anon', 'anonymous', 'GET', DOC, 200, at, {
@@ -177,10 +178,10 @@ describe('pollution stays on its own fork', () => {
     assert.equal(decide([polluted(A), polluted(LIVE), attempt(B)]), 'state_pollution')
   })
 
-  test('a lead polluted on every universe is excluded as polluted, whatever its probe obtained', () => {
+  test('a lead polluted on every universe is excluded as polluted, whatever its probe obtained; a share alone is not', () => {
     assert.equal(decide([polluted(A)]), 'state_pollution')
     assert.equal(decideEither(polluted(A), polluted(B)), 'state_pollution')
-    assert.equal(decide([polluted(A, { status: 403 })]), 'state_pollution')
+    assert.equal(decide([shared(A)]), 'review:p', 'TP: nobody was refused before it')
     assert.equal(decide([attempt(A, [], { status: 403 })]), 'probe_not_served', 'its clean twin')
   })
 })
@@ -302,14 +303,16 @@ describe('a value handed across forks', () => {
     assert.equal(crosses({ note: 'id zq81' }, unread), true, 'a short message may name a code')
     assert.equal(crosses({ id: 3, note: 'ok' }, unread), false, 'TP: nothing shown could redeem')
 
-    // The same grant beside a probe: it pollutes the probe that presents its token, and only that one.
+    // The same grant beside a probe: it is shown with the probe that presents its token, and only with that one.
     const grant = fact('g', 'owner_a', 'POST', `${DOC}/shares`, 201, A, {
       requestHeaders: JSON_BODY,
       requestBody: '{"to":"principal_b"}',
       ...answering({ message: `Use ${token} to open it.` }),
     })
-    assert.equal(decide([attempt(B, [grant], { query: { token } })]), 'state_pollution')
-    assert.equal(decide([attempt(B, [grant])]), 'review:p', 'TP: a probe that presents no token')
+    const presenting = attempt(B, [grant], { query: { token } })
+    assert.deepEqual(grantReadingOf(presenting).shown?.forkScope, ['shown_value_presented'])
+    assert.equal(decide([presenting]), 'review:p')
+    assert.equal(grantReadingOf(attempt(B, [grant])).shown, null, 'TP: no token presented')
   })
 
   test('CLEAN: a text answer has no whole values, so an opaque value anywhere inside it is linked', () => {

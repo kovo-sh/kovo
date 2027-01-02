@@ -7,8 +7,8 @@
  * - baseline IDs (monotone taint): seeded PKs / markers and every ID observed by a `GET`/`HEAD` `2xx` read before the
  *   run created it. A baseline ID is never disposable, even if a later create response echoes it;
  * - tainted collections: a read whose IDs the host could not see (a cut or undecodable body, a rounded big-integer ID)
- *   may have shown any row of its path, so a `200` / `202` there may name an existing row (find-or-create) and binds only
- *   an echoed round mint;
+ *   may have shown any row of its path, so any answer there but a `201` may name an existing row (find-or-create) and
+ *   binds only an echoed round mint;
  * - created objects: `<collectionPath>/<resourceId>` bound only from a host-recorded create exchange. One row may answer
  *   under several names (a row number, a public ID, its `Location`): they bind together or, if one was known, not at all.
  *
@@ -274,9 +274,9 @@ function isJsonCreateStatus(status: number): boolean {
   return status === 200 || status === 201 || status === 202
 }
 
-/** `200` / `202` never say a row was created: a find-or-create answers them with an existing one. */
+/** Only a `201` says a row was created: a find-or-create answers `200` / `202`, or redirects, to an existing one. */
 function mayNameExistingRow(status: number): boolean {
-  return status === 200 || status === 202
+  return status !== 201
 }
 
 function isRedirectCreateStatus(status: number): boolean {
@@ -375,8 +375,8 @@ export class RunDisposableObjectLedger {
    * Binds every address of one claimed row, or none. A name the host knew before, or one the POST route itself holds
    * (`POST /api/items/7/archive`), means the row stood there already: its other names are then baseline too, so a later
    * answer showing only those cannot bind it either. Only a `201` or an echoed round mint says the row is new; without
-   * one, any known or rounded ID shown beside the names refuses the row as well (`uid` may be its public ID). A `200` /
-   * `202` in a tainted collection binds round mints only.
+   * one, any known or rounded ID shown beside the names refuses the row as well (`uid` may be its public ID). In a
+   * tainted collection, any answer but a `201` binds round mints only.
    */
   #settle(
     exchange: DisposableCreateExchange,
@@ -387,7 +387,7 @@ export class RunDisposableObjectLedger {
     if (addresses.length === 0) return
     const custody = this.#custody(exchange.origin)
     const isMint = (id: string) => exchange.roundMints.includes(id)
-    const saysNew = exchange.status === 201 || names.some(isMint)
+    const saysNew = !mayNameExistingRow(exchange.status) || names.some(isMint)
     const known = (id: string) => custody.baselineIds.has(id) || custody.readSegments.has(id)
     const stoodBefore =
       names.some(id => known(id) || postSegments.includes(id)) ||

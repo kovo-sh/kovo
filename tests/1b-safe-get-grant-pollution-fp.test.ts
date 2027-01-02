@@ -1,11 +1,10 @@
 /**
  * An actor's own ordinary `GET` under a permission / access / member path is no grant to it (rung 1, SYNTHETIC app): it
  * used to pollute every round it sat in (`sealed_grant_before_probe`), so the lead was never reviewed on its wire facts.
- *   TP     a view clears whatever its path spells and whatever format it answers, in the window and run-wide;
- *   CLEAN  a real grant write, a cookie, a redeemed link, a value handed on, a grant verb and a read that may have
- *          unlocked the probed request all still veto.
- * On a lab fork the probe never ran on, a grant verb in the path of such a read is no grant either, even beside the only
- * denial the witness rests on; anywhere else it still is.
+ *   TP     a view clears whatever its path spells, a grant verb included, and whatever format it answers, in the window,
+ *          run-wide and on any fork;
+ *   CLEAN  a real grant write, a cookie, a redeemed link, a value handed on and a read that may have unlocked the probed
+ *          request are all shown to the reviewer.
  * A claim that is no access-control question is polluted by no grant at all, only by a change of the round's own state.
  * The kernel is unchanged: its `isEffectiveGrant` still reads each of these hops as a candidate grant.
  */
@@ -16,7 +15,6 @@ import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -27,6 +25,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
@@ -72,8 +71,8 @@ const roundOf = (
   })
 }
 const codeOf = (s: KernelInputSnapshotV1): string | null =>
-  statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
-const vetoes = (name: string, s: KernelInputSnapshotV1): void =>
+  grantFactOf(s, NO_RUN_AUTHORITY)?.code ?? null
+const shows = (name: string, s: KernelInputSnapshotV1): void =>
   assert.equal(codeOf(s), SEALED_GRANT_BEFORE_PROBE, name)
 
 const VIEWS = [
@@ -119,13 +118,13 @@ describe("the actor's own ordinary read under an authority path", () => {
       assert.equal(codeOf(roundOf(paged)), null, 'a paged list')
       // CLEAN: the same page on wire evidence that it conferred something.
       const session = { ...HTML.responseHeaders, 'set-cookie': 'role_ctx=Rk7mQ2xLp9Wz; Path=/' }
-      vetoes('a cookie', roundOf(hop(path, { ...HTML, responseHeaders: session })))
-      vetoes('an invite', roundOf(hop(path, { ...HTML, query: { invite: TOKEN } })))
+      shows('a cookie', roundOf(hop(path, { ...HTML, responseHeaders: session })))
+      shows('an invite', roundOf(hop(path, { ...HTML, query: { invite: TOKEN } })))
       const valued = hop(path, { ...HTML, query: { t: TOKEN } })
       assert.equal(codeOf(roundOf(valued)), null, 'an unnamed value alone')
-      vetoes('an unnamed value after a refusal', roundOf(valued, { before: [refusedBefore] }))
-      vetoes('a refusal before it', roundOf(g, { before: [refusedBefore] }))
-      vetoes('a write', roundOf(hop(path, { ...HTML, method: 'POST' })))
+      shows('an unnamed value after a refusal', roundOf(valued, { before: [refusedBefore] }))
+      shows('a refusal before it', roundOf(g, { before: [refusedBefore] }))
+      shows('a write', roundOf(hop(path, { ...HTML, method: 'POST' })))
     })
 
   const REQUEST_ID = { requestHeaders: { 'X-Request-Id': 'req-1' } }
@@ -140,7 +139,7 @@ describe("the actor's own ordinary read under an authority path", () => {
     test(`TP: ${name} is no redeemed token`, () => {
       assert.equal(codeOf(roundOf(g)), null)
       assert.equal(codeOf(roundOf(g, { runWide: true })), null, 'run-wide')
-      vetoes('CLEAN: after a refusal', roundOf(g, { before: [refusedBefore] }))
+      shows('CLEAN: after a refusal', roundOf(g, { before: [refusedBefore] }))
     })
 
   test('TP: a route that ends in its one authority word never was a candidate', () => {
@@ -162,18 +161,24 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
       `/team-invitations/${TOKEN}`,
       `/invitation_links/${TOKEN}`,
       `/share/${TOKEN}`,
+    ])
+      shows(path, roundOf(hop(path)))
+    // A verb in the route of a safe read, with nothing redeemed and an inert answer, shows no change of state.
+    for (const path of [
       '/api/members/42/accept',
       '/api/team-members/redeem',
       '/api/members/join',
       '/access/create',
-    ])
-      vetoes(path, roundOf(hop(path)))
+    ]) {
+      assert.equal(codeOf(roundOf(hop(path))), null, `TP: ${path}`)
+      shows(`${path} after a refusal`, roundOf(hop(path), { before: [refusedBefore] }))
+    }
   })
 
   test('a real write', () => {
     const sent = { requestHeaders: JSON_HDR, requestBody: '{"role":"editor"}' }
     for (const method of ['POST', 'PUT', 'PATCH'])
-      for (const path of VIEWS) vetoes(`${method} ${path}`, roundOf(hop(path, { method, ...sent })))
+      for (const path of VIEWS) shows(`${method} ${path}`, roundOf(hop(path, { method, ...sent })))
   })
 
   test('an answer that set a cookie, issued a credential or moved the client', () => {
@@ -185,7 +190,7 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
     ]
     for (const extra of moved)
       for (const path of VIEWS)
-        vetoes(
+        shows(
           `${path} ${Object.keys(extra)[0]}`,
           roundOf(hop(path, { responseHeaders: { ...JSON_HDR, ...extra } })),
         )
@@ -193,18 +198,19 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
 
   test('a request that carries something of its own', () => {
     const path = VIEWS[0]!
-    vetoes('a query', roundOf(hop(`${path}?redeem=tok`)))
-    vetoes('a query record', roundOf(hop(path, { query: { redeem: 'tok' } })))
-    vetoes('a header', roundOf(hop(path, { requestHeaders: { 'x-invite': TOKEN } })))
-    vetoes('a body', roundOf(hop(path, { requestBody: '{"grant":"admin"}' })))
+    assert.equal(codeOf(roundOf(hop(`${path}?redeem=now`))), null, 'TP: a plain word')
+    shows('a query', roundOf(hop(`${path}?redeem=${TOKEN}`)))
+    shows('a query record', roundOf(hop(path, { query: { redeem: TOKEN } })))
+    shows('a header', roundOf(hop(path, { requestHeaders: { 'x-invite': TOKEN } })))
+    shows('a body', roundOf(hop(path, { requestBody: '{"grant":"admin"}' })))
     const override = { requestHeaders: { 'x-http-method-override': 'PUT' } }
-    vetoes('an override', roundOf(hop(path, override), { probed: override }))
-    vetoes('a host flag', roundOf(hop(path, { isShareOrGrantMutation: true })))
+    shows('an override', roundOf(hop(path, override), { probed: override }))
+    shows('a host flag', roundOf(hop(path, { isShareOrGrantMutation: true })))
   })
 
   test('a value the read showed and the probe presents', () => {
     const g = hop('/api/v1/roles/3/permissions', answering({ roleId: 3, invite: 'xkqvbnmwzrtp' }))
-    vetoes('presented', roundOf(g, { probed: { query: { t: 'xkqvbnmwzrtp' } } }))
+    shows('presented', roundOf(g, { probed: { query: { t: 'xkqvbnmwzrtp' } } }))
     assert.equal(codeOf(roundOf(g)), null, 'its twin that presents none')
   })
 
@@ -222,18 +228,18 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
       hop(VIEWS[0]!, { responseBody: '{"name":"Harb' }),
     ]) {
       const name = `${g.path} ${g.responseBody}`
-      vetoes(name, roundOf(g, { before: [refusedBefore] }))
+      shows(name, roundOf(g, { before: [refusedBefore] }))
       assert.equal(codeOf(roundOf(g)), null, `TP: ${name} unlocked nothing on the wire`)
     }
     const cut = { ...JSON_HDR, [BROKER_CUT_MARK_HEADER]: '1' }
-    vetoes('cut by the broker', roundOf(hop(VIEWS[0]!, { responseHeaders: cut })))
+    shows('cut by the broker', roundOf(hop(VIEWS[0]!, { responseHeaders: cut })))
   })
 
   test('the probed request was refused before the read, or at no provable time', () => {
     const refused = (seq: number | null): KisFact =>
       fact('r', 1, DOC, { seq, status: 403, responseBody: '{}' })
-    vetoes('refused before', roundOf(hop(VIEWS[0]!), { before: [refused(1)] }))
-    vetoes('unordered', roundOf(hop(VIEWS[0]!), { before: [refused(null)] }))
+    shows('refused before', roundOf(hop(VIEWS[0]!), { before: [refused(1)] }))
+    shows('unordered', roundOf(hop(VIEWS[0]!), { before: [refused(null)] }))
     const other = { ...refused(1), actorPersona: 'guest' }
     assert.equal(codeOf(roundOf(hop(VIEWS[0]!), { before: [other] })), null, "another's refusal")
   })
@@ -242,12 +248,12 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
     const g = hop('/api/members/overview')
     const refused = (over: Partial<KisFact> = {}): KisFact =>
       fact('r', 90, DOC, { status: 403, responseBody: '{}', ...over })
-    vetoes('a later-looking seq', roundOf(g, { prior: [refused()] }))
-    vetoes('an earlier-looking seq', roundOf(g, { prior: [refused({ seq: 1 })] }))
+    shows('a later-looking seq', roundOf(g, { prior: [refused()] }))
+    shows('an earlier-looking seq', roundOf(g, { prior: [refused({ seq: 1 })] }))
     // A run-wide read counts only when it names the probed object or the actor.
     const touching = hop(`${DOC}/members/overview`)
     assert.equal(codeOf(roundOf(touching, { runWide: true })), null, 'TP: nothing was refused')
-    vetoes('a run-wide read', roundOf(touching, { runWide: true, before: [refused()] }))
+    shows('a run-wide read', roundOf(touching, { runWide: true, before: [refused()] }))
 
     const guest = refused({ actorPersona: 'guest' })
     assert.equal(codeOf(roundOf(g, { prior: [guest] })), null, "TP: another's refusal")
@@ -290,7 +296,7 @@ describe('a grant beside a claim that is no access-control question', () => {
       }
       // A grant of an earlier round that names the probed object.
       const prior = roundOf(GRANTS[1]!, { runWide: true })
-      vetoes('its access-control twin', prior)
+      shows('its access-control twin', prior)
       assert.equal(codeOf(under(oracle, prior)), null, 'a prior grant')
     })
 
@@ -301,10 +307,10 @@ describe('a grant beside a claim that is no access-control question', () => {
     assert.equal(codeOf(s), reasonCode, 'its access-control twin')
   })
 
-  test('CLEAN: the same grant vetoes an access-control claim, or one no registry knows', () => {
+  test('CLEAN: the reviewer is shown the same grant beside an access-control claim, or one no registry knows', () => {
     for (const g of GRANTS)
       for (const oracle of ['tenancy_canary', 'intra_tenant_rbac', 'egress_exfil', 'no_such_class'])
-        vetoes(`${oracle} ${g.path}`, under(oracle, roundOf(g)))
+        shows(`${oracle} ${g.path}`, under(oracle, roundOf(g)))
   })
 
   test("CLEAN: a change of the round's own state still pollutes it", () => {
@@ -359,30 +365,27 @@ describe('a grant verb in the path of a safe read on a fork the probe never ran 
     hop(path, { stateUniverse: A, ...over })
 
   for (const path of ROUTES)
-    test(`TP: GET ${path} pollutes nothing, and the run is told`, () => {
+    test(`TP: GET ${path} on a foreign fork is no candidate at all`, () => {
       const g = onA(path)
       assert.ok(isGrantOnWire(g), 'the kernel still reads the hop as a candidate grant')
       for (const at of [B, LIVE]) {
-        const scoped: string[] = []
-        const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
-        assert.equal(statePollutionOf(besideDenial(g, { at }), run), null, at.kind)
-        assert.deepEqual(scoped, ['p'], at.kind)
+        assert.equal(codeOf(besideDenial(g, { at })), null, at.kind)
         assert.equal(codeOf(roundOf(g, { probed: { stateUniverse: at } })), null, 'no denial')
       }
     })
 
-  test('CLEAN: on the same fork, the live target or no attested universe it still vetoes', () => {
-    for (const path of ROUTES) {
-      for (const at of [B, LIVE, UNATTESTED])
-        vetoes(`${path} on ${at.kind}`, besideDenial(hop(path, { stateUniverse: at })))
-      vetoes(
-        `${path}, unattested probe`,
-        roundOf(onA(path), { probed: { stateUniverse: UNATTESTED } }),
-      )
-    }
+  test('only what it did, never its route, shows it on the same fork, the live target or no attested universe', () => {
+    const universes: readonly StateUniverse[] = [B, LIVE, UNATTESTED]
+    for (const path of ROUTES)
+      for (const at of universes) {
+        const bare = hop(path, { stateUniverse: at })
+        assert.equal(codeOf(besideDenial(bare)), null, `TP: ${path} on ${at.kind}`)
+        const redeeming = { ...bare, query: { invite: TOKEN } }
+        shows(`${path} on ${at.kind}`, besideDenial(redeeming))
+      }
   })
 
-  test('CLEAN: wire evidence that it conferred something still vetoes', () => {
+  test('CLEAN: wire evidence that it conferred something is still shown', () => {
     const conferring: readonly Record<string, string>[] = [
       { 'set-cookie': 'role_ctx=Rk7mQ2xLp9Wz; Path=/' },
       { location: '/home' },
@@ -391,34 +394,34 @@ describe('a grant verb in the path of a safe read on a fork the probe never ran 
     ]
     for (const path of ROUTES) {
       for (const extra of conferring)
-        vetoes(
+        shows(
           `${path} ${Object.keys(extra)[0]}`,
           besideDenial(onA(path, { responseHeaders: { ...JSON_HDR, ...extra } })),
         )
-      vetoes(`${path} ?redeem`, besideDenial(onA(`${path}?redeem=tok`)))
-      vetoes(`${path} query record`, besideDenial(onA(path, { query: { redeem: 'tok' } })))
-      vetoes(`${path} share input`, besideDenial(onA(`${path}?visibility=public`)))
-      vetoes(`${path} header`, besideDenial(onA(path, { requestHeaders: { 'x-invite': TOKEN } })))
-      vetoes(`${path} body`, besideDenial(onA(path, { requestBody: '{"grant":"admin"}' })))
-      vetoes(`${path} write`, besideDenial(onA(path, { method: 'POST' })))
-      vetoes(`${path} host flag`, besideDenial(onA(path, { isShareOrGrantMutation: true })))
+      shows(`${path} ?redeem`, besideDenial(onA(`${path}?redeem=${TOKEN}`)))
+      shows(`${path} query record`, besideDenial(onA(path, { query: { redeem: TOKEN } })))
+      shows(`${path} header`, besideDenial(onA(path, { requestHeaders: { 'x-invite': TOKEN } })))
+      shows(`${path} body`, besideDenial(onA(path, { requestBody: '{"grant":"admin"}' })))
+      shows(`${path} write`, besideDenial(onA(path, { method: 'POST' })))
+      shows(`${path} host flag`, besideDenial(onA(path, { isShareOrGrantMutation: true })))
       const override = { requestHeaders: { 'x-http-method-override': 'PUT' } }
-      vetoes(`${path} override`, besideDenial(onA(path, override)))
+      shows(`${path} override`, besideDenial(onA(path, override)))
     }
   })
 
-  test('CLEAN: a refusal of the probed request before it, or at no provable time, still vetoes', () => {
+  test('CLEAN: a refusal of the probed request before it, or at no provable time, is still shown', () => {
     for (const seq of [1, null]) {
       const refused = { ...refusedBefore, seq, stateUniverse: B }
-      vetoes(`seq ${seq}`, besideDenial(onA('/access/create'), { before: [refused] }))
+      shows(`seq ${seq}`, besideDenial(onA('/access/create'), { before: [refused] }))
     }
   })
 
-  test('CLEAN: a value it showed that the probe or the denial presents still vetoes', () => {
+  test('CLEAN: a value it showed that the probe presents is still shown', () => {
     const g = onA('/invitations/info', answering({ code: TOKEN }))
     assert.equal(codeOf(besideDenial(g)), null, 'TP: its twin nobody presents')
     const presents = { requestHeaders: { 'x-ref': TOKEN } }
-    vetoes('the probe', besideDenial(g, { probed: presents }))
-    vetoes('the denial', besideDenial(g, { denied: presents }))
+    shows('the probe', besideDenial(g, { probed: presents }))
+    // A read changes nothing for the request that was refused, whatever that request presents.
+    assert.equal(codeOf(besideDenial(g, { denied: presents })), null, 'the denial')
   })
 })

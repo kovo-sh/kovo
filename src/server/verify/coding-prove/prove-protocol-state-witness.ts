@@ -1,12 +1,14 @@
 /**
  * PROVE-DX W1 (`layer: verify`): the `protocol_custody_gap` witness of a `protocol_state` round the host refused
- * before (or beside) the untouched kernel, over all 9 closed sub-gaps. Host facts only — the round's slot-bound arms
+ * before (or beside) the untouched kernel, over all 10 closed sub-gaps. Host facts only — the round's slot-bound arms
  * against the sub-oracle's registry contract (required roles, chronology groups, the canary-carrier arm), the named
  * param a shaper refused, the arm whose credential the host could not attest — never a second verdict:
  *   - `role_arm_missing` / `mint_missing` / `arm_order`: the contract's arm choreography (`armSubGapsOf`);
  *   - `param_missing` / `param_malformed`: the settlement param a shaper refused;
  *   - `token_custody` / `credential_unbound`: the forged / control arm's credential custody;
- *   - `arm_target_mismatch`: an arm that must replay the probe's operation (method + path template) but does not.
+ *   - `arm_target_mismatch`: an arm that must replay the probe's operation (method + path template) but does not;
+ *   - `restricted_premise_missing`: the restricted-field premise slot no recorded source filled
+ *     (`prove-mass-assign-premise.ts`).
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { redact } from '../../redact.ts'
@@ -87,7 +89,8 @@ export function armSubGapsOf(
   return order ? [order] : gaps
 }
 
-const operationOf = (e: RecordedProveExchange): string =>
+/** The operation an exchange names: method + path template. */
+export const operationOf = (e: RecordedProveExchange): string =>
   `${e.method.toUpperCase()} ${normalizePathTemplate(e.path)}`
 
 /**
