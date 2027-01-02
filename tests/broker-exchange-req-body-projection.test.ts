@@ -5,6 +5,7 @@
  * Real 127.0.0.1 HTTP/1.1 server (no stubbed transport).
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test, { after, before, describe } from 'node:test'
@@ -227,6 +228,7 @@ describe('broker request-body projection', () => {
       text: 'xx[s',
       wireBytes: Buffer.byteLength(`xx${secret.value}yyyy`),
       truncated: true,
+      wireSha256: createHash('sha256').update(`xx${secret.value}yyyy`).digest('hex'),
     })
     assert.equal(projectRequestBody('', [], 10), null)
     assert.equal(projectRequestBody(null, [], 10), null)
