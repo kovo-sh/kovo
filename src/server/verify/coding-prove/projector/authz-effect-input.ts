@@ -15,7 +15,7 @@ import type {
 } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { FramingDeltaKind, RoundScopeClaim } from '../../../kernel/authz/types.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
-import { redirectsWrite } from '../../../kernel/authz/universe-isolation.ts'
+import { addressSwaps, redirectsWrite } from '../../../kernel/authz/universe-isolation.ts'
 import type { DbRowDiffBracket, HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
 import type { ProberIdentityAttestation } from '../../../kernel/causal/run-grant-custody-input.ts'
 import { typedEnvelopeDenial } from '../../../kernel/support/anti-abuse-envelope.ts'
@@ -43,14 +43,9 @@ const sends = ({ ex }: SealedSighting, canary: string): boolean =>
 const shows = ({ ex }: SealedSighting, canary: string): boolean =>
   carriesCanaryBytes(ex.responseBody, canary)
 
-/**
- * Whether the app granted `h`: a `2xx` that is no typed refusal (GraphQL refuses inside an HTTP 200). In a write round a
- * form's redirect grants too, as the isolation core reads it (`redirectsWrite`: never a login bounce).
- */
-const granted = ({ view, isRead, probe }: AttestedRound, h: SealedSighting): boolean =>
-  served(h)
-    ? !typedEnvelopeDenial(view, h.at.ref)
-    : !isRead(probe) && redirectsWrite(view, h.at.ref, h.at.request.target)
+/** Whether the app granted `h`: a `2xx` that is no typed refusal (GraphQL refuses inside an HTTP 200). */
+const granted = ({ view }: AttestedRound, h: SealedSighting): boolean =>
+  served(h) && !typedEnvelopeDenial(view, h.at.ref)
 
 /** The owner's first write of each canary `shownIn` shows (`null`: of every canary), in host order. */
 function plantsOf(
@@ -69,25 +64,36 @@ const slotsOf = ({ at }: SealedSighting): readonly string[] => {
   const surface = extractRequestAddressSurface(at.request)
   return surface.kind === 'decoded' ? surface.slots.map(s => s.exact) : []
 }
-/**
- * The prober's own-object request in the probe's framing: the served one that differs from it in the fewest values, and
- * of those the one spelled most like it.
- */
-function ownControlOf(round: AttestedRound) {
-  const { hops, probe } = round
+/** Of the prober's requests `serves` picks, the one that differs from the probe in the fewest values, then in spelling. */
+function nearestOwn({ hops, probe }: AttestedRound, serves: (h: SealedSighting) => boolean) {
   const wanted = slotsOf(probe)
   const swapped = hops.flatMap(own => {
     const slots = slotsOf(own)
     const alike =
       sameActor(own, probe) &&
-      granted(round, own) &&
       own.ex.method === probe.ex.method &&
-      slots.length === wanted.length
+      slots.length === wanted.length &&
+      serves(own)
     const atoms = alike ? wanted.filter((v, i) => v !== slots[i]) : []
     return atoms.length > 0 ? [{ own, atoms }] : []
   })
   const spelled = (c: (typeof swapped)[number]): number => sharedSpelling(c.own, probe)
   return swapped.sort((a, b) => a.atoms.length - b.atoms.length || spelled(b) - spelled(a))[0]
+}
+/**
+ * The prober's own-object request in the probe's framing: a granted one. A write's own redirect (`redirectsWrite`) fills
+ * in only where the isolation core would refuse the granted one, so it never displaces a control that proves the round.
+ * No other arm is ever a redirect: the scope core takes a whole `2xx` alone.
+ */
+function ownControlOf(round: AttestedRound) {
+  const { view, probe, isRead } = round
+  const isSwap = (h: SealedSighting): boolean =>
+    addressSwaps(h.at.request, probe.at.request) !== null
+  const own = nearestOwn(round, h => granted(round, h))
+  if (isRead(probe) || (own && isSwap(own.own))) return own
+  const redirected = (h: SealedSighting): boolean =>
+    isSwap(h) && redirectsWrite(view, h.at.ref, h.at.request.target)
+  return nearestOwn(round, redirected) ?? own
 }
 
 function framingOf({ view }: AttestedRound, plain: SealedSighting, framed: SealedSighting) {

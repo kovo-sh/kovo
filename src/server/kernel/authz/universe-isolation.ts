@@ -112,7 +112,7 @@ function bytesSwap(own: string, probe: string, spelled: readonly Swap[]): boolea
 }
 
 /** The slot values `probe` swaps against `own`, or `null` when they differ in anything else or cannot be read. */
-function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap[] | null {
+export function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap[] | null {
   if (own.method !== probe.method) return null
   const [a, b] = [extractRequestAddressSurface(own), extractRequestAddressSurface(probe)]
   if (a.kind === 'undecidable' || b.kind === 'undecidable') return null
