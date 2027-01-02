@@ -255,8 +255,14 @@ test('a jar refuses a placeholder in the URL, a multipart body or at a foreign o
         () => console.log('SENT'), e => console.log(e.message))`)
   const [url, multipart, foreign, ...rest] = out.consoleLines
   assert.deepEqual(rest, [], JSON.stringify(out))
-  assert.match(url ?? '', /^kovo\.jar: a .* placeholder in the URL is never .* move it to a header or the `json` \/ `form` body/)
-  assert.match(multipart ?? '', /^kovo\.jar: a multipart \(FormData\) .* send the field as `json` or `form`/)
+  assert.match(
+    url ?? '',
+    /^kovo\.jar: a .* placeholder in the URL is never .* move it to a header or the `json` \/ `form` body/,
+  )
+  assert.match(
+    multipart ?? '',
+    /^kovo\.jar: a multipart \(FormData\) .* send the field as `json` or `form`/,
+  )
   assert.ok(
     foreign?.startsWith(
       `kovo.jar: secret_foreign_origin: the placeholder never resolves at ${app.sibling}, so nothing was sent`,
@@ -307,8 +313,14 @@ test('a retired disposable account is refused with zero hops and asks for a new 
     await kovo.jar().fetch('/login', { method: 'POST', json: { password: '${ended}' } })
       .then(() => console.log('SENT'), e => console.log(e.message))`)
   const [line] = out.consoleLines
-  assert.match(line ?? '', /^kovo\.jar: secret_retired: this kovo\.users\.disposable\(\) account has ended/)
-  assert.match(line ?? '', /Usage: const account = kovo\.users\.disposable\(\); await kovo\.jar\(\)\.fetch\(/)
+  assert.match(
+    line ?? '',
+    /^kovo\.jar: secret_retired: this kovo\.users\.disposable\(\) account has ended/,
+  )
+  assert.match(
+    line ?? '',
+    /Usage: const account = kovo\.users\.disposable\(\); await kovo\.jar\(\)\.fetch\(/,
+  )
   assert.deepEqual(app.hits, [])
 })
 
