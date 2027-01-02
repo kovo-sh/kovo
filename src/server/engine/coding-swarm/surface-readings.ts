@@ -119,8 +119,6 @@ export function surfaceTallyOf({
     unsent,
     live: count(o => o.answers.some(a => isServedAnswer(a) || (a.status >= 300 && a.status < 400))),
     verbsSent: Object.fromEntries(verbsSent),
-    getOnlyPaths: siblings.getOnlyPaths.length,
-    unsentAllowedPaths: siblings.unsentAllowed.length,
     siblings,
     declaredSpecOps: declaredSpecOps + unplaced.length,
     unanchoredSiblingFiles: unanchoredSiblingFiles.length,
