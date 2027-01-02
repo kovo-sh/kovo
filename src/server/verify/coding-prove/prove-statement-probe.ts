@@ -62,6 +62,7 @@ import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundLedgerMintKind, RoundState } from './prove-round-state.ts'
+import { countDegradedSensor } from './prove-sensor-readiness.ts'
 import { operandSlotOf } from './prove-statement-probe-slot.ts'
 
 /** One statement journal a run attached to a database server. */
@@ -224,20 +225,23 @@ function standingRead(engine: SqlEngine, ofEngine: readonly JournalRead[]): Stan
   return { engine, kind: 'unread', cause: `${engine}_unattested:${reason}` }
 }
 
+/** The standing read of every engine a bracket read, each judged on its own journals. */
+const standingReadsOf = (reads: readonly JournalRead[]): readonly StandingRead[] =>
+  [...new Set(reads.map(r => r.engine))].map(engine =>
+    standingRead(
+      engine,
+      reads.filter(r => r.engine === engine),
+    ),
+  )
+
 /**
  * The reads of one bracket as the round's journal: every whole statement in journal order, then one `truncated` entry
  * per unread engine. The kernel credits a whole breakout before it reaches an unread entry, and rejects on one otherwise.
  */
 function journalOf(
   state: RoundState,
-  reads: readonly JournalRead[],
+  standing: readonly StandingRead[],
 ): StatementProbeRecord['journal'] {
-  const standing = [...new Set(reads.map(r => r.engine))].map(engine =>
-    standingRead(
-      engine,
-      reads.filter(r => r.engine === engine),
-    ),
-  )
   const unread = standing.filter(r => r.kind === 'unread')
   if (unread.length === standing.length)
     return { kind: 'truncated', cause: unread.map(r => r.cause).join(',') }
@@ -388,7 +392,14 @@ export async function sendStatementProbe(
       read: await o.close(signal),
     })),
   )
-  const journal = journalOf(state, reads)
+  const standing = standingReadsOf(reads)
+  for (const r of standing)
+    if (r.kind === 'unread')
+      countDegradedSensor(core.onCounter, {
+        ...{ sensor: 'statement_journal', plane: 'db_server_journal' },
+        reason: r.cause.replaceAll(':', '_'),
+      })
+  const journal = journalOf(state, standing)
   const closeOrder = nextHostTick(state)
   return { probe, canary, bracket: { openOrder, closeOrder }, journal }
 }

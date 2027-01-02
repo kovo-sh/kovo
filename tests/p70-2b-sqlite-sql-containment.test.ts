@@ -39,7 +39,7 @@ import {
   sensorFrame,
   type LoopbackSensorOptions,
 } from './helpers/kovo-sensor-bpf-loopback.ts'
-import { loopbackProveHost } from './helpers/universal-prove-loopback.ts'
+import { loopbackProveHost, type LoopbackProveHostPorts } from './helpers/universal-prove-loopback.ts'
 
 const EPOCH = 'epoch-p70-2b-sqlite' as OrderEpochId
 const RUN_A = 'Qw7ZkP2mXv9LtR4b'
@@ -368,12 +368,17 @@ const OPERANDS = `const o = kovo.mint('booleanOperands')
   const arm = b => \`7' AND '\${o.a}'='\${b}\`
   const m = { base: '7', trueArm: arm(o.bEqual), falseArm: arm(o.bUnequal) }`
 
-async function prove(t: TestContext, lab: Awaited<ReturnType<typeof sqliteLab>>, mints: string) {
+async function prove(
+  t: TestContext,
+  lab: Awaited<ReturnType<typeof sqliteLab>>,
+  mints: string,
+  ports: Pick<LoopbackProveHostPorts, 'sensorFaults'> = {},
+) {
   const { host, counters } = loopbackProveHost(
     t,
     lab.origin,
     [{ handle: 'alice', tenant: 't-a', role: 'member', token: 'sess-alice-p702b' }],
-    { statementJournal: lab.port },
+    { statementJournal: lab.port, ...ports },
   )
   // The target's own earlier traffic: the log is attached once a statement was witnessed.
   await (await fetch(`${lab.origin}/items?q=7`)).text()
@@ -443,7 +448,8 @@ describe('SQLite statements witnessed by the host sensor: collector to verdict',
     ],
   ] as readonly [string, (sql: string, own: string) => string][])
     it(`an interpolated slot never confirms on ${name}`, async t => {
-      const out = await prove(t, await sqliteLab(t, QUOTED, { frameOf }), PAIR('single_quote'))
+      const lab = await sqliteLab(t, QUOTED, { frameOf })
+      const out = await prove(t, lab, PAIR('single_quote'), { sensorFaults: 'injected' })
       assert.equal(out.confirmed, false, JSON.stringify(out))
     })
 

@@ -207,7 +207,7 @@ export function installProveFork(
   entry: 'auto' | 'explicit',
 ): ForkHopDial {
   const dial = forkHopDialOf('probe', fork, core.targetOrigin, s0Epoch)
-  enterForkSentinels(ledger.sentinels, fork)
+  enterForkSentinels(ledger.sentinels, fork, core.onCounter)
   ledger.send(
     On.ProofForkInstalled({
       ...{ entry, fork, dial, installedAt: hostClock.tick },
