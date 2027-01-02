@@ -12,8 +12,11 @@
  * (counted `csrf_surface_lease_ridden`) instead of skipping, so the control never falls back to the foreign plane.
  */
 import { attestedCsrfDigestOf } from '../../../boundary/transport/broker-csrf-attestation.ts'
-import type { NoOriginTurn } from '../../../boundary/transport/origin-quiesce-barrier.ts'
-import { isErr, mapResult, ok, type Result } from '../../../core/fx/result.ts'
+import {
+  type NoOriginTurn,
+  noTurnText,
+} from '../../../boundary/transport/origin-quiesce-barrier.ts'
+import { err, isErr, mapResult, ok, type Result } from '../../../core/fx/result.ts'
 import { CSRF_RESPONSE_HEADER_NAMES } from '../../../core/http/csrf-extract.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
@@ -34,6 +37,7 @@ import { exclusiveNonAuthzMintOf, roundMintKindsOf } from '../prove-sealed-round
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { diffArmJarForkRole } from '../prove-diff.ts'
 import { attestedRedirectTarget, isHttp2xx } from '../prove-request-targets.ts'
+import { noAnswer, type NoAnswer, sendFailureIn } from '../prove-transport-error.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   forkDialWireOf,
@@ -52,11 +56,27 @@ export interface CsrfSurfaceHop {
   readonly dial: HopDial
 }
 
-/** What the pre-window warm-up of one (round, origin) did. */
+/** A page the warm-up asked for that gave no answer: whether it hands out a token is unknown. */
+export interface UnansweredPage {
+  readonly url: string
+  readonly why: NoAnswer
+}
+export type UnansweredPages = readonly [UnansweredPage, ...UnansweredPage[]]
+
+/** What the pre-window warm-up of one (round, origin) did. `unanswered`: the pages it asked for in vain (none: empty). */
 export type CsrfSurfaceOutcome =
-  | { readonly kind: 'acquired'; readonly status: Exclude<CsrfSurfaceStatus, { kind: 'unarmed' }> }
+  | {
+      readonly kind: 'acquired'
+      readonly status: Exclude<CsrfSurfaceStatus, { kind: 'unarmed' }>
+      readonly unanswered: readonly UnansweredPage[]
+    }
+  /** Every page answered, and none handed out a token. */
   | { readonly kind: 'unarmed' }
-  | { readonly kind: 'failed'; readonly code: string }
+  /** No page that answered handed out a token. */
+  | { readonly kind: 'failed'; readonly unanswered: UnansweredPages }
+
+const atLeastOne = ([first, ...rest]: readonly UnansweredPage[]): UnansweredPages | null =>
+  first === undefined ? null : [first, ...rest]
 
 /**
  * Warm the round's `control` jar on `hop`'s origin before the round's first unsafe authenticated hop there. Method-keyed:
@@ -155,13 +175,34 @@ export async function anonControlJarOf(
   dial: HopDial,
 ): Promise<'control' | 'unarmed'> {
   const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
-  if (surface === null) return 'control'
+  return surface === null || holdsGuestToken(surface) ? 'control' : 'unarmed'
+}
+
+/** Whether the warm-up left the `control` jar a token of the anonymous principal's own, a doubtful one included. */
+export function holdsGuestToken(surface: CsrfSurfaceOutcome): boolean {
   switch (surface.kind) {
     case 'acquired':
-      return 'control'
+      return true
     case 'unarmed':
     case 'failed':
-      return 'unarmed'
+      return false
+    default:
+      return assertNever(surface)
+  }
+}
+
+/**
+ * The unanswered pages that leave open whether a visitor holds the app's real token: with none, or a doubtful one (a
+ * generic `<meta>`), a `403` may refuse the token and says nothing of the visitor. `null`: no page is missing for that.
+ */
+export function missingTokenPagesOf(surface: CsrfSurfaceOutcome): UnansweredPages | null {
+  switch (surface.kind) {
+    case 'acquired':
+      return surface.status.kind === 'generic_meta' ? atLeastOne(surface.unanswered) : null
+    case 'unarmed':
+      return null
+    case 'failed':
+      return surface.unanswered
     default:
       return assertNever(surface)
   }
@@ -179,7 +220,18 @@ const claimsNonAuthzAlone = (state: RoundState): boolean =>
   exclusiveNonAuthzMintOf(roundMintKindsOf(state), NON_AUTHZ_PREMISE_MINTS)
 
 function outcomeCounter(outcome: CsrfSurfaceOutcome): string {
-  return outcome.kind === 'failed' ? `failed.${outcome.code}` : outcome.kind
+  switch (outcome.kind) {
+    case 'acquired':
+    case 'unarmed':
+      return outcome.kind
+    case 'failed': {
+      const { reasonCode } = outcome.unanswered[0].why
+      // A failure without a code of its own has always been counted `error`.
+      return `failed.${reasonCode === 'transport_error' ? 'error' : reasonCode}`
+    }
+    default:
+      return assertNever(outcome)
+  }
 }
 
 /**
@@ -219,7 +271,7 @@ const MAX_WARM_REDIRECTS = CSRF_SURFACE_WARM_BUDGETS.maxRedirects
  * to its login page, which seeds the pair): every hop is its own credential-free `GET` on the control jar (never the
  * broker's `followRedirects`), so each hop's `Set-Cookie` lands in the jar and is recorded on its own. Only a single
  * attested `Location` on the hop's own origin is followed (stricter than the round's scope); a cross-origin, unattested,
- * self or revisited target ends that target's walk.
+ * self or revisited target ends that target's walk. So does a page that gives no answer, which the outcome names.
  *
  * A page whose only carrier is a generic `<meta>` token (maybe a map key) never ends the walk, but when no target hands
  * out a better one the jar keeps it: for an app that reads `<meta name="token">` it is the guest's real token, and a
@@ -234,27 +286,22 @@ async function warmControlJar(
   const headers = warmUpHeadersOf(core, hop)
   const { dial } = hop
   const origin = hop.resolvedUrl.origin
-  let fallback: CsrfSurfaceOutcome | null = null
+  const unanswered: UnansweredPage[] = []
+  let hasGenericMeta = false
   for (const target of csrfSurfaceTargets(state, hop)) {
     const visited = new Set<string>([new URL(target).href])
     let current = target
     for (let hops = 0; ; hops++) {
-      let res: { readonly status: CsrfSurfaceStatus; readonly next: URL | null }
-      try {
-        const answer = await sendWarmUp(core, state, { url: current, dial, session, headers })
-        if (isErr(answer)) return fallback ?? { kind: 'failed', code: answer.error.code }
-        const sent = answer.value
-        res = {
-          status: csrfSurfaceStatus({ headers: sent.headers ?? {}, body: sent.body ?? '' }),
-          next: attestedRedirectTarget(sent, current),
-        }
-      } catch (err) {
-        const code = (err as { code?: unknown } | null)?.code
-        return fallback ?? { kind: 'failed', code: typeof code === 'string' ? code : 'error' }
+      const answer = await visitPage(core, state, { url: current, dial, session, headers })
+      if (isErr(answer)) {
+        unanswered.push({ url: current, why: answer.error })
+        break
       }
-      if (res.status.kind === 'armed') return { kind: 'acquired', status: res.status }
-      if (res.status.kind === 'generic_meta') fallback = { kind: 'acquired', status: res.status }
-      const next = res.next
+      const page = answer.value
+      const status = csrfSurfaceStatus({ headers: page.headers ?? {}, body: page.body ?? '' })
+      if (status.kind === 'armed') return { kind: 'acquired', status, unanswered }
+      if (status.kind === 'generic_meta') hasGenericMeta = true
+      const next = attestedRedirectTarget(page, current)
       if (next === null || next.origin !== origin || visited.has(next.href)) break
       if (hops >= MAX_WARM_REDIRECTS) {
         core.onCounter?.('coding_prove.auto_armer.csrf_surface_redirect_walk_truncated')
@@ -265,7 +312,32 @@ async function warmControlJar(
       current = next.href
     }
   }
-  return fallback ?? { kind: 'unarmed' }
+  if (hasGenericMeta) return { kind: 'acquired', status: { kind: 'generic_meta' }, unanswered }
+  const lost = atLeastOne(unanswered)
+  return lost === null ? { kind: 'unarmed' } : { kind: 'failed', unanswered: lost }
+}
+
+type WarmUpHop = Parameters<typeof sendWarmUp>[2]
+type WarmUpAnswer = Awaited<ReturnType<ProveHostCore['sendFn']>>
+
+/** {@link sendWarmUp}, whose lost page is a {@link NoAnswer}. The end of the round or run and a bug of ours are thrown. */
+export async function visitPage(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: WarmUpHop,
+): Promise<Result<WarmUpAnswer, NoAnswer>> {
+  const signal = effectiveRoundSignal(state.signal)
+  try {
+    const answer = await sendWarmUp(core, state, hop)
+    if (!isErr(answer)) return answer
+    signal.throwIfAborted()
+    return err(noAnswer(noTurnText(answer.error), answer.error.code))
+  } catch (cause) {
+    signal.throwIfAborted()
+    const lost = sendFailureIn(cause)
+    if (lost === null) throw cause
+    return err(lost)
+  }
 }
 
 /**
@@ -281,7 +353,7 @@ export async function sendWarmUp(
     readonly session: string
     readonly headers: RawCallerHeaders
   },
-): Promise<Result<Awaited<ReturnType<ProveHostCore['sendFn']>>, NoOriginTurn>> {
+): Promise<Result<WarmUpAnswer, NoOriginTurn>> {
   const { url, dial, session, headers } = hop
   // Re-read per send: the round's own hop may take the origin's lease while an earlier send was in flight.
   const lease = await heldLeaseOf(core, state, new URL(url).origin, dial)

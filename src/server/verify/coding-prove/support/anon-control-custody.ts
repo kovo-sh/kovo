@@ -28,6 +28,8 @@ import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
 import {
   acquireSurfaceCsrfForControl,
   csrfSurfaceOutcomeOf,
+  holdsGuestToken,
+  missingTokenPagesOf,
 } from '../choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { AnonControlPlan } from '../choreography/control-arm-builders.ts'
@@ -93,7 +95,10 @@ export type WitnessReplayOutcome =
   | { readonly kind: 'sent'; readonly exchange: RecordedProveExchange }
   | { readonly kind: 'refused'; readonly reason: 'anti_forgery_unarmed' }
 
-/** `ex` presents another principal's anti-forgery custody and the `control` jar holds no anonymous pair to replace it. */
+/**
+ * A refusal of `ex`'s anonymous replay may be of the token: a page that may hand out the real one gave no answer, or `ex`
+ * presents another principal's anti-forgery custody and the `control` jar holds no anonymous pair to replace it.
+ */
 async function antiForgeryUnarmed(
   core: ProveHostCore,
   state: RoundState,
@@ -105,8 +110,10 @@ async function antiForgeryUnarmed(
     resolvedUrl: new URL(`${ex.origin}${ex.pathAndQuery}`),
     resolvedHeaders: ex.requestHeaders,
   })
+  if (surface !== null && missingTokenPagesOf(surface) !== null) return true
+  if (surface !== null && holdsGuestToken(surface)) return false
   const plane = { headers: asRawCallerHeaders(ex.requestHeaders), body: ex.requestBody }
-  return surface?.kind !== 'acquired' && presentsForeignAntiForgery(state, plane)
+  return presentsForeignAntiForgery(state, plane)
 }
 
 /**
@@ -169,7 +176,7 @@ async function sendCookieFreeTwin(
 ): Promise<void> {
   const dial = activeDialOf(state.fork)
   const surface = await csrfSurfaceOutcomeOf(state, source.origin, dial)
-  if (surface?.kind !== 'acquired') return
+  if (surface === null || !holdsGuestToken(surface)) return
   const count = (name: string) => core.onCounter?.(name)
   const bare = await withoutForeignAntiForgery(state, source.origin, dial, plane, count)
   const request = {

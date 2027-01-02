@@ -62,6 +62,8 @@ export type WireFailureKind =
   | 'deadline_abort'
   | 'h2_unavailable'
   | 'h2_stream_closed_before_headers'
+  /** Any other failure inside a dial: a lost connection, TLS, an answer that was cut short or no parser reads. */
+  | 'exchange_failed'
 /** The wire phase an abort interrupted: the TCP/TLS/proxy dial, the wait for response headers, or the body read. */
 export type WirePhase = 'connect' | 'headers' | 'body'
 
@@ -72,6 +74,7 @@ const WIRE_FAILURE_KINDS: readonly WireFailureKind[] = [
   'deadline_abort',
   'h2_unavailable',
   'h2_stream_closed_before_headers',
+  'exchange_failed',
 ]
 const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
   connect: 'connect_timeout',
@@ -147,8 +150,11 @@ export async function withEgressFloor<T>(
   const bound = bindEgressKillSwitchSignal(ks, floor.signal, tenantId)
   try {
     return await dial(bound.signal)
-  } catch (err) {
-    throw killSwitchAwareEgressError(ks, tenantId, bound.signal, err)
+  } catch (cause) {
+    const err = killSwitchAwareEgressError(ks, tenantId, bound.signal, cause)
+    // An abort is the caller's to name, and a built-in mistake is a bug of ours.
+    if (bound.signal.aborted || err instanceof TypeError || err instanceof RangeError) throw err
+    throw err instanceof ReferenceError ? err : stampWireFailure(err, 'exchange_failed')
   } finally {
     bound.release()
   }

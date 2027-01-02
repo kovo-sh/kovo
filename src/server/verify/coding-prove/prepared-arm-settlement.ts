@@ -49,6 +49,8 @@ function answerText(answer: UnusableTwinAnswer): string {
       return `http_${answer.status}`
     case 'no_response':
       return answer.reason
+    case 'token_in_doubt':
+      return `http_${answer.status}`
     default:
       return assertNever(answer, 'UnusableTwinAnswer')
   }
@@ -71,6 +73,14 @@ function unjudgedHint(probeExchangeId: string, answer: UnusableTwinAnswer): stri
       `Kovo's own broker refused to re-send the probed read ${probeExchangeId} as a visitor without an account (${got}), and ` +
       `the target was never asked: the page may be open to anybody, so the claim is unjudged`
     )
+  if (answer.kind === 'token_in_doubt') {
+    const pages = answer.missing.map(p => `${new URL(p.url).pathname} (${p.why.reasonCode})`)
+    return (
+      `the host re-sent the probed request ${probeExchangeId} as a visitor without an account and was refused (${got}), but ` +
+      `a page it asks for a form token first gave no answer: ${pages.join(', ')}. The refusal may be of the token alone, so ` +
+      `the request may be open to anybody: the claim is unjudged, prove it again once that page answers`
+    )
+  }
   return (
     `the host re-sent the probed request ${probeExchangeId} as a visitor without an account and got no usable answer ` +
     `(${got}), so the page may be open to anybody: the claim is unjudged, prove it again once the target answers`

@@ -645,7 +645,7 @@ const TIMEOUT_TABLE: {
 } = {
   wireFailure: {
     connect_timeout: 'wire', headers_timeout: 'wire', body_timeout: 'wire', deadline_abort: 'abort', h2_unavailable: null,
-    h2_stream_closed_before_headers: null,
+    h2_stream_closed_before_headers: null, exchange_failed: null,
   },
   name: new Map([
     ['TimeoutError', 'wire'], ['ConnectTimeoutError', 'wire'], ['HeadersTimeoutError', 'wire'], ['BodyTimeoutError', 'wire'],

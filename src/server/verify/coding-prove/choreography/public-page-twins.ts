@@ -18,18 +18,16 @@ import { assertNever } from '../../../run-status.ts'
 import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import { type HopDial, roundHopDialOf } from '../prove-fork-universe.ts'
+import { ledgerDialOf } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { attestedRedirectTarget } from '../prove-request-targets.ts'
-import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import type { ReplayFailure } from '../prove-control-replay.ts'
-import { proveSendFailureOf } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from './control-arm-builders.ts'
-import { PAGE_VISIT_ACCEPT, sendWarmUp } from './csrf-surface-custody.ts'
+import { PAGE_VISIT_ACCEPT, visitPage } from './csrf-surface-custody.ts'
 import { type GuestEntry, guestEntriesOf } from './guest-entry-pages.ts'
 import {
   madeUpTwinLaneOf,
@@ -308,15 +306,23 @@ async function walkEntryPage(
     ...scriptAnonReplayHeaders(core, probe.actorPersona, {}),
     accept: PAGE_VISIT_ACCEPT,
   })
-  let dial: HopDial
-  try {
-    dial = roundHopDialOf(state, origin)
-  } catch (cause) {
-    // A copy of the target serves the target's origin alone. That matters only where a cookie is known to come from there.
-    if (entry.isKnownToReach) return unansweredEntry(proveSendFailureOf(cause, 'http').reasonCode)
-    core.onCounter?.('coding_prove.anon_control.entry_page_off_fork')
-    return { kind: 'no_guest' }
+  const dialed = ledgerDialOf(state, origin)
+  if (isErr(dialed)) {
+    const { kind } = dialed.error
+    switch (kind) {
+      case 'other_address':
+        // A copy serves the target's origin alone. That matters only where a cookie is known to come from there.
+        if (entry.isKnownToReach) return unansweredEntry('transport_error')
+        core.onCounter?.('coding_prove.anon_control.entry_page_off_fork')
+        return { kind: 'no_guest' }
+      case 'copy_left':
+        // The page is there and the round may not ask for it any more: a guest may still be shown the probed one.
+        return unansweredEntry('transport_error')
+      default:
+        return assertNever(kind, 'LedgerDialRefusal')
+    }
   }
+  const dial = dialed.value
   let url = entry.url
   let hasCookie = false
   // The pages asked for since the jar last changed: asking for one of them again would teach nothing.
@@ -324,23 +330,14 @@ async function walkEntryPage(
   for (let followed = 0; ; followed += 1) {
     visited.add(url)
     opened.add(url)
-    let answer: Awaited<ReturnType<typeof sendWarmUp>>
-    try {
-      answer = await sendWithOriginDownResend(
-        () => sendWarmUp(core, state, { url, dial, session, headers }),
-        e => !isErr(e) && classifyTargetLoadStatus(e.value.status) === 'origin_down',
-        () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
-      )
-    } catch (cause) {
-      // A phase the host ended settles nothing on this read.
-      effectiveRoundSignal(state.signal).throwIfAborted()
-      if (hasCookie) return { kind: 'warmed' }
-      return unansweredEntry(proveSendFailureOf(cause, 'http').reasonCode)
-    }
-    if (isErr(answer)) {
-      effectiveRoundSignal(state.signal).throwIfAborted()
-      return hasCookie ? { kind: 'warmed' } : unansweredEntry(answer.error.code)
-    }
+    const pageUrl = url
+    const answer = await sendWithOriginDownResend(
+      () => visitPage(core, state, { url: pageUrl, dial, session, headers }),
+      e => !isErr(e) && classifyTargetLoadStatus(e.value.status) === 'origin_down',
+      () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
+    )
+    if (isErr(answer))
+      return hasCookie ? { kind: 'warmed' } : unansweredEntry(answer.error.reasonCode)
     const page = answer.value
     const { status } = page
     const given = storedCookiesOf(page.headers ?? {}, new URL(url), Date.now()).filter(cookie =>
