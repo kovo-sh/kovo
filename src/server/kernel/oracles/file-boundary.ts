@@ -911,8 +911,15 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   if (new Set([s, ...stages].map(e => normalizeWireOrigin(e.origin))).size !== 1)
     return verdict(mode, 'origin_mismatch')
   if (cs.some((x, k) => x.method !== vs[k]!.method)) return verdict(mode, 'arm_method_mismatch')
+  // A staged variant is recorded whole at every stage: a digest-only early carrier could queue the nonce unseen (BH98).
+  // So is one beside a binary control: a cut or malformed upload differs from that control without being read.
+  const isReadWhole = trigger.kind === 'staged' || cs.some(x => round.upload(x).kind === 'archives')
+  // Any other variant may stay unread, so its upload bytes never unbind it from its control.
   const reader: WriteRequestReader = {
-    recorded: x => recorded(round, x),
+    recorded: x =>
+      isReadWhole
+        ? recorded(round, x)
+        : { ...recorded(round, x), requestBody: round.body(x, 'request') },
     bodyText: x => round.body(x, 'request'),
   }
   const unbound = writeTriggerReject(trigger, reader, dir) // C-BIND-2D
@@ -923,12 +930,7 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   if (!chained || late) return verdict(mode, 'chronology_mismatch', {}, late)
   if (cs.every((x, k) => exchangeSurface(x) === exchangeSurface(vs[k]!)))
     return verdict(mode, 'variant_identical_to_control')
-  // A staged variant is recorded whole at every stage: a digest-only early carrier could queue the nonce unseen (BH98).
-  // So is one beside a binary control: a cut or malformed upload differs from that control without being read.
-  const isBinaryControl = cs.some(x => round.upload(x).kind === 'archives')
-  const unrecorded = (trigger.kind === 'staged' || isBinaryControl ? stages : cs).find(
-    x => !requestRecorded(round, x),
-  )
+  const unrecorded = (isReadWhole ? stages : cs).find(x => !requestRecorded(round, x))
   if (unrecorded) return verdict(mode, 'request_unrecorded', cite(unrecorded))
   const forms = sentinelForms(s.value)
   if (cs.some(x => requestCarries(round, x, forms)))
