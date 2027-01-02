@@ -7,9 +7,9 @@
  * the HMAC of the very token the request carried.
  *
  * Each lead is read beside the rows of its own capsules alone, so no other token's refusal is ever shown as its actor's. An
- * account two tokens claim names neither. A `401` says the token lapsed, never what it may do, so it stays anonymous. So
- * does a refusal of a request the token was also served: what it may do there moved, and the run's own record of such
- * changes knows no jar account.
+ * account two tokens claim names neither. Of the refusals only a `403` says what the token may do: a `401` says that it
+ * lapsed, a `404` that there may be no such record, so both stay anonymous. So does a refusal of a request the token was also
+ * served: what it may do there moved, and the run's own record of such changes knows no jar account.
  */
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredLeadWitnesses } from '../../lead.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -62,7 +62,7 @@ export function relabelJarAccountDenialRows(
     const persona = accountOf.get(row.id)
     if (persona === undefined || row.personaHandle !== null) return row
     if (tokensOf.get(persona)?.size !== 1) return row
-    if (row.reading !== 'served' && served.has(requestOf(row))) return row
+    if (row.reading !== 'served' && (row.status !== 403 || served.has(requestOf(row)))) return row
     const signedIn = { isAnonymous: false, anonymousHeadersKey: '', servesAnonymously: false }
     return { ...row, ...signedIn, personaHandle: persona }
   })

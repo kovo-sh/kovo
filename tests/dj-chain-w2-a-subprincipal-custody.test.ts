@@ -22,7 +22,10 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RedeemedForkScope } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { relabelJarAccountDenialRows } from '../src/server/orchestration/jar-denial-relabel.ts'
+import {
+  type ObservedWireRow,
+  relabelJarAccountDenialRows,
+} from '../src/server/orchestration/jar-denial-relabel.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { observedDenialsReaderOf } from '../src/server/orchestration/run-session-judged.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -50,7 +53,10 @@ import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-
 import { isCredentialFree } from '../src/server/verify/policy-corroboration/credential-free.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
-import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -684,5 +690,36 @@ describe('relabelJarAccountDenialRows names a row only on its capsule’s word',
       facts: snapshot.facts.map(f => (f.status === 403 ? { ...f, status: 401 } : f)),
     }
     assert.ok(!renamedIn(lapsed).includes(403))
+  })
+})
+
+describe('5. a minted token’s refusals', () => {
+  it('G-8: only a 403 is named after the account of the token; a served row still is', () => {
+    const [persona, tokenHmac] = ['jar-1', 'a'.repeat(64)]
+    /** How one row of the token's own exchange is named, by what the application answered. */
+    const namedAs = (status: number, reading: ObservedWireRow['reading']): string | null => {
+      const custody = { wireCredentialAtoms: [{ name: 'authorization', valueHmac: tokenHmac }] }
+      const wireAuthCustody = {
+        kind: 'projected',
+        custody,
+      } as unknown as KisFact['wireAuthCustody']
+      const snapshot = {
+        facts: [{ exchangeId: 'd', status, actorPersona: persona, wireAuthCustody }],
+        runGrantCustody: { mintedBearers: [{ persona, provenance: { tokenHmac } }] },
+      } as unknown as KernelInputSnapshotV1
+      const row = {
+        ...{ id: 'd', origin: 'http://app-a.test', method: 'GET', pathAndQuery: '/items/42', opId: '' },
+        ...{ status, reading, personaHandle: null, requestBodyKey: { kind: 'none' } },
+        target: { objectKey: '/items/42', document: null },
+      } as unknown as ObservedWireRow
+      const lead = { id: 'lead-1', kisSnapshotId: 'kis-1', evidence: {} }
+      const evidence = { snapshotOf: () => snapshot }
+      const leads = [lead as unknown as StoredVerificationLead]
+      return relabelJarAccountDenialRows([row], evidence, leads)[0]!.personaHandle
+    }
+    assert.equal(namedAs(403, 'refused'), persona)
+    assert.equal(namedAs(200, 'served'), persona)
+    assert.equal(namedAs(404, 'refused'), null, 'no such record for anybody')
+    assert.equal(namedAs(401, 'refused'), null, 'the token lapsed')
   })
 })
