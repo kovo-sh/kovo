@@ -101,6 +101,7 @@ import {
   scheduleWake,
   startExecution,
   stopExecution,
+  type ExecutionScheduler,
 } from './orchestration/execution-run-lifecycle.ts'
 import {
   approvedOriginsSet,
@@ -269,9 +270,8 @@ export class Execution {
   readonly reconPlanner: ExecReconPlanner
   private readonly workerRunner: ExecWorkerRunner
   readonly capabilityVaults = this.runState.mapView('capabilityVault')
-  safetyTimer?: NodeJS.Timeout
-  reclaimTimer?: NodeJS.Timeout
-  unsubWake?: () => void
+  /** The wake subscription and both timers, from the start of scheduling until `stop()`. */
+  scheduler: ExecutionScheduler | null = null
   wakeScheduled = false
   /** Set by stop(); prevents queued microtasks/timers from touching a closed store. */
   stopped = false
@@ -292,9 +292,9 @@ export class Execution {
     }, options.maxDurationMs, options.requestedMaxDurationMs)
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
     const concOverride = Number(options.workerConcurrencyOverride)
-    this.workerConcurrencyOverride = Number.isFinite(concOverride) && concOverride > 0
-      ? Math.max(1, Math.min(maxWorkerConcurrency, Math.floor(concOverride)))
-      : undefined
+    if (Number.isFinite(concOverride) && concOverride > 0) {
+      this.workerConcurrencyOverride = Math.max(1, Math.min(maxWorkerConcurrency, Math.floor(concOverride)))
+    }
     this.phaseRequestBudgets = resolvePhaseRequestBudgets({
       ...(options.floorRequestBudget !== undefined ? { floorRequestBudget: options.floorRequestBudget } : {}),
       ...(options.agentRequestBudget !== undefined ? { agentRequestBudget: options.agentRequestBudget } : {}),
@@ -573,7 +573,7 @@ export class Execution {
           approvedHosts: () => approvedOriginsSet(run).size,
           // A folder that cannot be read adds no work: the session says so and goes on without source.
           mountedRepos: () => unwrapOr(readReposMount(this, run.projectId), { mountedRepos: [] }).mountedRepos.length,
-          explicitOverride: this.workerConcurrencyOverride,
+          ...(this.workerConcurrencyOverride !== undefined ? { explicitOverride: this.workerConcurrencyOverride } : {}),
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
         this.personaCustody.bind(run.id) // before any persona exchange of the run (in-process seam parity)

@@ -44,7 +44,8 @@ export interface WorkerShellArtifact {
   exitStatus?: number
   stdout?: string
   stderr?: string
-  preview?: string
+  /** `null`: the saved file could not be read. Absent: the file is a shell run, shown by its `command`. */
+  preview?: string | null
 }
 
 export interface WorkerSessionData {
@@ -354,10 +355,10 @@ function previewTurn(turn: SessionTurn, secrets: readonly NamedSecret[]): Worker
   if (thinking === undefined && text === undefined && turn.toolCalls.length === 0) return undefined
   return {
     turn: turn.turn,
-    timestamp: turn.timestamp ?? undefined,
-    durationMs: turn.durationMs ?? undefined,
-    thinking,
-    text,
+    ...(turn.timestamp !== null ? { timestamp: turn.timestamp } : {}),
+    ...(turn.durationMs !== null ? { durationMs: turn.durationMs } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(text !== undefined ? { text } : {}),
     tools: turn.toolCalls.map(call => previewToolCall(call, secrets)),
   }
 }
@@ -392,11 +393,13 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
   const artifacts: WorkerShellArtifact[] = []
   for (const ev of evidenceRows) {
     if (ev.operationId === 'assignment') continue
-    let raw = ''
+    const row = { id: ev.id, kind: ev.kind, title: ev.title, createdAt: ev.createdAt }
+    let raw: string
     try {
       raw = storage.artifact(run.id, ev.id).content
     } catch {
-      raw = ''
+      artifacts.push({ ...row, preview: null })
+      continue
     }
     const clean = redact(raw, secrets)
     let command: string | undefined
@@ -416,15 +419,12 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
       }
     }
     artifacts.push({
-      id: ev.id,
-      kind: ev.kind,
-      title: ev.title,
-      createdAt: ev.createdAt,
-      command,
-      exitStatus,
-      stdout,
-      stderr,
-      preview: command ? undefined : clean.slice(0, 2400),
+      ...row,
+      ...(command !== undefined ? { command } : {}),
+      ...(exitStatus !== undefined ? { exitStatus } : {}),
+      ...(stdout !== undefined ? { stdout } : {}),
+      ...(stderr !== undefined ? { stderr } : {}),
+      ...(command ? {} : { preview: clean.slice(0, 2400) }),
     })
   }
 

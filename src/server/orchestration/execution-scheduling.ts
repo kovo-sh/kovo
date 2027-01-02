@@ -169,7 +169,7 @@ export function driveVerification(
         `Baseline verify · ${new URL(asset.origin).hostname}`,
         'Verify recorded baseline response and access policy evidence inside an air-gapped container.',
         {
-          input: analysis?.status === 'complete' ? analysis : undefined,
+          ...(analysis?.status === 'complete' ? { input: analysis } : {}),
           sourceOrigins: [asset.origin],
         },
       )

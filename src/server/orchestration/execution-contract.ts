@@ -56,9 +56,7 @@ export type ExecutionContext = Pick<
   | 'unregisterRuntimeDisposer'
   | 'unsubKillSwitch'
   | 'stopPromise'
-  | 'safetyTimer'
-  | 'reclaimTimer'
-  | 'unsubWake'
+  | 'scheduler'
   | 'wakeScheduled'
   | 'stopped'
   // Dispatch seams
