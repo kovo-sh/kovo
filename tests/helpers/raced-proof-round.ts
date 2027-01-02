@@ -119,7 +119,9 @@ export async function proveRacedRound(t: TestContext, host: SeamScanSharedHost, 
     siblingsLeft -= 1
     const isOpen = new Promise<() => void>(resolve => (opened = resolve))
     const conversation = rt.kernel.runExploreScript({
-      script: `await kovo.ws('owner', { url: '/live' })`,
+      // Its own timeout must never end it first: the host would then count it as finished.
+      script: `await kovo.ws('owner', { url: '/live', timeoutMs: 30_000 })`,
+      timeoutMs: 30_000,
     })
     sibling.ends = async () => {
       sibling.ends = null
