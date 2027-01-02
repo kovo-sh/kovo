@@ -100,7 +100,6 @@ import {
   contentBody,
   frameResponseWireBody,
   isRevalidationCandidate,
-  headerValues,
   revalidatedBody,
   type ResponseFrame,
   decodeRawWireJson,
@@ -754,93 +753,32 @@ function orderableArms(custody: Custody, arms: readonly OrderArm[]): boolean {
   }
 }
 
-const sameEpochTarget = (x: SealInputCarriedExchange, y: SealInput): boolean =>
-  y.epoch.id === x.epoch.id &&
-  y.target === x.target &&
-  (!('request' in y) || y.request.origin === x.request.origin)
-
-/** Request headers that steer caches and conditions (RFC 9110 10.1.3, 13.1; RFC 9111 5.2, 5.4), never the content. */
-// @syntactic-regex: wire-grammar RFC 9110 §10.1.3 / §13.1, RFC 9111 §5.2 / §5.4 — cache and conditional request fields
-const REVALIDATION_NEUTRAL: ReadonlySet<string> = new Set([
-  'cache-control',
-  'pragma',
-  'referer',
-  'if-none-match',
-  'if-modified-since',
-  'if-match',
-  'if-unmodified-since',
-  'if-range',
-])
-/**
- * `a` and `b` ask for the same representation: equal non-credential request headers apart from the
- * {@link REVALIDATION_NEUTRAL} ones, and equal values of `accept-encoding` and of every header either reply names in `Vary`.
- */
-function sameSelection(a: SealInputCarriedExchange, b: SealInputCarriedExchange): boolean {
-  const varied = new Set(
-    [a, b].flatMap(e =>
-      headerValues(e.wire.responseHeaders, 'vary').flatMap(v =>
-        v.split(',').map(n => n.trim().toLowerCase()),
-      ),
-    ),
-  )
-  const plane = (e: SealInputCarriedExchange) => {
-    const lines = (e.wire.requestHeaders ?? []).filter(([n]) => {
-      const name = n.trim().toLowerCase()
-      return varied.has(name) || !REVALIDATION_NEUTRAL.has(name)
-    })
-    const names = new Set(lines.map(([n]) => n.trim().toLowerCase()))
-    // A repeated header is two readings: it compares equal to nothing.
-    if (e.wire.requestHeaders === null || names.size !== lines.length) return null
-    return {
-      requestHeaders: Object.fromEntries(lines),
-      attestedAuthHeaders: e.request.attestedAuthHeaders,
-    }
-  }
-  const [pa, pb] = [plane(a), plane(b)]
-  const values = (e: SealInputCarriedExchange, name: string): string =>
-    JSON.stringify(headerValues(e.wire.requestHeaders, name))
-  return (
-    pa !== null &&
-    pb !== null &&
-    nonCredHeadersMatch(pa, pb) &&
-    [...varied, 'accept-encoding'].every(name => values(a, name) === values(b, name))
-  )
-}
-
 /**
  * Resolves every `304` frame's issuer over the sealed exchanges (raw custody reads stay inside the seal): the one
- * candidate that surely completed before the `304` was sent and after every other such candidate. The `304` stays blind
- * when candidates are unordered, or when any same-target exchange (a concurrent `403`, a write) is not surely before or
- * after it under the view's own custody (a malformed or missing stamp never falls back to `seq`), unless that exchange
- * is the same read served the very `200` body the `304` would inherit.
+ * candidate that surely completed before the `304` was sent and after every other such candidate, under the view's own
+ * custody (a malformed or missing stamp never falls back to `seq`); none leaves the `304` blind. Neither the other request
+ * headers nor an overlapping exchange is compared: the origin chose the representation for this very request and answered
+ * that the issuer's validator still matches it (RFC 9110 13.1.2, 15.4.5).
  */
 function inheritRevalidatedContent(
   sealed: readonly SealInput[],
   custody: Custody,
 ): readonly SealInput[] {
-  const arms = sealed.map(x => ({ x, arm: windowArm(x) }))
-  const before = (a: OrderArm, b: OrderArm): boolean =>
-    orderableArms(custody, [a, b]) && precedes(a.arm, b.arm)
-  return arms.map(at => {
-    const { x } = at
+  const before = (a: SealInput, b: SealInput): boolean => {
+    const [pa, pb] = [
+      { x: a, arm: windowArm(a) },
+      { x: b, arm: windowArm(b) },
+    ]
+    return orderableArms(custody, [pa, pb]) && precedes(pa.arm, pb.arm)
+  }
+  const carried = sealed.filter((x): x is SealInputCarriedExchange => 'wire' in x)
+  return sealed.map(x => {
     if (!('wire' in x) || x.responseBody.kind !== 'framed_no_content') return x
-    const peers = arms.filter(y => y !== at && sameEpochTarget(x, y.x))
-    const earlier = peers.flatMap(y =>
-      'wire' in y.x && isRevalidationCandidate(x, y.x) && before(y, at)
-        ? [{ x: y.x, arm: y.arm }]
-        : [],
-    )
-    const latest = earlier.find(c => earlier.every(d => d === c || before(d, c)))?.x
-    /** The frame inheriting `y`'s whole `200` body, and that body's text; `null` when the `304` does not match it. */
-    const inheritFrom = (y: SealInput) => {
-      if (!('wire' in y) || !sameSelection(x, y) || y.responseBody.kind !== 'raw_wire') return null
-      const body = revalidatedBody(x.responseBody, x, { exchange: y, body: y.responseBody })
-      return body === x.responseBody ? null : { body, text: y.responseBody.text }
-    }
-    const issued = latest === undefined ? null : inheritFrom(latest)
-    const confounds = (y: OrderArm): boolean =>
-      !before(y, at) && !before(at, y) && inheritFrom(y.x)?.text !== issued?.text
-    return issued === null || peers.some(confounds) ? x : { ...x, responseBody: issued.body }
+    const earlier = carried.filter(y => isRevalidationCandidate(x, y) && before(y, x))
+    const latest = earlier.find(c => earlier.every(d => d === c || before(d, c)))
+    const issuer = latest === undefined ? null : { exchange: latest, body: latest.responseBody }
+    const responseBody = revalidatedBody(x.responseBody, x, issuer)
+    return responseBody === x.responseBody ? x : { ...x, responseBody }
   })
 }
 

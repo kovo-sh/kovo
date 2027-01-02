@@ -51,7 +51,7 @@ export type PayloadWalk =
   | { readonly kind: 'ceiling' }
 
 /** Trimmed values of one case-insensitive header name, every repeated line kept in recorded order. */
-export const headerValues = (lines: WireHeaderLines | null, name: string): readonly string[] =>
+const headerValues = (lines: WireHeaderLines | null, name: string): readonly string[] =>
   (lines ?? []).filter(([n]) => n.trim().toLowerCase() === name).map(([, v]) => v.trim())
 
 const UNDECLARED: DeclaredLength = Object.freeze({ kind: 'undeclared' })
@@ -364,7 +364,6 @@ export function isRevalidationCandidate(
  * The body a `304` frame (`body`, sealed on `revalidated`) seals with: `issuer` is the seal-selected latest candidate
  * that surely completed before the `304` was sent, with its own sealed body. It inherits only a complete `200` whose
  * validator the `304` matched; otherwise (and for every other body) `body` is returned unchanged, so it stays blind.
- * `Vary: *` is no bar: the origin itself answered this request with the `304` (RFC 9110 15.4.5), no cache chose it.
  */
 export function revalidatedBody(
   body: WireBody,

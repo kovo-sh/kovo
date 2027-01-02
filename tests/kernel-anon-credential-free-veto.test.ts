@@ -361,7 +361,7 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
       ex('big_feed', 2, {
         pathAndQuery: '/api/public/feed',
         responseHeaders: JSON_CT,
-        body: `{"pad":"${'x '.repeat(131_500)}","mediaId":"${id}"}`,
+        body: `{"pad":"${'x'.repeat(263_000)}","mediaId":"${id}"}`,
       })
     const bigGraph = buildEvidenceFactGraph({ exchanges: [probe, big('item_a2')] })
     assert.equal(bigGraph.exchangesById.get('big_feed')?.isSubstantive, false)
@@ -380,7 +380,7 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
   })
   // pmr-9ad678c6f5ce: a JSON-family 2xx body over MAX_WIRE_BODY_CHARS (1 MiB) is never tokenized, so its unseen ids
   // must count as linked (fail closed) instead of silently dropping the veto link.
-  test('an over-1-MiB public body is linksTruncated and vetoes any target', () => {
+  test('an over-1-MiB JSON-family public body is linksTruncated and vetoes any target', () => {
     const pad = 'x'.repeat(1_050_000)
     const over = (id: string, ct: string, body: string) =>
       ex('huge_feed', 2, {
@@ -407,7 +407,7 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
     const under = buildEvidenceFactGraph({
       exchanges: [
         probe,
-        over('item_b9', 'application/json', `{"pad":"${'x '.repeat(131_500)}","mediaId":"ID"}`),
+        over('item_b9', 'application/json', `{"pad":"${'x'.repeat(263_000)}","mediaId":"ID"}`),
       ],
     }).publicVetoes.find(v => v.exchangeId === 'huge_feed')
     assert.equal(under?.linksTruncated, false)
@@ -416,10 +416,12 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
       buildEvidenceFactGraph({ exchanges: [probe, html] }).publicVetoes.find(
         v => v.exchangeId === 'huge_feed',
       )?.linksTruncated,
-      true,
-      'FP-14: an unread HTML page may name any object',
+      false,
+      'FP-14: a document is read whole, so it names only what it holds',
     )
     assert.equal(vetoesTarget([probe, html]), true)
+    const otherHtml = over('item_b9', 'text/html', `<p>${pad}</p><p>ID</p>`)
+    assert.equal(vetoesTarget([probe, otherHtml]), false)
   })
   test('over-1-MiB XSSI JSON, deep Flight decodedJson, and deep tRPC args set linksTruncated (with clean twins)', () => {
     const pad = 'x'.repeat(1_050_000)

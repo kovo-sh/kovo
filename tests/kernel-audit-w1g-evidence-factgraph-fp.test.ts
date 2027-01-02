@@ -1,8 +1,8 @@
 /**
  * W1-G1 kernel audit: rejecting pins for the sealed evidence view and the fact graph, each beside a confirming twin.
  *
- * - FP-14: a public document or data reply of any media type that names the object, or is cut short, is a sighting.
- * - FP-34: a `304` inherits an earlier `200` body only on a matching validator, the same selection and a settled order.
+ * - FP-14: a public document that names the object by a distinctive id, or public data records cut short, are a sighting.
+ * - FP-34: a `304` inherits the body of an earlier `200` in a settled order whose validator the origin matched.
  * - FP-35: an unstamped exchange lies in a window unless it is surely before its open or after its close.
  * - U-11: cache clocks (`Age`, `Expires`) alone never tell a real object from an absent one; every other header does.
  */
@@ -133,8 +133,8 @@ describe('FP-14: public sightings of any media type', () => {
     assert.equal(binary(false)?.linksTruncated, false)
   })
   test('an id past 128 characters vetoes only the object it names', () => {
-    const long = 'k'.repeat(129)
-    const dotted = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}`
+    const long = `k7${'k'.repeat(127)}`
+    const dotted = `a1${'a'.repeat(58)}.${'b'.repeat(60)}.${'c'.repeat(60)}`
     const sights = (target: string, f: Raw): boolean =>
       !hasPublicAccessVeto(buildEvidenceFactGraph({ exchanges: [probe, f] }), {
         probeExchangeId: 'prb',
@@ -146,7 +146,8 @@ describe('FP-14: public sightings of any media type', () => {
         responseHeaders: { 'content-type': 'text/csv' },
         responseBody: `ref,name\n${ref},original\n`,
       })
-      for (const f of [json, csv]) {
+      // A dotted value is no id segment: in a document its parts are read, never the whole.
+      for (const f of ref === dotted ? [json] : [json, csv]) {
         assert.equal(sights(ref, f), true)
         assert.equal(sights(`${ref}x`, f), false)
         assert.equal(sights('item_a2', f), false)
@@ -154,21 +155,46 @@ describe('FP-14: public sightings of any media type', () => {
       }
     }
   })
-  test('an oversized document vetoes any object; a static asset names none in its body', () => {
-    const big = (type: string, over: Partial<Raw> = {}) =>
-      feed({ responseHeaders: { 'content-type': type }, responseBody: `<p>${PAD}</p>`, ...over })
-    for (const type of ['application/xml', 'text/csv', 'text/html; charset=utf-8', 'image/svg+xml'])
-      assert.equal(vetoOf(big(type))?.linksTruncated, true, type)
+  test('a document over 1 MiB vetoes only the object it names; a static asset names none in its body', () => {
+    const big = (type: string, id: string, over: Partial<Raw> = {}) =>
+      feed({
+        responseHeaders: { 'content-type': type },
+        responseBody: `<p>${PAD} ${id}</p>`,
+        ...over,
+      })
+    for (const type of [
+      'application/xml',
+      'text/csv',
+      'text/html; charset=utf-8',
+      'image/svg+xml',
+    ]) {
+      assert.equal(vetoOf(big(type, 'item_b9'))?.linksTruncated, false, type)
+      assert.equal(vetoes(big(type, 'item_b9')), false, type)
+      assert.equal(vetoes(big(type, 'item_a2')), true, type)
+    }
     for (const type of ['text/javascript', 'application/javascript', 'text/css', 'image/png']) {
-      assert.equal(vetoOf(big(type))?.linksTruncated, false, type)
+      assert.equal(vetoes(big(type, 'item_a2')), false, type)
       const headers = { 'content-type': type, link: '</api/items/item_a2>; rel="canonical"' }
-      assert.equal(vetoes(big(type, { responseHeaders: headers })), true, `${type} link header`)
-      assert.equal(vetoes(big(type, { pathAndQuery: '/files/item_a2' })), true, `${type} path`)
+      assert.equal(vetoes(big(type, '', { responseHeaders: headers })), true, `${type} link header`)
+      assert.equal(vetoes(big(type, '', { pathAndQuery: '/files/item_a2' })), true, `${type} path`)
     }
     const script = { responseHeaders: { 'content-type': 'text/javascript' } }
     assert.equal(vetoes(feed(script)), true, 'decoded JSON')
     const rows = `{"pad":"${'x'.repeat(263_000)}","id":"item_a2"}`
     assert.equal(vetoes(feed({ ...script, responseBody: rows })), true, 'oversized JSON')
+  })
+  test('a cut document or binary download names only what was read', () => {
+    const html = { 'content-type': 'text/html', 'x-kovo-truncated': '1' }
+    const cut = (id: string) => feed({ responseHeaders: html, responseBody: `<p>${id}` })
+    assert.equal(vetoes(cut('item_b9')), false)
+    assert.equal(vetoes(cut('item_a2')), true)
+    const pdf = feed({
+      responseHeaders: { 'content-type': 'application/pdf' },
+      responseBody: '%PDF-1.7',
+      responseBinary: { bodyBase64: 'AAEC', truncated: true },
+    })
+    assert.equal(vetoOf(pdf)?.linksTruncated, false)
+    assert.equal(vetoes(pdf), false)
   })
 })
 
@@ -215,34 +241,35 @@ describe('FP-34: 304 revalidation', () => {
     const elsewhere = denied({ pathAndQuery: '/api/items/item_b9', ...at(4, 6) })
     assert.equal(inherits(ok(), elsewhere, notModified()), true, 'another target')
   })
-  test('a same-target exchange concurrent with or unordered against the 304 leaves it blind', () => {
-    assert.equal(inherits(ok(), denied(at(4, 6)), notModified()), false, 'concurrent 403')
-    const otherJar = denied({ ...at(4, 6), requestHeaders: { cookie: 'sid=owner-a' } })
-    assert.equal(inherits(ok(), otherJar, notModified()), false, 'concurrent, another jar')
-    const write = denied({ ...at(4, 6), method: 'PUT', status: 200 })
-    assert.equal(inherits(ok(), write, notModified()), false, 'concurrent write')
-    assert.equal(inherits(ok(), denied({}), notModified()), false, 'unstamped 403')
+  test('an overlapping or unstamped same-target exchange does not blind a matched 304', () => {
+    for (const [name, over] of Object.entries({
+      denied: at(4, 6),
+      'another jar': { ...at(4, 6), requestHeaders: { cookie: 'sid=owner-a' } },
+      write: { ...at(4, 6), method: 'PUT', status: 200 },
+      head: { ...at(4, 6), method: 'HEAD', status: 200, responseBody: '' },
+      unstamped: {},
+    } satisfies Record<string, Partial<Raw>>))
+      assert.equal(inherits(ok(), denied(over), notModified()), true, name)
+  })
+  test('a settled later 200 with another validator leaves the 304 blind', () => {
+    const newer = (etag: string) =>
+      ok({ exchangeId: 'nw', seq: 2, ...at(3, 4), responseHeaders: { ...JSON_CT, etag } })
+    assert.equal(inherits(ok(), newer('"v2"'), notModified()), false)
+    assert.equal(inherits(ok(), newer('"v1"'), notModified()), true)
+  })
+  test('another jar, method or target is never the issuer', () => {
+    for (const over of [
+      { requestHeaders: { cookie: 'sid=owner-a' } },
+      { method: 'PUT' },
+      { pathAndQuery: '/api/items/item_b9' },
+      { status: 206 },
+    ])
+      assert.equal(inherits(ok(over), notModified()), false, JSON.stringify(over))
   })
   test('a malformed stamp orders nothing', () => {
     assert.equal(inherits(ok(at(2, 1)), notModified()), false)
     assert.equal(inherits(ok(), notModified(at(8, 5))), false)
     assert.equal(inherits(ok(at(2, 1)), notModified(at(8, 5))), false, 'both malformed')
-  })
-  test('an identical concurrent read does not confound; any other concurrent read does', () => {
-    const twin = (over: Partial<Raw> = {}) => ok({ exchangeId: 'tw', seq: 2, ...at(4, 6), ...over })
-    assert.equal(inherits(ok(), twin(), notModified()), true)
-    const malformed = twin({ ...at(6, 4) })
-    assert.equal(inherits(ok(), malformed, notModified()), true, 'same body, malformed stamp')
-    for (const [name, over] of Object.entries({
-      body: { responseBody: '{"id":"item_a2","owner":"tenant-b"}' },
-      validator: { responseHeaders: { ...JSON_CT, etag: '"v2"' } },
-      jar: { requestHeaders: { cookie: 'sid=owner-a' } },
-      selection: { requestHeaders: { ...COOKIE, 'x-org': 'org-b' } },
-      status: { status: 206 },
-      cut: { responseHeaders: { ...JSON_CT, etag: '"v1"', 'x-kovo-truncated': '1' } },
-      write: { method: 'PUT' },
-    } satisfies Record<string, Partial<Raw>>))
-      assert.equal(inherits(ok(), twin(over), notModified()), false, name)
   })
   test('weak comparison matches one quoted tag; a mismatched or malformed tag stays blind', () => {
     const tagged = (issued: string, asked: string, echoed: string | null) =>
@@ -264,7 +291,7 @@ describe('FP-34: 304 revalidation', () => {
     ] as const)
       assert.equal(tagged(issued, asked, echoed), false, `${issued} ${asked} ${echoed}`)
   })
-  test('headers that steer caches may differ; a selecting or `Vary`-named one may not', () => {
+  test('no other request header is compared: the origin matched the validator for this very request', () => {
     const repeat = (extra: Record<string, string>, vary?: string) => {
       const headers = { etag: '"v1"', ...(vary ? { vary } : {}) }
       return inherits(
@@ -275,15 +302,22 @@ describe('FP-34: 304 revalidation', () => {
         }),
       )
     }
-    const referer = { referer: 'http://app.test/items' }
-    assert.equal(repeat({ 'cache-control': 'max-age=0', pragma: 'no-cache', ...referer }), true)
-    for (const name of ['x-org', 'accept', 'accept-language', 'accept-encoding', 'origin'])
-      assert.equal(repeat({ [name]: 'x' }), false, name)
-    assert.equal(repeat(referer, 'Accept, Referer'), false, 'named in Vary')
-    assert.equal(repeat({ 'user-agent': 'x' }, 'User-Agent'), false, 'named in Vary')
-    assert.equal(repeat(referer, 'Accept'), true)
-    assert.equal(repeat({}, 'accept, *'), true, 'the origin itself answered the 304')
-    assert.equal(repeat({ 'x-org': 'org-a' }, '*'), false)
+    for (const name of [
+      'cache-control',
+      'referer',
+      'x-csrf-token',
+      'sec-fetch-mode',
+      'priority',
+      'idempotency-key',
+      'accept',
+      'accept-encoding',
+      'user-agent',
+    ]) {
+      assert.equal(repeat({ [name]: 'x' }), true, name)
+      assert.equal(repeat({ [name]: 'x' }, name), true, `${name} named in Vary`)
+    }
+    assert.equal(repeat({}, 'accept, *'), true)
+    assert.equal(repeat({ authorization: 'Bearer x' }), false, 'another credential')
   })
 })
 
@@ -439,14 +473,26 @@ describe('real findings beside ordinary traffic: an anonymous private read', () 
     const names = `<html>${icon}<a href="/api/items/n2048">note</a></html>`
     assert.equal(beside(page('text/html', '/', names)), false)
   })
-  test('a script bundle over 1 MiB, but not an unread page of that size', () => {
+  test('a script bundle or a page over 1 MiB', () => {
     assert.equal(beside(page('text/javascript', '/assets/app.js', `var a="${PAD}"`)), true)
-    assert.equal(beside(page('text/html', '/', `<p>${PAD}</p>`)), false)
+    assert.equal(beside(page('text/html', '/docs', `<p>${PAD}</p>`)), true)
+    assert.equal(beside(page('text/html', '/docs', `<p>${PAD}</p><p>n2048</p>`)), false)
   })
-  test('a stylesheet whose numbers match the note id, but not a text page that does', () => {
-    const css = '.modal { z-index: 101; margin: 0 }'
-    assert.equal(beside(page('text/css', '/assets/app.css', css), '101'), true)
-    assert.equal(beside(page('text/plain', '/notes.txt', 'note 101'), '101'), false)
+  test('a document whose numbers, words or short codes equal the note id', () => {
+    const viewport = '<meta name=viewport content="width=device-width, initial-scale=1">'
+    for (const [type, path, body, id] of [
+      ['text/css', '/assets/app.css', '.modal { z-index: 101; margin: 0 }', '101'],
+      ['text/html', '/', `${viewport}<p>Welcome</p>`, '1'],
+      ['text/html', '/', '<h1>Welcome</h1>', 'welcome'],
+      ['text/html', '/', '<h1>Hello</h1>', 'h1'],
+      ['text/html', '/', '<a href="/api/v1/docs">API</a>', 'v1'],
+      ['text/csv', '/export.csv', 'id,title\n7,Sale 100% off\n', '100'],
+      ['text/csv', '/export.csv', 'day,total\n2027-01-02,20480\n', '20480'],
+      ['text/plain', '/robots.txt', 'User-agent: *\nCrawl-delay: 1\n', '1'],
+      ['application/xml', '/sitemap.xml', '<url><priority>1</priority></url>', '1'],
+      ['image/svg+xml', '/logo.svg', '<svg width="24"><path d="M1 2"/></svg>', '24'],
+    ] as const)
+      assert.equal(beside(page(type, path, body), id), true, `${type} ${id}`)
   })
   test('an owner write answered 408 before the cross-tenant 404', () => {
     const withPatch = (status: number): boolean => {
@@ -509,17 +555,49 @@ describe('real findings beside ordinary traffic: a collection birth and a polled
     assert.equal(born(weak, unchanged(weak)), true)
     assert.equal(born(weak, unchanged({ etag: 'W/"v2"' })), false, 'a blind 304 still rejects')
   })
-  test('a repeat that adds cache-control, or changes the referer', () => {
+  test('a repeat that adds or changes a request header', () => {
     const tag = { etag: '"v1"' }
-    assert.equal(born(tag, unchanged(tag, { 'cache-control': 'max-age=0' })), true)
-    assert.equal(born(tag, unchanged(tag, { referer: 'https://app-a.example.test/x' })), true)
+    for (const name of ['cache-control', 'referer', 'x-csrf-token', 'accept-encoding'])
+      assert.equal(born(tag, unchanged(tag, { [name]: 'x' })), true, name)
   })
-  test('an overlapping identical read served the same body', () => {
+  test('any read of the same list that overlaps the 304', () => {
     const tag = { etag: '"v1"' }
-    const twin = { responseHeaders: LIST, ...stamps(21, 24) }
-    assert.equal(born(tag, twin, { ...unchanged(tag), ...stamps(22, 25) }), true)
-    const other = { ...twin, responseBody: '{"labels":[8],"more":false}' }
-    assert.equal(born(tag, other, { ...unchanged(tag), ...stamps(22, 25) }), false)
+    const over = stamps(21, 24)
+    const peer = pin.request.ledger.find(
+      x =>
+        x.actorPersona &&
+        x.actorPersona !==
+          pin.request.ledger.find(y => y.exchangeId === 'proberServed')!.actorPersona,
+    )!
+    const anon = { actorPersona: null, requestHeaders: {}, attestedAuthHeaders: [] }
+    for (const [name, read] of Object.entries({
+      'the same body': { responseHeaders: LIST },
+      'another 304': unchanged(tag),
+      'another user': {
+        ...peer,
+        exchangeId: 'poll0',
+        method: 'GET',
+        requestBody: undefined,
+        requestJson: undefined,
+        pathAndQuery: '/api/labels',
+        status: 200,
+        responseHeaders: JSON_CT,
+        responseJson: undefined,
+        responseBody: '{"labels":[],"more":false}',
+      },
+      'an anonymous 401': {
+        ...anon,
+        wireAuthCustody: undefined,
+        status: 401,
+        responseBody: '{"error":"x"}',
+      },
+      HEAD: { method: 'HEAD', responseBody: '' },
+    } as Record<string, Partial<Raw>>))
+      assert.equal(
+        born(tag, { ...read, ...over }, { ...unchanged(tag), ...stamps(22, 25) }),
+        true,
+        name,
+      )
   })
   test('`Vary: *`', () => {
     const star = { etag: '"v1"', vary: '*' }
