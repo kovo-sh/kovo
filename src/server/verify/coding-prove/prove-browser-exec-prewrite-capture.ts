@@ -18,8 +18,8 @@ import {
   type PrewriteTwinSet,
   type RenderSweepBudget,
   type RenderSweepHost,
-  type TwinCaptureKind,
 } from './prove-browser-render-sweep.ts'
+import type { TwinCaptureKind } from './prove-browser-twin-capture-room.ts'
 import type { BrowserExecNonceMintRecord, RoundState } from './prove-round-state.ts'
 
 export const sweepHostOf = (
@@ -42,6 +42,8 @@ interface CapturedTwins {
   readonly kind: 'captured'
   readonly before: CapturedBefore
   readonly prewrite: RoundPrewriteTwins
+  /** What this capture rendered on the round's own state; `null`: a harmless pass rendered it on another fork. */
+  readonly own: PrewriteTwinSet | null
 }
 
 /** A round's pre-write capture: still rendering (`done` never rejects), or its twins. */
@@ -137,7 +139,8 @@ async function captureTwinsBeforeWrite(
     held = prewriteTwinsByRound.get(state)
   }
   const sibling = held === undefined ? siblingTwinsOf(state) : null
-  if (sibling !== null) held = { kind: 'captured', before: 'harmless_sibling', prewrite: sibling }
+  if (sibling !== null)
+    held = { kind: 'captured', before: 'harmless_sibling', prewrite: sibling, own: null }
   if (held?.before === 'planting_write' || held?.before === before) return
   const sweep = sweepOf()
   // No browser: no twin to capture (the settlement sweep is unavailable too and settles the manual path).
@@ -148,7 +151,8 @@ async function captureTwinsBeforeWrite(
   try {
     const budget = wallBoundedBudget(sweep.budget, state.clock.runtime)
     const host = sweepHostOf(state, { ...sweep, budget }, mint)
-    twins = await capturePrewriteTwins(host, hop.persona, decoded.operationKey, kind)
+    const earlier = held?.prewrite.nonce === mint.nonce ? held.own : null
+    twins = await capturePrewriteTwins(host, hop.persona, decoded.operationKey, kind, earlier)
   } finally {
     const next = twins === null ? held : capturedOver(held, before, { nonce: mint.nonce, twins })
     if (next === undefined) prewriteTwinsByRound.delete(state)
@@ -166,5 +170,5 @@ function capturedOver(
   const { nonce, twins } = prewrite
   const same = earlier !== undefined && earlier.prewrite.nonce === nonce
   const merged = same ? twins.over(earlier.prewrite.twins) : twins
-  return { kind: 'captured', before, prewrite: { nonce, twins: merged } }
+  return { kind: 'captured', before, prewrite: { nonce, twins: merged }, own: twins }
 }
