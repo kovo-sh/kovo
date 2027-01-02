@@ -34,7 +34,11 @@ function twoRuns(t: TestContext) {
       launches += 1
       let at = 'about:blank'
       const cookie = {
-        ...{ name: 'sid', value: `sess_renewed_${launches}_5678`, domain: 'app.northstar.localhost' },
+        ...{
+          name: 'sid',
+          value: `sess_renewed_${launches}_5678`,
+          domain: 'app.northstar.localhost',
+        },
         ...{ path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const },
       }
       return asAuthBrowserDriver({
@@ -72,7 +76,11 @@ function twoRuns(t: TestContext) {
     ...{ ...stored, older, newer, eventsOf },
     start: () => manager.startRunRefreshers(store, newer, projectId, [personaId]),
     renew: () =>
-      manager.sessions.refresh('alice', expiredAt(manager.sessions.generation('alice', newer)), newer),
+      manager.sessions.refresh(
+        'alice',
+        expiredAt(manager.sessions.generation('alice', newer)),
+        newer,
+      ),
     session: () => manager.sessions.session('alice', newer),
     revocations: () => personaRevocationEpoch(newer, personaId),
     launches: () => launches,
@@ -105,7 +113,11 @@ test('renewals held back by the write of another run never close the account, an
   // After a renewal that worked, the next time it is held back is told again.
   lab.later(60_000)
   lab.write(lab.newer, '/settings')
-  assert.equal(await lab.renew(), 'paced', 'the renewed session was refused before it was ever served')
+  assert.equal(
+    await lab.renew(),
+    'paced',
+    'the renewed session was refused before it was ever served',
+  )
   lab.later(PAUSE_MS)
   assert.equal(await lab.renew(), 'failed')
   assert.equal(lab.eventsOf('persona.refresh_failed').length, 2)
@@ -122,7 +134,8 @@ test('a run whose first sign-in is held back ends with the same sentence, and op
   assert.equal(lab.launches(), 0)
   assert.equal(lab.session(), null)
   const ended = lab.eventsOf('timeline.step_ended').at(-1)?.detail as
-    { outcome?: { error?: unknown } } | undefined
+    | { outcome?: { error?: unknown } }
+    | undefined
   assert.deepEqual(ended?.outcome?.error, {
     ...{ name: 'PersonaAuthError', code: 'AUTH_FAILED', message: WORDS },
   })

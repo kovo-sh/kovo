@@ -68,6 +68,7 @@ const LISTED: readonly string[] = [
   'SeedRecipeDriftError',
   'SessionExecFaultError',
   'SwarmRunFailedError',
+  'TarReject',
   'TransportConfigError',
   'TurnOverBudgetError',
   'V9BrokerPolicyRejection',
