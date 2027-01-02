@@ -446,6 +446,79 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     r.assertClean()
   })
 
+  const startsAndStops = (r: ReturnType<typeof macRig>) =>
+    r.linesOf('limactl').filter(l => /^(start|stop)/.test(l))
+  const [START, STOP, FORCE] = [`start --tty=false ${VM}`, `stop ${VM}`, `stop --force ${VM}`]
+  /** Passes, and from then on the Docker of the VM hangs: in the last clean-up. */
+  const HANGS_AT_END = suite(`test('x', () => { sh('touch "$HOME/../docker-hangs"') })`)
+
+  test('rule 12: a clean-up that hangs ends with the limit: the VM is stopped, then the lease is over', async t => {
+    const r = macRig(t, { [A]: HANGS_AT_END })
+    const lane = r.lane('landing')
+    await until(t, () => r.linesOf('docker-hung').length === 1)
+    assert.equal(r.leases().length, 1)
+    r.passLimit()
+    const end = await lane.end
+    assert.deepEqual([end.status, end.onLinux], [0, 0], end.stderr)
+    assert.match(end.group[0]!, / passed=1 /)
+    assert.match(
+      end.stderr,
+      /the lease of mac-a ends: the Mac is done with the VM, stopped by force/,
+    )
+    assert.deepEqual(startsAndStops(r), [START, FORCE])
+    assert.equal(r.read('vm-state').trim(), 'Stopped')
+    assert.deepEqual(r.leases(), [])
+  })
+
+  test('rule 12: a start that hangs ends with the limit: every suite goes to Linux, and the VM is stopped', async t => {
+    const r = macRig(t, { [A]: PASSES, [B]: FAILS })
+    r.set('docker-hangs')
+    const lane = r.lane('landing')
+    await until(t, () => r.linesOf('docker-hung').length === 1)
+    r.passLimit()
+    const end = await lane.end
+    assert.deepEqual([end.status, end.onLinux], [0, 2], end.stderr)
+    assert.match(end.group[0]!, /not_used: the VM did not start in time$/)
+    assert.doesNotMatch(end.stderr, /CROSS_HOST_RETRY/, 'the Mac is no first machine')
+    assert.match(
+      end.stderr,
+      /the lease of mac-a ends: the Mac is done with the VM, stopped by force/,
+    )
+    assert.deepEqual(startsAndStops(r), [START, FORCE])
+    assert.equal(r.read('vm-state').trim(), 'Stopped')
+    assert.deepEqual(r.leases(), [])
+  })
+
+  test('rule 12: a hold that hangs on a Mac out of reach stops no VM of the next group, which starts clean', async t => {
+    const r = macRig(t, { [A]: HANGS_AT_END })
+    const lane = r.lane('landing')
+    await until(t, () => r.linesOf('docker-hung').length === 1)
+    writeFileSync(r.at('containers/old'), '')
+    r.set('mac-gone')
+    r.passLimit()
+    const end = await lane.end
+    assert.deepEqual([end.status, end.onLinux], [0, 0], end.stderr)
+    assert.match(
+      end.stderr,
+      /the lease of mac-a ends: the Mac cannot be reached \(ssh: connect to host/,
+    )
+    assert.deepEqual(r.leases(), [])
+    assert.equal(r.read('vm-state').trim(), 'Running', 'the hold still hangs there')
+    r.unset('mac-gone')
+    r.unset('docker-hangs')
+    // Long enough for the old hold to go on, now that its command ended with the VM.
+    r.change({
+      [A]: suite(`test('x', () => { sh('docker ps --all >"$HOME/found"; sleep 1') })`),
+    })
+    const next = await r.lane('landing').end
+    assert.deepEqual([next.status, next.onLinux], [0, 0], next.stderr)
+    assert.match(next.group[0]!, / passed=1 /)
+    assert.equal(r.read('vm/found'), '')
+    assert.match(next.stderr, /the lease of mac-a ends: the Mac is done with the VM$/m)
+    assert.deepEqual(startsAndStops(r), [START, STOP, START, STOP])
+    r.assertClean()
+  })
+
   test('rule 10: a VM without the pinned Node runs nothing', async t => {
     const r = macRig(t, { [A]: PASSES, 'mise.toml': '[tools]\nnode = "1.2.3"\n' })
     writeFileSync(r.at('vm-bin/node'), '#!/bin/sh\necho v26.0.0\n', { mode: 0o755 })

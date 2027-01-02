@@ -11,11 +11,11 @@
  *
  * Which Macs: those with `dockerVm` in the compute pool (pool-registry.mts); none of them, and nothing here starts. A landing
  * takes none that is `gateDisabled`. The group has its Mac to itself (pool-scheduler `alone`) under one lease, renewed while
- * it runs and given back once the VM is clean and stopped (mac-docker-vm.mts). When none is free, the group waits up to
- * MAC_GROUP_WAIT_MS for the next one that is given back, and not at all when every Mac is gone (mac-docker-wait.mts). The
- * suites' runners wait with it: their own time starts on the machine that runs them. A released Mac goes to a landing
- * before a pre-queue check, and a landing goes first as on the workers: while one of its suites stands
- * (docker-landing-stand.mts), the lane stops a pre-queue check, this process included.
+ * it runs and given back once the VM is stopped or the Mac cannot be reached (mac-docker-vm.mts); the log says which. When
+ * none is free, the group waits up to MAC_GROUP_WAIT_MS for the next one that is given back, and not at all when every Mac
+ * is gone (mac-docker-wait.mts). The suites' runners wait with it: their own time starts on the machine that runs them. A
+ * released Mac goes to a landing before a pre-queue check, and a landing goes first as on the workers: while one of its
+ * suites stands (docker-landing-stand.mts), the lane stops a pre-queue check, this process included.
  *
  *   node scripts/lib/mac-docker-group.mts --lane <landing|pre-queue> --repo <dir> --base <sha> --tip <sha> --answers <dir> <suite>...
  *   node scripts/lib/mac-docker-group.mts --try <node> [--vm <name>] [<suite>...]
@@ -153,7 +153,8 @@ async function runGroup(g: Group): Promise<void> {
       if (!g.stop.aborted) toLinux()
       return `not_used: ${quoteUntrustedLines(why)}`
     } finally {
-      await vm.close()
+      const how = quoteUntrustedLines(await vm.close()).trimEnd()
+      say(`mac-docker-group: the lease of ${name} ends: ${how}`)
     }
   }
   const end = await holdShardLease(pick.leaseId, work, say)
