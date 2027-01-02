@@ -454,6 +454,9 @@ export class LabRunner extends LabRunnerBase {
         resolver: wire.resolver,
         networkIdentity: wire.networkIdentity,
         ...(entrypointArg ? { entrypoint: entrypointArg } : {}),
+        ...(service.workingDir !== undefined ? { workingDir: service.workingDir } : {}),
+        ...(service.hostname !== undefined ? { hostname: service.hostname } : {}),
+        ...(service.init !== undefined ? { init: service.init } : {}),
       }
       const runArgs = buildLabContainerRunArgs(runInput)
 
