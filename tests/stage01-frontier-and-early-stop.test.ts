@@ -34,7 +34,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/swarm-run-ledger.ts'
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { redirectOnlyOps } from './helpers/open-rows.ts'
@@ -257,7 +257,7 @@ describe('4. the named frontier and the declared parameters', () => {
     ])
     s.send('POST /gate', 303, { location: '/orders' })
     const { frontier } = s.push([], [])
-    const named = rootOpenWorkOf(s.adapter.tally(), [], [])
+    const named = rootOpenWorkOf(s.adapter.tally(), [], [], NO_PROVES)
     assert.deepEqual([...named.unsent_mutating_ops.keys()], ['PUT /orders/:id'])
     assert.deepEqual(frontier.unprovedRedirectOps, ['POST /gate'])
     assert.deepEqual([...named.unplaced_graphql_ops.keys()], ['query me (schema.graphql:4)'])

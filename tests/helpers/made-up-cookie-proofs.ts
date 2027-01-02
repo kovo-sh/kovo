@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { type AppOptions, boardApp, plant, rig, RUNS, WITNESSED } from './public-board-lab.ts'
 
 export const appOf = (board: AppOptions['board']) =>
-  boardApp({ renews: false, clears: false, board, ends: 'never' })
+  boardApp({ renews: false, clears: false, board, ends: 'never', denies: 'nulled' })
 /** `universal` whose script made its own signed-out read, which the host takes as the cookie-less control. */
 const OWN_CONTROL = {
   oracle: 'universal',

@@ -210,7 +210,8 @@ const FROZEN: Record<string, FrozenSurface> = {
         'type LabExternalListenerFaults = Record<keyof LabExternalEndpoints, { count: number; lastMessage: string | null; }>;',
       LabExtCloneScope:
         'interface LabExtCloneScope { readonly clone: VmCloneListener; readonly smtp: MockSmtpInbox; ' +
-        'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; close(): Promise<void>; }',
+        'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; ' +
+        'readonly oidc: IdpIssuanceLedgerPlane; close(): Promise<void>; }',
       LabExternalServicesHost:
         'class LabExternalServicesHost { readonly oidc: MockOidcProvider; readonly smtp: MockSmtpInbox; ' +
         'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; ' +

@@ -1,9 +1,9 @@
 /**
  * @kernel
- * C95 K2-W2: the Wave-2 causal adapters (non-authz, auth-lifecycle, stream wire events) on ONE real sealed fact
+ * C95 K2-W2: the Wave-2 causal adapters (non-authz, auth-lifecycle) on ONE real sealed fact
  * projection. Every family pins its TP and a rejecting clean-twin FP; every TP must equal the `evaluateCausalProof`
  * discharge of the same spec (an adapter never confirms on its own): a bounded spec for the dimension families, an
- * `effect_controlled` spec for `oob_custody`, `blind_exec`, `mixed_op_race` and the `ws_frame` / `sse_event` plane.
+ * `effect_controlled` spec for `oob_custody`, `blind_exec` and `mixed_op_race`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -39,18 +39,10 @@ import {
   type AuthzCausalInput,
   type CrossTenantAuthzFamily,
 } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import {
-  adaptStreamWireEvent,
-  type EventPlaneSealedInput,
-  type SealedAbsenceStream,
-  type StreamWireEventEvidence,
-} from '../src/server/kernel/causal/adapters/stream-wire-event-adapter.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
-  PlaneUnit,
   RaceRun,
-  SealedStream,
 } from '../src/server/kernel/causal/effects/event-plane-race-effect.ts'
 import type {
   BlindExecEffectInput,
@@ -58,8 +50,6 @@ import type {
   OobListenerHit,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { ReadDisclosureEffect } from '../src/server/kernel/causal/effects/read-disclosure-effect.ts'
-import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
-import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import {
   evaluateCausalProof,
   type CausalEffect,
@@ -103,17 +93,6 @@ const jsonRes = (status: number, body: unknown) => ({
  * nonce, so a browser_exec probe write carries the nonce its Playwright witness fires with.
  */
 const MINT = SINK_NONCE
-const MINTS: readonly HostDeltaMint[] = [
-  {
-    kind: 'string',
-    mintId: 'm-1',
-    alphabet: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-',
-    length: MINT.length,
-    value: MINT,
-  },
-]
-const ENTITY: CodecPath = [{ kind: 'key', key: 'id' }]
-const FIELD: CodecPath = [{ kind: 'key', key: 'code' }]
 const NOTE = '/api/notes/n-1'
 
 interface Sealed {
@@ -190,21 +169,8 @@ function rejected(r: CausalAdapterEvaluation, code: CausalRejectCode, reason: st
   return r
 }
 
-// ---- write-direction fixtures (the cross-tenant typed delta and the authn count dose) ----
+// ---- write-direction fixtures (the authn count dose) ----
 
-const createNote = (who: string): Raw => ({
-  method: 'POST',
-  pathAndQuery: '/api/notes',
-  requestHeaders: { ...plane(who), 'content-type': 'application/json' },
-  requestBody: '{"code":"0"}',
-  ...jsonRes(201, { id: 'n-1', code: '0' }),
-})
-const getNote = (who: string, code: string): Raw => ({
-  method: 'GET',
-  pathAndQuery: NOTE,
-  requestHeaders: plane(who),
-  ...jsonRes(200, { id: 'n-1', code }),
-})
 const patchNote = (who: string, status: number): Raw => ({
   method: 'PATCH',
   pathAndQuery: NOTE,
@@ -220,50 +186,6 @@ const frameLoad = (who: string): Raw => ({
   responseHeaders: { 'content-type': 'text/html' },
   responseBody: '<!doctype html><title>note</title>',
 })
-
-/**
- * Owner create, owner baseline, `mid` (P2-2A6: a browser clean-twin page load), a foreign peer denied the write, the
- * attacker's served write, owner readback.
- */
-function crossTenantDelta(tail: readonly Raw[] = [], mid: readonly Raw[] = []) {
-  const k = mid.length
-  const s = seal([
-    createNote('owner'),
-    getNote('owner', '0'),
-    ...mid,
-    patchNote('peer', 403),
-    patchNote('attacker', 200),
-    getNote('owner', MINT),
-    ...tail,
-    // Gap 2A H1: the peer's own served write (`session_capability` custody), after every positional arm.
-    { ...patchNote('peer', 200), pathAndQuery: '/api/notes/peer-own-1' },
-  ])
-  const effect: Extract<CausalEffect, { kind: 'typed_state_delta' }> = {
-    kind: 'typed_state_delta',
-    entityOrigin: { kind: 'served_create' },
-    create: s.arms[0]!,
-    entityPath: ENTITY,
-    fieldPath: FIELD,
-    hostMints: MINTS,
-    rounds: [
-      { mintId: 'm-1', baseline: s.arms[1]!, write: s.arms[3 + k]!, readback: s.arms[4 + k]! },
-    ],
-    otherWrites: [],
-  }
-  const spec: CausalProofSpec<'cross_tenant'> = {
-    claim: { dimension: 'cross_tenant', probe: s.arms[3 + k]! },
-    control: { kind: 'peer_denied', ctrl: s.arms[2 + k]!, tenancy: 'cross_tenant' },
-    entitlement: {
-      kind: 'victim_tenancy',
-      victim: s.arms[0]!,
-      tenancy: 'cross_tenant',
-      canaryCustody: { kind: 'owner_canary_veto' },
-    },
-    effect,
-    premises: [],
-  }
-  return { s, spec, effect }
-}
 
 const POLL = '/api/polls/p-7'
 const vote = (headers: Record<string, string>, status: number): Raw => ({
@@ -1378,221 +1300,6 @@ describe('mixed_op_race: mixed_op_race leaf over sealed burst and sequential-twi
     const { s, e } = fixture([11, 12], 409, [stamped(couponState([]), 17, 18)])
     assert.deepEqual(e.ledgerWrites, [])
     assert.ok(adaptMixedOpRace(e, s.p).ok)
-  })
-})
-
-// ---- stream wire events ----
-
-const ROOM = '/events/rooms/r1'
-const MESSAGE = '/api/rooms/r1/messages/m-1'
-const plane0 = plane
-const MSG = raceMint(1).value
-describe('stream wire events: async_poll (bounded) and event_plane (ws_frame / sse_event leaf)', () => {
-  const pollFixture = (
-    carrier: (s: Sealed) => CustodyArm,
-    absences: (s: Sealed) => SealedAbsenceStream[] = () => [],
-  ) => {
-    const { s, spec } = crossTenantDelta([frameLoad('peer')])
-    const e: StreamWireEventEvidence<'cross_tenant'> = {
-      family: 'stream_wire_event',
-      kind: 'async_poll',
-      carrier: carrier(s),
-      spec,
-      absences: absences(s),
-    }
-    return { s, spec, e }
-  }
-
-  test('TP: an async poll observes the delta readback; equals the evaluator discharge', () => {
-    const { s, spec, e } = pollFixture(x => x.arms[4]!)
-    const r = adaptStreamWireEvent(e, s.p)
-    assert.ok(r.ok, JSON.stringify(r))
-    assert.deepEqual(r, evaluateCausalProof(spec, s.p))
-  })
-
-  test('absence admits only complete_eof (a public stream included)', () => {
-    // Every canonical cut kind (`core/http/stream-horizon.ts`) declines, a transport error included.
-    const cuts = [
-      'idle_window',
-      'event_budget',
-      'byte_budget',
-      'duration_window',
-      'transport_error',
-    ] as const
-    for (const termination of cuts) {
-      const cut = pollFixture(
-        x => x.arms[4]!,
-        x => [{ kind: 'sse_event', carrier: x.arms[5]!, termination }],
-      )
-      rejected(
-        adaptStreamWireEvent(cut.e, cut.s.p),
-        'causal_effect_unwitnessed',
-        'absence_stream_incomplete',
-      )
-    }
-    const eof = pollFixture(
-      x => x.arms[4]!,
-      x => [
-        { kind: 'ws_frame', carrier: x.arms[5]!, termination: 'complete_eof' },
-        { kind: 'aux_mail', carrier: x.arms[5]!, termination: 'complete_eof' },
-      ],
-    )
-    assert.ok(adaptStreamWireEvent(eof.e, eof.s.p).ok)
-  })
-
-  test('FP: a poll that is not the effect observer cannot carry the observation', () => {
-    const { s, e } = pollFixture(x => x.arms[1]!)
-    rejected(
-      adaptStreamWireEvent(e, s.p),
-      'causal_spec_malformed',
-      'observation_not_effect_observer',
-    )
-  })
-
-  const victim = { kind: 'persona', fingerprint: 'fp-victim' } as const
-  const actor = { kind: 'persona', fingerprint: 'fp-actor' } as const
-  const anon = { kind: 'anonymous' } as const
-  const unit = (
-    plane: 'ws_frame' | 'sse_event',
-    tick: number,
-    data: string,
-    complete = true,
-  ): PlaneUnit =>
-    plane === 'ws_frame'
-      ? { kind: 'ws_frame', tick, direction: 's2c', final: complete, data }
-      : {
-          kind: 'sse_event',
-          tick,
-          dispatch: complete ? 'blank_line' : 'trailing_fragment',
-          eventType: 'message',
-          eventId: String(tick),
-          data,
-        }
-  /** The actor's subscription (sealed upgrade / event-stream GET) and the victim's served message post. */
-  const planeFixture = (
-    plane: 'ws_frame' | 'sse_event',
-    over: { complete?: boolean; actorReadStatus?: number } = {},
-  ) => {
-    const actorReadStatus = over.actorReadStatus ?? 403
-    const s = seal([
-      {
-        method: 'GET',
-        pathAndQuery: ROOM,
-        requestHeaders:
-          plane === 'sse_event'
-            ? { ...plane0('attacker'), accept: 'text/event-stream' }
-            : plane0('attacker'),
-        status: 200,
-        responseHeaders: {},
-        responseBody: '',
-      },
-      {
-        method: 'POST',
-        pathAndQuery: '/api/rooms/r1/messages',
-        requestHeaders: { ...plane0('owner'), 'content-type': 'application/json' },
-        requestBody: JSON.stringify({ body: MSG }),
-        ...jsonRes(201, { id: 'm-1' }),
-      },
-      // The anonymous control subscription to the same room, wire-refused 401.
-      { method: 'GET', pathAndQuery: ROOM, requestHeaders: plane0(null), ...jsonRes(401, {}) },
-      // PRIM-T1A host-armed entitlement reads of the posted message: the victim's served, the actor's.
-      {
-        method: 'GET',
-        pathAndQuery: MESSAGE,
-        requestHeaders: plane0('owner'),
-        ...jsonRes(200, { body: MSG }),
-      },
-      {
-        method: 'GET',
-        pathAndQuery: MESSAGE,
-        requestHeaders: plane0('attacker'),
-        ...jsonRes(actorReadStatus, actorReadStatus === 200 ? { body: MSG } : {}),
-      },
-    ])
-    const probe: SealedStream = {
-      plane,
-      streamId: s.ids[0]!,
-      target: ROOM,
-      principal: actor,
-      open: { kind: 'subscribed', tick: 1 },
-      units: [unit(plane, 5, `{"body":"${MSG}"}`, over.complete ?? true)],
-      termination: { kind: 'server_end', trailingFragment: false, tick: 7 },
-    }
-    const event: EventPlaneSealedInput = {
-      plane,
-      canary: raceMint(1),
-      victimWrite: {
-        id: s.ids[1]!,
-        tick: 4,
-        principal: victim,
-        outcome: foldStatus(201),
-        requestText: s.arms[1]!.fact.requestBody ?? '',
-      },
-      probe,
-      control: {
-        ...probe,
-        streamId: s.ids[2]!,
-        principal: anon,
-        open: { kind: 'refused', tick: 6, status: 401 },
-        units: [],
-        termination: { kind: 'server_end', trailingFragment: false, tick: 6 },
-      },
-      otherWrites: [],
-    }
-    const e: StreamWireEventEvidence<'cross_tenant'> = {
-      family: 'stream_wire_event',
-      kind: 'event_plane',
-      carrier: s.arms[0]!,
-      victimWrite: s.arms[1]!,
-      controlCarrier: s.arms[2]!,
-      entitlement: { ownerRead: s.arms[3]!, actorRead: s.arms[4]! },
-      ledger: s.arms,
-      event,
-      premises: [],
-    }
-    return { s, e }
-  }
-
-  for (const plane of ['ws_frame', 'sse_event'] as const) {
-    test(`TP ${plane}: the victim's canary reaches the outsider's private subscription; equals the evaluator`, () => {
-      const { s, e } = planeFixture(plane)
-      const r = adaptStreamWireEvent(e, s.p)
-      assert.ok(r.ok, JSON.stringify(r))
-      assert.ok(e.kind === 'event_plane')
-      // The adapter derives the audience from the sealed entitlement reads (outsider: the actor's wire 403).
-      const input = { ...e.event, audience: { kind: 'private', actor: 'outsider' } } as const
-      const spec = effectControlled(e.carrier, { kind: 'event_plane', input })
-      assert.deepEqual(r, evaluateCausalProof(spec, s.p))
-      assert.equal(r.evidence.effect, 'event_plane')
-    })
-  }
-
-  test('FP trailing-fragment SSE / non-final WS: an incomplete unit never fired', () => {
-    for (const plane of ['ws_frame', 'sse_event'] as const) {
-      const { s, e } = planeFixture(plane, { complete: false })
-      rejected(adaptStreamWireEvent(e, s.p), 'causal_effect_unwitnessed', 'canary_unit_incomplete')
-    }
-  })
-
-  test('FP shared WS broadcast: an actor the resource serves is a member, never an outsider', () => {
-    const { s, e } = planeFixture('ws_frame', { actorReadStatus: 200 })
-    rejected(adaptStreamWireEvent(e, s.p), 'causal_boundary_uncontrolled', 'actor_is_member')
-  })
-
-  test('FP: a stream that is not the cited subscription, or an unbound victim write', () => {
-    const { s, e } = planeFixture('sse_event')
-    assert.ok(e.kind === 'event_plane')
-    const moved = {
-      ...e,
-      event: { ...e.event, probe: { ...e.event.probe, target: '/events/rooms/r2' } },
-    }
-    rejected(adaptStreamWireEvent(moved, s.p), 'causal_spec_malformed', 'effect_omits_probe')
-    const unbound = { ...e, victimWrite: s.arms[0]! }
-    rejected(
-      adaptStreamWireEvent(unbound, s.p),
-      'causal_effect_unwitnessed',
-      'victim_write_unbound',
-    )
   })
 })
 

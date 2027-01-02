@@ -31,6 +31,7 @@ import { cswshRoundTraffic, judgeCrossSiteCswsh } from './prove-cross-site-cswsh
 import {
   armWindows,
   buildCrossSiteClickjackingRecord,
+  judgedRequestEntries,
   readbackOf,
 } from './prove-cross-site-record-assembly.ts'
 import {
@@ -63,6 +64,7 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import type { RoundTraffic } from '../../kernel/support/browser-stack-custody.ts'
 import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 import type { BrowserCsrfRejectCode } from '../../kernel/oracles/browser-csrf.ts'
 
@@ -114,9 +116,13 @@ export type CrossSiteJudgement = KernelWitnessRelay & {
   readonly reason: string
 }
 
-/** Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order). */
+/**
+ * Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order, over each
+ * host-minted canary of the round).
+ */
 function judgeCrossSiteCsrf(
   record: CrossSiteCsrfRecord,
+  roundTraffic: RoundTraffic,
   judge: CrossSiteKernelJudge,
 ): CrossSiteJudgement {
   const { victim, twin } = record
@@ -133,22 +139,31 @@ function judgeCrossSiteCsrf(
     sameSite: 'omitted' as const,
   }
   const candidates = rode.length > 0 ? rode : [fallback]
-  const verdicts = candidates.map(sessionCookie =>
-    judge(() =>
-      evaluateBrowserCsrf({
-        targetOrigin: record.targetOrigin,
-        canaryOrigin: record.canaryOrigin,
-        custody: {
-          sealed: true,
-          browserContextId: victim.browserContextId,
-          authenticated: victim.authenticated,
-          sessionCookie,
-        },
-        beforeReadback: victim.beforeReadback,
-        crossSiteRequest: victim.crossSiteRequest,
-        afterReadback: victim.afterReadback,
-        unauthTwin: twin,
-      }),
+  const verdicts = candidates.flatMap(sessionCookie =>
+    record.scans.map(scan =>
+      judge(() =>
+        evaluateBrowserCsrf({
+          targetOrigin: record.targetOrigin,
+          canaryOrigin: record.canaryOrigin,
+          custody: {
+            sealed: true,
+            browserContextId: victim.browserContextId,
+            authenticated: victim.authenticated,
+            sessionCookie,
+          },
+          beforeReadback: scan.victimBefore,
+          crossSiteRequest: victim.crossSiteRequest,
+          afterReadback: scan.victimAfter,
+          unauthTwin: {
+            ...twin,
+            beforeReadback: scan.twinBefore,
+            afterReadback: scan.twinAfter,
+          },
+          mutationCanary: scan.canary,
+          priorTargetTokens: record.priorTargetTokens,
+          roundTraffic,
+        }),
+      ),
     ),
   )
   const verdict = verdicts.find(v => v.confirmed) ?? verdicts[0]!
@@ -245,6 +260,7 @@ function settleCswshRound(
   const judged = judgeCrossSiteCswsh(diff, hostCanariesOf(core, state), {
     judge: crossSiteJudgeOf(core, state),
     readbackOf,
+    mutationCanaries: [...new Set(state.canaries.map(c => c.plaintext))],
     windowBreach: d => crossSiteWindowBreach(state, armWindows(d)),
     roundTraffic: () =>
       cswshRoundTraffic(
@@ -280,6 +296,22 @@ function settleCswshRound(
     socketHandles: [socketHandle],
     websocketEndpoint: { socketHandle, origin: judged.targetOrigin, path, wsUrl: judged.wsUrl },
   })
+}
+
+/**
+ * Every other HTTP exchange of a `browser_csrf` round: each diff arm's judged request and its own consequences
+ * (`judgedRequestEntries`) left out, and the declared pre-click stability readback, a host-checked read in the probe arm.
+ */
+function csrfRoundTraffic(state: RoundState): RoundTraffic {
+  const diffs = roundCrossSiteDiffInputsOf(state)
+  const arms = new Set(diffs.flatMap(d => [...d.twinPages, ...d.ownerPages]))
+  const declaredReads = new Set(diffs.map(d => d.preClickStabilityReadback?.exchangeId))
+  return cswshRoundTraffic(
+    state.exchanges.filter(ex => !declaredReads.has(ex.exchangeId)),
+    [...roundCrossSitePagesOf(state), ...arms],
+    ex => exchangeHostSpanOf(ex) ?? clockSpanOf.browser_ms(state, ex.exchangeId),
+    (page, exchanges) => (arms.has(page) ? judgedRequestEntries(page, exchanges) : new Set()),
+  )
 }
 
 /** Drain the round's open cross-site pages (bounded): a late callback or redemption lands before the round is judged. */
@@ -454,7 +486,11 @@ function settleCsrfRound(
   }
   const { navigatedTarget } = entry
   const { path } = navigatedTarget
-  const judged = judgeCrossSiteCsrf(entry.record, crossSiteJudgeOf(core, state))
+  const judged = judgeCrossSiteCsrf(
+    entry.record,
+    csrfRoundTraffic(state),
+    crossSiteJudgeOf(core, state),
+  )
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)

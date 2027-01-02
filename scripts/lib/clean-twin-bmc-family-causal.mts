@@ -123,19 +123,6 @@ function requestOf(t: CausalTrace): CausalProofRequest {
           tenancy: b.peerTenancy,
         },
       }
-    if ('relaxed' in t.arms)
-      return {
-        kind: 'policy_toggle_diff',
-        toggle: {
-          enforcedBefore: id('enforced_before'),
-          toggleOff: id('toggle_off'),
-          relaxed: id('relaxed'),
-          toggleOn: id('toggle_on'),
-          enforcedAfter: id('enforced_after'),
-          otherWrites: [],
-          restore: { kind: 'closed' },
-        },
-      }
     return { kind: 'role_denied', ctrl: id('role_denied'), tenancy: b.peerTenancy }
   }
   return {
@@ -249,7 +236,6 @@ const PRIOR_GRANT = 'causal_intervening_grant:prober_identity_in_window_write'
 const PLANT_FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
 const ROLE_CONTROL_COMMITTED = 'role_control_committed_before_probe'
 const TWIN_SUPERSEDED = 'actor_scope_twin_superseded'
-const TOGGLE_EDGE = 'policy_toggle:edge_challenge_not_authz'
 
 /** The written delta's owner bracket: the arms it cites and the value it plants. */
 interface Delta {
@@ -489,16 +475,7 @@ function roleControlMiss(
       ? orderMiss(sibling, probe)
       : undenied('edge_challenge_not_authz')
   }
-  const [first, off, last] = ['enforced_before', 'toggle_off', 'enforced_after'].map(role =>
-    armOf(t, role),
-  )
-  if (!first || !off || !last) return malformed('no role control is in the round')
-  if (!before(first, off))
-    return must('toggle_off_precedes_enforced', 'the toggle round has no host order')
-  const enforced = [first, last]
-  return enforced.every(ex => ex.status === 403)
-    ? null
-    : must('policy_toggle:not_enforced', 'the policy never refused the actor')
+  return malformed('no role control is in the round')
 }
 
 function rbacTwin(
@@ -542,9 +519,6 @@ function rbacTwin(
   const denials = [...attempts, peer, twin]
   const miss = deltaMiss(delta) ?? windowMiss(delta, denials, events)
   if (miss !== null) return miss
-  const enforced = armOf(t, 'enforced_before')
-  if (enforced !== null && mediaOf(enforced) !== mediaOf(probe))
-    return must(TOGGLE_EDGE, 'an edge challenge page, not the policy, answered the enforced arms')
   if (uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, twin, probe)))
     return must(TWIN_SUPERSEDED, 'the actor was served the object after its cited refusal')
   const unsafe = denials.filter(isWrite)

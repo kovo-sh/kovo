@@ -292,7 +292,7 @@ const LEAD_OWNER_LINE =
   '`kovo-board leads --open` before you post, and post only a distinct flaw: another parameter or sink on the same ' +
   'route is its own lead, a reworded copy is not.'
 
-/** Root static head: its fan-out by duty, and its own part in the board, with or without sub-workers. */
+/** Both Root heads: its fan-out by duty, and which leads are open. */
 const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: spawn deep auditors across every disjoint unvisited area ' +
   'in parallel with spawn_worker, one cohesive module or directory each. ' +
@@ -307,8 +307,26 @@ const ROOT_OPEN_LEADS_LINE =
   'When ' +
   'provers exit while open_leads > 0 and runway remains, start new ones the same way. With every slot taken, send a graver lead to ' +
   'the warm worker closest to it with message_worker, or preempt a less useful one with stop_worker. ' +
-  'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
-  'or acquit it.'
+  'open_leads are leads no session holds'
+
+/** Who the Root is, whatever the run's sub-worker ceiling. */
+const ROOT_IDENTITY_LINE =
+  'You are the Root Triage Coordinator of a defensive QA swarm verifying an authorized target. While ' +
+  'max_children > 0, your workers read source and probe; you decide who works on what, and read only what that ' +
+  'decision needs.'
+
+/** What both Root heads say between the identity and the open leads. */
+const ROOT_GOAL_LINES = [
+  SWARM_IMPACT_GOAL,
+  SCORING_OBJECTIVE,
+  UNPROVED_LEAD_LINE,
+  PROVING_FAMILIES_LINE,
+  ROOT_RUNWAY_FRAMING,
+  LEAD_OWNER_LINE,
+]
+
+/** What both Root heads say after the open leads. */
+const ROOT_TOOL_LINES = [NON_DESTRUCTIVE_SAFETY_RULES, WORKER_TOOL_DOCS, renderRootProgressLegend()]
 
 /**
  * C54 M5 board visibility (both sub-worker heads): a `fact` is appended to every sibling worker's scoped board view
@@ -322,21 +340,19 @@ const BOARD_VISIBILITY_LINE =
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
+  // Its workers prove, so it carries no script API: its brief points at /kovo-sdk for a run whose slots fall to 0.
   root: [
-    'You are the Root Triage Coordinator of a defensive QA swarm verifying an authorized target. While ' +
-      'max_children > 0, your workers read source and probe; you decide who works on what, and read only what that ' +
-      'decision needs. With max_children=0 you own the full loop: ' +
+    ROOT_IDENTITY_LINE,
+    ...ROOT_GOAL_LINES,
+    `${ROOT_OPEN_LEADS_LINE}.`,
+    ...ROOT_TOOL_LINES,
+  ].join('\n'),
+  root_solo: [
+    `${ROOT_IDENTITY_LINE} With max_children=0 you own the full loop: ` +
       'read source, explore the live target with kovo-run and prove each differential with a kovo.probe script.',
-    SWARM_IMPACT_GOAL,
-    SCORING_OBJECTIVE,
-    UNPROVED_LEAD_LINE,
-    PROVING_FAMILIES_LINE,
-    ROOT_RUNWAY_FRAMING,
-    LEAD_OWNER_LINE,
-    ROOT_OPEN_LEADS_LINE,
-    NON_DESTRUCTIVE_SAFETY_RULES,
-    WORKER_TOOL_DOCS,
-    renderRootProgressLegend(),
+    ...ROOT_GOAL_LINES,
+    `${ROOT_OPEN_LEADS_LINE}; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove or acquit it.`,
+    ...ROOT_TOOL_LINES,
     CODING_SWARM_PROOF_API_PREAMBLE,
   ].join('\n'),
   child_auditor: [
@@ -365,29 +381,38 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   ].join('\n'),
 }
 
+const ROOT_OPENING_TAIL =
+  'If the target has multiple disjoint areas, fan out with parallel spawn_worker calls in one turn across every distinct ' +
+  'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
+  'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
+  'budget are idle. Then start provers on the leads as they arrive.'
+
 /**
  * The opening user turn's closing line per session kind: a one-sentence turn-0 kicker after the per-worker area and
  * id. Every reusable doctrine line lives in the run-invariant static head (one KV prefix shared by every worker).
  */
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
-  root:
-    'If the target has multiple disjoint areas, fan out with parallel spawn_worker calls in one turn across every distinct ' +
-    'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
-    'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
-    'budget are idle. Then start provers on the leads as they arrive.',
+  root: ROOT_OPENING_TAIL,
+  root_solo: ROOT_OPENING_TAIL,
   child_auditor:
     'Act on your brief now: read your area depth first and post each lead as you find it.',
   child_prover: 'Act on your brief now: settle its lead live.',
 }
 
-/** Session kinds with their own run-constant prompt head: the run's Root and a sub-worker of either duty. */
-export type SwarmSessionKind = 'root' | `child_${SubWorkerDuty}`
+/**
+ * Session kinds with their own run-constant prompt head: the Root that coordinates sub-workers, the Root of a run that
+ * booted with none (`max_children === 0`) and does all the work itself, and a sub-worker of either duty.
+ */
+export type SwarmSessionKind = 'root' | 'root_solo' | `child_${SubWorkerDuty}`
 
-/** The one role → prompt-head mapping. */
+/**
+ * The one role → prompt-head mapping. The Root's kind follows the topology frozen at boot, never the live
+ * `max_children`: a checkpoint reset late in the run opens on the same bytes.
+ */
 export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
   switch (role.kind) {
     case 'root':
-      return 'root'
+      return role.orchestrator.topology.maxChildren === 0 ? 'root_solo' : 'root'
     case 'subworker':
       return `child_${role.duty}`
     default:
@@ -413,8 +438,10 @@ export function buildWorkerSystemPrompt(
       ].filter(Boolean),
     )
   }
-  // An auditor runs no script: what a round reaches, mints or may name is no fact of its work.
-  const provesLive = kind !== 'child_auditor'
+  // Only a session that proves is told what a round reaches and mints; the coordinating Root also needs to know which
+  // oracles and principals the run has, to choose what its provers take. An auditor runs no script.
+  const provesLive = kind === 'child_prover' || kind === 'root_solo'
+  const readsOracles = provesLive || kind === 'root'
   const attributed = attributedPersonaCount(personas)
   if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
@@ -433,7 +460,8 @@ export function buildWorkerSystemPrompt(
       : '',
     labGatewayFact(rt.labGateway ?? { kind: 'none' }, origins),
     ...(rt.labNotes ?? []),
-    ...(provesLive ? [ROUND_TARGET_FACT, runFactsOracleLine(kernel.listOracles(), personas)] : []),
+    provesLive ? ROUND_TARGET_FACT : '',
+    readsOracles ? runFactsOracleLine(kernel.listOracles(), personas) : '',
   ]
     .filter(Boolean)
     .join('\n')

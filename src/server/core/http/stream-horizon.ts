@@ -82,14 +82,6 @@ export function streamHorizonAttestsAbsence(horizon: StreamHorizon): boolean {
 }
 
 /**
- * The one allow-list for a stream kind a sealed record names (a JSON-borne value: any other string declines): only a
- * server-ended stream (`complete_eof`) can attest absence, every {@link StreamCutKind} declines.
- */
-export function streamKindAttestsAbsence(kind: StreamHorizon['kind']): boolean {
-  return kind === 'complete_eof'
-}
-
-/**
  * NDJSON / JSON Lines media types (lowercased, parameters stripped): the de-facto `application/x-ndjson`, its
  * unprefixed `application/ndjson` spelling and the JSON Lines `application/jsonl` registration.
  */

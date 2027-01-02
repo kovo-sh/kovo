@@ -1,0 +1,4 @@
+{
+  "id": "kernel-audit-w1b-browser-sso-fp",
+  "signature": "surviving_evaluator/browser_sso:sso_baseline_invalid+sso_baseline_leaks_canary+sso_redemption_unbound"
+}

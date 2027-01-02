@@ -42,8 +42,8 @@ export interface AppOptions {
   readonly renewsRefused?: boolean
   /** What a caller with no living session is answered. */
   readonly refuse?: Refusal
-  /** What a member is answered on a record of somebody else. */
-  readonly denies?: Refusal
+  /** What a member is answered on a record of somebody else; `nulled`: `200`, the record with its notes nulled. */
+  readonly denies?: Refusal | 'nulled'
   /** The status the check page fails with from the first `/news` on (default: it answers as ever). */
   readonly checkFails?: Failure
   /** The status the board fails with for a `sid` the app never issued (default: it answers as to anybody signed out). */
@@ -168,7 +168,8 @@ export function boardApp(options: AppOptions) {
       if (ends === 'owner') end(user)
       return
     }
-    reply(doc ? denies : 404, { error: 'not_found' })
+    if (doc && denies === 'nulled') reply(200, { id: doc.id, notes: null })
+    else reply(doc && denies !== 'nulled' ? denies : 404, { error: 'not_found' })
     if (doc && user === 'bob') {
       isRefused = true
       if (ends === 'after_refusal') end('bob')

@@ -184,6 +184,8 @@ export function anonReadEntitlement<E extends AnonReadEntry>(
  */
 export interface AnonReadbackEntry extends AnonReadEntry, HostClockedEntry {
   readonly step: ImpactStep
+  /** The host carrier: it may hold a request body the step does not. */
+  readonly carrierText?: string
   readonly binaryUploadCanariesCarried?: BinaryUploadCanariesCarried
 }
 
@@ -279,7 +281,7 @@ export function prgObjectsAreNew<E extends AnonReadbackEntry>(
       [probe, pair.probe],
     ] as const
   ).every(([arm, object]) => {
-    const sent = requestPlane(arm.step)
+    const sent = requestPlane(arm)
     if (sent === null) return false
     const chosen = `${arm.step.pathAndQuery ?? arm.step.route ?? ''}\n${sent.body}`
     if (containsToken(decodedPlaneSpellings(chosen, sent.body), object.id)) return false
@@ -343,10 +345,13 @@ export function prgPublicPage<E extends AnonReadEntry>(
  * Everything the request plane sent: target, recorded body and every header value. C60: the body is read the way seal
  * custody reads a transcript step (`stepRequestBody`): the unfolded wire text first, a pre-parsed record only when no
  * wire text was kept. `null` when the body is unreadable: a record that may have lost wire identity (an integer past
- * 2^53 renders other digits than were sent) has no known wire text.
+ * 2^53 renders other digits than were sent), or a body kept only in the host carrier, has no known wire text.
  */
-function requestPlane(s: ImpactStep): { readonly text: string; readonly body: string } | null {
-  const body = stepRequestBody({ step: s })
+function requestPlane(
+  e: AnonReadbackEntry,
+): { readonly text: string; readonly body: string } | null {
+  const body = stepRequestBody(e),
+    s = e.step
   if (body === null) return null
   const text = [s.pathAndQuery ?? s.route ?? '', body, ...Object.values(s.requestHeaders ?? {})]
   return { text: text.join('\n'), body }
@@ -483,7 +488,7 @@ function uploadedRoundMints(
  */
 function plantsCanary(e: AnonReadbackEntry, canary: HostCanary): boolean {
   const body = canary.body.toLowerCase()
-  const sent = requestPlane(e.step)
+  const sent = requestPlane(e)
   // c60-6de1f3a4fb: a repeated-key body has no single reading to spell (a last-wins fold drops one): it may have
   // planted (fail closed). Malformed or lenient text keeps its raw, form and literal spellings below.
   if (
@@ -614,7 +619,7 @@ function canaryPersistence<E extends AnonReadbackEntry>(
   const at = entries.indexOf(probe)
   if (at < 0 || !originOf(probe))
     return { kind: 'not_persisted', reason: 'the probe is not host-recorded.' }
-  const sent = requestPlane(probe.step)
+  const sent = requestPlane(probe)
   if (sent === null)
     return {
       kind: 'not_persisted',
