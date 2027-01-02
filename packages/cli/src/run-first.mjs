@@ -29,7 +29,8 @@ function withYes(ctx, flags, usd) {
  */
 export function firstScanQuestion(ctx, flags, usd, provider) {
   const token = flags.token === undefined ? '' : ', with your --token again, which Kovo does not print'
-  const sum = Number.isInteger(usd) ? usd : usd.toFixed(2)
+  const cents = usd.toFixed(2)
+  const sum = Number.isInteger(usd) || Number(cents) !== usd ? usd : cents
   return {
     message: 'No scan has started. Show the user the question in data.question word for word, offer only yes and no, and name no other ' +
       'budget yourself. If the user has named another amount before, first run the same scan with `--budget-usd <amount>`: the ' +

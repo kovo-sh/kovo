@@ -229,6 +229,7 @@ test('the first scan of a project asks one yes-or-no question, and starts nothin
   for (const [named, sum, usd] of [
     [[], '$25', '25'],
     [['--budget-usd', '7.5'], '$7.50', '7.5'],
+    [['--budget-usd', '10.004'], '$10.004', '10.004'],
     [['--budget', 'deep'], '$50', '50'],
   ] as const) {
     const asked = await scan([...named, '--json'])
