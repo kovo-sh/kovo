@@ -186,9 +186,15 @@ export function renderWorkerEventsLegend(): string {
     'claim included; left out at 0), frontier_added and ' +
     'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
     `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
-    'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
+    'While workers run, triage: fill idle slots, steer a warm worker with message_worker, preempt one with stop_worker. ' +
+    'With every slot busy and nothing to steer, reply with brief text only: while active_children > 0 ' +
     'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
     'seals a proof, posts a lead or note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +
     'that turn. With active_children=0 nothing will wake you: go on with the review, or finish the scan.'
   )
 }
+
+/** What a tool-less Root reply is answered with when no worker runs and no report is unread: nothing would wake it. */
+export const ROOT_IDLE_NOTICE =
+  '[host notice] No tool called (narration only). No worker is running, so nothing will wake you: call a tool to go on. ' +
+  'The scan stays open until finish_scan.'

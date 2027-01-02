@@ -121,10 +121,12 @@ export const WORKER_WORKFLOW_LINE =
   'the mark settles it); user.loginAs adds a principal. ' +
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
   'differential before ruling it out. ' +
-  'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), run `kovo-board leads --open`: ' +
+  'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), the newest unfinished note ' +
+  'from the Root (coordinator) comes first. Then run `kovo-board leads --open`: ' +
   'if other open leads share this area, the auditor that posted yours, its auth setup or code path, claim one ' +
   '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, claim a row of ' +
-  "`kovo-board open` (`kovo-board claim 'METHOD /path'`) and prove that operation the same way. " +
+  "`kovo-board open` (`kovo-board claim 'METHOD /path'`) and prove that operation the same way; a new claim " +
+  'gives the last row back, and a row another session holds is never waited for. ' +
   'When no row is left that you can work on, call end_task({ summary }).'
 
 /**
@@ -293,7 +295,7 @@ const LEAD_OWNER_LINE =
 /** Root static head: its fan-out by duty, and its own part in the board, with or without sub-workers. */
 const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: spawn deep auditors across every disjoint unvisited area ' +
-  'in parallel with spawn_worker, one cohesive module or directory each, before you deep-dive an area alone. ' +
+  'in parallel with spawn_worker, one cohesive module or directory each. ' +
   'Auditors post leads as they read, and you are woken on each new one. ' +
   'Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel, one per unrelated cluster of leads ' +
   '(another auditor, area, auth setup or code path), never one per lead. Pass each the gravest lead of its cluster: it ' +
@@ -303,7 +305,8 @@ const ROOT_OPEN_LEADS_LINE =
   'posted as lead, or name it in fork_from. ' +
   `${FORK_REUSE_LINE} ` +
   'When ' +
-  'provers exit while open_leads > 0 and runway remains, start new ones the same way. Investigate beside your workers. ' +
+  'provers exit while open_leads > 0 and runway remains, start new ones the same way. With every slot taken, send a graver lead to ' +
+  'the warm worker closest to it with message_worker, or preempt a less useful one with stop_worker. ' +
   'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
   'or acquit it.'
 
@@ -320,7 +323,9 @@ const BOARD_VISIBILITY_LINE =
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
-    'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
+    'You are the Root Triage Coordinator of a defensive QA swarm verifying an authorized target. While ' +
+      'max_children > 0, your workers read source and probe; you decide who works on what, and read only what that ' +
+      'decision needs. With max_children=0 you own the full loop: ' +
       'read source, explore the live target with kovo-run and prove each differential with a kovo.probe script.',
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
@@ -373,8 +378,7 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
   child_auditor:
     'Act on your brief now: read your area depth first and post each lead as you find it.',
   child_prover:
-    'Act on your brief now: settle its lead live, then the related open ones, then open work ' +
-    '(`kovo-board open`).',
+    'Act on your brief now: settle its lead live.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a sub-worker of either duty. */

@@ -420,7 +420,7 @@ function childNarrationNotice(duty: SubWorkerDuty, board: SwarmBoard): string {
 export function narrationNotice(role: SwarmSessionRole, board: SwarmBoard): string {
   switch (role.kind) {
     case 'root':
-      return `${role.orchestrator.narrationOnly().notice} The scan stays open until finish_scan.`
+      return role.orchestrator.narrationOnly()
     case 'subworker':
       return childNarrationNotice(role.duty, board)
     default:

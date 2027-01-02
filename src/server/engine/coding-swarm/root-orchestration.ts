@@ -35,7 +35,7 @@
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite). `open_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither claimed
  *     nor settled); a Root with no sub-worker claims and settles them itself.
- *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
+ *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it is answered with `ROOT_IDLE_NOTICE`.
  */
 import {
   resolveBurnBoundMaxSubWorkers,
@@ -53,7 +53,7 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
-import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
+import { ROOT_IDLE_NOTICE } from './host-facts.ts'
 import { unvisitedSourceDirsOf } from './live-source-dirs.ts'
 import {
   boardLeadRows,
@@ -196,12 +196,6 @@ export type RootToolOutcome =
       readonly disposition: TerminalDisposition
       readonly summary: string
     }
-
-/** A narration-only Root turn: always `continue`, with the one fact line to append. */
-export interface RootNarrationOutcome {
-  readonly kind: 'continue'
-  readonly notice: string
-}
 
 const answer = (text: string, decision: LoopStepResult): RootAnswer => ({ text, decision })
 const refusal = (text: string): RootAnswer => answer(text, { kind: 'refused', reason: text })
@@ -417,21 +411,10 @@ export class RootOrchestrator {
     return rootFooterFactsOf(this.surface(), surface)
   }
 
-  /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
-  narrationOnly(): RootNarrationOutcome {
-    const { o } = this
-    o.host.counter('root.narration_only')
-    const { activeProvers, liveMaxProvers } = this.liveSlots()
-    const elapsedSec = o.host.elapsedSec()
-    const notice = renderNarrationOnlyNotice({
-      activeWorkers: o.host.activeChildren(),
-      idleSlots: Math.max(0, liveMaxProvers - activeProvers),
-      spendUsd: o.host.spendUsd(),
-      money: o.host.mainPartMoney(),
-      elapsedSec,
-      windowSec: coordinatorWindowSec(elapsedSec, o.cfg.deadlineMs ?? null, o.now()),
-    })
-    return { kind: 'continue', notice }
+  /** A tool-less (narration-only) Root turn is never a finish: append this notice and keep looping. */
+  narrationOnly(): string {
+    this.o.host.counter('root.narration_only')
+    return ROOT_IDLE_NOTICE
   }
 
   /** The Root's live surface as its fact projections read it (`root-surface-facts.ts`). */
