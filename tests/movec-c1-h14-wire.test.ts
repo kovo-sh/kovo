@@ -10,6 +10,7 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { verifyHostRecordSignature } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -72,7 +73,7 @@ test('H-14: HostFactLog.recordBrokerExchange signs wireCredentialProvenance dire
   const ex = await broker.executeHttp(req, grant, AbortSignal.timeout(5_000))
 
   const log = new HostFactLog({ signingKey: SIGNING_KEY })
-  const fact = log.recordBrokerExchange('ex-direct-1', req, ex, { actorRoleLabel: 'admin:tenant-b' })
+  const fact = log.recordBrokerExchange('ex-direct-1', req, kernelExchangeOf(ex), { actorRoleLabel: 'admin:tenant-b' })
 
   assert.ok(fact.hostSignature, 'recordBrokerExchange with signingKey must sign the fact')
   assert.ok(fact.wireCredentialProvenance)

@@ -26,6 +26,7 @@
  *                             probe it blocked reaches Tier 2 intake (an anon-public access claim still drops)
  */
 import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { MissingAuthenticationRejectCode } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
@@ -390,8 +391,18 @@ export function isAttemptDefect(cls: LeadRejectClass, code: string): boolean {
       return refutedReadingOf(code) === 'attempt_defect'
     case 'integrity':
       return integrityReadingOf(code) === 'script_defect'
-    default:
+    case 'inconclusive':
+    case 'glue':
+    case 'flash_suppliable':
+    case 'premise_gap':
+    case 'unseedable_custody':
+    case 'safety_blocked_destructive':
+    case 'taxonomy_unclassified':
+    case 'structural_block':
+    case 'control_gap':
       return true
+    default:
+      return assertNever(cls, 'LeadRejectClass')
   }
 }
 

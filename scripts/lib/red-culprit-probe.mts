@@ -170,6 +170,7 @@ function runSuiteAt(
     runDockerSuite({
       ...{ lane: onMain ? 'landing' : 'pre-queue', root: checkout, commit, suite, images },
       ...{ needsKvm: needs.has('KVM'), needsPodman: needs.has('Podman'), macRun: () => null },
+      onSecondRun: () => {},
       log: line => void process.stderr.write(`${redact(line)}\n`),
     })
   const got =

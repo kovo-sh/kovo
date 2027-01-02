@@ -95,7 +95,7 @@ function engineOf(file: string, lab: Lab) {
       if (argv[0] === 'ps') {
         if (++seen.listings === lab.failedListing)
           throw new Error('error during connect: container engine did not respond')
-        return lab.auxiliary === 'none' ? `${APP}\n` : `${APP}\n${AUX}\n`
+        return lab.auxiliary === 'none' ? `${APP} app \n` : `${APP} app \n${AUX} metrics-db \n`
       }
       if (argv[0] === 'inspect') {
         const isAux = argv.at(-1) === AUX

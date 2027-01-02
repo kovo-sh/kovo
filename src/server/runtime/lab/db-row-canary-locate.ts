@@ -324,7 +324,8 @@ async function canaryHitsIn(
  * holding its kernel token (in the cells `cells` admits), DB-wide unique, or the FK-dominant root of an all-owned set
  * (`requestVerdict`: a foreign copy refuses `row_ambiguous` with its typed `AmbiguousCause`; a `no_owner_fk` copy beside
  * an owned row stays refused as `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous
- * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. Reads no
+ * (`multiple_databases`). A plaintext with no kernel token was never searched for: `canary_untokened`, never
+ * `row_absent`. `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. Reads no
  * database.
  */
 async function settleCanaryLocations(
@@ -333,7 +334,11 @@ async function settleCanaryLocations(
   cells: CanaryCellPolicy,
 ): Promise<CanaryLocation[]> {
   const out: CanaryLocation[] = []
-  for (const c of canaries.keys()) {
+  for (const [c, { plaintext }] of canaries.entries()) {
+    if (canaryTokenOf(plaintext) === null) {
+      out.push({ kind: 'refused', reason: 'canary_untokened' })
+      continue
+    }
     const [db, ...more] = byPlant.flatMap((found, plantIndex) => {
       const { hits, unkeyed } = found[c]!
       return hits.length + unkeyed.length > 0 ? [{ hits, unkeyed, plantIndex }] : []

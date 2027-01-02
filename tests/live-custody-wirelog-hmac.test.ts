@@ -6,12 +6,16 @@
  * - `RunWireEventLogs` keeps ONE sealed log per run (HTTP exchanges and WS conversations share its tick axis) and
  *   reports its counters on `disposeRun`;
  * - the broker records every projected HTTP exchange on that log (E1) without changing the exchange result;
+ * - an event stream and a WebSocket sent through the real broker are in the totals the run stores when it settles;
  * - a live-custody sealed view never orders straddling arms (`hostOrder.done >= b.hostOrder.sent`) or unstamped arms;
  * - `scripts/check-live-custody.mts` (real process) passes this tree and fails foreign / unminted constructions.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -31,7 +35,9 @@ import type {
   SealCustody,
 } from '../src/server/kernel/evidence-view/types.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { withEnv } from './helpers/with-env.ts'
 import { ContractViolationError } from '../src/server/core/contracts/index.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -182,6 +188,101 @@ describe('broker E1: HTTP exchanges land on the run wire-event log', () => {
     assert.ok(
       !JSON.stringify(events).includes('persona-token-0123456789'),
       'wire events are secret-free',
+    )
+  })
+})
+
+describe('stored totals count every recorded event kind', () => {
+  const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+  test('an event stream and a WebSocket over loopback are in the settled totals', async t => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end('data: one\n\ndata: two\n\n')
+    })
+    server.on('upgrade', (req, socket: Socket) => {
+      socket.on('error', () => {})
+      const accept = createHash('sha1')
+        .update(String(req.headers['sec-websocket-key']) + WS_GUID)
+        .digest('base64')
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+          `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      )
+      socket.once('data', () =>
+        socket.write(Buffer.concat([Buffer.from([0x81, 3]), Buffer.from('ack')])),
+      )
+    })
+    const { origin } = await listenDisposable(t, server)
+    t.after(() => server.closeAllConnections())
+    const events: Ev[] = []
+    const broker = new SealedRunBroker({
+      storage: eventStore(events),
+      transportConfig: { http2: false },
+    })
+    t.after(() => broker.closeTransport())
+    const grant: Grant = {
+      origin,
+      tier: 3,
+      allowLocalLab: true,
+      maxRpsPerOrigin: 100,
+      isStateChangeApproved: () => ({ kind: 'approved' }),
+      canRead: o => o === origin,
+      audit: () => {},
+      personas: new Map(),
+      storage: eventStore(events),
+    }
+    const runId = 'run-streams'
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      const streamed = await broker.executeHttp(
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin,
+          method: 'GET',
+          pathAndQuery: '/stream',
+          runId,
+        },
+        grant,
+        AbortSignal.timeout(5_000),
+      )
+      assert.equal(streamed.sseCapture?.events.length, 2)
+      const talked = await broker.probeWebsocket(
+        {
+          custody: {
+            kind: 'run',
+            runId,
+            assignmentId: null,
+            roundId: null,
+            lane: null,
+            allowSessionDestructive: false,
+            forkDial: null,
+          },
+          origin,
+          pathAndQuery: '/socket',
+          sendMessages: ['hello'],
+          maxFrames: 2,
+          timeoutMs: 1_500,
+        },
+        grant,
+        AbortSignal.timeout(5_000),
+      )
+      assert.equal(talked.connected, true)
+    })
+    broker.disposeRun(runId)
+    const settled = events.filter(e => e.kind === 'wire_event_log.run_settled')
+    assert.deepEqual(
+      settled.map(e => e.detail?.counters),
+      [
+        {
+          'wire_event_log.recorded.http_exchange': 1,
+          'wire_event_log.recorded.ws_open': 1,
+          'egress.ws.wire_frames_recorded': 2,
+          'wire_event_log.recorded.sse_open': 1,
+          'wire_event_log.recorded.sse_event': 2,
+          'wire_event_log.recorded.sse_close': 1,
+        },
+      ],
     )
   })
 })

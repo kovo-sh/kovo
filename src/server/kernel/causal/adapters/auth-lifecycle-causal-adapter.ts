@@ -28,7 +28,6 @@ import {
 import {
   isRequestSlot,
   jwsIn,
-  readJws,
   readRequestSlot,
   requestSlotJws,
   type JwtWireCarrier,
@@ -158,39 +157,22 @@ export function adaptJwtOauthBypass(
   e: JwtOauthBypassEvidence,
   p: FactEvidenceProjection,
 ): CausalAdapterEvaluation {
-  const fam = 'jwt_oauth_bypass'
   const r = dischargeForgedJwt(e, p)
   // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
   if (!r.ok || e.forgery.kind !== 'host_forged') return r
   const leaf = e.effect.kind === 'baseline_private_leaf_read' ? e.effect : null
-  const gateAs = (forgery: typeof e.forgery) =>
-    jwtForgeryGate(p, {
-      probe: e.probe,
-      carrier: e.carrier,
-      forgery,
-      anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
-      baseline: leaf?.baseline ?? e.baseline,
-      withheld: leaf?.withheld ?? null,
-      canary: leaf?.canary ?? null,
-    })
-  const gate = gateAs(e.forgery)
-  if (gate !== null) return gate
-  // The wire token, never the script's `tamperKind` label, decides `alg_none`: a token whose JOSE header does not
-  // unambiguously name a non-`none` alg must ALSO witness `alg_none` (a strict conjunction, never a relabelled accept).
-  if (e.forgery.technique !== 'alg_none' && readJws(e.forgery.token)?.unsecured === false) return r
-  const unsecured =
-    e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
-  if (unsecured !== null) return unsecured
-  // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
-  // only a private-leaf read's baseline is the probe's own request: a write probe's `alg_none` fails closed.
-  if (leaf === null)
-    return adapterMiss(
-      'causal_boundary_uncontrolled',
-      fam,
-      'alg_none_baseline_uncited',
-      'cite_projected_arms',
-    )
-  return r
+  // The gate reads the wire token itself: an unsecured JWS (`alg: none`) on a write probe cites no baseline of its own
+  // request and is refused there (`alg_none_baseline_uncited`), whatever technique the capsule was labelled with.
+  const gate = jwtForgeryGate(p, {
+    probe: e.probe,
+    carrier: e.carrier,
+    forgery: e.forgery,
+    anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
+    baseline: leaf?.baseline ?? e.baseline,
+    withheld: leaf?.withheld ?? null,
+    canary: leaf?.canary ?? null,
+  })
+  return gate ?? r
 }
 
 /**

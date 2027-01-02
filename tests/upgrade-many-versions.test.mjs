@@ -203,6 +203,26 @@ test('an update whose start Docker failed never ran: the one after it leads to t
   }
 })
 
+test('the server moved to 0.0.7 and the installed 0.0.6 then started its own in vain: 0.0.7 gets out of it, with all work kept', async t => {
+  const pc = await threeVersions(t)
+  for (const up of [false, true]) {
+    pc.reset(N - 2, N - 1, N)
+    assert.equal((await pc.third.json()).status, 'ok')
+    pc.work('work of 0.0.7', true)
+    // An older Kovo does not look at the database before it starts its server.
+    Object.assign(pc.docker, { on: false, sick: true, changes: false, lookFails: true })
+    const { error } = await pc.second.upgrade({}, { up: true })
+    assert.match(error.message, /did not become healthy/)
+    assert.equal(pc.second.saved().tag, 'v0.0.6')
+
+    Object.assign(pc.docker, { on: false, sick: false, changes: true, lookFails: false })
+    if (up) assert.equal((await pc.third.upgrade({}, { up })).error, null)
+    else assert.equal((await pc.third.json()).status, 'ok')
+    assert.equal(pc.third.saved().tag, 'v0.0.7')
+    assert.deepEqual([pc.form(), pc.name()], [N, 'work of 0.0.7'])
+  }
+})
+
 test('nobody could look at the database before an update: the forms of the servers before it tell that the update changed it', async t => {
   const now = Date.now()
   t.mock.timers.enable({ apis: ['Date'], now })

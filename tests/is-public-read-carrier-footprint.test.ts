@@ -4,6 +4,7 @@
  * that crossed principals stays open work whoever else is served. Real loopback app, accounts, broker, egress, fact log,
  * seam send, hop tap, surface ledger and open list; no internal mock.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -121,7 +122,9 @@ function run(t: TestContext) {
         .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t'))
         .find(cells => cells[1]?.startsWith(`GET ${path} `)) ?? [],
     rootRow: (path: string): string =>
-      rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims.get(`GET ${path}`) ?? '',
+      rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES).unproved_served_claims.get(
+        `GET ${path}`,
+      ) ?? '',
   }
 }
 type Run = ReturnType<typeof run>

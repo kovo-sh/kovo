@@ -2,7 +2,7 @@
  * Fast-test scheduling facts for `scripts/run-fast-tests.sh`: warm-admission source facts, affinity env profiles,
  * the ordered unit queue, shard packing, affected-first ordering, and the OS wall clock for isolated children.
  *
- * Pure Node ESM, no repo imports (the census CLI at the bottom loads its helpers lazily).
+ * Pure Node ESM, no repo imports but the header marks (`test-file-header.mts`; the census CLI at the bottom loads its helpers lazily).
  *
  * Model (one executor, `scripts/lib/fast-test-worker-pool.mts`):
  *   - Every fast test file runs either warm (file-scoped in a persistent forked runner process, one file at a time,
@@ -11,6 +11,10 @@
  *     plus the runner's own (UI tier, kernel/critical tags, learned interference).
  *   - Explicit opt-in isolation: a `// @isolated[: reason]` line in a file's header (first lines) always isolates it,
  *     with the reason surfaced in the census (`header:@isolated`).
+ *   - Folder watching: a test file that fails without the events of `fs.watch` on a folder says so in its header with
+ *     `// @watches-folder: <reason>` (the reason is required). On a machine whose temp folder reports no such events,
+ *     `KOVO_WATCHED_TMPDIR` names one that does, and the file gets its sandbox there (`testSandboxRoot` in
+ *     `scripts/runtime-profile.ts`). The mark changes nothing else: the file runs warm or isolated as without it.
  *   - Env profiles (`warmEnvProfile`): module-scope constant env writes (`process.env.K = 'v'` at column 0) and
  *     scoped `PROFILE_ENV_FLAGS` set/restore writes (`prev = process.env.K; process.env.K = '1'; ... process.env.K =
  *     prev` / `delete process.env.K`) form a file's env profile. The runner presets the profile in the file's env and
@@ -22,6 +26,9 @@
 import { accessSync, constants as fsConstants } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseIsolatedHeader } from './test-file-header.mts'
+
+export { parseIsolatedHeader }
 
 /** Upper bound on files bumped to the front of the queue by affected-first ordering. */
 export const DEFAULT_AFFECTED_MAX = 48
@@ -31,17 +38,6 @@ export const DEFAULT_AFFECTED_MAX = 48
  * pin (files writing any other value, or a computed value, stay isolated).
  */
 const PROFILE_ENV_FLAGS = Object.freeze({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
-
-/** `// @isolated` or `// @isolated: <reason>` (also `/* ... *\/` / JSDoc lines) in a file's header. */
-const ISOLATED_HEADER_RE = /^[ \t]*(?:\/\/+|\/\*+|\*+)[ \t]*@isolated\b[ \t]*:?[ \t]*([^\n]*?)[ \t]*(?:\*\/)?[ \t]*$/m
-/** Only the header counts: the first lines of the file, before test bodies. */
-const ISOLATED_HEADER_SCAN_CHARS = 4096
-
-/** Explicit `@isolated` header: `{ reason }` (possibly empty) when present, else null. */
-export function parseIsolatedHeader(source) {
-  const m = ISOLATED_HEADER_RE.exec(String(source ?? '').slice(0, ISOLATED_HEADER_SCAN_CHARS))
-  return m ? { reason: (m[1] || '').trim() } : null
-}
 
 /** Directory fragments that always run process-isolated (replay sims). */
 export const ISOLATE_DIR_RE = /(?:^|\/)sim\//

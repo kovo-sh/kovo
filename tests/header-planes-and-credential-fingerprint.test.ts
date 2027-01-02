@@ -20,10 +20,14 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 
-import { scrubOutboundRequestPlane } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
+import {
+  scrubOutboundRequestPlane,
+  sentHeadersOf,
+} from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import {
   asScrubbedOutboundHeaders,
+  sentHeaderFields,
   singleHeaderValue,
   toLosslessHeaderList,
 } from '../src/server/core/http/header-planes.ts'
@@ -113,14 +117,14 @@ describe('asScrubbedOutboundHeaders', () => {
     assert.throws(
       () =>
         asScrubbedOutboundHeaders({
-          headers: {},
+          headers: sentHeadersOf({}),
           routingHeaders: {},
           credentialFingerprint: `Bearer ${secret}`,
         }),
       TypeError,
     )
     const ok = asScrubbedOutboundHeaders({
-      headers: { accept: '*/*' },
+      headers: sentHeadersOf({ accept: '*/*' }),
       routingHeaders: {},
       credentialFingerprint: null,
     })
@@ -176,7 +180,7 @@ describe('scrubOutboundRequestPlane (broker)', () => {
       personaHandle: null,
       provenance,
     })
-    assert.equal(plane.headers['x-csrf-token'], '[redacted]')
+    assert.equal(sentHeaderFields(plane.headers)['x-csrf-token'], '[redacted]')
   })
 
   it('a case-variant duplicate Authorization attests no fingerprint (fail closed)', () => {

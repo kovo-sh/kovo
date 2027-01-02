@@ -6,9 +6,10 @@
  *   (3) a live peer the operator's sensors descriptor attests: relayed only to its own bridge address and ports, and only
  *       where a guest is routed to its relays;
  *   (4) a SQLite app without any client of its own: the helper image is staged, and run by the ref the guest loaded.
+ *
+ * (2) and (4) on a real engine: `lab-vm-capture-volumes-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -24,9 +25,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
-import { promisify } from 'node:util'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { SQLITE_HELPER_IMAGE } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
@@ -61,7 +60,6 @@ import {
   routedBy,
 } from './helpers/vm-host-artifacts.ts'
 
-const exec = promisify(execFile)
 const HOST_ID = `sha256:${'a'.repeat(64)}`
 const GUEST_ID = `sha256:${'b'.repeat(64)}`
 
@@ -253,51 +251,6 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     assert.deepEqual(guestSqlOf({ kind: 'none' }, map), { kind: 'none' })
     await assert.rejects(staged(t, app, { images: cachedImages, cachedImages }), /No such image/)
   })
-
-  it('reads a real SQLite volume through the helper a real engine loaded', async t => {
-    const image = 'alpine:3.24.0'
-    try {
-      await exec('docker', ['image', 'inspect', image, SQLITE_HELPER_IMAGE])
-    } catch {
-      return t.skip(`no Docker engine with ${image} and the helper image`)
-    }
-    const [app, volume] = [`kvc-nosqlite-${process.pid}`, `kvc-nosqlite-data-${process.pid}`]
-    t.after(async () => {
-      await exec('docker', ['rm', '--force', app])
-      await exec('docker', ['volume', 'rm', '--force', volume])
-    })
-    const env = {
-      ...process.env,
-      DOCKER_HOST: process.env.DOCKER_HOST ?? 'unix:///var/run/docker.sock',
-    }
-    const hardened = ['--network=none', '--cap-drop=ALL', '--security-opt=no-new-privileges']
-    const mount = ['--mount', `type=volume,source=${volume},target=/data`]
-    const seed =
-      "import os, sqlite3; c = sqlite3.connect('/data/app.db'); c.execute('CREATE TABLE notes (id INTEGER PRIMARY KEY)'); c.close(); os.chmod('/data', 0o777); os.chmod('/data/app.db', 0o666)"
-    await exec('docker', [
-      ...['run', '--rm', ...hardened, '--user', '0:0', ...mount],
-      ...[SQLITE_HELPER_IMAGE, 'python3', '-c', seed],
-    ])
-    await exec('docker', [
-      ...['run', '--detach', '--name', app, ...hardened, '--user', '1000:1000', ...mount],
-      ...[image, 'sleep', '300'],
-    ])
-    const { guestImages: map } = await stageImagesIntoGuest({
-      ...{ images: [], cachedImages: [SQLITE_HELPER_IMAGE], guest: { env }, hostEnv: env },
-      ...{ scratchDir: scratch(t, '/var/tmp'), signal: t.signal },
-    })
-    const live = { engine: 'sqlite', container: app, file: '/data/app.db' } as const
-    const sql = guestSqlOf({ kind: 'sql', connections: [live], gaps: [] }, map)
-    const [conn] = sql.kind === 'sql' ? sql.connections : assert.fail(sql.kind)
-    assert.ok(conn.engine === 'sqlite')
-    assert.match(conn.helperImage ?? '', /^sha256:[0-9a-f]{64}$/)
-    const plant = createDbPlant(conn, {
-      run: async argv => (await exec('docker', [...argv], { env })).stdout,
-      listSqliteFiles: noSqliteSearch,
-      readSession: HERMETIC_READS,
-    })
-    assert.deepEqual([...(await plant.introspect(t.signal)).tables.keys()], ['notes'])
-  })
 })
 
 describe('the reader of a live volume', () => {
@@ -375,48 +328,6 @@ describe('the reader of a live volume', () => {
     for (const [what, argv] of Object.entries(refused)) assert.equal(admits(argv), false, what)
     for (const role of ['relay', 'worker'] as const)
       assert.equal(admits(reader(), role), false, role)
-  })
-
-  it('reads a 0600 file of root, which the fork user then owns', async t => {
-    const image = LAB_PROXY_IMAGE_DEFAULT
-    try {
-      await exec('docker', ['image', 'inspect', image])
-    } catch {
-      return t.skip(`no Docker engine with ${image}`)
-    }
-    const [from, to] = [`kvc-from-${process.pid}`, `kvc-to-${process.pid}`]
-    t.after(() => exec('docker', ['volume', 'rm', '--force', from, to]))
-    const hardened = [
-      '--rm',
-      '--network=none',
-      '--cap-drop=ALL',
-      '--security-opt=no-new-privileges',
-    ]
-    const sh = (volume: string, user: string, script: string) =>
-      exec('docker', [
-        ...[
-          'run',
-          ...hardened,
-          '--user',
-          user,
-          '--mount',
-          `type=volume,source=${volume},target=/v`,
-        ],
-        ...['--entrypoint', 'sh', image, '-c', script],
-      ])
-    await sh(from, '0:0', 'umask 077; mkdir /v/d; echo benign > /v/d/key')
-    await sh(to, '0:0', 'chmod 777 /v')
-    await assert.rejects(sh(from, '1000:1000', 'cat /v/d/key'), /Permission denied/)
-    const argv = reader(image, from, `kvc-reader-${process.pid}`)
-    const { stdout } = await exec('docker', argv, { encoding: 'buffer' })
-    const writer = exec('docker', [
-      ...['run', ...hardened, '--interactive', '--user', '1000:1000'],
-      ...['--mount', `type=volume,source=${to},target=/v`, '--entrypoint', 'sh', image],
-      ...['-c', 'mkdir /v/in && tar -C /v/in --no-same-owner -xf - && stat -c "%u %a" /v/in/d/key'],
-    ])
-    writer.child.stdin?.end(stdout)
-    assert.equal((await writer).stdout.trim(), '1000 600')
-    assert.equal((await sh(to, '1000:1000', 'cat /v/in/d/key')).stdout, 'benign\n')
   })
 })
 

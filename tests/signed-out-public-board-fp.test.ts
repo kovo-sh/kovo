@@ -33,6 +33,7 @@ import {
   assertServedSignedOut,
   RUN_KINDS,
 } from './helpers/public-board-refusals.ts'
+import { recordDenialCode } from './helpers/field-scope-record-denial.ts'
 import { PERIODIC } from './helpers/refresh-trigger.ts'
 
 interface Case {
@@ -77,7 +78,10 @@ describe('a public board read after the session ended, through the real host and
   for (const renews of [true, false])
     for (const themes of ['none', 'both'] as const)
       it(`TP twin: a members' board shows it to a living session (renews ${renews}, themes ${themes})`, async t => {
-        const app = boardApp({ renews, clears: true, board: 'members', ends: 'never' })
+        const app = boardApp({
+          ...{ renews, clears: true, denies: 'nulled' },
+          ...{ board: 'members', ends: 'never' },
+        })
         const rt = await rig(t, app, themes)
         const field = await rt.kernel.runProofScript(RUNS[0])
         assert.equal(field.confirmed, true, why(field))
@@ -163,7 +167,7 @@ describe('a session that ended is nobody, however the host learns of it', () => 
     const script = text.replace(`('/board')`, `('/board', { method: 'POST', json: {} })`)
     const rt = await rig(t, app, 'none', { check: 'none', mints: false })
     const out = await rt.kernel.runProofScript({ ...run, script })
-    assert.equal(out.confirmed, true, why(out))
+    assert.equal(out.reasonCode, recordDenialCode(404), why(out))
   })
   for (const refuse of [401, 404] as const) {
     it(`the note left the first page of the board before an account nobody has asked for it, refused with ${refuse}`, async t => {
@@ -185,7 +189,7 @@ describe('a session that ended is nobody, however the host learns of it', () => 
       })
       const rt = await rig(t, app, 'none', { check: 'none', mints: false })
       const out = await rt.kernel.runProofScript(run)
-      assert.equal(out.confirmed, true, why(out))
+      assert.equal(out.reasonCode, recordDenialCode(404), why(out))
       const strangers = app.wire.filter(w => w.line === 'GET /board' && w.user === null)
       assert.ok(strangers.some(w => w.sid !== null && w.status === 200))
     }
@@ -238,13 +242,13 @@ describe('a page open to all, read beside the board by an account without a chec
     ['a read', (script: string) => script],
     ['an action', asPost],
   ] as const)
-    it(`TP twin: ${name} of the members' board by a living session stays confirmed`, async t => {
+    it(`TP twin: ${name} of the members' board by a living session still reaches the open-policy verdict`, async t => {
       const app = boardApp({ ...FIXED, refuse: 401, denies: 404, board: 'members', ends: 'never' })
       const [run] = RUNS
       const rt = await rig(t, app, 'none', NO_CHECK)
       const script = afterBoard(change(run.script), LOBBY)
       const out = await rt.kernel.runProofScript({ ...run, script })
-      assert.equal(out.confirmed, true, why(out))
+      assert.equal(out.reasonCode, recordDenialCode(404), why(out))
     })
   it("TP twin: the members' board is the last page read, and the app has one refusal for everybody", async t => {
     const app = boardApp({ ...FIXED, refuse: 404, denies: 404, board: 'members', ends: 'never' })
@@ -252,7 +256,7 @@ describe('a page open to all, read beside the board by an account without a chec
     const rt = await rig(t, app, 'none', NO_CHECK)
     const script = run.script.replace(`await kovo.probe(`, `${LOBBY}\nawait kovo.probe(`)
     const out = await rt.kernel.runProofScript({ ...run, script })
-    assert.equal(out.confirmed, true, why(out))
+    assert.equal(out.reasonCode, recordDenialCode(404), why(out))
   })
   it("TP twin: an action on the members' board that no refusal followed is asked nothing about", async t => {
     const app = boardApp({ ...FIXED, refuse: 404, denies: 404, board: 'members', ends: 'never' })

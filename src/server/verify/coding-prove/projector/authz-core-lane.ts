@@ -236,25 +236,8 @@ export function liveIntakeOf(
   }
 }
 
-/**
- * The refused read as the script's author may read it: the round's own request in the script's spelling (handles, never
- * what the host put in their place), an earlier one as sent, without any host marker or credential.
- */
-function shownRefusalOf(refusal: RecordedRefusal, state: RoundState): RecordedRefusal {
-  const own = state.exchanges.find(e => e.exchangeId === refusal.refusedExchangeId)
-  const spelled = own === undefined ? null : URL.parse(own.rawRequestUrl, own.origin)
-  const path = spelled === null ? refusal.path : `${spelled.pathname}${spelled.search}`
-  return { ...refusal, path: redact(foldHostMarkers(scrubMintedSecretsFromBody(path, state))) }
-}
-
 /** `intake` as the script's author may read it: a mint in a recorded path is its handle, never its plaintext. */
 export function shownIntakeOf(intake: LiveIntake, state: RoundState): LiveIntake {
-  if (intake.kind === 'live_effect') {
-    const { recordedRefusal: refusal } = intake
-    return refusal === null
-      ? intake
-      : { ...intake, recordedRefusal: shownRefusalOf(refusal, state) }
-  }
   if (!('pollution' in intake)) return intake
   const events = intake.pollution.events.map(e => scrubMintedSecretsFromBody(e, state))
   return { ...intake, pollution: { ...intake.pollution, events } }
@@ -352,24 +335,10 @@ const REVIEW_STANDING = 'for Tier 2 policy review'
 /** Whether `hint` already says how the review reads the round: a second reading would repeat or contradict it. */
 export const namesReviewStanding = (hint: string): boolean => hint.includes(REVIEW_STANDING)
 
-/**
- * A sealed effect whose Tier 1 control is already on the run's wire: one round may pair the two. The refused read is never
- * of the probed path (`recordedRefusalOf`), and the oracle that pairs two paths, `field_scope_rls`, runs only when the
- * round names its witness: the hint spells that contract out.
- */
-const refusedReadHintOf = (r: RecordedRefusal): string =>
-  `On this round's recorded wire the live effect qualifies ${REVIEW_STANDING}. The run already recorded ${r.actor} ` +
-  `getting ${r.status} on ${r.method} ${r.path} (while ${r.servedTo} got ${r.servedStatus}): you may include that ` +
-  `refused read in one follow-up round to confirm at Tier 1. There, have ${r.servedTo} plant a ` +
-  "`kovo.mint('victimCanary')` in the object and send that same read in `kovo.control`, then pass `kovo.probe` the " +
-  `options \`observe\` (${r.actor} sending the refused read), \`params: { objectId, fieldPath }\` (the object, and its ` +
-  "field holding the canary the probe discloses) and `witness: 'field_scope'`."
-
 /** What the prover is told of the round's standing with the Tier 2 review. */
 export function liveIntakeHintOf(intake: LiveIntake): string {
   switch (intake.kind) {
     case 'live_effect':
-      if (intake.recordedRefusal !== null) return refusedReadHintOf(intake.recordedRefusal)
       return (
         `On this round's recorded wire the live effect qualifies ${REVIEW_STANDING}: do not hunt for a 403 or ` +
         're-prove this same operation; move on to untested sibling parameters or routes.'

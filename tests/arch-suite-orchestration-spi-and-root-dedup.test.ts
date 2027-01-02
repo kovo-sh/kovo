@@ -27,7 +27,7 @@ import {
   computeSubjectImpactRank,
   extractRootViolationEdge,
   rollupBlastRadius,
-  type RootViolationEdge,
+  type RootMintSubject,
   rootViolationEdgesEquivalent,
   rootViolationQuotientMatches,
   toBlastRadiusImpact,
@@ -57,14 +57,17 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     path?: string
     entityId?: string
     caps?: string[]
-    rootBoundary?: Record<string, unknown>
+    /** Host-resolved caller of the root hop (`evidence.hopActors`). */
+    actor?: string
+    /** Host-observed principal the minted credential resolved to (`evidence.hopPrincipals`). */
+    mintedPrincipal?: string
   }
   function chainReceipt(root: RootSpec, terminal: { method: string; path: string }, opts: { vulnClass?: string; origin?: string; extraHops?: number } = {}) {
     const hops: Array<Record<string, unknown>> = [{
       hopId: 'h1',
       ...(root.entityId ? { entityId: root.entityId } : {}),
       target: { method: root.method ?? 'POST', pathAndQuery: root.path ?? '/v1/grants', ...(opts.origin ? { origin: opts.origin } : {}) },
-      ...(root.rootBoundary ? {} : { producedCapabilities: root.caps ?? ['grant_handle'] }),
+      producedCapabilities: root.caps ?? ['grant_handle'],
     }]
     for (let i = 0; i < (opts.extraHops ?? 0); i += 1) hops.push({ hopId: `m${i}`, target: { method: 'GET', pathAndQuery: `/v1/catalog/step-${i}` } })
     hops.push({ hopId: 'ht', target: { method: terminal.method, pathAndQuery: terminal.path } })
@@ -76,29 +79,17 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       terminalVulnClass: opts.vulnClass ?? 'bola',
     }
   }
-  /** Credential-lineage roots are supplied through the typed `rootViolationEdge` channel (never a receipt hop hint). */
-  function explicitRootEdge(root: RootSpec, origin: string): RootViolationEdge | null {
-    const b = root.rootBoundary
-    if (!b) return null
-    const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+  function subjectOf(t: Terminal, root: RootSpec, opts: { vulnClass?: string; origin?: string } = {}): RootMintSubject {
     return {
-      origin, rootStepMethod: root.method ?? 'POST', rootStepRouteTemplate: root.path ?? '/v1/grants',
-      boundaryClass: b.boundaryClass as RootViolationEdge['boundaryClass'], sourcePrincipal: str(b.sourcePrincipal), targetAuthority: null,
-      acquiredCapabilityKind: null, vulnFamily: null, identityEvidenceKey: str(b.identityEvidenceKey),
-    }
-  }
-  function subjectOf(t: Terminal, root: RootSpec, opts: { vulnClass?: string; origin?: string } = {}): DedupSubject {
-    const rootViolationEdge = explicitRootEdge(root, opts.origin ?? ORIGIN)
-    return {
-      ...(rootViolationEdge ? { rootViolationEdge } : {}),
       origin: opts.origin ?? ORIGIN,
       findingId: t.id,
-      method: t.method,
-      endpoint: t.path,
+      endpoint: `${t.method} ${t.path}`,
       severity: t.severity ?? 'medium',
       terminalOracleFamily: t.oracle ?? null,
       vulnClass: opts.vulnClass ?? 'bola',
       compositeReceipt: chainReceipt(root, t, opts),
+      ...(root.actor ? { hopActors: { h1: root.actor } } : {}),
+      ...(root.mintedPrincipal ? { hopPrincipals: { ht: root.mintedPrincipal } } : {}),
     }
   }
   interface Collapsed { primary: DedupSubject; blastRadius: readonly BlastRadiusImpact[] }
@@ -185,61 +176,57 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       targetAuthority: 'grant-1',
       acquiredCapabilityKind: 'grant_handle',
       vulnFamily: null,
-      identityEvidenceKey: null,
     }, 'terminal-independent: the family is the ROOT hop\'s own verified class (wildcard when absent)')
     // A concrete root entity id in the path is the root authority when no entityId is declared.
     const pathAuthority = extractRootViolationEdge(subjectOf({ id: 'b', method: 'GET', path: '/v1/x' }, { path: '/v1/teams/42/grants' }))
     assert.equal(pathAuthority?.rootStepRouteTemplate, '/v1/teams/:id/grants')
     assert.equal(pathAuthority?.targetAuthority, 'path:/v1/teams/42/grants')
-    // Explicit edges are normalized (origin, upper-case method, template, canonical family).
-    const explicit: RootViolationEdge = {
-      origin: 'HTTPS://APP.example.test/', rootStepMethod: 'post', rootStepRouteTemplate: '/V1/Grants/', boundaryClass: 'authz_boundary',
-      sourcePrincipal: ' user-1 ', targetAuthority: null, acquiredCapabilityKind: null, vulnFamily: 'bola',
+    // The root hop's facts are normalized (origin, upper-case method, template, canonical family).
+    const messyHop = {
+      hopId: 'h1', target: { origin: 'HTTPS://APP.example.test/', method: 'post', pathAndQuery: '/V1/Grants/' },
+      producedCapabilities: ['grant_handle'], proofReceipt: { vulnClass: 'bola' },
     }
-    assert.deepEqual(extractRootViolationEdge({ origin: ORIGIN, rootViolationEdge: explicit }), {
-      origin: ORIGIN, rootStepMethod: 'POST', rootStepRouteTemplate: '/v1/grants', boundaryClass: 'authz_boundary',
-      sourcePrincipal: 'user-1', targetAuthority: null, acquiredCapabilityKind: null, vulnFamily: 'authorization', identityEvidenceKey: null,
+    const last = { hopId: 'ht', target: { method: 'GET', pathAndQuery: '/v1/a' } }
+    const messy: RootMintSubject = { origin: ORIGIN, compositeReceipt: { hops: [messyHop, last] }, hopActors: { h1: ' user-1 ' } }
+    assert.deepEqual(extractRootViolationEdge(messy), {
+      origin: ORIGIN, rootStepMethod: 'POST', rootStepRouteTemplate: '/v1/grants', boundaryClass: 'acquired_capability_lineage',
+      sourcePrincipal: 'user-1', targetAuthority: null, acquiredCapabilityKind: 'grant_handle', vulnFamily: 'authorization',
     })
     assert.ok(Object.isFrozen(extractRootViolationEdge(s)))
   })
   test('extractRootViolationEdge: null for plain single-hop findings, missing family, and generic auth-only roots', () => {
-    assert.equal(extractRootViolationEdge({ origin: ORIGIN, method: 'GET', endpoint: '/v1/a' }), null)
+    assert.equal(extractRootViolationEdge({ origin: ORIGIN, endpoint: 'GET /v1/a' }), null)
     assert.equal(extractRootViolationEdge({ origin: ORIGIN, vulnClass: 'bola', compositeReceipt: { hops: [{ hopId: 'h', target: { method: 'GET', pathAndQuery: '/v1/a' }, producedCapabilities: ['x'] }] } }), null)
     const noFamily = subjectOf({ id: 'a', method: 'GET', path: '/v1/a' }, {})
     assert.equal(extractRootViolationEdge({ ...noFamily, vulnClass: null, compositeReceipt: { ...(noFamily.compositeReceipt as object), terminalVulnClass: undefined } })?.vulnFamily, null, 'a missing terminal family no longer erases the root')
     for (const path of ['/login', '/api/session', '/oauth/token', '/auth/token', '/healthz', '/me']) {
       assert.equal(extractRootViolationEdge(subjectOf({ id: 'g', method: 'GET', path: '/v1/a' }, { path })), null, path)
     }
-    // A generic route is a root ONLY with credential-lineage class + concrete identity evidence.
-    const revokedNoIdentity = { boundaryClass: 'revoked_credential_reuse', sourcePrincipal: 'user-7' }
-    assert.equal(extractRootViolationEdge(subjectOf({ id: 'r', method: 'GET', path: '/v1/a' }, { path: '/oauth/token', rootBoundary: revokedNoIdentity })), null)
-    const authzOnGeneric = { boundaryClass: 'authz_boundary', identityEvidenceKey: 'credential:k-1' }
-    assert.equal(extractRootViolationEdge(subjectOf({ id: 'r', method: 'GET', path: '/v1/a' }, { path: '/login', rootBoundary: authzOnGeneric })), null)
-    const revoked = { boundaryClass: 'revoked_credential_reuse', identityEvidenceKey: 'credential:k-1' }
-    assert.equal(extractRootViolationEdge(subjectOf({ id: 'r', method: 'GET', path: '/v1/a' }, { path: '/oauth/token', rootBoundary: revoked }))?.boundaryClass, 'revoked_credential_reuse')
-    // An unknown boundary class is ignored (falls back to capability lineage only when the hop mints).
-    assert.equal(extractRootViolationEdge({ origin: ORIGIN, rootViolationEdge: { ...extractRootViolationEdge(subjectOf({ id: 'z', method: 'GET', path: '/v1/a' }, {}))!, boundaryClass: 'other' as never } }), null)
+    // A generic route is never a root, not even with a named caller or a concrete root entity.
+    for (const root of [{ path: '/oauth/token', actor: 'user-7' }, { path: '/login', entityId: 'k-1' }]) {
+      assert.equal(extractRootViolationEdge(subjectOf({ id: 'r', method: 'GET', path: '/v1/a' }, root)), null, root.path)
+    }
   })
-  test('rootViolationEdgesEquivalent: strict origin/family/class/route and no conflicting identity anchors', () => {
+  test('rootViolationEdgesEquivalent: strict origin/family/route and no conflicting identity anchors', () => {
     const edge = extractRootViolationEdge(subjectOf({ id: 'a', method: 'GET', path: '/v1/a' }, { entityId: 'grant-1' }))!
     const p = DEFAULT_DEDUP_POLICY
     assert.equal(rootViolationEdgesEquivalent(edge, { ...edge }, p), true)
     assert.equal(rootViolationEdgesEquivalent(edge, { ...edge, origin: 'https://other.example.test' }, p), false)
     assert.equal(rootViolationEdgesEquivalent({ ...edge, vulnFamily: 'bola' }, { ...edge, vulnFamily: 'sqli' }, p), false)
     assert.equal(rootViolationEdgesEquivalent(edge, { ...edge, vulnFamily: 'sqli' }, p), true, 'an absent root-hop family is a wildcard')
-    assert.equal(rootViolationEdgesEquivalent(edge, { ...edge, boundaryClass: 'cross_tenant_mint' }, p), false)
     assert.equal(rootViolationEdgesEquivalent(edge, { ...edge, rootStepRouteTemplate: '/v1/invites' }, p), false)
     assert.equal(rootViolationEdgesEquivalent(edge, { ...edge, rootStepMethod: 'PUT' }, p), false)
     assert.equal(rootViolationEdgesEquivalent(edge, { ...edge, rootStepMethod: null }, p), true)
-    for (const field of ['targetAuthority', 'acquiredCapabilityKind', 'identityEvidenceKey'] as const) {
+    for (const field of ['targetAuthority', 'acquiredCapabilityKind'] as const) {
       assert.equal(rootViolationEdgesEquivalent({ ...edge, [field]: 'x-1' }, { ...edge, [field]: 'x-2' }, p), false, `${field} conflict`)
       assert.equal(rootViolationEdgesEquivalent({ ...edge, [field]: 'x-1' }, { ...edge, [field]: null }, p), true, `${field} one-sided`)
     }
-    // Distinct authenticated callers on a host-anchored mint route share the broken mint root; non-mint boundaries stay strict.
+    // Distinct authenticated callers on a host-anchored mint route share the broken mint root; an unanchored side stays strict.
     assert.equal(rootViolationEdgesEquivalent({ ...edge, sourcePrincipal: 'x-1' }, { ...edge, sourcePrincipal: 'x-2' }, p), true, 'anchored mint sourcePrincipal equivalence')
-    const nonMintEdge: RootViolationEdge = { ...edge, boundaryClass: 'authz_boundary' }
-    assert.equal(rootViolationEdgesEquivalent({ ...nonMintEdge, sourcePrincipal: 'x-1' }, { ...nonMintEdge, sourcePrincipal: 'x-2' }, p), false, 'non-mint sourcePrincipal conflict')
-    assert.equal(rootViolationEdgesEquivalent({ ...nonMintEdge, sourcePrincipal: 'x-1' }, { ...nonMintEdge, sourcePrincipal: null }, p), true, 'non-mint sourcePrincipal one-sided')
+    const named = { ...edge, targetAuthority: null, sourcePrincipal: 'x-1' }
+    const unanchored = { ...named, sourcePrincipal: 'unauthenticated' }
+    assert.equal(rootViolationEdgesEquivalent(named, unanchored, p), false, 'unanchored sourcePrincipal conflict')
+    assert.equal(rootViolationEdgesEquivalent(named, { ...named, sourcePrincipal: null }, p), true, 'sourcePrincipal one-sided')
   })
   // ---------------------------------------------------------------------------------------------
   // Quotient collapse + highest-impact promotion
@@ -263,11 +250,8 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     }
     assert.deepEqual(reference!.map(e => e.findingId), ['secret', 'data', 'meta'], 'sorted by descending impact')
   })
-  test('quotient: 6 downstream calls on 1 revoked credential collapse to 1 primary + 5 deduplicated lateral effects', () => {
-    const root: RootSpec = {
-      path: '/oauth/token',
-      rootBoundary: { boundaryClass: 'revoked_credential_reuse', identityEvidenceKey: 'credential:rk-1', sourcePrincipal: 'user-7' },
-    }
+  test('quotient: 6 downstream calls on 1 minted credential collapse to 1 primary + 5 deduplicated lateral effects', () => {
+    const root: RootSpec = { path: '/v1/sessions/exchange', actor: 'user-7' }
     const calls: Terminal[] = [
       { id: 'c1', method: 'GET', path: '/v1/profile/settings', severity: 'low' },
       { id: 'c2', method: 'GET', path: '/v1/invoices/11', severity: 'medium', oracle: 'idor' },
@@ -298,13 +282,17 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       ['injection vs economic', subjectOf(t1, { entityId: 'g-1' }, { vulnClass: 'command_injection' }), subjectOf(t2, { entityId: 'g-1' }, { vulnClass: 'race_condition' })],
       ['unanchored shared mint', subjectOf(t1, {}), subjectOf(t2, {})],
       ['generic login-only shared hop', subjectOf(t1, { path: '/login' }), subjectOf(t2, { path: '/login' })],
-      ['distinct revoked credentials', ...(['rk-1', 'rk-2'].map((k, i) => subjectOf(i ? t2 : t1, {
-        path: '/oauth/token', rootBoundary: { boundaryClass: 'revoked_credential_reuse', identityEvidenceKey: `credential:${k}` },
+      ['distinct minted credentials', ...(['rk-1', 'rk-2'].map((k, i) => subjectOf(i ? t2 : t1, {
+        path: '/v1/sessions/exchange', entityId: k, actor: 'user-7',
       }, { vulnClass: 'temporal_revocation' })) as [DedupSubject, DedupSubject])],
-      ['distinct forged principals', ...(['p-1', 'p-2'].map((k, i) => subjectOf(i ? t2 : t1, {
-        path: '/v1/sessions/exchange', rootBoundary: { boundaryClass: 'forged_principal', sourcePrincipal: k },
+      ['distinct minted principals', ...(['p-1', 'p-2'].map((k, i) => subjectOf(i ? t2 : t1, {
+        path: '/v1/sessions/exchange', actor: 'unauthenticated', mintedPrincipal: `principal:${k}:member`,
       }, { vulnClass: 'jwt_forgery' })) as [DedupSubject, DedupSubject])],
-      ['plain single-hop findings', { origin: ORIGIN, method: 'GET', endpoint: '/v1/a', vulnClass: 'bola' }, { origin: ORIGIN, method: 'GET', endpoint: '/v1/b', vulnClass: 'bola' }],
+      [
+        'plain single-hop findings',
+        { origin: ORIGIN, endpoint: 'GET /v1/a', vulnClass: 'bola' },
+        { origin: ORIGIN, endpoint: 'GET /v1/b', vulnClass: 'bola' },
+      ],
     ]
     for (const [label, a, b] of pairs) {
       assert.equal(collapseAll([a, b]).length, 2, label)
@@ -314,6 +302,9 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     const p = DEFAULT_DEDUP_POLICY
     assert.equal(rootViolationQuotientMatches(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t1, { entityId: 'g-2' }), p), false)
     assert.equal(rootViolationQuotientMatches(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t2, { entityId: 'g-1' }), p), true)
+    // The pair of minted principals above is kept apart by the principal alone: one principal is one root.
+    const minted: RootSpec = { path: '/v1/sessions/exchange', actor: 'unauthenticated', mintedPrincipal: 'principal:p-1:member' }
+    assert.equal(rootViolationQuotientMatches(subjectOf(t1, minted), subjectOf(t2, minted), p), true)
   })
   test('quotient: twin services on distinct ports stay distinct unless a topology alias is declared', () => {
     const root: RootSpec = { entityId: 'g-1' }
@@ -346,7 +337,7 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     for (const oracle of ['admin_takeover', 'credential_disclosure', 'private_data_read', 'tenant_keys_write']) {
       assert.equal(computeSubjectImpactRank(at({ oracle })), 1, oracle)
     }
-    assert.equal(computeSubjectImpactRank({ origin: ORIGIN, method: 'GET' }), 1)
+    assert.equal(computeSubjectImpactRank({ origin: ORIGIN, endpoint: 'GET /v1/a' }), 1)
     assert.equal(computeSubjectImpactRank({ origin: ORIGIN }), 0)
     const ladder = [at({ method: 'PATCH' }), at({ oracle: 'secret_disclosure' }), at({ oracle: 'idor' }), at({})]
     for (let i = 0; i < ladder.length; i += 1) for (let j = 0; j < ladder.length; j += 1) {

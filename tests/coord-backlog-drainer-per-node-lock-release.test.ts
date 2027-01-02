@@ -3,6 +3,7 @@
  * its wave siblings still run and stay locked. The daemon case runs the real drainer over the real DAG runner
  * (`openDagRun` + `runDag`: real meta.json and wakes); only the coding workers behind the nodes are stand-ins.
  */
+// @watches-folder: the drainer wakes on changes in the run folder; without them a case times out
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

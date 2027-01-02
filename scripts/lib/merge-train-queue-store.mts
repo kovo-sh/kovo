@@ -548,9 +548,9 @@ export function enqueueBranch(
       landing: landing ?? ticketLanding(cur?.landing),
       slice: reslice.declaredSlice(q, branch, ticket.resliceOf ?? null) ?? cur?.slice ?? null,
       drum: floor.priority === 'high' ? drum : drumLane.NO_DRUM, // only a high ticket feeds a drum lane
-      // Typed pre-enqueue fact of this head (`unverified` gates solo). Of a branch whose last gate failed, a new head that
-      // nothing checked is unverified too: a repair is no proof.
-      preEnqueue: size.earlierGateFailure(cur, sha)
+      // Typed pre-enqueue fact of this head (`unverified` gates solo). Of a branch whose gate failed, a new head that
+      // nothing checked, or whose container suites gave way, is unverified too: a repair is no proof.
+      preEnqueue: size.earlierHeadFailedGate(cur, sha)
         ? afterGateFailure(standing.fact)
         : standing.fact,
     }
@@ -571,7 +571,7 @@ export function enqueueBranch(
       cur.landing = fields.landing
       cur.slice = fields.slice
       cur.drum = fields.drum
-      cur.preEnqueue = standing.fact // the head's latest check (a re-check of the same head replaces it)
+      cur.preEnqueue = fields.preEnqueue // the head's latest check (a re-check of the same head replaces it)
       Object.assign(cur, { priority: fenced.priority, laneAdmission: floor })
       if (cur.state === 'queued') keepEarliestAsk(cur, checkAskedAt, at)
       const mainSha = SHA_RE.test(String(ticket.mainSha || '')) ? ticket.mainSha : null

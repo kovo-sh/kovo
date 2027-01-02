@@ -261,9 +261,7 @@ const REMOTE_WORKTREE_LOCK_FILE = 'kovo-worktree.lock'
 
 /** Unlocked worktree teardown; only ever runs inside `remote_worktree remove` (see `remoteWorktreeLifecycle`). */
 const WORKTREE_TEARDOWN_UNDER_LOCK = [
-  'if [ -L "$WT" ]; then rm -f -- "$WT"; else',
-  '  git -C "$REMOTE_REPO" worktree remove --force --force "$WT" >/dev/null 2>&1 || rm -rf -- "$WT"',
-  'fi',
+  'git -C "$REMOTE_REPO" worktree remove --force --force "$WT" >/dev/null 2>&1 || true',
   'git -C "$REMOTE_REPO" worktree prune >/dev/null 2>&1 || true',
 ]
 
@@ -408,6 +406,8 @@ if (process.platform === 'linux') {${REAP_CWDS_LINUX}
  * marker. Under the lock it can only be the interrupted kind, which is why EVERY process that adds, removes, or
  * prunes worktrees of a pool node repo (pool-scheduler remote-gate / remote-exec, pool-exec, the remote Opus
  * reviewer) must go through this function and never call `git worktree` on that repo directly.
+ * The files are written (`add`, into the caller's `$WT`) and deleted (`remove`) outside the lock: on 2027-01-02 a checkout
+ * took 15 to 22 s under it and a removal 10 s, so a few jobs that started together waited past 60s and never ran.
  * A lock wait over 60s returns `timeoutExit`; other failures return the git exit code.
  */
 export function remoteWorktreeLifecycle(timeoutExit: number): string {
@@ -421,7 +421,8 @@ export function remoteWorktreeLifecycle(timeoutExit: number): string {
           if [ -d "$admin" ] && [ ! -s "$admin/commondir" ]; then rm -rf -- "$admin"; fi
         done
         git -C "$REMOTE_REPO" worktree prune
-        git -C "$REMOTE_REPO" worktree "$@"
+        shift
+        git -C "$REMOTE_REPO" worktree add --no-checkout "$@"
         ;;
       remove)
         WT=$2
@@ -433,12 +434,14 @@ ${WORKTREE_TEARDOWN_UNDER_LOCK.map(line => `        ${line}`).join('\n')}
   `
   return `remote_worktree() {
   common_dir=$(git -C "$REMOTE_REPO" rev-parse --path-format=absolute --git-common-dir) || return ${timeoutExit}
+  if [ "$1" = remove ]; then rm -rf -- "$2" || true; fi
   flock -w 60 -E ${timeoutExit} -o "$common_dir/${REMOTE_WORKTREE_LOCK_FILE}" sh -eu -c ${shellQuote(body)} \
     pool-worktree "$REMOTE_REPO" "$common_dir" "$@" || {
     lock_rc=$?
     if [ "$lock_rc" -eq ${timeoutExit} ]; then echo "worktree lock timed out: $common_dir/${REMOTE_WORKTREE_LOCK_FILE}" >&2; fi
     return "$lock_rc"
   }
+  if [ "$1" = add ]; then git -C "$WT" reset --hard --quiet; fi
 }
 remote_worktree_dispose() {
   if [ ! -d "\${1%/*}" ]; then return 0; fi

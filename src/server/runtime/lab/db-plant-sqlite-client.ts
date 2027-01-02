@@ -53,14 +53,35 @@ export const SQLITE_HELPER_PROBE_USER = '65534:65534'
  */
 const WAL_COPY_DIR = '/kovo-wal-copy'
 
-/** `opened(f)` in the app container: one read-only connection (never creates a file) in autocommit. */
-const PYTHON_OPEN = [
-  'import contextlib, json, sqlite3, sys',
+/** `ro(f)`: one read-only connection (never creates a file) in autocommit. */
+const PYTHON_RO = [
+  'import contextlib, json, os, sqlite3, sys',
   'from urllib.parse import quote',
-  'def ro(f):',
-  "    return sqlite3.connect('file:' + quote(f) + '?mode=ro', uri=True, isolation_level=None)",
+  "def ro(f, more=''):",
+  "    return sqlite3.connect('file:' + quote(f) + '?mode=ro' + more, uri=True, isolation_level=None)",
+].join('\n')
+
+/**
+ * `opened(f)` in the app container. A `read_only: true` container refuses SQLite the `-shm` a WAL database in its rootfs
+ * needs, and the helper cannot see that file. It is opened `immutable=1` only while `sealed(f)`: every mount over it is
+ * the root, mounted read-only, so nothing can write it (a volume may have a writer elsewhere), and it has no bytes in a
+ * `-wal` or hot `-journal`, which `immutable=1` would silently skip. Any other file opens as before, or is refused.
+ * mountinfo writes a path's blanks and backslashes in octal; its fields 5 and 6 are the mount point and its options.
+ */
+const PYTHON_OPEN = [
+  PYTHON_RO,
+  'def sealed(f):',
+  "    f, m = os.path.realpath(f), '/proc/self/mountinfo'",
+  '    pending = lambda p: os.path.exists(p) and os.path.getsize(p) > 0',
+  "    if not os.path.exists(m) or pending(f + '-wal') or pending(f + '-journal'):",
+  '        return False',
+  "    p = ''.join('\\\\%03o' % ord(c) if c in ' \\t\\n\\\\' else c for c in f) + '/'",
+  "    with open(m, encoding='utf-8', errors='surrogateescape') as h:",
+  "        mounts = [line.split(' ')[4:6] for line in h]",
+  "    over = [(at, o) for at, o in mounts if p.startswith(at.rstrip('/') + '/')]",
+  "    return all(at == '/' for at, o in over) and over != [] and 'ro' in over[-1][1].split(',')",
   'def opened(f):',
-  '    return contextlib.closing(ro(f))',
+  "    return contextlib.closing(ro(f, '&immutable=1' if sealed(f) else ''))",
 ].join('\n')
 
 /**
@@ -73,8 +94,8 @@ const PYTHON_OPEN = [
  * header (new salts) or inode, and the whole open is tried again.
  */
 const PYTHON_OPEN_RO_MOUNT = [
-  PYTHON_OPEN,
-  'import os, shutil, tempfile',
+  PYTHON_RO,
+  'import shutil, tempfile',
   'def wal_mode(f):',
   "    with open(f, 'rb') as h:",
   "        return h.read(20)[18:] == b'\\x02\\x02'",
@@ -160,6 +181,22 @@ const PYTHON_SESSION = [
 const NODE_CELL =
   "const cell = v => v === null ? '' : v instanceof Uint8Array ? Buffer.from(v).toString('hex') : String(v)"
 
+/** {@link PYTHON_OPEN}'s rule for rung 3: `readable(f)` is the name a read opens. */
+const NODE_READABLE = [
+  'const readable = f => {',
+  '  const r = fs.realpathSync(f)',
+  "  const m = '/proc/self/mountinfo'",
+  '  const pending = p => fs.existsSync(p) && fs.statSync(p).size > 0',
+  "  if (!fs.existsSync(m) || pending(r + '-wal') || pending(r + '-journal')) return f",
+  "  const octal = c => '\\\\' + c.charCodeAt(0).toString(8).padStart(3, '0')",
+  "  const p = r.replace(/[ \\t\\n\\\\]/g, octal) + '/'",
+  "  const mounts = fs.readFileSync(m, 'utf8').trim().split('\\n').map(l => l.split(' ').slice(4, 6))",
+  "  const over = mounts.filter(([at]) => p.startsWith(at === '/' ? at : at + '/'))",
+  "  const ro = over.every(([at]) => at === '/') && over.at(-1)?.[1].split(',').includes('ro')",
+  "  return ro ? require('node:url').pathToFileURL(r).href + '?immutable=1' : f",
+  '}',
+].join('\n')
+
 /** Rung 3: `statSync` refuses an absent file before `DatabaseSync` could create it; writes run through `exec`. */
 const NODE_SCRIPT = [
   "const fs = require('node:fs')",
@@ -171,7 +208,8 @@ const NODE_SCRIPT = [
   "const w = a === 'write'",
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
-  'const db = new DatabaseSync(f, { readOnly: !w })',
+  NODE_READABLE,
+  'const db = new DatabaseSync(w ? f : readable(f), { readOnly: !w })',
   'const s = w ? db.exec(q) : db.prepare(q)',
   // Row by row, so that no more than one is in memory. Node has had `iterate` since 22.13.
   'if (!w) for (const r of s.iterate ? s.iterate() : s.all())',
@@ -186,7 +224,8 @@ const NODE_SESSION_SCRIPT = [
   'const f = env.KOVO_SQLITE_FILE || argv[1]',
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
-  'const db = new DatabaseSync(f, { readOnly: true })',
+  NODE_READABLE,
+  'const db = new DatabaseSync(readable(f), { readOnly: true })',
   "let buf = ''",
   "process.stdin.setEncoding('utf8').on('data', d => {",
   '  buf += d',

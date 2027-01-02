@@ -836,7 +836,7 @@ describe('C-21 refused, then deleted anyway (@kernel)', () => {
 describe('C-22 CSRF: a multipart form under two random boundaries (@kernel)', () => {
   type Part = readonly [headers: string, body: string]
   const PARTS: readonly Part[] = [
-    ['Content-Disposition: form-data; name="email"', 'canary@example.invalid'],
+    ['Content-Disposition: form-data; name="email"', 'canary-bcsrf-41-7f3a9c2e@example.invalid'],
     [
       'Content-Disposition: form-data; name="avatar"; filename="a.txt"\r\nContent-Type: text/plain',
       'hello',

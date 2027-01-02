@@ -226,7 +226,7 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // ---------------------------------------------------------------------------------------------------------------
 
 const TARGET = 'http://127.0.0.1:9'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'root_solo', 'child_prover']
 
 const RUNTIME = await promptRuntime(after, TARGET, {
   owner: { tenant: 't1', headers: { authorization: 'Bearer promptOwnerToken42' } },
@@ -241,11 +241,15 @@ function renderedPromptSurfaces(): Readonly<Record<string, string>> {
   for (const t of ROOT_SESSION_TOOLS)
     out[`tool:${t.function.name}`] =
       `${t.function.description}\n${JSON.stringify(t.function.parameters)}`
-  out['root-brief'] = renderRootBrief({
-    target: TARGET,
-    maxChildren: 4,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  })
+  for (const [name, maxChildren] of [
+    ['root-brief', 4],
+    ['solo-root-brief', 0],
+  ] as const)
+    out[name] = renderRootBrief({
+      target: TARGET,
+      maxChildren,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
   out['worker-brief'] = renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })
   out.focus = renderWorkerFocusLines({
     attempt: { group: 'g', slot: 1, k: 2 },

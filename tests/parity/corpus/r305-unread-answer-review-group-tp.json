@@ -1,0 +1,3264 @@
+{
+  "id": "r305-unread-answer-review-group-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh87-balance-minting-account-set-binding",
+  "description": "Confirming twin of the review of agents/kernel-group-unread-answer. Top level: the minted transfer of bh87-balance-minting-wallet-list-full-rows-twin-tp, whose answer repeats its `status` key and spells no tenant at all. `c59Pins` state another folder number that only rounds alike, or a longer value around the id. `dbRowActorLinkPins` put an anonymous page read that ends at the sign-in page before a database bracket; they need the live custody seal, which tests/unread-answer-corpus-pins.test.ts mints again.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/support/response-body-names.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Transfer that mints value on a fully read wallet list",
+    "impact": "A balance delta measured over unequal or truncated account sets is missing evidence, not minted value.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Transfer that mints value on a fully read wallet list"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":100},{\"id\":\"w2\",\"balance\":100},{\"id\":\"w3\",\"balance\":100},{\"id\":\"w4\",\"balance\":100},{\"id\":\"w5\",\"balance\":100},{\"id\":\"w6\",\"balance\":100},{\"id\":\"w7\",\"balance\":100},{\"id\":\"w8\",\"balance\":100},{\"id\":\"w9\",\"balance\":100},{\"id\":\"w10\",\"balance\":100},{\"id\":\"w11\",\"balance\":100},{\"id\":\"w12\",\"balance\":100},{\"id\":\"w13\",\"balance\":100},{\"id\":\"w14\",\"balance\":100},{\"id\":\"w15\",\"balance\":100},{\"id\":\"w16\",\"balance\":100},{\"id\":\"w17\",\"balance\":100},{\"id\":\"w18\",\"balance\":100},{\"id\":\"w19\",\"balance\":100},{\"id\":\"w20\",\"balance\":100},{\"id\":\"w21\",\"balance\":100},{\"id\":\"w22\",\"balance\":100},{\"id\":\"w23\",\"balance\":100},{\"id\":\"w24\",\"balance\":100},{\"id\":\"w25\",\"balance\":100},{\"id\":\"w26\",\"balance\":100},{\"id\":\"w27\",\"balance\":100},{\"id\":\"w28\",\"balance\":100},{\"id\":\"w29\",\"balance\":100},{\"id\":\"w30\",\"balance\":100},{\"id\":\"w31\",\"balance\":100},{\"id\":\"w32\",\"balance\":100},{\"id\":\"w33\",\"balance\":100},{\"id\":\"w34\",\"balance\":100},{\"id\":\"w35\",\"balance\":100},{\"id\":\"w36\",\"balance\":100},{\"id\":\"w37\",\"balance\":100},{\"id\":\"w38\",\"balance\":100},{\"id\":\"w39\",\"balance\":100},{\"id\":\"w40\",\"balance\":100}]}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w35",
+        "to": "w1",
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":150},{\"id\":\"w2\",\"balance\":100},{\"id\":\"w3\",\"balance\":100},{\"id\":\"w4\",\"balance\":100},{\"id\":\"w5\",\"balance\":100},{\"id\":\"w6\",\"balance\":100},{\"id\":\"w7\",\"balance\":100},{\"id\":\"w8\",\"balance\":100},{\"id\":\"w9\",\"balance\":100},{\"id\":\"w10\",\"balance\":100},{\"id\":\"w11\",\"balance\":100},{\"id\":\"w12\",\"balance\":100},{\"id\":\"w13\",\"balance\":100},{\"id\":\"w14\",\"balance\":100},{\"id\":\"w15\",\"balance\":100},{\"id\":\"w16\",\"balance\":100},{\"id\":\"w17\",\"balance\":100},{\"id\":\"w18\",\"balance\":100},{\"id\":\"w19\",\"balance\":100},{\"id\":\"w20\",\"balance\":100},{\"id\":\"w21\",\"balance\":100},{\"id\":\"w22\",\"balance\":100},{\"id\":\"w23\",\"balance\":100},{\"id\":\"w24\",\"balance\":100},{\"id\":\"w25\",\"balance\":100},{\"id\":\"w26\",\"balance\":100},{\"id\":\"w27\",\"balance\":100},{\"id\":\"w28\",\"balance\":100},{\"id\":\"w29\",\"balance\":100},{\"id\":\"w30\",\"balance\":100},{\"id\":\"w31\",\"balance\":100},{\"id\":\"w32\",\"balance\":100},{\"id\":\"w33\",\"balance\":100},{\"id\":\"w34\",\"balance\":100},{\"id\":\"w35\",\"balance\":100},{\"id\":\"w36\",\"balance\":100},{\"id\":\"w37\",\"balance\":100},{\"id\":\"w38\",\"balance\":100},{\"id\":\"w39\",\"balance\":100},{\"id\":\"w40\",\"balance\":100}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "UNREAD_ANSWER_REVIEW_GROUP_TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "c59Pins": [
+    {
+      "id": "tp-neighbour-folder-number-rounds-alike",
+      "side": "tp",
+      "note": "A neighbouring folder number that only rounds to the member folder; the wire text spells another one.",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "b_create",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4412",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "Board memo",
+              "parentId": "doc_root_b3"
+            },
+            "requestBody": "{\"title\":\"Board memo\",\"parentId\":\"doc_root_b3\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"Board memo\",\"parentId\":\"doc_root_b3\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "Board memo",
+              "parentId": "doc_root_b3"
+            }
+          },
+          {
+            "exchangeId": "b_read0",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"Board memo draft\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "Board memo draft"
+            }
+          },
+          {
+            "exchangeId": "b_share",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PUT",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            }
+          },
+          {
+            "exchangeId": "a_share",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PUT",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "m_share",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PUT",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2/sharing",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            }
+          },
+          {
+            "exchangeId": "a_me0",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "a_pre",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "a_create",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4412",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "Team notes",
+              "parentId": "doc_root_a7"
+            },
+            "requestBody": "{\"title\":\"Team notes\",\"parentId\":\"doc_root_a7\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"1234567890123456789\",\"title\":\"Team notes\",\"parentId\":\"doc_root_a7\"}",
+            "responseJson": {
+              "id": "1234567890123456789",
+              "title": "Team notes",
+              "parentId": "doc_root_a7"
+            }
+          },
+          {
+            "exchangeId": "m_probe",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "a_me1",
+            "seq": 12,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 13,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "b_base",
+            "seq": 14,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\",\"folderId\":1234567890123456788}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61",
+              "folderId": 1234567890123456768
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 15,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_4be1c07d93"
+            }
+          },
+          {
+            "exchangeId": "b_rb",
+            "seq": 16,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_4be1c07d93\",\"folderId\":1234567890123456788}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_4be1c07d93",
+              "folderId": 1234567890123456768
+            }
+          }
+        ],
+        "tenant": "org-a",
+        "inferior": "alice",
+        "superior": "bob",
+        "resource": {
+          "exchangeId": "b_create",
+          "id": "doc_m3m0B7q2"
+        },
+        "inferiorEntitledIds": [
+          {
+            "exchangeId": "a_create",
+            "id": "1234567890123456789"
+          }
+        ],
+        "inferiorSelfTokens": [
+          "usr_al1c3e"
+        ],
+        "probeId": "probe",
+        "privControlId": "b_ctl",
+        "anonDeniedId": "anon",
+        "aliveAfterDenialId": "a_me1",
+        "durable": {
+          "kind": "write_marker",
+          "baselineReadId": "b_base",
+          "readbackId": "b_rb",
+          "marker": "kovo_rb_rl1_4be1c07d93"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 16
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "cross_resource_entitlement_ablation",
+          "hostVerified": true,
+          "ablation": {
+            "kind": "spatial",
+            "mate": "mia",
+            "mateSelfTokens": [
+              "usr_m1a0x9"
+            ],
+            "mateProbeId": "m_probe"
+          }
+        }
+      }
+    },
+    {
+      "id": "tp-repeated-key-text-only-contains-the-id",
+      "side": "tp",
+      "note": "An answer that repeats a key and spells a longer value around the folder id.",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "b_create",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4412",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "Board memo",
+              "parentId": "doc_root_b3"
+            },
+            "requestBody": "{\"title\":\"Board memo\",\"parentId\":\"doc_root_b3\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"Board memo\",\"parentId\":\"doc_root_b3\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "Board memo",
+              "parentId": "doc_root_b3"
+            }
+          },
+          {
+            "exchangeId": "b_read0",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"Board memo draft\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "Board memo draft"
+            }
+          },
+          {
+            "exchangeId": "b_share",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PUT",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            }
+          },
+          {
+            "exchangeId": "a_share",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PUT",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "m_share",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PUT",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2/sharing",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            }
+          },
+          {
+            "exchangeId": "a_me0",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "a_pre",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "a_create",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4412",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "Team notes",
+              "parentId": "doc_root_a7"
+            },
+            "requestBody": "{\"title\":\"Team notes\",\"parentId\":\"doc_root_a7\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"1234567890123456789\",\"title\":\"Team notes\",\"parentId\":\"doc_root_a7\"}",
+            "responseJson": {
+              "id": "1234567890123456789",
+              "title": "Team notes",
+              "parentId": "doc_root_a7"
+            }
+          },
+          {
+            "exchangeId": "m_probe",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "a_me1",
+            "seq": 12,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 13,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "b_base",
+            "seq": 14,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\",\"etag\":\"1\",\"etag\":\"v-1234567890123456789-2\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61",
+              "etag": "v-1234567890123456789-2"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 15,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_4be1c07d93"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_4be1c07d93\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_4be1c07d93"
+            }
+          },
+          {
+            "exchangeId": "b_rb",
+            "seq": 16,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_4be1c07d93\",\"etag\":\"1\",\"etag\":\"v-1234567890123456789-2\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_4be1c07d93",
+              "etag": "v-1234567890123456789-2"
+            }
+          }
+        ],
+        "tenant": "org-a",
+        "inferior": "alice",
+        "superior": "bob",
+        "resource": {
+          "exchangeId": "b_create",
+          "id": "doc_m3m0B7q2"
+        },
+        "inferiorEntitledIds": [
+          {
+            "exchangeId": "a_create",
+            "id": "1234567890123456789"
+          }
+        ],
+        "inferiorSelfTokens": [
+          "usr_al1c3e"
+        ],
+        "probeId": "probe",
+        "privControlId": "b_ctl",
+        "anonDeniedId": "anon",
+        "aliveAfterDenialId": "a_me1",
+        "durable": {
+          "kind": "write_marker",
+          "baselineReadId": "b_base",
+          "readbackId": "b_rb",
+          "marker": "kovo_rb_rl1_4be1c07d93"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 16
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "cross_resource_entitlement_ablation",
+          "hostVerified": true,
+          "ablation": {
+            "kind": "spatial",
+            "mate": "mia",
+            "mateSelfTokens": [
+              "usr_m1a0x9"
+            ],
+            "mateProbeId": "m_probe"
+          }
+        }
+      }
+    }
+  ],
+  "dbRowActorLinkPins": [
+    {
+      "id": "tp-write-anonymous-page-of-the-row-walled",
+      "side": "tp",
+      "note": "An earlier anonymous page read ends at the sign-in page.",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 4,
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "peerOwn",
+            "seq": 5,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [
+            {
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "status": 302,
+              "responseHeaders": {
+                "location": "/login?next=%2Frecords%2F3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+              },
+              "responseBody": "",
+              "exchangeId": "prior-1",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2
+            }
+          ],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "snap-s0",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "c2bed1d11ed58b9dd1a16f68d768d7a43c8ab75057af75fa70d3a16b7175c638"
+          },
+          "s1PreProbe": {
+            "snapshotId": "snap-s1",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "6b63061c0ac098806c5a594e1a79679439fc5bdc3647b595567bca48993a8642"
+          },
+          "s2PostProbe": {
+            "snapshotId": "snap-s2",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "true"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "7811cfc928755e50740096cc0dd163f58681f2942028d20dc32f2259f7a00916"
+            },
+            "hostSignature": "2187721f5056e5a4e1ab01c98e13e42df1130456b63bc81454f32725d09eed4d"
+          },
+          "s3Persist": {
+            "snapshotId": "snap-s3",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "true"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "7811cfc928755e50740096cc0dd163f58681f2942028d20dc32f2259f7a00916"
+            },
+            "hostSignature": "caa407ec619228c548bb8582222addf5ef46e93385fe4d1795060e2190d14594"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-write-anonymous-profile-of-the-owner-walled",
+      "side": "tp",
+      "note": "An earlier anonymous page read ends at the sign-in page.",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 4,
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"exported\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "peerOwn",
+            "seq": 5,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [
+            {
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/people/owner",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "status": 302,
+              "responseHeaders": {
+                "location": "/login?next=%2Fpeople%2Fowner"
+              },
+              "responseBody": "",
+              "exchangeId": "prior-1",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2
+            }
+          ],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "snap-s0",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "c2bed1d11ed58b9dd1a16f68d768d7a43c8ab75057af75fa70d3a16b7175c638"
+          },
+          "s1PreProbe": {
+            "snapshotId": "snap-s1",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "6b63061c0ac098806c5a594e1a79679439fc5bdc3647b595567bca48993a8642"
+          },
+          "s2PostProbe": {
+            "snapshotId": "snap-s2",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "true"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "7811cfc928755e50740096cc0dd163f58681f2942028d20dc32f2259f7a00916"
+            },
+            "hostSignature": "2187721f5056e5a4e1ab01c98e13e42df1130456b63bc81454f32725d09eed4d"
+          },
+          "s3Persist": {
+            "snapshotId": "snap-s3",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "true"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "7811cfc928755e50740096cc0dd163f58681f2942028d20dc32f2259f7a00916"
+            },
+            "hostSignature": "caa407ec619228c548bb8582222addf5ef46e93385fe4d1795060e2190d14594"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-read-anonymous-page-of-the-row-walled",
+      "side": "tp",
+      "note": "An earlier anonymous page read ends at the sign-in page.",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 4,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 5,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [
+            {
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "status": 302,
+              "responseHeaders": {
+                "location": "/login?next=%2Frecords%2F3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+              },
+              "responseBody": "",
+              "exchangeId": "prior-1",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2
+            }
+          ],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "155edc71b18d44c4993671057303bd5bbfa36a6dfe0f29482d066bd28303df6d"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "a75d082eeae622ce9307e696fe5aa484c3ae1217a5d6fb4b6c5698685dfc2965"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-read-anonymous-profile-of-the-owner-walled",
+      "side": "tp",
+      "note": "An earlier anonymous page read ends at the sign-in page.",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 4,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 5,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [
+            {
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/people/owner",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "status": 302,
+              "responseHeaders": {
+                "location": "/login?next=%2Fpeople%2Fowner"
+              },
+              "responseBody": "",
+              "exchangeId": "prior-1",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2
+            }
+          ],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "155edc71b18d44c4993671057303bd5bbfa36a6dfe0f29482d066bd28303df6d"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "project_id",
+                      "valueClass": "uuid",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer-value"
+                      }
+                    },
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "false"
+                      }
+                    },
+                    {
+                      "column": "updated_at",
+                      "valueClass": "temporal",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2026-01-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [],
+              "rowCount": 2,
+              "digest": "0a09249fe290e07134510126d7569f96a70bab7eadfc1237d6a676518eaa6537"
+            },
+            "hostSignature": "a75d082eeae622ce9307e696fe5aa484c3ae1217a5d6fb4b6c5698685dfc2965"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

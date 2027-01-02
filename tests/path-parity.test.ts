@@ -77,6 +77,7 @@ import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, t
 import { crossAccountEnrollmentPinVerdict, hasCrossAccountEnrollmentPins, type CrossAccountEnrollmentPin } from './helpers/parity-surviving-evaluator-pin.ts'
 import { withRecordedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -1677,7 +1678,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
         runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision,
         origin: res.origin, finalOrigin: res.finalOrigin, redirectOrigins: res.redirectOrigins,
         method: res.method, pathAndQuery: res.pathAndQuery, personaHandle: res.personaHandle ?? ex.persona ?? null,
-        status: res.status, mediaType: res.mediaType, reqHeaders: res.reqHeaders, respHeaders: res.respHeaders,
+        status: res.status, mediaType: res.mediaType, reqHeaders: sentHeaderFields(res.reqHeaders), respHeaders: res.respHeaders,
         body: res.body, extent: res.bodyTruncated ? 'cut' : 'whole', durationMs: res.durationMs, secrets: [],
       })
       let respJson: unknown

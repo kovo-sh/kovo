@@ -298,12 +298,31 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     const gone = await check.end
     assert.equal(gone.status, 75, gone.stderr)
     assert.match(gone.stderr, /a landing's Docker suites go first; no verdict/)
-    assert.equal(gone.onLinux, 0)
+    assert.deepEqual([gone.onLinux, gone.gaveWay], [0, '1'], 'stopped in its first run')
     const landed = await landing.end
     assert.deepEqual([landed.status, landed.onLinux], [0, 0], landed.stderr)
     assert.match(landed.group[0]!, /node=mac-a .* passed=1 /)
     r.assertClean()
     assert.deepEqual(r.leases(), [])
+  })
+
+  test('rule 5: a suite that failed there, stopped in its run on Linux, did not only give way', async t => {
+    const r = macRig(t, { [A]: FAILS })
+    const pids = r.at('hangs')
+    const check = r.lane(
+      'pre-queue',
+      `trap 'kill "$!"; exit 143' TERM; echo $$ >>'${pids}'; sleep 1000 & wait`,
+    )
+    await until(t, () => r.linesOf('hangs').length === 1)
+    const landing = r.lane('landing')
+    const gone = await check.end
+    assert.equal(gone.status, 75, gone.stderr)
+    assert.match(gone.group[0]!, / failed_to_linux=1 /)
+    assert.match(gone.stderr, /stopped \S+: a landing's Docker suites go first/)
+    assert.equal(gone.gaveWay, '0')
+    assert.equal((await landing.end).status, 0)
+    const left = readdirSync(r.at('tmp')).filter(f => f.startsWith('tmp.'))
+    assert.deepEqual(left, [], 'the lane removed the directories it made')
   })
 
   test('rule 6: the commit of the check runs, with its history; packages are installed for new lock files only', async t => {

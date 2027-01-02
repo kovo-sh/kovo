@@ -5,6 +5,7 @@
  *     unsent `GET` alike, and whom it acted for on their own path;
  *   - clean twin: a create bounced to the sign-in page acted on nothing, so it is named nowhere.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -53,7 +54,7 @@ function app() {
       adapter.recordHop(tappedHop({ ...sent, ...(location === undefined ? {} : { location }) }))
     },
     coverage: () => adapter.coverage(),
-    root: () => rootOpenWorkOf(adapter.tally(), [], []),
+    root: () => rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES),
     /** The sibling cells of an operation's `kovo-board open` row. */
     board(op: string): string[] {
       const row = adapter

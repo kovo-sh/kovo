@@ -11,7 +11,8 @@
  *      (`src/server/kernel/**`, the kernel manifest or a manifest-listed file) (`diff_unreadable`, `empty_diff`,
  *      `kernel_path`, `outside_scripts_tests`);
  *   3. the head has a passing pre-enqueue receipt: its standing verdict row (pre-enqueue-deferral.mts
- *      `preEnqueueStanding`) is `passed`, and by ordinary nodes alone (`no_passing_receipt`);
+ *      `preEnqueueStanding`) is `passed`, and by ordinary nodes alone (`no_passing_receipt`). `containers_left` is no pass:
+ *      no landing check runs its container suites here;
  *   4. every failure of its last gate log is attributable (`no_gate_log`, `unattributable_phase`,
  *      `unattributable_failure`, `unattributable_test`, `no_failing_test`): no failure line names no test file
  *      (gate-failure-naming.mts `readGateFailures`) and each failing test either

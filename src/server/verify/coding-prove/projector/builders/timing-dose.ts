@@ -12,6 +12,7 @@ import type { SharedSettlementRejectCode } from '../../../leads/reject-codes/sha
 import type { TimingDoseSettlementRejectCode } from '../../../leads/reject-codes/timing-dose.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { inferPathTemplate, type RoundExecutionResult } from '../../prove-round-state.ts'
 import {
   confirmedSettlement,
@@ -37,8 +38,10 @@ export const settle: ProjectorSettle<TimingDoseCollection> = ({
     case 'gap':
       return reject(collection.reasonCode, '')
     case 'over_budget':
+      adjudicateRoundProbe(state, collection.carrier, state.exchanges)
       return reject('timing_dose_schedule_over_budget', collection.why)
     case 'timed':
+      adjudicateRoundProbe(state, collection.carrier, state.exchanges)
       return settleTimed(core, collection)
     default:
       return assertNever(collection, 'TimingDoseCollection')

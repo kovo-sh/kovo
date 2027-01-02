@@ -26,9 +26,11 @@ import {
   hostBrowserExecCausalPort,
   quiesceBreached,
   sealedDocumentLoadOf,
+  sourced,
   type BrowserExecCausalPort,
   type CausalAttestedNavigation,
   type SealedBrowserExecRound,
+  type SourcedBrowserExecRound,
 } from './prove-causal-browser-exec-producer.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
@@ -39,7 +41,6 @@ import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { assertPasswordCanaryOnFork, mintHandle } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
-import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
 import { extractHandles, replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
@@ -97,8 +98,10 @@ import {
 import {
   kernelReasonFacts,
   probeNonceReflectionOf,
+  withUnarmedPages,
   withUnreadPages,
 } from './prove-browser-exec-reason-facts.ts'
+import { countSweepCandidates } from './prove-browser-exec-candidate-counters.ts'
 import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { prewriteTwinsOf, sweepHostOf } from './prove-browser-exec-prewrite-capture.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
@@ -582,12 +585,7 @@ export async function sweptNavigationsOf(
     sweep.emitCounter(`coding_prove.browser_render_sweep.${result.kind}`)
     return null
   }
-  for (const c of result.candidates) {
-    if (c.kind === 'not_visited')
-      sweep.emitCounter('coding_prove.browser_render_sweep.page_unreached')
-    if (c.kind !== 'inconclusive' || c.reason !== 'final_url_mismatch' || c.drift === null) continue
-    sweep.emitCounter(`coding_prove.browser_render_sweep.twin_parity_drift.${c.drift.dimension}`)
-  }
+  countSweepCandidates(result.candidates, sweep.emitCounter)
   const chosen = sweptProbeCandidate(result.candidates)
   if (chosen === null) return null
   sweep.emitCounter('coding_prove.browser_render_sweep.probe_supplied')
@@ -621,11 +619,11 @@ export async function sealBrowserExecRoundWithRenderSweep(
   host: BrowserExecHost,
   sweep: BrowserExecRenderSweep,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
-): Promise<SealedBrowserExecRound> {
-  const manual = () => sealBrowserExecRound(state, input, host, writerPrivilegeOf)
+): Promise<SourcedBrowserExecRound> {
   const probe = navigationTagged(state, PROBE_TAG)
   const twinSlot = navigationTagged(state, CLEAN_TWIN_TAG)
-  if (probe === 'ambiguous' || twinSlot === 'ambiguous') return manual()
+  if (probe === 'ambiguous' || twinSlot === 'ambiguous')
+    return sourced('script_page', sealBrowserExecRound(state, input, host, writerPrivilegeOf))
   const seal = (pair: JudgedNavigations) =>
     withUnreadPages(
       sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf),
@@ -668,9 +666,10 @@ export async function sealBrowserExecRoundWithRenderSweep(
       const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control')
       return sealViewed({ probe: judged, twin: twin ?? (await gate?.hostTwin()) ?? null })
     }
-    return manualProbeReopens(state, input, probe)
+    const sealed = manualProbeReopens(state, input, probe)
       ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, sealManual)
       : sealManual(probe)
+    return sourced('script_page', await sealed)
   }
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   let selected = await liveWitnessNavigationsOf(state, {
@@ -688,21 +687,23 @@ export async function sealBrowserExecRoundWithRenderSweep(
         judged.callbackCount > 0
           ? await reflectedInertGate(state, input, judged, controlBrowser)
           : null
-      if (gate?.kind === 'failed') return rejectedGate(gate.reject)
+      if (gate?.kind === 'failed') return sourced('script_page', rejectedGate(gate.reject))
       const page =
         selected.twin &&
         (await observedLiveRecordOf(state, selected.twin, CLEAN_TWIN_TAG, controlBrowser))
       // A control page that called the binding always holds the slot; a silent one never hides a recorded `control` visit.
       const called = page !== null && (page.callbackCount > 0 || page.rejectedAttempts > 0)
       const tagged = called ? page : cleanTwinOf(judged, twinSlot, page, 'control')
-      return seal({ probe: judged, twin: tagged ?? (await gate?.hostTwin()) ?? null })
+      const twin = tagged ?? (await gate?.hostTwin()) ?? null
+      return sourced('script_page', seal({ probe: judged, twin }))
     }
     selected = selected.executedElsewhere
   }
   const live = selected
   if (live.kind === 'tainted') {
     const path = inferPathTemplate(input, state)
-    return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
+    const code = 'browser_exec_live_witness_self_tainted'
+    return sourced('script_page', settledReject(path, code, live.hint))
   }
   // The `control` arm's own page of the probe's nonce. One that `calledBinding` always holds the clean-twin slot; a silent
   // one never displaces host evidence nor confirms (`silenceUnobserved`): alone, it names why no clean twin counts.
@@ -737,7 +738,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const twin = cleanTwinOf(judged, twinSlot, host, ownDocument ? 'host' : 'control')
     return sealViewed({ probe: judged, twin: twin ?? settledPage ?? page })
   }
-  if (live.kind === 'witnessed') return sealLive(live)
+  if (live.kind === 'witnessed') return sourced('script_page', await sealLive(live))
   // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page closed with its
   // script, so the host judges its own settled visit of that URL; a visit that is not conclusive settles the round as
   // never observed settled, never as a refutation. A page the script itself handed the nonce is never opened again.
@@ -759,20 +760,14 @@ export async function sealBrowserExecRoundWithRenderSweep(
       }),
     )
   }
-  if (sweep.kind === 'unavailable') return unswept()
+  if (sweep.kind === 'unavailable')
+    return sourced(live.silent === null ? 'none' : 'script_page', await unswept())
   const swept = await sweptNavigationsOf(state, sweep)
-  if (swept === null) return unswept()
+  if (swept === null) return sourced('host_sweep', await unswept())
   const page = controlPageOf(swept.probe)
   const fired = page !== null && calledBinding(swept.probe, page)
   const sealed = seal({ ...swept, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
-  if (sealed.kind !== 'armed' || live.unarmed.length === 0) return sealed
-  // A sweep that heard nothing never hides the script's own page the host could not arm.
-  const reasonFacts = (reason: string): string | null => {
-    const facts = sealed.reasonFacts(reason)
-    if (reason !== BINDING_NOT_INVOKED) return facts
-    return [...(facts === null ? [] : [facts]), unarmedPagesHint(live.unarmed)].join('; ')
-  }
-  return { ...sealed, reasonFacts }
+  return sourced('host_sweep', withUnarmedPages(sealed, unarmedPagesHint(live.unarmed)))
 }
 
 /** The prove host's sealed browser-execution round (no manual probe navigation: the render sweep supplies one). */
@@ -780,14 +775,14 @@ export async function sealHostBrowserExecRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): Promise<SealedBrowserExecRound> {
+): Promise<SourcedBrowserExecRound> {
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const emitCounter = (name: string) => core.onCounter?.(name)
   const host = { credentialOf, causal: hostBrowserExecCausalPort(core), emitCounter }
   // DJ-CBR-1a: an armed Mode-2 page that executed is a cross-origin message delivery, judged before navigations.
   const delivery = await buildCrossSiteMessageDelivery(state, host.causal)
   const message = sealCrossSiteMessageDelivery(delivery, state, input)
-  if (message !== null) return message
+  if (message !== null) return sourced('none', message)
   // Stored writer privilege: declared tier, `anon` only when the broker attests the write carried no credential.
   const writerPrivilegeOf = (writer: string, exchangeId: string) => {
     const fact = evidenceFactLog(core.evidence)?.getExchange(exchangeId) ?? null

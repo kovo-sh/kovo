@@ -40,6 +40,7 @@ import {
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 type T = Pick<TestContext, 'after'>
 
@@ -275,7 +276,10 @@ async function brokeredProve(t: T, twin: 'vulnerable' | 'clean', script: string,
       const exchangeId = `dbadopt-s4-twin:x${++seq}`
       const actorTenant =
         actor === 'anonymous' ? null : PERSONAS[actor as keyof typeof PERSONAS].tenant
-      factLog.recordBrokerExchange(exchangeId, brokerReq, wire, { actorTenant, startedAt })
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(wire), {
+        actorTenant,
+        startedAt,
+      })
       recordedIds.add(exchangeId)
       return {
         status: wire.status,

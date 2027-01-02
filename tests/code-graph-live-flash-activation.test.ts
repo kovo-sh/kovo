@@ -155,7 +155,7 @@ describe('opening turn: the Root and its children see the code graph inline', ()
     '# code graph · 3 files · 9 defs · 0 parse-error files\nexamples    kovo-graph subclasses View\n'
   writeFileSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE), summary)
   const plane = { hostDir: planeDir, mountedAt: '/kovo-shared' }
-  const turn = (kind: 'root' | 'child_prover'): string =>
+  const turn = (kind: 'root' | 'root_solo' | 'child_prover'): string =>
     renderOpeningTurn(
       {
         area: 'a',
@@ -174,7 +174,8 @@ describe('opening turn: the Root and its children see the code graph inline', ()
     const [pointer, ...inline] = line.split('\n')
     assert.match(pointer!, /^Code graph: kovo-graph overview .*\/kovo-shared\/code-graph\.md$/)
     assert.equal(inline.join('\n'), summary.trimEnd())
-    for (const kind of ['root', 'child_prover'] as const) assert.ok(turn(kind).includes(line), kind)
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const)
+      assert.ok(turn(kind).includes(line), kind)
     assert.doesNotMatch(line, /Start THIS turn|READY/)
   })
 })
@@ -198,7 +199,7 @@ describe('tool surface and run facts name kovo-graph', () => {
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     })
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const wb = buildWorkerSystemPrompt(runtime(true), 'http://127.0.0.1:9', kind)
       const bb = buildWorkerSystemPrompt(runtime(false), 'http://127.0.0.1:9', kind)
       const [head, facts = ''] = wb.split('Run facts:')

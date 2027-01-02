@@ -68,6 +68,15 @@ export function compareVersions(a, b) {
 
 const INSTALL_REF_RE = /^[A-Za-z0-9._/-]{1,200}$/
 const COMMIT_RE = /^[0-9a-f]{40}$/
+
+/**
+ * The commit that a published package was built from, as `scripts/release-cli-verify.sh` stamps it.
+ * @type {{ kind: 'recorded', commit: string } | { kind: 'unrecorded' }} `unrecorded`: a checkout, or a release from before the stamp
+ */
+export const PACKAGE_COMMIT = COMMIT_RE.test(String(pkg.releaseCommit))
+  ? { kind: 'recorded', commit: pkg.releaseCommit }
+  : { kind: 'unrecorded' }
+
 const REINSTALL_HINT = 'Re-run the installer from https://kovo.sh/llms-install.md to rewrite it.'
 
 /** The image tag of a commit. */
@@ -193,6 +202,15 @@ export function installSource(dir = INSTALL_DIR) {
   return parseInstallMetadata({ json: readBeside(dir, 'install.json'), ref: readBeside(dir, '.install-ref') })
 }
 
+const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/**
+ * The release tag whose own commit is installed, else null. A release whose images were late got an older commit, which is not that release.
+ * @param {InstallSource} source @returns {string | null}
+ */
+export const installedRelease = source =>
+  source.kind === 'installed' && source.behind === null && RELEASE_REF_RE.test(source.ref) ? source.ref : null
+
 /** Which Kovo a CLI is: two git installs can have the same package version, so their commit counts too. */
 function ownVersion() {
   try {
@@ -223,7 +241,8 @@ export function docsAddress(page, source = installSource()) {
 
 /**
  * What `kovo --version` prints: the package version, plus the installed git ref and commit when the installer put
- * this CLI in place from a branch or tag that is not exactly this release.
+ * this CLI in place from a branch or tag that is not exactly this release. A release commit still has the package version of the release
+ * before (only the npm package is stamped), so an installed release tag gives the number.
  * @param {InstallSource} source
  */
 export function versionLabel(source) {
@@ -233,7 +252,7 @@ export function versionLabel(source) {
     case 'installed': {
       const commit = source.commit ? ` @ ${source.commit.slice(0, 12)}` : ''
       if (source.ref === DEFAULT_IMAGE_TAG && !commit) return CLI_VERSION
-      return `${CLI_VERSION} (installed from ${source.ref}${commit})`
+      return `${installedRelease(source)?.slice(1) ?? CLI_VERSION} (installed from ${source.ref}${commit})`
     }
     default:
       throw new Error(`unhandled install source: ${JSON.stringify(source)}`)

@@ -564,7 +564,7 @@ test('cassette hasSecretLeak delegates credential shapes to redact() and keeps t
 })
 
 test('root-violation impact tier normalizes lowercase CRUD verbs through isCrudMutationMethod (fail closed to write)', () => {
-  const subject = (method: string) => ({ origin: 'http://127.0.0.1:1', method, endpoint: '/items/:id' })
+  const subject = (method: string) => ({ origin: 'http://127.0.0.1:1', endpoint: `${method} /items/:id` })
   assert.equal(computeSubjectImpactRank(subject('post')), 4)
   assert.equal(computeSubjectImpactRank(subject('POST')), 4)
   assert.equal(computeSubjectImpactRank(subject(' delete ')), 4)

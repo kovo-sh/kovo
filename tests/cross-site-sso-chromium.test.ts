@@ -43,6 +43,7 @@ import {
   runBearerScript,
   SESSION,
 } from './helpers/cross-site-sso-bearer.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const CLIENT_SECRET = 'confidential-client-secret-0123456789'
 
@@ -232,7 +233,11 @@ function hostFor(app: App) {
         body: await res.text(),
         headerCustody: { locationCount, headerTruncated: false },
         // Wire-request custody (production: `live-egress.ts`): the header names this transport added on the wire.
-        ...responseWireRequestAttestationOf(req.headers ?? {}, {}, { reqHeaders: headers }),
+        ...responseWireRequestAttestationOf(
+          req.headers ?? {},
+          {},
+          { reqHeaders: sentHeadersOf(headers) },
+        ),
       }
     },
   })
