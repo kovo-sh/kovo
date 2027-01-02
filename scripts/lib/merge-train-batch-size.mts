@@ -47,6 +47,9 @@
  * stacks on it. After ONE failure it groups like a fresh ticket: in a day 41 of 43 repaired branches passed their next
  * gate (fresh ones: 589 of 632), while waiting to lead the queue alone cost them up to 84 minutes (2026-12-26). Critical tickets are exempt (a red-main / P0 fix keeps its lane's behavior),
  * except that one whose last gate reached no verdict leads without riders until a gate decides (`leadSoloReason`).
+ *
+ * A head whose group failed without naming a culprit (GATE_ALONE, merge-batch-settle-red.mts `putBack`) gates alone for
+ * good, critical or not: it is blamed or landed on a gate of its own and never shares a group again. A new head groups.
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
@@ -173,8 +176,8 @@ export interface BatchPassRate {
 
 /**
  * How often a whole batch passes: the batches claimed in (nowMs - windowMs, nowMs], one per claim stamp, red when any
- * member failed its gate. Measured, never `p ** n` of the tickets' rate: failures cluster in a batch, so over three days
- * batches of 4 to 8 passed 78% of the time where the product said 70%, and it kept the next batch waiting.
+ * member failed its gate or was put back to gate alone. Measured, never `p ** n` of the tickets' rate: failures cluster
+ * in a batch, so over three days batches of 4 to 8 passed 78% of the time where the product said 70%, and it kept the next batch waiting.
  */
 export function batchPassRate(
   entries: readonly (SettledTicket & {
@@ -190,7 +193,7 @@ export function batchPassRate(
     const at = Date.parse(String(claimedAt))
     if (!Number.isFinite(at) || at > nowMs || nowMs - at > windowMs) return
     const batch = String(claimedAt)
-    if (FAIL.includes(String(status))) red.set(batch, true)
+    if (FAIL.includes(String(status)) || status === MERGE_STATUS.GATE_ALONE) red.set(batch, true)
     else if (PASS.includes(String(status)) && !red.has(batch)) red.set(batch, false)
   }
   for (const e of entries) {
@@ -198,7 +201,7 @@ export function batchPassRate(
     if (e.state === 'landed' || e.state === 'failed') note(e.joinedBatch ?? e.claimedAt, e.status)
     // An earlier claim of a re-queued ticket: its row keeps that claim's stamp and verdict.
     for (const r of Array.isArray(e.requeues) ? (e.requeues as Partial<RequeueRow>[]) : [])
-      note(r.prevClaimedAt, r.prevStatus)
+      note(r.prevJoinedBatch ?? r.prevClaimedAt, r.prevStatus)
   }
   const samples = red.size
   const passed = [...red.values()].filter(isRed => !isRed).length
@@ -566,6 +569,12 @@ function lastGateHadNoVerdict(t: { readonly requeues?: unknown }): boolean {
   return last === ('infra_retry' satisfies SettleRequeueKind)
 }
 
+/** Did a group holding this very head fail without naming a culprit (GATE_ALONE)? */
+function groupFailed(t: { readonly sha: string; readonly requeues?: unknown }): boolean {
+  const rows = Array.isArray(t.requeues) ? (t.requeues as readonly Partial<RequeueRow>[]) : []
+  return rows.some(r => r?.prevStatus === MERGE_STATUS.GATE_ALONE && r.prevSha === t.sha)
+}
+
 /** What a claim reads of a ticket to group it. */
 interface GroupableTicket {
   readonly branch: string
@@ -577,17 +586,19 @@ interface GroupableTicket {
 
 /** Why a claim isolates a ticket (closed). */
 type SoloReason =
+  | { readonly kind: 'group_failed' }
   | { readonly kind: 'pre_enqueue_no_verdict' }
   | { readonly kind: 'critical_gate_no_verdict' }
   | { readonly kind: 'branch_failed'; readonly because: string }
   | Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }>
 
 /**
- * Why a claim isolates `t` wherever it stands (null: it groups): its pre-enqueue check ran to no verdict, its branch
- * failed and this head has not passed a whole check since (`queueDir` holds the record), or it was re-armed after two
+ * Why a claim isolates `t` wherever it stands (null: it groups): a group with this head failed, its
+ * pre-enqueue check ran to no verdict, its branch failed and this head has not passed a whole check since (`queueDir` holds the record), or it was re-armed after two
  * failures. A ticket whose check never ran groups with its like (`isolateUnverified`) unless its branch failed before.
  */
 function soloReason(t: GroupableTicket, queueDir: string): SoloReason | null {
+  if (groupFailed(t)) return { kind: 'group_failed' }
   if (isUnverifiedTicket(t) && !checkNeverRan(t)) return { kind: 'pre_enqueue_no_verdict' }
   const standing = mayShareGroup(readBranchFailures(queueDir, t.branch), t.sha)
   if (standing.kind === 'alone') return { kind: 'branch_failed', because: standing.because }
@@ -608,6 +619,8 @@ function leadSoloReason(t: GroupableTicket, why: SoloReason | null): SoloReason 
 
 function soloDetail(r: SoloReason): string {
   switch (r.kind) {
+    case 'group_failed':
+      return 'reason=group_failed (its group failed and named no culprit)'
     case 'pre_enqueue_no_verdict':
       return 'reason=pre_enqueue_no_verdict (pre-enqueue check reached no verdict)'
     case 'critical_gate_no_verdict':
