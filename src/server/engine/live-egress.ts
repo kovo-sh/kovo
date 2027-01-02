@@ -50,23 +50,16 @@ import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
 } from '../protocol/wire-target.ts'
-import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import { runLimitErrorOf } from './run-limit-error.ts'
 import type { Run } from '../store.ts'
-import {
-  liveExchangeWallClock,
-  ownScopeOfRecorded,
-  registerBaselineIdsFromExchange,
-  type HostCanaryMintRecord,
-} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
+import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,
   isPersonaOwnedHeader,
   personaVaultHeaderNames,
   stripNamedSecrets,
-  type HostExchangeCustodyMeta,
 } from './exchange-custody-helpers.ts'
 import {
   normalizeHttpMethod,
@@ -80,7 +73,6 @@ import {
   attachRawCapture,
   type EngineHttpRequest,
   type EngineHttpResponse,
-  type NonProbeArm,
   type RawResponseCapture,
 } from './engine-contracts.ts'
 import {
@@ -103,7 +95,6 @@ import {
 } from '../boundary/transport/broker-host-cookie-custody.ts'
 import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
-import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
 import {
@@ -189,14 +180,10 @@ export interface V9EgressCtx {
   readonly secrets: readonly NamedSecret[]
   readonly metrics: V9LiveMetrics
   readonly recordedExchanges: RecordedRequestExchange[]
-  readonly exchangeMeta: Map<string, HostExchangeCustodyMeta>
-  readonly principalTiers: ReadonlyMap<string, GridPrincipal['privilegeTier']>
   readonly deadlineMs: RunDeadline
   readonly breaker: OriginBudgetBreaker
   readonly factLog?: HostFactLog
   readonly wireCatalog?: WireTemplateCatalog
-  readonly hostMintLedger?: HostCanaryMintRecord[]
-  readonly nonProbeArms?: Map<string, NonProbeArm>
   /** Same-tenant live role-denial store: fed every fact-logged exchange. */
   readonly liveRoleDenial?: LiveRoleDenialSink
   readonly disposableObjects: RunDisposableObjectPort // P24-BS1b: run-created object custody
@@ -510,6 +497,7 @@ function recordV9Exchange(
   dispatch: OriginDispatch | null,
 ): EngineHttpResponse {
   const { host, run, assignmentId, secrets } = e
+  const universe = egressUniverseOf(req.forkDial)
   const actorPersona = usePersona ? (wire.personaHandle ?? req.principalId ?? null) : null
   const pRec = actorPersona ? e.grant.personas?.get(actorPersona) : undefined
   // The broker's scrubbed outbound plane plus the actor's vault routing attestation. Every custody plane below reads
@@ -545,7 +533,7 @@ function recordV9Exchange(
     // The hop's per-worker broker assignment (`toBrokerRequest`): concurrent swarm workers never share one `worker_id`.
     attribution: {
       workerId: sent.assignmentId,
-      forkId: exchangeUniverseIdOf(egressUniverseOf(req.forkDial)),
+      forkId: exchangeUniverseIdOf(universe),
     },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
@@ -571,13 +559,10 @@ function recordV9Exchange(
   const respJson = res.bodyTruncated
     ? undefined
     : decodeRecordedResponseJson(tryJson(traceBody), traceHeaders, traceBody, res.origin)
-  const principalTier =
-    e.principalTiers.get((req.principalId ?? 'anon').trim().toLowerCase()) ?? null
-  const { recorded, meta } = captureV9ExchangeCustody({
+  const { recorded } = captureV9ExchangeCustody({
     exchangeId: saved.id,
     usePersona,
     principalId: req.principalId ?? null,
-    principalTier,
     sentRequestHeaders: callerHeaders,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
@@ -589,8 +574,6 @@ function recordV9Exchange(
     timestampMs: clock.endedAt,
     brokerResult: res,
   })
-  e.exchangeMeta.set(saved.id, meta)
-  if (req.arm) e.nonProbeArms?.set(saved.id, req.arm)
   e.recordedExchanges.push(recorded)
   feedDisposableObjects(e.disposableObjects, req, res, respJson, saved.id)
   const custody = req.hostCustody?.({
@@ -644,7 +627,7 @@ function recordV9Exchange(
     )
   }
   if (fact && e.liveRoleDenial)
-    recordLiveRoleDenialWitness(e.liveRoleDenial, egressUniverseOf(req.forkDial), host.trace, {
+    recordLiveRoleDenialWitness(e.liveRoleDenial, universe, host.trace, {
       factLogSeq: fact.seq,
       exchangeId: saved.id,
       res,
@@ -658,9 +641,8 @@ function recordV9Exchange(
       responseBody: factBody,
       traceBody,
     })
-  if (res.status >= 200 && res.status < 400) {
-    const ownerPersona = res.personaHandle ?? req.principalId ?? 'anon',
-      ownerRec = e.grant.personas?.get(ownerPersona)
+  // The catalog is canonical-universe custody: a fork hop records the canonical origin, yet its ids exist only there.
+  if (universe.kind === 'canonical' && res.status >= 200 && res.status < 400) {
     e.wireCatalog?.record({
       origin: res.origin,
       method: res.method,
@@ -670,26 +652,9 @@ function recordV9Exchange(
       responseStatus: res.status,
       responseHeaders: res.respHeaders,
       responseBody: res.body,
-      personaLabel: ownerPersona,
+      personaLabel: res.personaHandle ?? req.principalId ?? 'anon',
       hostExchangeId: saved.id,
       secrets,
-    })
-    registerBaselineIdsFromExchange(e.hostMintLedger, {
-      exchangeId: saved.id,
-      seq: e.recordedExchanges.length,
-      method: res.method,
-      status: res.status,
-      pathAndQuery: res.pathAndQuery,
-      requestHeaders: sent.headers,
-      requestBody: req.body,
-      responseJson: respJson,
-      actorPersona: ownerPersona,
-      actorTenant:
-        ownerRec?.tenantRef ?? (ownerRec ? classifyPersonaMetadata(ownerRec).tenants[0] : null),
-      ownScope: () =>
-        e.grant.personas
-          ? ownScopeOfRecorded(e.grant.personas, e.recordedExchanges)(ownerPersona)
-          : undefined,
     })
   }
   // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials and vault cookies the target
