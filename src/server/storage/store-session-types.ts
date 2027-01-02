@@ -11,7 +11,7 @@ import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { FindingProvenance, FindingVerificationClass } from '../../report-summary.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import type { Result } from '../core/fx/result.ts'
-import type { HiddenText } from '../core/redact/hidden-text.ts'
+import type { HiddenText, ShownText } from '../core/redact/hidden-text.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { FilesToRemove } from './store-files-to-remove.ts'
 import type { DbContext, DbWriteOptions } from './db-context.ts'
@@ -471,10 +471,10 @@ export interface DbSession {
   findRun(runId: string): Result<Run, RunMissing>
   requireRun(runId: string): Run
   listProjectPersonas(projectId: string): PublicPersona[]
-  event(
+  event<const M extends string>(
     runId: string | null,
     kind: string,
-    message: string,
+    message: ShownText<M>,
     detail?: Record<string, unknown>,
   ): typeof tables.events.$inferSelect
   /** How often an event of the run could not be stored since this store was opened. */

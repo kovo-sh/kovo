@@ -18,6 +18,7 @@ import {
   type RunFindingRollup,
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
+import { clipHidden, hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
 import type { BlobRef, RunId } from '../../../shared/brands.ts'
 import { mintScopedArtifactPath } from '../../core/fs/scoped-path.ts'
@@ -60,7 +61,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       this.session.event(
         result.runId,
         'retention.pruned',
-        `Pruned ${result.exchanges} exchange row(s) from run ${result.runId}.`,
+        hiddenText`Pruned ${result.exchanges} exchange row(s) from run ${hideSecrets(result.runId, [])}.`,
         {
           scope: 'run',
           runId: result.runId,
@@ -393,11 +394,13 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     // The fact row is already committed: a SQLite lock on the `fact.recorded` notification must not fail the caller
     // (a close step would report a durable fact as lost and stall on the same locked store). Surface it as a structured
     // `KOVO_FACT_EVENT` warning; any other event fault still throws.
+    const at = hideSecrets(fact.origin, [])
+    const summary = clipHidden(hideSecrets(fact.summary, []), 120) // hidden when the fact was stored
     try {
       this.session.event(
         run.id,
         'fact.recorded',
-        `[${input.kind}] ${fact.origin}: ${fact.summary.slice(0, 120)}`,
+        hiddenText`[${input.kind}] ${at}: ${summary}`,
         {
           factId: fact.id,
           kind: input.kind,

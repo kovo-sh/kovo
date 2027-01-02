@@ -227,10 +227,12 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     const boardTaint = this.taintBoardMessagesForRevokedOrigins(run.id, approvedOrigins)
 
     if (taintedFactIds.length || taintedStepIds.length || canceledAssignmentIds.length) {
+      const posts = boardTaint.taintedMessageIds.length
+      const tainted = hiddenText`${taintedFactIds.length} facts, ${taintedStepIds.length} steps, ${posts} board posts`
       this.session.event(
         run.id,
         'scope.revoked',
-        `Scope revision ${scopeRevision} tainted ${taintedFactIds.length} facts, ${taintedStepIds.length} steps, ${boardTaint.taintedMessageIds.length} board posts, and canceled ${canceledAssignmentIds.length} assignments.`,
+        hiddenText`Scope revision ${scopeRevision} tainted ${tainted}, and canceled ${canceledAssignmentIds.length} assignments.`,
         { scopeRevision, taintedFactIds, taintedStepIds, canceledAssignmentIds, ...boardTaint },
       )
     }
@@ -354,7 +356,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     this.session.event(
       run.id,
       'scope.approved',
-      `Recorded scope revision ${scopeRevision} (Tier ${capabilityTier}).`,
+      hiddenText`Recorded scope revision ${scopeRevision} (Tier ${capabilityTier}).`,
       {
         actorId: this.session.workspace.actorId,
         scopeRevision,
@@ -415,7 +417,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       }
     }
     this.sendOpenSteps(run.id, OnStep.ReviseGoal())
-    this.session.event(run.id, 'goal.revised', `Goal revision ${revision} recorded.`, {
+    this.session.event(run.id, 'goal.revised', hiddenText`Goal revision ${revision} recorded.`, {
       actorId: this.session.workspace.actorId,
       revision,
       goal,

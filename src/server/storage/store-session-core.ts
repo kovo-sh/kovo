@@ -11,6 +11,7 @@ import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
+import type { ShownText } from '../core/redact/hidden-text.ts'
 import { DbContext, type DbWriteOptions } from './db-context.ts'
 import { FilesToRemove } from './store-files-to-remove.ts'
 import { RunEventSink } from './run-events.ts'
@@ -397,7 +398,9 @@ export abstract class StoreSessionCore {
     this.runEvents.wake()
   }
 
-  event(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}) {
+  event<const M extends string>(
+    runId: string | null, kind: string, message: ShownText<M>, detail: Record<string, unknown> = {},
+  ) {
     return this.runEvents.append(runId, kind, message, detail)
   }
 

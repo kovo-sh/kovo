@@ -14,6 +14,7 @@ import {
   shortText,
 } from '../../domain.ts'
 import type { LabConfig, newProject } from '../../domain.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
 import {
@@ -164,7 +165,7 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           .run()
       }
 
-      this.session.event(null, 'project.updated', `Updated project ${nextName}.`, {
+      this.session.event(null, 'project.updated', hiddenText`Updated project ${hideSecrets(nextName, [])}.`, {
         projectId: project.id,
         name: nextName,
         seedsCount: nextSeeds.length,
@@ -197,7 +198,7 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       // rebuilt from the validated (recipe-only) input, and the load surfaces typed migration guidance.
       const retired = legacyLabSeedCommandMigration(project.labConfig)
       if (retired) {
-        this.session.event(null, 'project.lab_seed_command_retired', retired.guidance, {
+        this.session.event(null, 'project.lab_seed_command_retired', hideSecrets(retired.guidance, []), {
           projectId: project.id,
           code: retired.code,
         })

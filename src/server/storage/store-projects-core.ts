@@ -11,6 +11,7 @@ import { legacyLabSeedCommandMigration, shortText } from '../../domain.ts'
 import type { importProjectSpec, LabConfig } from '../../domain.ts'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
 import { isContainer, jsonText, walkJson } from '../core/json/json-walk.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActivity } from '../run-status.ts'
 import * as tables from './schema.ts'
@@ -168,7 +169,7 @@ export abstract class ProjectsRepositoryCore {
         .where(eq(tables.workspaces.id, this.session.workspace.id))
         .run()
       this.session.workspace.name = cleanName
-      this.session.event(null, 'workspace.renamed', `Renamed workspace to ${cleanName}.`, {
+      this.session.event(null, 'workspace.renamed', hiddenText`Renamed workspace to ${hideSecrets(cleanName, [])}.`, {
         workspaceId: this.session.workspace.id,
         name: cleanName,
       })
@@ -264,7 +265,7 @@ export abstract class ProjectsRepositoryCore {
             .returning()
             .get()
           if (!updated) throw new Error(`Project spec ${existing.id} vanished during upsert.`)
-          this.session.event(null, 'spec.updated', `Updated project spec ${name}.`, {
+          this.session.event(null, 'spec.updated', hiddenText`Updated project spec ${hideSecrets(name, [])}.`, {
             projectId,
             specId: updated.id,
             kind: updated.kind,
@@ -284,7 +285,7 @@ export abstract class ProjectsRepositoryCore {
           })
           .returning()
           .get()
-        this.session.event(null, 'spec.imported', `Imported project spec ${name}.`, {
+        this.session.event(null, 'spec.imported', hiddenText`Imported project spec ${hideSecrets(name, [])}.`, {
           projectId,
           specId: created.id,
           kind: created.kind,
@@ -322,7 +323,7 @@ export abstract class ProjectsRepositoryCore {
         .delete(tables.projectSpecs)
         .where(eq(tables.projectSpecs.id, existing.id))
         .run()
-      this.session.event(null, 'spec.deleted', `Removed project spec ${existing.name}.`, {
+      this.session.event(null, 'spec.deleted', hiddenText`Removed project spec ${hideSecrets(existing.name, [])}.`, {
         projectId: input.projectId,
         specId: existing.id,
       })

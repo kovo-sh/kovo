@@ -11,6 +11,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import { OnStep } from '../step-machine.ts'
 import { reconcilePersistedCrashRecovery, type WorkerChanges } from './lifecycle-persistence.ts'
 import { runListStatements } from './run-list-statements.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -187,7 +188,7 @@ export abstract class RunsLifecycleRepository {
     this.session.event(
       run.id,
       'run.renamed',
-      nextLabel ? `Run renamed to "${nextLabel}".` : 'Run label cleared.',
+      nextLabel ? hiddenText`Run renamed to "${hideSecrets(nextLabel, [])}".` : 'Run label cleared.',
       { label: nextLabel },
     )
     return this.run(run.id)
@@ -223,8 +224,7 @@ export abstract class RunsLifecycleRepository {
             endSteps: runId => this.sendOpenSteps(runId, OnStep.RunEnded()),
             pause: runId => this.send(runId, On.Pause()),
             workspaceId: this.session.workspace.id,
-            event: (runId, kind, message, detail) =>
-              this.session.event(runId, kind, message, detail),
+            event: (...args) => this.session.event(...args),
           },
           now,
         )

@@ -12,10 +12,10 @@ import {
 } from '../../../domain.ts'
 import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
-import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
 import { NoStep, OnStep } from '../step-machine.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import * as tables from '../schema.ts'
 import { InvariantError, type Run } from '../store-session.ts'
 import { isOpenStep } from '../../../step-status.ts'
@@ -98,12 +98,11 @@ export function operatorMessageCommand(
       count === 1
         ? hiddenText`1 assignment is complete.`
         : hiddenText`${count} assignments are complete.`
-    const status = hideSecrets(run.status, []) // one of our own status words
     host.session.message(
       run.id,
       run.coordinatorId,
       'kovo',
-      hiddenText`The run is ${status}. ${complete} See Workflow for the next available action.`,
+      hiddenText`The run is ${run.status}. ${complete} See Workflow for the next available action.`,
       questionId,
     )
   } else if (!canUseModel) {
@@ -191,7 +190,8 @@ export function cancelStepCommand(
   if (!step) throw new Error('Chain step not found.')
   if (!isOpenStep(step)) return
   unwrapOrThrow(host.sendStep(step.id, OnStep.Cancel()), no => new Error(no))
-  host.session.event(run.id, 'chain_step.canceled', `Canceled step #${step.seq}: ${step.title}`, {
+  const title = hideSecrets(step.title, []) // hidden when the step was stored
+  host.session.event(run.id, 'chain_step.canceled', hiddenText`Canceled step #${step.seq}: ${title}`, {
     stepId: step.id,
   })
 }
@@ -287,10 +287,11 @@ export function retestFindingCommand(
       sourceOrigins: specRow.sourceOrigins,
     },
   )
+  const title = hideSecrets(row.finding.title, []) // hidden when the finding was stored
   host.session.event(
     run.id,
     'retest.queued',
-    `Queued Verify Fix retest for "${row.finding.title}".`,
+    hiddenText`Queued Verify Fix retest for "${title}".`,
     {
       findingId: row.id,
       replaySpecId: specRow.id,
