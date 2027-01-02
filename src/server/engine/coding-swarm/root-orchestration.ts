@@ -54,7 +54,6 @@ import {
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import { unvisitedSourceDirsOf } from './live-source-dirs.ts'
-import type { LeadWireRead } from './board-lead-lifecycle.ts'
 import {
   boardLeadRows,
   isDisposition,
@@ -107,7 +106,6 @@ import {
   spawnFocusFacts,
   type SpawnFocus,
 } from './root-spawn-focus.ts'
-import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import type { PendingWorkerEventBatch, RootWorkerEventsPort } from './root-worker-events.ts'
@@ -123,7 +121,6 @@ import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import type { RootWorkerSpec } from './root-worker-spec.ts'
 import { ContextSnapshots, forksProver, type ActiveForks } from './worker-context-fork.ts'
 import type { SubWorkerDuty } from './worker-mode.ts'
-import type { SettleableLead } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
 
@@ -406,16 +403,6 @@ export class RootOrchestrator {
   private liveFooterFacts(surface = this.surfaceTally()): RootFooterFacts {
     this.burnMeter.sample()
     return rootFooterFactsOf(this.surface(), this.o.board.readDeltaSince(0).events, surface)
-  }
-
-  /** The run's wire record (before a run plane is bound no round has written a row). */
-  private readWire(cursor: number): LeadWireRead {
-    const { host } = this.o
-    return this.plane === null
-      ? { rows: [], cursor }
-      : readLedgerRows(this.plane.hostDir, cursor, () =>
-          host.counter('board.route_ledger_row_unparsable'),
-        )
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
