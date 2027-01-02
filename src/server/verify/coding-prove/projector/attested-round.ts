@@ -26,7 +26,7 @@ import {
 import { sealRoundSightings, type SealedSighting } from '../prove-auto-infer.ts'
 import { hostCanaryLeafOf, hostCanaryOf } from '../prove-db-bracket-scope.ts'
 import { buildDbRowDiffBracket } from '../prove-db-row-bracket.ts'
-import { sealForkIsolationAttestation } from '../prove-fork-isolation.ts'
+import { sealForkIsolationAttestation, type ForkIsolationFacts } from '../prove-fork-isolation.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { probeSlotOf } from '../prove-probe-tag.ts'
@@ -134,10 +134,18 @@ function dbWriteOf(
   return { bracket, stage }
 }
 
+/** The fork seal an AuthZ core may read (`null`: refused, or no exchange rode a session to judge access by). */
+function authzForkOf(round: ForkIsolationFacts) {
+  const fork = sealForkIsolationAttestation(round)
+  if (fork.kind === 'refused') return null
+  const { sessionCustody } = fork
+  return sessionCustody === 'anonymous_only' ? null : { ...fork, sessionCustody }
+}
+
 export function sealAttestedRound(core: ProveHostCore, state: RoundState): AttestedRound | null {
-  const fork = sealForkIsolationAttestation(state)
+  const fork = authzForkOf(state)
   const slot = probeSlotOf(state.exchanges)
-  if (fork.kind === 'refused' && liveWitnessOf(state) === null) return null
+  if (fork === null && liveWitnessOf(state) === null) return null
   if (slot.kind !== 'one') return null
   const sentAt = (id: string): number => state.hostClock.byId.get(id)?.sentOrder ?? 0
   const inOrder = [...state.exchanges].sort((a, b) => sentAt(a.exchangeId) - sentAt(b.exchangeId))
@@ -153,7 +161,7 @@ export function sealAttestedRound(core: ProveHostCore, state: RoundState): Attes
   }
   const ledger = hops.map(h => h.at)
   const universe: StateUniverse | null =
-    fork.kind === 'attested'
+    fork !== null
       ? {
           kind: 'hermetic_s0_fork',
           ...attestedForkIds(fork),

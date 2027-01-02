@@ -398,7 +398,7 @@ export function ProjectSourcesTab({ data }: Props) {
                     {imported && (
                       <>
                         {' · '}
-                        <span title={formatFullDateTime(spec.createdAt)}>Imported {imported}</span>
+                        <span title={formatFullDateTime(spec.createdAt)} suppressHydrationWarning>Imported {imported}</span>
                       </>
                     )}
                   </div>

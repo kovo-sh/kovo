@@ -197,7 +197,7 @@ test('an already admitted same-fork delta projects the gain and the value source
 test('a served-only write can prove authority gain without a database bracket or readback delta', () => {
   const snapshot = capsuleOf(BARE)
   const served = thinWireEffectOf(snapshot, WIRE_ONLY)
-  assert.ok(served.kind === 'source_only' && served.witness.kind === 'served_only')
+  assert.ok(served.kind === 'live_effect' && served.effect.kind === 'accepted_write')
 
   const { wire, pollution } = settleWitnessEffect(snapshot, WIRE_ONLY, authorityOf(BARE))
   assert.ok(wire.kind === 'live_effect' && wire.effect.kind === 'authority_gain')

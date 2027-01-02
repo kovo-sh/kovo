@@ -148,7 +148,7 @@ export async function startScriptedPatchLab(
       for (const fn of started) fn()
       return `${ids.get(name)}\n`
     }
-    if (verb === 'inspect' && argv.includes('{{.Id}}')) return `${ids.get(argv.at(-1)!) ?? ''}\n`
+    if (verb === 'inspect' && argv.includes('{{.ID}}')) return `${ids.get(argv.at(-1)!) ?? ''}\n`
     if (verb === 'inspect' && argv.some(a => a.includes('.IPAddress'))) return '10.88.0.5\n'
     if (verb === 'container' && argv[1] === 'rm') {
       removed.push(argv.at(-1)!)

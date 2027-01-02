@@ -8,7 +8,8 @@
  * the one reader of persisted bodies and refuses a summary that breaks an integrity invariant:
  *   1. every count is a safe integer;          2. no count is negative;
  *   3. observed <= known in every stratum;     4. the stored completeness flag equals the one its counts derive;
- *   5. stratum labels are distinct;               6. proved <= requested <= found, and the surface lists each route left.
+ *   5. stratum labels are distinct;               6. proved <= requested <= found, and the surface lists each route left;
+ *   7. the degraded sensor planes listed are the ones marked degraded.
  */
 
 import { assertNever } from './run-status.ts'
@@ -62,6 +63,36 @@ export type RunCoverageSurface =
       readonly notRequested: readonly string[]
     }
 
+/** The host's proof sensors, each watching one kind of effect the HTTP transcript cannot show. */
+export const HOST_SENSOR_PLANES = [
+  'oob',
+  'browser_exec',
+  'fs_sentinel',
+  'db_diff',
+  'statement_journal',
+] as const
+export type HostSensorPlane = (typeof HOST_SENSOR_PLANES)[number]
+
+export interface HostSensorPlaneHealth {
+  /** The run had this sensor: its port was bound, or a proof armed it. */
+  readonly provisioned: boolean
+  /** Readings that show the sensor worked. */
+  readonly hits: number
+  /** Times a proof needed the sensor and it gave no reading. */
+  readonly unavailable: number
+  /** Provisioned, and either `unavailable` at least once or exercised without one hit. */
+  readonly degraded: boolean
+}
+
+/** `not_recorded`: the run left no engine counters, or its report predates this field; never the same as healthy. */
+export type RunSensorHealth =
+  | { readonly kind: 'not_recorded' }
+  | {
+      readonly kind: 'recorded'
+      readonly planes: Readonly<Record<HostSensorPlane, HostSensorPlaneHealth>>
+      readonly degradedPlanes: readonly HostSensorPlane[]
+    }
+
 /** What both versions record about the run's obligations and its stop. */
 interface RunCoverageSettlement {
   /** Settled frontier obligations per attested tier; settled rows without an attested tier stay `unattributed`. */
@@ -79,6 +110,8 @@ interface RunCoverageSettlement {
   readonly openFrontierSnapshot?: readonly RunCoverageOpenObligation[]
   /** Route names of the app, so never in a `PortableCoverageSummary` either. */
   readonly surface: RunCoverageSurface
+  /** Which host proof sensors worked; about the host, so never in a `PortableCoverageSummary`. */
+  readonly sensorHealth: RunSensorHealth
 }
 
 export interface RunCoverageSummaryV1 extends RunCoverageSettlement {
@@ -229,6 +262,40 @@ function readSurface(v: unknown): RunCoverageSurface {
   return { kind: 'recorded', found, requested, proved, notRequested }
 }
 
+function flagOf(v: unknown): boolean {
+  return typeof v === 'boolean' ? v : refuse('malformed')
+}
+
+function readPlaneHealth(v: unknown): HostSensorPlaneHealth {
+  const row = recordOf(v)
+  return {
+    provisioned: flagOf(row.provisioned),
+    hits: countOf(row.hits),
+    unavailable: countOf(row.unavailable),
+    degraded: flagOf(row.degraded),
+  }
+}
+
+/** A report saved before the field existed recorded no sensor health, which is never the same as healthy. */
+function readSensorHealth(v: unknown): RunSensorHealth {
+  if (v === undefined) return { kind: 'not_recorded' }
+  const row = recordOf(v)
+  if (row.kind === 'not_recorded') return { kind: 'not_recorded' }
+  if (row.kind !== 'recorded' || !Array.isArray(row.degradedPlanes)) return refuse('malformed')
+  const saved = recordOf(row.planes)
+  const planes = {
+    oob: readPlaneHealth(saved.oob),
+    browser_exec: readPlaneHealth(saved.browser_exec),
+    fs_sentinel: readPlaneHealth(saved.fs_sentinel),
+    db_diff: readPlaneHealth(saved.db_diff),
+    statement_journal: readPlaneHealth(saved.statement_journal),
+  }
+  const degradedPlanes = HOST_SENSOR_PLANES.filter(p => planes[p].degraded)
+  const listed = row.degradedPlanes.map(textOf)
+  if (listed.join() !== degradedPlanes.join()) return refuse('completeness_mismatch')
+  return { kind: 'recorded', planes, degradedPlanes }
+}
+
 function readSettlement(s: Record<string, unknown>): RunCoverageSettlement {
   const tiers = recordOf(s.settledByTier)
   const counts = recordOf(s.outcomes)
@@ -248,6 +315,7 @@ function readSettlement(s: Record<string, unknown>): RunCoverageSettlement {
     gtC: readGtC(s.gtC),
     ...(snapshot !== undefined ? { openFrontierSnapshot: snapshot.map(readOpenObligation) } : {}),
     surface: readSurface(s.surface),
+    sensorHealth: readSensorHealth(s.sensorHealth),
   }
 }
 

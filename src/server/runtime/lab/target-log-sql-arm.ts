@@ -304,7 +304,7 @@ export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLo
     const signal = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
     const admin = armLoginOf(await resolveAdminDbConnection(conn, exec, signal))
     if (admin.kind === 'refused') return unavailable('db_admin_login_refused')
-    const idArgv = ['inspect', '--type', 'container', '--format', '{{.Id}}', conn.container]
+    const idArgv = ['inspect', '--type', 'container', '--format', '{{.ID}}', conn.container]
     const containerId = fullContainerId.parse((await run(exec, idArgv, signal)).trim())
     const sql = sqlOf(exec, admin.conn, signal)
     const at = { container: containerId, engine: conn.engine, sql, signal }

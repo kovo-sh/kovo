@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -52,10 +52,6 @@ export function rigFor(
     readonly offline?: string
     /** What the branch changes besides its tests. */
     readonly change?: Readonly<Record<string, string>>
-    /** Files that main has and the branch does not touch. */
-    readonly onMain?: Readonly<Record<string, string>>
-    /** The entries of the merge train's queue. */
-    readonly train?: readonly object[]
     /** `advanceDate` will be called. */
     readonly movesDate?: true
     /** As of `fanoutRig`. */
@@ -76,27 +72,12 @@ export function rigFor(
     ...(o.quickCleanUp ? { quickCleanUp: true } : {}),
   })
   if (o.change) rig.change(o.change)
-  let { main } = rig
-  if (o.onMain) {
-    rig.git('checkout', '-q', '--detach', main)
-    mkdirSync(join(rig.local, 'tests'), { recursive: true })
-    for (const [rel, text] of Object.entries(o.onMain)) writeFileSync(join(rig.local, rel), text)
-    rig.git('add', '-A')
-    rig.git('commit', '-qm', 'main moves on')
-    main = rig.git('rev-parse', 'HEAD')
-    rig.git('checkout', '-q', 'main')
-  }
-  if (o.train) {
-    mkdirSync(join(rig.dir, 'state'), { recursive: true })
-    const queue = join(rig.dir, 'state/merge-train-queue.json')
-    writeFileSync(queue, JSON.stringify({ entries: o.train }))
-  }
   // The branch of the check, main at its base, and a checkout that is on neither.
   writeFileSync(join(rig.local, '.git/HEAD'), `${rig.tip()}\n`)
   const refs = spawnSync('git', ['-C', rig.local, 'update-ref', '--stdin'], {
     input: [
       `create refs/heads/${BRANCH} ${rig.tip()}`,
-      `update refs/heads/main ${main} ${rig.tip()}`,
+      `update refs/heads/main ${rig.main} ${rig.tip()}`,
       '',
     ].join('\n'),
     encoding: 'utf8',

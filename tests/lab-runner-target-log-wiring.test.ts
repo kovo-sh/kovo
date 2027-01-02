@@ -155,7 +155,7 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
       engine: {
         listSqliteFiles: noSqliteSearch,
         run: async argv => {
-          const out = argv.includes('{{.Id}}')
+          const out = argv.includes('{{.ID}}')
             ? `${'d'.repeat(64)}\n`
             : argv[0] === 'inspect'
               ? argv.includes('{{json .Mounts}}')

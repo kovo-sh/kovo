@@ -99,7 +99,6 @@ export function withoutAcquitted(
           kind: 'excluded',
           sourceLeadRef: entry.lead.id,
           reason: 'already_acquitted',
-          absorbed: [],
         },
   )
 }

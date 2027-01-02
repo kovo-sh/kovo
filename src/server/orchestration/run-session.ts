@@ -101,7 +101,7 @@ import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
 } from '../verify/coding-prove/oob/custody-snapshot.ts'
-import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
+import { backfillVetoTranscriptFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
 import {
   classifyPreflightTargetHealth,
   renderPreflightRefusal,
@@ -465,14 +465,12 @@ export function openRunSession(
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
   })
-  // C105 W0: Phase-0 principal captures reach the fresh ledger, bound to each hop's attested fingerprint + generation.
-  backfillRoleDenialLedgerFromPhase0({
+  // Phase-0 captures only ever veto: they join the same-origin transcript and never pair.
+  backfillVetoTranscriptFromPhase0({
     ledger: liveRoleDenialLedger,
     frames: graph.capturedWireVault.listReplayable(),
-    tenantOf: credKey => personas.get(credKey)?.tenantRef ?? null,
-    attestationOf: id => phase0HopAttestationOf(storage, run.id, id),
     emit: (kind, outcome) =>
-      storage.event(run.id, kind, `Phase-0 role-denial backfill ${outcome.kind}`, outcome),
+      storage.event(run.id, kind, 'Phase-0 captures joined the same-origin transcript.', outcome),
   })
   const coverage = createV9CoverageLedger(graph, run, assignment.id)
   // Tier 2: committed Tier 1 confirmations suppress the pre-close wire selector's leads on their operation.
@@ -530,8 +528,9 @@ export function openRunSession(
           pairsRecorded: liveRoleDenialLedger.pairsRecorded,
         },
       )
-    } catch {
-      /* ignore if closed */
+    } catch (err) {
+      const why = err instanceof Error ? err.name : typeof err
+      console.warn(`[run-session] run ${run.id}: role-denial summary event dropped: ${why}`)
     }
     liveRoleDenialLedger.dispose()
     const tail = closeRunSession(
@@ -768,26 +767,4 @@ function refuseUnhealthyPreflight(session: RunSession): void {
     llmSpendUsd: 0,
   })
   throw new Error(message)
-}
-
-/** The persisted C10 fingerprint + C47 attribution of one Phase-0 hop; `null` when this run never persisted it. */
-function phase0HopAttestationOf(
-  storage: LiveRunGraph['storage'],
-  runId: string,
-  exchangeId: string,
-): {
-  credentialFingerprint: string | null
-  authGeneration: number | null
-  wireSeq: number | null
-} | null {
-  let row: ReturnType<LiveRunGraph['storage']['getExchange']>
-  try {
-    row = storage.getExchange(runId, exchangeId)
-  } catch (err) {
-    // Only the store's own not-found refusal means "unattested"; every other storage failure surfaces.
-    if (err instanceof Error && err.message === 'Broker exchange not found.') return null
-    throw err
-  }
-  const { credentialFingerprint, authGeneration, wireSeq } = row
-  return { credentialFingerprint, authGeneration, wireSeq }
 }

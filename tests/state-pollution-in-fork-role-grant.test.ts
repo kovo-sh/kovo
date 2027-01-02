@@ -21,6 +21,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { shownEventsOf } from './helpers/earlier-grants.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -176,8 +177,9 @@ describe('a role write in the setup of the probe’s own fork', () => {
     assert.equal(probeOf(s).status, 200)
     assert.equal(roleWriteOf(s).status, 200)
     isShown(s, 'as sealed')
-    const grant = isShown(placed(s), 'on one attested fork')
-    assert.deepEqual(grant.events, ['PUT /api/roles/3/permissions -> 200'])
+    const onFork = placed(s)
+    const grant = isShown(onFork, 'on one attested fork')
+    assert.deepEqual(shownEventsOf(onFork, grant), ['PUT /api/roles/3/permissions -> 200'])
     assert.deepEqual(grant.forkScope, ['same_fork'])
     // The name of a role is no user, though another principal goes by it.
     isShown(

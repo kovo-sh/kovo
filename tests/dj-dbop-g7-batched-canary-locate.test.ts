@@ -155,7 +155,7 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
   it('a token-free round reads no database at all', async () => {
     const app = spiedPlant(appDb([marker()]))
     assert.deepEqual(await locate([app], ['not-a-host-draw']), [
-      { kind: 'refused', reason: 'row_absent' },
+      { kind: 'refused', reason: 'canary_untokened' },
     ])
     assert.equal(app.calls.size, 0, JSON.stringify([...app.calls]))
   })

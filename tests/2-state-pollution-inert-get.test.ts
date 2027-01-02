@@ -28,7 +28,7 @@ import {
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { fingerprintOf } from '../src/server/verify/replay/kis-fingerprint.ts'
-import { grantFactOf } from './helpers/earlier-grants.ts'
+import { grantFactOf, grantReadingOf } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -80,7 +80,7 @@ const pollutionOf = (s: KernelInputSnapshotV1) => grantFactOf(s, NO_RUN_AUTHORIT
 const shows = (name: string, s: KernelInputSnapshotV1, clause: ForkScopeClause): void => {
   const pollution = pollutionOf(s)
   assert.equal(pollution?.code, SEALED_GRANT_BEFORE_PROBE, name)
-  assert.deepEqual(pollution.forkScope, [clause], name)
+  assert.deepEqual(grantReadingOf(s).shown?.forkScope, [clause], name)
 }
 
 describe('an opened form page on an attested foreign fork', () => {

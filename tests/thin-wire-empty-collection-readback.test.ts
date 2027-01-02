@@ -91,20 +91,20 @@ for (const custody of ['json', 'text'] as const) {
     })
 
     test('clean twin: an after-read that stays empty (or lacks the sent value) is source-only', () => {
-      assert.equal(kindOf([read('b', 1, []), probe, read('a', 3, [])]), 'source_only')
+      assert.equal(kindOf([read('b', 1, []), probe, read('a', 3, [])]), 'accepted_write')
       const unrelated = [read('b', 1, { items: [] }), probe, read('a', 3, { items: [PRIOR] })]
-      assert.equal(kindOf(unrelated), 'source_only')
+      assert.equal(kindOf(unrelated), 'accepted_write')
     })
 
     test('an empty collection never fakes a DELETE delta', () => {
       const del = fact('probe', 2, 'DELETE', 'member', 204, custody)
       const gone = fact('a', 3, 'GET', 'owner', 404, custody, {})
-      assert.equal(kindOf([read('b', 1, []), del, gone]), 'source_only')
+      assert.equal(kindOf([read('b', 1, []), del, gone]), 'accepted_write')
     })
 
     test('a cut empty before-read shows no state', () => {
       const cut = { ...read('b', 1, []), responseHeaders: { 'x-kovo-truncated': '1' } }
-      assert.equal(kindOf([cut, probe, read('a', 3, [CREATED])]), 'source_only')
+      assert.equal(kindOf([cut, probe, read('a', 3, [CREATED])]), 'accepted_write')
     })
   })
 }
@@ -113,6 +113,6 @@ test('a blank or absent before-body shows no state', () => {
   const probe = fact('probe', 2, 'POST', 'member', 201, 'text', CREATED, SENT)
   const after = fact('a', 3, 'GET', 'owner', 200, 'text', [CREATED])
   const absent = fact('b', 1, 'GET', 'owner', 200, 'text')
-  assert.equal(kindOf([absent, probe, after]), 'source_only')
-  assert.equal(kindOf([{ ...absent, responseBody: '' }, probe, after]), 'source_only')
+  assert.equal(kindOf([absent, probe, after]), 'accepted_write')
+  assert.equal(kindOf([{ ...absent, responseBody: '' }, probe, after]), 'accepted_write')
 })

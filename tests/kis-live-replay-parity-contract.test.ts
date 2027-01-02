@@ -142,7 +142,7 @@ describe('live KIS replay parity', () => {
       [[PARITY, 'diagnostic']],
     )
     assert.equal(s.count('parity.diverged'), 1)
-    assert.equal(s.kis.linkage.linkOf('leak', true).kind, 'linked')
+    assert.equal(s.kis.linkage.linkOf('leak', true, []).kind, 'linked')
     assert.ok(!s.events.includes('v11.kis.persist_failed'), 'the row did persist')
   })
 

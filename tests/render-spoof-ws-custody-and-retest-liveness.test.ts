@@ -189,6 +189,7 @@ describe('kovo.ws: a broker unattested custody downgrade propagates, never dropp
     attestation: { kind: 'unattested', reason: 'mid_stream_credential_change', frameSeq: 2 },
     wireCredentialProvenance: PROVENANCE,
     principalCredentialFingerprint: null,
+    wireCredentialFingerprint: null,
   }
 
   test('an anonymous upgrade that authenticated mid-stream is never anonymous round evidence', async () => {
@@ -211,6 +212,7 @@ describe('kovo.ws: a broker unattested custody downgrade propagates, never dropp
       attestation: { kind: 'anonymous' },
       wireCredentialProvenance: PROVENANCE,
       principalCredentialFingerprint: null,
+      wireCredentialFingerprint: null,
     })
     await runProveWebsocket(h.core, ['anonymous', { url: '/feed', messages: ['hi'] }], h.state)
     assert.equal(h.state.exchanges.length, 1)

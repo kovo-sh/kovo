@@ -219,7 +219,7 @@ await kovo.control('postRevokeReplay', me)`,
  * fields + short id keys) so the contract never drifts from what `hydrateEconomic` reads. The kernel infers the
  * equation from the bound readbacks (no denied-control stage): the baseline readback is the window's pre-state control
  * observation, the final readback its probe observation, and the unbound mutations between them its actions. The
- * optional `control<Role>` pair is the control-window calibration (`control` arm) the kernel reads beside them.
+ * optional `control<Role>` pair is recorded on the `control` arm; no kernel equation reads it today.
  */
 function economicConservationRows(): readonly V8ModeRow[] {
   const [[baseline, baselineId], [final, finalId]] = ECON_ROLES

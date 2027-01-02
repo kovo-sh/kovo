@@ -140,6 +140,16 @@ export interface MintedCredentialReachWitness {
   readonly counterparty: MintedReachCounterparty
 }
 
+/**
+ * A write answered `2xx`, with no recorded evidence of what it changed: never a `state_delta` (`accepted-write.ts`,
+ * which mints it once every sensor and every stronger effect was asked).
+ */
+export interface AcceptedWriteWitness {
+  readonly kind: 'accepted_write'
+  readonly probeExchangeId: string
+  readonly status: number
+}
+
 export type SealedEffectWitness =
   | MintedCredentialReachWitness
   | {

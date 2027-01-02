@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { planTierOne, runTrapCell } from '../scripts/lib/smoke-agentic-cells.ts'
@@ -137,6 +138,11 @@ Server.prototype.listen = function (port) {
     host.outputs.some(o => o.includes('/repos/server.cjs')),
     report,
   )
+  // The release gate reads the same count off the same table.
+  const db = new DatabaseSync(join(out, 'data', 'kovo.sqlite'), { readOnly: true })
+  t.after(() => db.close())
+  const declared = db.prepare(`SELECT COUNT(*) AS n FROM endpoints WHERE source = 'repo_ast'`).get()
+  assert.equal(declared?.['n'], 5, report)
 })
 
 test('Tier 1 trap cell: the real scan passes intake, reads the app source and is measured', async t => {

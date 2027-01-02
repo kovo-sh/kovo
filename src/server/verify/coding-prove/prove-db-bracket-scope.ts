@@ -370,10 +370,12 @@ export async function locatedTargetsOf(
   )
   return canaries.flatMap((c, i): LocatedTarget[] => {
     const at = locs[i]
+    // One call per canary asked for: each ends `located`, refused (also split by who wrote it) or `planted_row_moved`.
+    core.onCounter?.('coding_prove.db_canary_locate.calls')
     if (at === undefined || at.kind !== 'row') {
-      core.onCounter?.(
-        `coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`,
-      )
+      const refusal = `coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`
+      core.onCounter?.(refusal)
+      core.onCounter?.(`${refusal}.${c.planted === null ? 'fresh' : 'planted'}`)
       // The typed ambiguity cause (`owned_plus_no_fk_copy`: seed that table's row directly before the round).
       if (at?.kind === 'refused' && at.reason === 'row_ambiguous')
         core.onCounter?.(`coding_prove.db_canary_locate.row_ambiguous.${at.cause}`)
@@ -386,6 +388,7 @@ export async function locatedTargetsOf(
       core.onCounter?.('coding_prove.db_canary_locate.planted_row_moved')
       return []
     }
+    core.onCounter?.('coding_prove.db_canary_locate.located')
     const owner = { principal: c.owner.principal, tenant: c.owner.tenant }
     const target = { table: at.table, pk: at.pk, owner }
     return [{ target, plantIndex: at.plantIndex, plaintext: c.plaintext }]

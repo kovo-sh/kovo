@@ -36,7 +36,6 @@ const SPEC: VmMachineSpec = {
   overlayDisk: `${RUN}/f1/disk.qcow2`,
   backingDisk: `${RUN}/base.qcow2`,
   qmpSocket: '/run/user/1000/kl-abc/qmp.sock',
-  pidfile: `${RUN}/f1/vm.pid`,
   generationId: '7c1f3a52-9d0e-4b6a-8f21-0a1b2c3d4e5f',
   hostForwards: [{ hostPort: 40_123, guestPort: 7000 }],
   guestForwards: [
@@ -181,6 +180,16 @@ describe('VM argv grammar', () => {
     refused(argvWith('defer', 'tcp:0.0.0.0:4444'), 'forbidden_value', /incoming/)
     refused(argvWith(',guid=', ',,guid='), 'malformed', /key=value/)
   })
+})
+
+test('refuses a machine that outlives the process that started it', () => {
+  const { argv } = buildCanonicalVmArgv(SPEC)
+  refused([...argv, '-daemonize'], 'flag_not_allowlisted', /-daemonize/)
+  refused([...argv, '-pidfile', `${RUN}/f1/vm.pid`], 'flag_not_allowlisted', /-pidfile/)
+  const at = argv.indexOf('-run-with')
+  refused([...argv.slice(0, at), ...argv.slice(at + 2)], 'missing_required', /-run-with/)
+  for (const other of ['exit-with-parent=off', 'exit-with-parent=on,user=root', 'chroot=/data'])
+    refused(argvWith('exit-with-parent=on', other), 'forbidden_value', /run-with/)
 })
 
 describe('container grammar stays apart', () => {

@@ -13,6 +13,7 @@
  * - `guestfwd` to `-tcp:` or a `-chardev`: one stream shared by every connection, or a host TCP dial. Only
  *   `-cmd:<socat launcher> - UNIX-CONNECT:<socket>` starts a fresh relay per connection, on one clone's socket.
  * - any `-serial` but `file:/dev/null`: the device state of the capture and of the restore no longer match.
+ * - `-daemonize`, or a KVM guest without `-run-with exit-with-parent=on`: it outlives a killed Kovo and keeps its memory.
  * - a board, accelerator, device, kernel or relay launcher of another platform ({@link platformRules}).
  */
 import { channel } from 'node:diagnostics_channel'
@@ -31,6 +32,8 @@ export type VmAccel = 'kvm' | 'hvf'
 const VM_AARCH64_CONSOLE = 'console=ttyAMA0'
 /** The one `-serial` of every VM. */
 export const VM_SERIAL = 'file:/dev/null'
+/** The one `-run-with` of a KVM guest: the operating system ends it with the process that started it. */
+export const VM_LIFETIME = 'exit-with-parent=on'
 /** The object id the machine's RAM is bound to (it names the RAM block in the migration stream). */
 export const VM_RAM_ID = 'ram0'
 /** The one `-machine` of each CPU. */
@@ -285,7 +288,7 @@ type QemuValueFlag =
   | '-qmp'
   | '-serial'
   | '-display'
-  | '-pidfile'
+  | '-run-with'
   | '-incoming'
   | '-kernel'
   | '-initrd'
@@ -310,19 +313,15 @@ const VALUE_FLAGS: ReadonlyMap<string, FlagRow> = new Map<QemuValueFlag, FlagRow
   ['-qmp', { check: checkQmp, arity: 'one' }],
   ['-serial', { check: exactly('serial', VM_SERIAL), arity: 'one' }],
   ['-display', { check: exactly('display', 'none'), arity: 'one' }],
-  ['-pidfile', { check: hostPath('pidfile'), arity: 'one' }],
+  ['-run-with', { check: exactly('run-with', VM_LIFETIME), arity: 'optional' }],
   ['-incoming', { check: exactly('incoming', 'defer'), arity: 'optional' }],
   ['-kernel', { check: hostPath('kernel'), arity: 'optional' }],
   ['-initrd', { check: hostPath('initrd'), arity: 'optional' }],
   ['-append', { check: checkKernelCommandLine, arity: 'optional' }],
 ])
 const DIRECT_KERNEL_FLAGS = ['-kernel', '-initrd', '-append'] as const satisfies QemuValueFlag[]
-type QemuBareFlag = '-nodefaults' | '-no-user-config' | '-daemonize'
-const BARE_FLAGS: ReadonlySet<string> = new Set<QemuBareFlag>([
-  '-nodefaults',
-  '-no-user-config',
-  '-daemonize',
-])
+type QemuBareFlag = '-nodefaults' | '-no-user-config'
+const BARE_FLAGS: ReadonlySet<string> = new Set<QemuBareFlag>(['-nodefaults', '-no-user-config'])
 
 function options(what: string, rows: readonly OptionRow[]): ValueCheck {
   return value => void checkOptions(what, value.split(','), rows)
@@ -408,6 +407,12 @@ function checkPlatform(
   const arch: VmArch = seen.get('-machine')?.[0] === VM_MACHINE.aarch64 ? 'aarch64' : 'x86_64'
   const accel: VmAccel = seen.get('-accel')?.[0] === 'hvf' ? 'hvf' : 'kvm'
   const rules = platformRules(arch, accel, hostPlatform)
+
+  if (seen.has('-run-with') !== (accel === 'kvm'))
+    refuse(
+      accel === 'kvm' ? 'missing_required' : 'forbidden_value',
+      `-run-with with accelerator "${accel}" (every kvm guest has it, and no other)`,
+    )
 
   const drivers = (seen.get('-device') ?? []).map(value => value.split(',')[0] ?? '')
   for (const driver of DEVICE_ROWS.keys()) {

@@ -298,6 +298,8 @@ export interface Tier2JudgedSummary {
     readonly minted_credential_reach: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
+    /** Writes answered `2xx` whose change no recorded evidence shows (`accepted-write.ts`). */
+    readonly accepted_write: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
     readonly admin_equals_member_identical_body: number
     readonly db_row: number
@@ -721,6 +723,7 @@ export async function runTier2JudgedPass(
       credential_takeover: effectCount(e => e.kind === 'credential_takeover'),
       minted_credential_reach: effectCount(e => e.kind === 'minted_credential_reach'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
+      accepted_write: effectCount(e => e.kind === 'accepted_write'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',
       ),

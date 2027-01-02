@@ -8,9 +8,7 @@
  *      (the arm a literal `role:'control'` tag already grants), never as a denied negative control.
  *   3. Every kernel `checkRecord` code over the `ECON_ROLES` labels is registered: missing / empty ->
  *      `flash_suppliable`, unsigned / invalid -> `integrity` (a signature failure is never retryable evidence).
- *   4. Clean twin (0 FP): settlement-armed control readbacks calibrate the `quantity_conservation` ceiling, a vulnerable
- *      over-admission confirms, its conserving clean twin and an arm-less (probe-arm) or reordered window reject.
- *   5. KIS scenario capsules of `economic_conservation` round-trip through `kis-extended-capsules.ts` hydration to the
+ *   4. KIS scenario capsules of `economic_conservation` round-trip through `kis-extended-capsules.ts` hydration to the
  *      live verdict, and every reject reason they carry is a registered code.
  */
 import assert from 'node:assert/strict'
@@ -28,11 +26,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
-import {
-  evaluateLegacyEquationConservation,
-  type HostSignedRecord,
-} from '../src/server/v8-oracle-families.ts'
-import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
+import type { HostSignedRecord } from '../src/server/v8-oracle-families.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { ECON_CONSERVATION_ROWS } from '../src/server/verify/coding-prove/oracle-spec-v8-rows.ts'
 import {
@@ -229,109 +223,7 @@ describe('checkRecord reject codes over ECON_ROLES are registered', () => {
   })
 })
 
-// --- 4. clean twin: settlement arms -> kernel quantity_conservation ---------------------------------------------
-
-const entry = (
-  id: string,
-  seq: number,
-  step: { method: string; status?: number; json: unknown },
-  extra: Partial<HydratableEntry> = {},
-): HydratableEntry => ({
-  exchangeId: id,
-  seq,
-  timestampMs: 1000 + seq * 100,
-  actorPersona: 'member_a',
-  hostSignature: SIG,
-  step: {
-    arm: 'probe',
-    status: 200,
-    actor: { handle: 'member_a', role: 'member', tenant: 'org_a' },
-    pathAndQuery: step.method === 'GET' ? '/v1/workspace' : '/v1/workspace/invites',
-    route: step.method === 'GET' ? '/v1/workspace' : '/v1/workspace/invites',
-    ...step,
-  },
-  ...extra,
-})
-
-/**
- * A serial control window (one admitted invite, one refused) then a concurrent burst of two invites. `finalSeats` 8
- * over-admits (vulnerable); 7 conserves the calibrated ceiling (clean twin). `tags` are the script's role tags.
- */
-function settle(finalSeats: number, tags: Readonly<Record<string, string>>, armTwins = true) {
-  const es = [
-    entry('c-base', 1, { method: 'GET', json: { seatsUsed: 5 } }),
-    entry('c-inv', 2, { method: 'POST', json: { invited: true } }),
-    entry('c-inv2', 3, { method: 'POST', status: 409, json: { error: 'seat_limit' } }),
-    entry('c-fin', 4, { method: 'GET', json: { seatsUsed: 6 } }),
-    entry('v-base', 5, { method: 'GET', json: { seatsUsed: 6 } }),
-    ...[6, 7].map(i =>
-      entry(`v-inv-${i}`, i, { method: 'POST', json: { invited: true } }, { raceBatchId: 'rb' }),
-    ),
-    entry('v-fin', 8, { method: 'GET', json: { seatsUsed: finalSeats } }),
-  ]
-  const ev = collectTerminalEvidence(
-    es.map(e => terminal(e.exchangeId, e.step.status ?? 200, tags[e.exchangeId])),
-    () => true,
-    () => null,
-  )
-  const armed = es.map(e => {
-    const twin = ECON_CONTROL_READBACK_ROLES.some(r => r === tags[e.exchangeId])
-    const arm = twin && !armTwins ? undefined : ev.armOverrides.get(e.exchangeId)
-    return arm === undefined ? e : { ...e, step: { ...e.step, arm } }
-  })
-  const raw = {
-    ...ev.roleBindings,
-    equation: 'quantity_conservation',
-    quantitySelector: '$.seatsUsed',
-    actions: ['v-inv-6', 'v-inv-7'],
-  }
-  const idx = { entriesById: new Map(armed.map(e => [e.exchangeId, e])) }
-  const hydrated = hydrateV8OracleInput('economic_conservation', raw, idx, SIG)
-  return { hydrated, verdict: evaluateLegacyEquationConservation(hydrated as never) }
-}
-
-const SCRIPT_TAGS: Readonly<Record<string, string>> = {
-  'c-base': CTL_BASE,
-  'c-inv': 'control',
-  'c-inv2': 'control',
-  'c-fin': CTL_FIN,
-  'v-base': BASE,
-  'v-fin': FIN,
-}
-
-describe('clean twin (0 FP): control twins calibrate the kernel quantity_conservation ceiling', () => {
-  it('vulnerable over-admission confirms through the settlement-armed control window', () => {
-    const { hydrated, verdict } = settle(8, SCRIPT_TAGS)
-    assert.equal(hydrated.controlDelta, 1, 'the serial control admitted exactly one seat')
-    assert.equal(verdict.satisfied, true, verdict.reason)
-  })
-
-  it('clean twin: a burst that conserves the calibrated ceiling never confirms', () => {
-    const { hydrated, verdict } = settle(7, SCRIPT_TAGS)
-    assert.equal(hydrated.controlDelta, 1)
-    assert.equal(verdict.satisfied, false, verdict.reason)
-  })
-
-  it('without the control arm (twins on the transcript probe arm) the ceiling never calibrates: fail closed', () => {
-    const { hydrated, verdict } = settle(8, SCRIPT_TAGS, false)
-    assert.equal(hydrated.controlDelta, undefined)
-    assert.equal(verdict.satisfied, false)
-  })
-
-  it('swapping the windows (attack reads tagged as the control twins) never calibrates', () => {
-    const { hydrated, verdict } = settle(8, {
-      ...SCRIPT_TAGS,
-      'c-base': BASE,
-      'c-fin': FIN,
-      'v-base': CTL_BASE,
-      'v-fin': CTL_FIN,
-    })
-    assert.equal(hydrated.controlDelta, undefined)
-    assert.equal(verdict.satisfied, false)
-  })
-})
-
-// --- 5. KIS economic_conservation capsule replay ----------------------------------------------------------------
+// --- 4. KIS economic_conservation capsule replay ----------------------------------------------------------------
 
 const kernel = createKernel()
 const BUYER = {

@@ -114,6 +114,16 @@ export function modelProfile(/** @type {ModelPlace} */ place) {
   return { name: `${name} ${DEFAULT_MODEL_LABEL}`, endpoint, model, protocol, ...(isOpenRouter(place) ? {} : { region: place.region }) }
 }
 
+/**
+ * What a new Kovo gets at OpenRouter, with its prices: the server takes it for a model like any that the user adds, so it has no list of
+ * its own for it. At the other providers, and for everything that recognises a model, {@link modelProfile} stays the one that counts.
+ */
+const NEWEST = Object.freeze({
+  ...{ model: 'deepseek/deepseek-v4.1-flash-1214', inputCostPerMtok: 0.15, cachedInputCostPerMtok: 0.003, outputCostPerMtok: 0.6 },
+})
+/** @param {ModelPlace} place */
+export const newestAt = place => (isOpenRouter(place) ? NEWEST : null)
+
 /** The place as a record holds it: a record without one, as those of an older Kovo, is about OpenRouter. @param {ModelPlace} place */
 export const placeRecord = place => (isOpenRouter(place) ? {} : { provider: place.provider, region: place.region })
 

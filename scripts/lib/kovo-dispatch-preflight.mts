@@ -14,7 +14,6 @@
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { LOCAL_POOL_DISABLED_FIX_HINT, localPoolDisabledMessage } from './dispatch-local-lock.mts'
 import { SIGNOFF_ORIGIN_FIX_HINT } from './kovo-dispatch-signoff.mts'
-import { REPEAT_PATCH_FIX_HINT } from './repeat-patch-tripwire.mts'
 import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
 export const PREFLIGHT_ERROR_CODES = [
@@ -28,7 +27,6 @@ export const PREFLIGHT_ERROR_CODES = [
   'LOCAL_POOL_DISABLED',
   'DAG_PARALLELISM_VIOLATION',
   'SIGNOFF_ORIGIN_MISSING',
-  'REPEAT_PATCH_TRIPWIRE_TRIGGERED',
 ] as const
 export type PreflightErrorCode = (typeof PREFLIGHT_ERROR_CODES)[number]
 
@@ -149,7 +147,6 @@ const FIX_HINTS = {
     '(or pass --pool local / --allow-devbox-brief-paths when the job really runs on this devbox).',
   LOCAL_POOL_DISABLED: LOCAL_POOL_DISABLED_FIX_HINT,
   SIGNOFF_ORIGIN_MISSING: SIGNOFF_ORIGIN_FIX_HINT,
-  REPEAT_PATCH_TRIPWIRE_TRIGGERED: REPEAT_PATCH_FIX_HINT,
   DAG_PARALLELISM_VIOLATION:
     'Follow each "fix:" line in the message (drop unneeded dependsOn/afterBranches edges, split a Wave 0 contract ' +
     'job or an oversized blocker); for a genuinely unavoidable serial cutover pass --allow-deep-dag "<reason>" / ' +
@@ -285,11 +282,7 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     const message = err instanceof Error ? err.message : String(err)
     // A parse bounce the dispatcher tags with its own preflight code keeps it (structured, not a generic ARGV_INVALID).
     const tagged = errorCode(err)
-    if (
-      tagged === 'DAG_PARALLELISM_VIOLATION' ||
-      tagged === 'SIGNOFF_ORIGIN_MISSING' ||
-      tagged === 'REPEAT_PATCH_TRIPWIRE_TRIGGERED'
-    ) {
+    if (tagged === 'DAG_PARALLELISM_VIOLATION' || tagged === 'SIGNOFF_ORIGIN_MISSING') {
       return { ok: false, errors: [{ code: tagged, field, message, fixHint: FIX_HINTS[tagged] }] }
     }
     const code = dag ? 'DAG_INVALID' : 'ARGV_INVALID'

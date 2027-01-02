@@ -8,10 +8,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import type { HRec } from '../src/server/kernel/oracles/family-1.ts'
-import {
-  checkConservationWindow,
-  evaluateStateDeltaAndConservation,
-} from '../src/server/kernel/oracles/family-3.ts'
+import { checkConservationWindow } from '../src/server/kernel/oracles/family-3.ts'
+import { evaluateLegacyEquationConservation } from '../src/server/kernel/oracles/family-6.ts'
 
 const BAL = '/api/v1/balance'
 const rec = (
@@ -43,7 +41,13 @@ const window = (baseH: Record<string, string>, finH: Record<string, string>) => 
   finalReadback: rec('fin', 'GET', 3000, 150, finH),
 })
 const decide = (w: ReturnType<typeof window>) =>
-  evaluateStateDeltaAndConservation({ ...w, quantitySelector: '$.balance', authorizedDelta: 0 })
+  evaluateLegacyEquationConservation({
+    ...w,
+    equation: 'balance_minting',
+    balancesBefore: { w_1: 100 },
+    balancesAfter: { w_1: 150 },
+    authorizedDeposits: 0,
+  })
 
 describe('conservation window skips volatile transport headers (recall-beff58274f)', () => {
   test('noisy TP pin: per-request trace ids, date and user-agent differ, violation still confirms', () => {
@@ -69,7 +73,7 @@ describe('conservation window skips volatile transport headers (recall-beff58274
     assert.equal(checkConservationWindow(w), null)
     const d = decide(w)
     assert.equal(d.satisfied, true)
-    assert.equal(d.reason, 'conservation_violated')
+    assert.equal(d.reason, 'balance_conservation_violated_value_minted')
   })
 
   test('FP pin: a selector header still differs beside volatile noise, rejects', () => {

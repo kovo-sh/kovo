@@ -22,7 +22,7 @@ export function proofForkLedger(
   ledger.send(On.CheckoutStarted({ checkout }))
   ledger.send(
     On.ProofForkInstalled({
-      ...{ entry: 'auto', fork, installedAt },
+      ...{ entry: 'auto', fork, installedAt, peers: fork.oobPeers },
       dial: forkHopDialOf('probe', fork, targetOrigin, s0Epoch),
       roles: { witnesses, close: () => undefined },
       epochs: new OriginStateEpochLedger(() => undefined),

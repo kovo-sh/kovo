@@ -27,7 +27,7 @@ import { sessionReadingOf } from '../src/server/engine/live-role-denial-alive.ts
 import { resolveV9RepoDir } from '../src/server/engine/multirepo-layout.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import type { Store } from '../src/server/store.ts'
-import { backfillRoleDenialLedgerFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
+import { backfillVetoTranscriptFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'tsaf-wa2-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -139,33 +139,28 @@ describe('Phase-0 backfill drop reasons', () => {
     hostExchangeId: `h-${persona}`,
     ...over,
   })
-  const run = (f: ReturnType<typeof frame>, fingerprint: string | null) => {
+  const run = (f: ReturnType<typeof frame>) => {
     const ledger = ledgerOf([])
-    const outcome = backfillRoleDenialLedgerFromPhase0({
+    const outcomes: unknown[] = []
+    backfillVetoTranscriptFromPhase0({
       ledger,
       frames: [f],
-      tenantOf: () => 'acme',
-      attestationOf: () => ({
-        credentialFingerprint: fingerprint,
-        authGeneration: 1,
-        wireSeq: 1,
-      }),
-      emit: () => undefined,
+      emit: (_kind, outcome) => outcomes.push(outcome),
     })
-    assert.ok(outcome.kind === 'backfilled')
-    return { outcome, transcript: ledger.sameOriginExchanges(ORIGIN).kind }
+    assert.equal(ledger.pairsRecorded, 0)
+    return { outcomes, transcript: ledger.sameOriginExchanges(ORIGIN).kind }
   }
-  it('an anonymous frame rides the veto transcript; an unattested or truncated one cuts its origin', () => {
-    const anon = run(frame('anon'), 'fp')
-    assert.deepEqual(anon.outcome.dropped, { no_principal: 1 })
-    assert.deepEqual([anon.outcome.vetoOnly, anon.transcript], [1, 'complete'])
-    const unattested = run(frame('owner'), null)
-    assert.deepEqual(unattested.outcome.dropped, { fingerprint_unattested: 1 })
-    assert.deepEqual([unattested.outcome.vetoOnly, unattested.transcript], [0, 'truncated'])
-    const cut = run(frame('owner', { responseBodyTruncated: true }), 'fp')
-    assert.deepEqual([cut.outcome.dropped, cut.transcript], [{ truncated: 1 }, 'truncated'])
-    const fed = run(frame('owner'), 'fp')
-    assert.deepEqual([fed.outcome.fed, fed.transcript], [1, 'complete'])
+  it('a whole frame rides the veto transcript, whoever sent it; a truncated one cuts its origin', () => {
+    const none = { truncated: 0, no_host_exchange: 0 }
+    for (const persona of ['anon', 'owner'])
+      assert.deepEqual(run(frame(persona)), {
+        outcomes: [{ vetoOnly: 1, dropped: none, originsTruncated: 0 }],
+        transcript: 'complete',
+      })
+    assert.deepEqual(run(frame('owner', { responseBodyTruncated: true })), {
+      outcomes: [{ vetoOnly: 0, dropped: { ...none, truncated: 1 }, originsTruncated: 1 }],
+      transcript: 'truncated',
+    })
   })
 })
 

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {
   NO_RUN_AUTHORITY,
+  rawEventOf,
   statePollutionOf,
   type PollutionFact,
   type RunAuthority,
@@ -40,6 +41,17 @@ export function grantFactOf(
   return refused ?? shown
 }
 
+/** The raw events of the grants `shown` names, read from the exchanges `s` sealed; a name `s` lacks fails the test. */
+export const shownEventsOf = (
+  s: KernelInputSnapshotV1,
+  shown: SuspectedGrantFact | null,
+): readonly string[] =>
+  (shown?.exchangeIds ?? []).map(id => {
+    const fact = s.facts.find(f => f.exchangeId === id)
+    assert.ok(fact, id)
+    return rawEventOf(fact)
+  })
+
 /**
  * `s` with a flip it proves by itself: the actor was refused the probe's very request on the state of the probe, then the
  * `grants` of the capsule ran, then the probe was served. What the host proves is refused, never shown.
@@ -71,6 +83,8 @@ export function withProvenFlip(
 /** What the wire alone settles of `s`, and `+shown` when its reviewer is shown an earlier grant beside it. */
 export function settledBesideGrants(s: KernelInputSnapshotV1): string {
   const settled = thinWireEffectOf(s, WIRE_ONLY)
-  const kind = settled.kind === 'refused' ? settled.reason : settled.kind
+  const isAccepted = settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write'
+  const live = isAccepted ? 'accepted_write' : settled.kind
+  const kind = settled.kind === 'refused' ? settled.reason : live
   return grantReadingOf(s).shown === null ? kind : `${kind}+shown`
 }

@@ -65,6 +65,7 @@ import { cannotReleaseMint, isPlainServedWrite } from './probe-only-mints.ts'
 import { creditedValuesOf, pathKey, writtenLeavesOf } from './readback-credited-mint.ts'
 import { pathSegmentsOf } from './referent-names.ts'
 import { surelyBefore } from './recorded-window.ts'
+import { mayRideSessionOfReader } from './session-holder.ts'
 import { jsonViewOf, measuredDriftOf, scalarsWithinCeiling } from './settled-view.ts'
 import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -447,13 +448,14 @@ export const landedOnReadback = (snapshot: KernelInputSnapshotV1, probe: KisFact
 /**
  * The read `before` the probe is of state that is not the prober's alone: another principal's view of it, or the
  * prober's view of the very object it then acted on, already carrying a counterparty's host mint. The path never says
- * so: a route may ignore the id it names.
+ * so: a route may ignore the id it names. An anonymous probe on an issued session may be that very reader.
  */
 export function showsCounterpartyState(
   snapshot: KernelInputSnapshotV1,
   before: KisFact,
   probe: KisFact,
 ): boolean {
+  if (mayRideSessionOfReader(snapshot, probe, before)) return false
   if (before.actorPersona !== probe.actorPersona) return true
   if (carriesBrokerCutMark(before.responseHeaders) || !readsActedObject(before, probe)) return false
   const shown = responseLeavesOf(before)
