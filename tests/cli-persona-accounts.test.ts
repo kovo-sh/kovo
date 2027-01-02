@@ -920,7 +920,7 @@ test('scan --persona approves the personas at create and scope time and starts a
   assert.equal(env.data.personas.coverage.kind, 'covered')
   assert.deepEqual(env.data.personas.coverage.pairs, ['cross_tenant'])
   assert.match(env.data.message, /signed in as alice, bob/)
-  assert.equal(r.stdout.split('This scan changes data in the lab, never outside it').length, 2)
+  assert.equal(r.stdout.split('This scan changes data in the lab: ').length, 2)
   // An agent shows the user at once that the scan has started.
   assert.match(env.data.overview, /^Kovo scan [0-9a-f]{8} {2}at work/)
   assert.equal(env.data.overviewChanged, true)

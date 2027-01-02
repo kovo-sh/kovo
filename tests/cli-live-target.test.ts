@@ -235,18 +235,24 @@ test('a scan starts like the recommended one of the dashboard, unless the user l
   }
   const usual = await started()
   assert.deepEqual(usual.sent, [3, 5])
-  assert.match(usual.said, /changes data in the lab, never outside it: it also edits, deletes/)
+  assert.match(
+    usual.said,
+    /changes data in the lab: it also edits, deletes.* the app may itself call a real service/,
+  )
   const posts = await started('--tier', '2', '--max-rps', '7')
   assert.deepEqual(posts.sent, [2, 7])
-  assert.match(posts.said, /changes data in the lab, never outside it, but only with POST/)
+  assert.match(
+    posts.said,
+    /changes data in the lab, but only with POST.* the app may itself call a real service/,
+  )
   const reads = await started('--tier', '1')
   assert.deepEqual(reads.sent, [1, 5])
-  assert.match(reads.said, /only reads: it changes no data/)
+  assert.match(reads.said, /only sends requests that read: no POST/)
 
   // A person reads it in the first line.
   const typed = ['scan', '--origin', LAB_ORIGIN, '--dir', dir, '--url', fake.url, '--token', TOKEN]
   const person = await cli([...typed, '--no-wait'])
-  assert.match(person.stderr, /^\[kovo\] This scan changes data in the lab, never outside it/)
+  assert.match(person.stderr, /^\[kovo\] This scan changes data in the lab: /)
 
   // The lab file gives a container a `*.localhost` name of its own.
   const assets = [LAB_ORIGIN, 'http://api.localhost:4000'].map(origin => ({
@@ -257,6 +263,10 @@ test('a scan starts like the recommended one of the dashboard, unless the user l
   const inLab = ['--project', PROJECT_ID]
   assert.deepEqual((await started(...inLab)).sent, [2, 5])
   assert.deepEqual((await started(...inLab, '--tier', '3')).sent, [3, 5])
+  // The user took that address out of the project's inventory, so the scan does not cover it.
+  const project = { defaultScope: [LAB_ORIGIN] }
+  fake.handlers.projectData = () => ({ assets, project, runs: [{ id: RUN_ID }] })
+  assert.deepEqual((await started(...inLab)).sent, [3, 5])
 })
 
 test('every scan failure with --json is exactly one kovo.agent/v1 envelope', async t => {

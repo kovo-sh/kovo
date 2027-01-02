@@ -382,7 +382,8 @@ local repo Kovo booted, the readable results (report.md, findings.json, findings
 <repo>/.kovo/runs/<run-id>/.
 
 Kovo scans only apps in a lab that it booted (\`kovo lab boot\`). Any other origin is refused (exit 8).
-A scan changes data in the lab, never outside it: it also edits, deletes and uploads, with and without test accounts.
+A scan changes data in the lab: it also edits, deletes and uploads, with and without test accounts.
+Kovo tests nothing outside the lab, but the app may itself call a real service that its lab file allows in test mode.
 
 While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a spent budget
 (\`kovo runs budget --resume\`) or a pause (\`kovo runs resume\`). The envelope names the exact
@@ -393,8 +394,8 @@ Options:
   --project <id>        Project of the lab to scan (new --origin values are added to it)
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
   --tier <1-3>          What the scan may send: 1 only reads (not with --persona), 2 also POST, 3 everything, also PUT, PATCH,
-                        DELETE and uploads (default 3; 2 when your lab file names a container *.localhost itself, where 3
-                        would change nothing)
+                        DELETE and uploads (default 3; 2 when your lab file names a container *.localhost itself: at 3
+                        Kovo refuses every change at that address)
   --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)

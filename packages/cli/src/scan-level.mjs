@@ -25,6 +25,9 @@ export function takesChanges(origin) {
 /** The level of a scan whose user named none. @param {string[]} origins what it covers @returns {ScanLevel} */
 export const defaultLevel = origins => (origins.every(takesChanges) ? 3 : 2)
 
+/** The gate of a lab lets the app call the real services in test mode that the lab file lists. */
+const WHERE = 'Kovo tests nothing outside the lab, but the app may itself call a real service that its lab file allows in test mode.'
+
 /**
  * `data.changes`: what a scan of this level does to the data, in words for the user.
  * @param {unknown} level as the run has it: an older Kovo may have given it one that is none of these, which has no words (null)
@@ -32,11 +35,11 @@ export const defaultLevel = origins => (origins.every(takesChanges) ? 3 : 2)
 export function whatItChanges(level) {
   switch (level) {
     case 1:
-      return 'This scan only reads: it changes no data.'
+      return 'This scan only sends requests that read: no POST, PUT, PATCH or DELETE and no uploads.'
     case 2:
-      return 'This scan changes data in the lab, never outside it, but only with POST: it sends no PUT, PATCH or DELETE and no uploads.'
+      return `This scan changes data in the lab, but only with POST: it sends no PUT, PATCH or DELETE and no uploads. ${WHERE}`
     case 3:
-      return 'This scan changes data in the lab, never outside it: it also edits, deletes and uploads.'
+      return `This scan changes data in the lab: it also edits, deletes and uploads. ${WHERE}`
     default:
       return null
   }

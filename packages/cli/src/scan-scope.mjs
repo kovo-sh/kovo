@@ -40,6 +40,19 @@ export function scopeAssetIds(home, { projectId, named }, data) {
 }
 
 /**
+ * The project's own addresses that a scan will cover, before its run lists any: those approved in the inventory, else all.
+ * @param {string} home @param {string} projectId @param {any} detail its `projectData` @returns {string[]}
+ */
+export function addressesToCover(home, projectId, detail) {
+  const inventory = detail?.project?.defaultScope ?? []
+  const isForeign = ofAnotherLab(home, projectId)
+  /** @type {Candidate[]} */
+  const assets = detail?.assets ?? []
+  const own = assets.filter(a => !a.thirdParty && !isForeign(a.origin)).map(a => a.origin)
+  return inventory.length > 0 ? own.filter(origin => inventory.includes(origin)) : own
+}
+
+/**
  * The project's addresses that a run covers, and those it does not, each with the reason.
  * @param {string} home @param {any} data its `runData` @returns {ScanCoverage}
  */

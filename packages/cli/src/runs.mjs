@@ -25,7 +25,7 @@ import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { SCAN_MAX_RPS, defaultLevel, whatItChanges } from './scan-level.mjs'
 import { goneScan, hadFiles, isScanAtWork, readScan, recordScan, scanEnd, scanFiles, stoppedScan } from './scan-record.mjs'
-import { coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
+import { addressesToCover, coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
 import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, gateScanTarget, normalizeOrigin } from './scan-target.mjs'
 import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -551,8 +551,8 @@ async function scan(ctx, typed, emit) {
   const { origins: scanOrigins, projectId } = target
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
   if (!flags.project) checkInProject(ctx, home, scanOrigins, detail)
-  const ownAssets = (detail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
-  const tier = /** @type {import('./scan-level.mjs').ScanLevel} */ (tierRaw ?? defaultLevel([...scanOrigins, ...ownAssets]))
+  const toCover = [...scanOrigins, ...addressesToCover(home, projectId, detail)]
+  const tier = /** @type {import('./scan-level.mjs').ScanLevel} */ (tierRaw ?? defaultLevel(toCover))
   // Personas (test accounts) to sign in as: handles/ids of this project's personas.
   const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
