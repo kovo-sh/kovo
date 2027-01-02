@@ -29,16 +29,17 @@ import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
+import type { HeaderPlane } from '../support/request-credentials.ts'
 import { namesIdempotency } from '../support/request-idempotency-keys.ts'
 import { readResponseJson, walkJson } from '../support/response-json.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { isBrowserAmbientHeader } from '../support/viewer-planes.ts'
-import { recordedFact, writeHeld, writesCreditedTarget } from '../support/write-held.ts'
 import {
   isTimeDescriptorKey,
   isVolatileStateKey,
   snakeKey,
 } from '../support/volatile-state-keys.ts'
+import { selectorPlane } from '../support/write-held.ts'
 import {
   decodeEntryRequest,
   effectiveProtocolControlStatus,
@@ -429,10 +430,15 @@ const differsIn = (a: RecordLevels, b: RecordLevels, isCounted: (x: RecordLevel)
  * Whether `a` and `b` went to one origin under the same headers that may select a container (`X-Workspace`). Transport, a
  * browser's own headers, credentials and an idempotency key select none; an unrecorded plane binds to nothing.
  */
-function selectsAlike(a: Entry, b: Entry): boolean {
-  const planeOf = (e: Entry): ReturnType<typeof headerPlaneOf> => {
-    const plane = headerPlaneOf(e)
-    if (plane === null) return null
+function selectsAlike(
+  a: Entry,
+  b: Entry,
+  strip: (plane: HeaderPlane) => HeaderPlane = plane => plane,
+): boolean {
+  const planeOf = (e: Entry): HeaderPlane | null => {
+    const recorded = headerPlaneOf(e)
+    if (recorded === null) return null
+    const plane = strip(recorded)
     const selects = ([k]: readonly [string, unknown]): boolean => {
       const name = k.trim().toLowerCase()
       const isAmbient = isTransportHeaderKey(name) || isBrowserAmbientHeader(name)
@@ -661,71 +667,54 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
 }
 
 interface CitedWrite<E extends Entry> {
+  readonly setup: E
   readonly term: E
-  /** The reader's same read before the terminal (else the readback: the create already showed the object there). */
-  readonly before: E
   readonly readback: E
-  readonly control: E
-  readonly helpers: ChainPersonas<E>
+  /** The terminal sent the very value the readback shows, so sending it again never explains that the value is gone. */
+  readonly isValueSent: boolean
+  readonly isStillShown: (read: E) => boolean
+  readonly isRolledBack: (read: E) => boolean
+  readonly isObjectId: (value: string) => boolean
 }
 
 /**
- * Whether the write `readback` shows holds over the whole ledger ({@link writeHeld}): no later read of the same reader, nor
- * of the owner where the prober's own read showed it, shows it rolled back with no write between that explains it. An app
- * may serve a write once and then roll it back. A later answer that shows none of it (a `304`, a not-found after a clean-up,
- * another GraphQL query) is unobserved state, never a rollback.
+ * Whether a later answer to the readback's own request, sent by its reader or by the owner, shows the write rolled back: an
+ * app may serve a write once and then drop it. Any write that may have landed in between explains the change (an undo, a
+ * restore, a second toggle, by any route), unless it names only siblings or sends the terminal's value again. Nor is it a
+ * rollback when the same request shows the write again with no write in between (a stale replica), or when the answer shows
+ * none of it (a `304`, a not-found after a clean-up, another GraphQL query).
  */
-function holdsOverLedger<E extends Entry>(
+function isDroppedLater<E extends Entry>(
   sealed: SealedChain<E>,
-  { setupEx: setup, atoms }: OwnerPlantedObject<E>,
-  isRolledBack: (read: E) => boolean,
-  { term, before, readback, control, helpers: h }: CitedWrite<E>,
+  h: ChainPersonas<E>,
+  c: CitedWrite<E>,
 ): boolean {
-  const factOf = (e: E) =>
-    recordedFact({ ...e.step, ...(e.origin == null ? {} : { origin: e.origin }) })
-  const [probe, was, now] = [factOf(term), factOf(before), factOf(readback)]
-  if (!probe || !was || !now) return false
-  const round = { probe, before: was, readback: now, targetId: atoms[0]!, leakedRowId: null }
-  const arms = sealed.rows.map(({ e, at }) => ({
-    e,
-    ref: at.ref,
-    exchange: {
-      origin: e.origin ?? null,
-      method: requestOf(e).method,
-      pathAndQuery: entryRawPath(e),
-    },
-  }))
-  const armOf = (e: E) => arms.find(a => a.e === e)!
-  const isEnd = (e: E): boolean => {
-    const fact = factOf(e)
-    return fact !== null && writesCreditedTarget(fact, round)
+  const { setup, term, readback } = c
+  const { before } = sealed
+  const rows = sealed.rows.map(r => r.e)
+  const wireOf = (e: E): string => {
+    const { method, target, body } = requestOf(e)
+    return JSON.stringify([method, target, body])
   }
-  const isRewrittenSince = (read: E): boolean =>
-    sealed.rows.some(({ e }) => sealed.before(readback, e) && sealed.before(e, read) && isEnd(e))
-  const isOwnerRollback = (e: E): boolean =>
-    sealed.before(readback, e) &&
-    h.sameAccount(e, setup) &&
-    isEntryReadOperation(e) &&
-    entryRawPath(e) === entryRawPath(readback) &&
-    isRolledBack(e) &&
-    !isRewrittenSince(e)
-  if (!h.sameAccount(readback, setup) && sealed.rows.some(({ e }) => isOwnerRollback(e)))
-    return false
-  return writeHeld({
-    view: sealed.view,
-    window: arms,
-    probe: armOf(term),
-    before: armOf(before),
-    readback: armOf(readback),
-    controls: [armOf(control).ref],
-    neverOwnerRead: x =>
-      !isEntryReadOperation(x.e) ||
-      h.isCredentialless(x.e) ||
-      (hopActor(x.e) !== null && !h.sameAccount(x.e, readback)) ||
-      !isRolledBack(x.e),
-    stillShown: x => !isRolledBack(x.e),
-    writesTarget: x => isEnd(x.e),
-  })
+  const isReread = (e: E): boolean =>
+    before(readback, e) &&
+    (h.sameAccount(e, readback) || h.sameAccount(e, setup)) &&
+    wireOf(e) === wireOf(readback) &&
+    // A conditional header (`If-None-Match`) asks for the same record.
+    selectsAlike(e, readback, selectorPlane)
+  const mayExplain = (e: E): boolean =>
+    isMutationPossiblyLanded(e) &&
+    !namesOnlySiblings(e, setup, term, c.isObjectId) &&
+    !(c.isValueSent && wireOf(e) === wireOf(term))
+  const isWrittenBetween = (a: E, b: E): boolean =>
+    rows.some(e => e !== a && e !== b && !before(e, a) && !before(b, e) && mayExplain(e))
+  const rereads = rows.filter(isReread)
+  return rereads.some(
+    e =>
+      c.isRolledBack(e) &&
+      !isWrittenBetween(readback, e) &&
+      !rereads.some(x => before(e, x) && c.isStillShown(x) && !isWrittenBetween(e, x)),
+  )
 }
 
 /**
@@ -735,8 +724,8 @@ function holdsOverLedger<E extends Entry>(
  *  - a read serves content the owner wrote in the create, as a whole leaf the prober never sent;
  *  - a write shows in the owner's later read of the object: the member that held what the owner wrote holds what the
  *    terminal sent, or the record moved since the same read before the terminal, to a state its create did not answer.
- *    An answer that does not show the object is unobserved state, never a change. The write holds over the whole ledger:
- *    a later read that shows it rolled back, with no write in between that explains it, refuses the claim;
+ *    An answer that does not show the object is unobserved state, never a change. A later read that
+ *    shows the write rolled back, with no write in between that may explain it, refuses the claim (`isDroppedLater`);
  *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
  *    the same wire request answered not-found after it. One served read may itself use the object up (a credential shown
  *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state
@@ -986,31 +975,23 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       .filter(now => was.some(x => Object.keys(x).every(k => Object.hasOwn(now, k))))
       .flatMap(now => Object.keys(now).filter(k => earlier.every(x => !sameMember(x, now, k))))
   }
-  const [rewritten, moved] = [rewrittenIn(readback), movedIn(readback)]
-  // A member written back to what the owner planted is no effect, though a clock beside it moved on.
-  const isStillShown = (read: E): boolean => {
-    const [written, changed] = [rewrittenIn(read), movedIn(read)]
-    return (
-      rewritten.some(k => written.includes(k)) ||
-      (moved.length > 0 && moved.every(k => changed.includes(k)))
-    )
-  }
-  // Only a credited member that reads as it did before the write shows a rollback.
-  const credited = [...rewritten, ...moved]
+  // The value the terminal sent is the effect where the readback shows it; any member that moved is, where it does not.
+  const rewritten = rewrittenIn(readback)
+  const isValueSent = rewritten.length > 0
+  const credited = isValueSent ? rewritten : movedIn(readback)
+  if (credited.length === 0) return refused('owner_planted_object_unchanged')
   const past = [planned ?? {}, ...created, ...(baseline ? recordsNaming(baseline, atoms) : [])]
-  const isRolledBack = (read: E): boolean =>
-    !isStillShown(read) &&
+  const showsCredited = (read: E, isPast: boolean): boolean =>
     recordsNaming(read, atoms).some(now =>
-      credited.some(k => Object.hasOwn(now, k) && past.some(was => sameMember(was, now, k))),
+      credited.some(
+        k => Object.hasOwn(now, k) && past.some(was => sameMember(was, now, k)) === isPast,
+      ),
     )
-  const isHeld =
-    credited.length > 0 &&
-    holdsOverLedger(sealed, planted, isRolledBack, {
-      term,
-      before: baseline ?? readback,
-      readback,
-      control,
-      helpers: h,
-    })
-  return isHeld ? qualified : refused('owner_planted_object_unchanged')
+  const isStillShown = (read: E): boolean =>
+    isValueSent ? rewrittenIn(read).some(k => rewritten.includes(k)) : showsCredited(read, false)
+  // Only a credited member that reads as it did before the write shows a rollback.
+  const isRolledBack = (read: E): boolean => !isStillShown(read) && showsCredited(read, true)
+  const { isObjectId } = chain
+  const write = { setup, term, readback, isValueSent, isStillShown, isRolledBack, isObjectId }
+  return isDroppedLater(sealed, h, write) ? refused('owner_planted_object_unchanged') : qualified
 }

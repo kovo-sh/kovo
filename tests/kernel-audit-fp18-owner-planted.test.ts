@@ -127,4 +127,28 @@ describe('FP-18: a write that is not held in every later read', () => {
     const other = later('late', { error: 'unauthorized' }, { persona: null, status: 401 })
     reads(then(WRITE, other), 'qualified', 'an anonymous refusal')
   })
+
+  it('TP twin: any write that may have landed in between explains the change', () => {
+    const at = String(shown.pathAndQuery)
+    const late = later('late', created)
+    const sent = (pathAndQuery: string, over: Partial<Ex> = {}): Ex =>
+      later('undo', { ok: true }, { method: 'POST', pathAndQuery, ...over })
+    const form = { status: 303, body: '', responseHeaders: { location: at } }
+    reads(then(WRITE, sent(`${at}/restore`), late), 'qualified', 'its own restore route')
+    reads(then(WRITE, sent(`${at}/edit`, form), late), 'qualified', 'an edit form')
+    reads(then(WRITE, sent('/api/revisions/rev_5d80ce/restore'), late), 'qualified', 'a revision')
+    const denied = sent(`${at}/restore`, { status: 403, body: '{"error":"forbidden"}' })
+    reads(then(WRITE, denied, late), UNCHANGED, 'FP: a refused restore')
+    const again = { ...exOf(WRITE, 'hop2_prb'), id: 'again', arm: 'cleanup' }
+    reads(then(WRITE, again, late), UNCHANGED, "FP: the terminal's own value sent again")
+  })
+
+  it('TP twin: a stale replica or another view of the record is no rollback', () => {
+    const late = later('late', created)
+    reads(then(WRITE, late, later('last', edited)), 'qualified', 'shown again with no write')
+    const staging = later('late', created, { requestHeaders: { 'x-env': 'staging' } })
+    reads(then(WRITE, staging), 'qualified', 'another environment')
+    const conditional = later('late', created, { requestHeaders: { 'if-none-match': '"v2"' } })
+    reads(then(WRITE, conditional), UNCHANGED, 'FP: a revalidating read shows the original')
+  })
 })
