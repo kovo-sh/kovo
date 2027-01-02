@@ -1143,8 +1143,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   const anonDenied = graph.exchanges.some(
     ex =>
       view !== null &&
+      isPublicObserver(ex) &&
       placedBefore(view, mintEx, ex) &&
-      canarySighting(view, ex, c) === 'unseen' &&
       asksAnonymously(ex, low) &&
       isUsableAnonAnswer(view, graph, ex),
   )
