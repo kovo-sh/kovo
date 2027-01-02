@@ -18,7 +18,7 @@ import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
 import {
   assignArgs,
   flightReadDecode,
-  isOversizedMultipart,
+  oversizedMultipartFields,
   parseMultipartFields,
   setArg,
   slotsFromRecord,
@@ -49,10 +49,11 @@ function nestedArgSlots(v: unknown, p: string, out: ArgSlot[], d = 0): void {
       if (!RESERVED_PROTO_KEYS.has(k) && out.length < maxNestedActionArgs) push(x, `${p}.${k}`)
 }
 
-export function decodeNextActionRequest(
-  req: ProtocolRequestView,
-): CodecRequestMatch<'next-action'> | null {
-  const fields = parseMultipartFields(req)
+/** The one action a no-JS form names; a `Next-Action` header, even a malformed one, outranks the form. */
+function formActionIdOf(
+  headers: ProtocolRequestView['headers'],
+  fields: ReadonlyArray<readonly [string, string]> | null,
+): string | null {
   // Every `$ACTION_ID_` field counts toward ambiguity (the server resolves last-wins); grammar is checked after.
   const formIds = new Set(
     (fields ?? []).flatMap(([k]) => {
@@ -60,14 +61,25 @@ export function decodeNextActionRequest(
       return id === undefined ? [] : [id.toLowerCase()]
     }),
   )
-  const header = extractNextActionHeader(req.headers)
-  const actionId =
-    header ??
-    (!Object.keys(req.headers).some(k => k.trim().toLowerCase() === 'next-action') &&
+  return !Object.keys(headers).some(k => k.trim().toLowerCase() === 'next-action') &&
     formIds.size === 1 &&
     NO_JS_ACTION_ID_RE.test([...formIds][0]!)
-      ? [...formIds][0]!
-      : null)
+    ? [...formIds][0]!
+    : null
+}
+
+/** c60-2046d38526: the action a no-JS form past the parse bound names (`null`: none, or the form is within it). */
+export function oversizedFormActionOpId(req: ProtocolRequestView): string | null {
+  const id = formActionIdOf(req.headers, oversizedMultipartFields(req))
+  return id === null ? null : `next-action:${id}`
+}
+
+export function decodeNextActionRequest(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'next-action'> | null {
+  const fields = parseMultipartFields(req)
+  const header = extractNextActionHeader(req.headers)
+  const actionId = header ?? formActionIdOf(req.headers, fields)
   if (actionId === null || !CLAIMED_ACTION_ID_RE.test(actionId)) return null
   const args: Record<string, unknown> = {}
   const argSlots: ArgSlot[] = []
@@ -83,8 +95,7 @@ export function decodeNextActionRequest(
     argSlots.push(...slotsFromRecord(bodyJson, 'body'))
     for (const [k, v] of Object.entries(bodyJson)) nestedArgSlots(v, k, argSlots)
   } else if (fields) {
-    // Past the parse bound the fields name the action only.
-    for (const [k, v] of isOversizedMultipart(req) ? [] : fields) {
+    for (const [k, v] of fields) {
       if (Object.hasOwn(args, k)) continue
       setArg(args, k, v)
       argSlots.push({ name: k, location: 'body', valueType: 'string' })

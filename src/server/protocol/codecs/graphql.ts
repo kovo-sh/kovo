@@ -21,6 +21,7 @@ import type {
   TargetResponseDecode,
 } from '../operation-types.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   authRedirectDecode,
   classifyErrorCode,
@@ -39,7 +40,6 @@ import {
   jsonReadingsOf,
   jsonValueOf,
   lastQueryCopies,
-  parseBoundedWireJson,
   PROTOCOL_DECODE_BUDGETS,
   queryIsAmbiguous,
   type QueryPlane,
@@ -48,8 +48,8 @@ import {
 import {
   decodeFormFields,
   isSubstantive,
-  isOversizedMultipart,
   multipartJsonField,
+  oversizedMultipartFields,
   parseMultipartFields,
   slotsFromRecord,
 } from './rest.ts'
@@ -369,28 +369,7 @@ const TRUNCATED_PAIR = {
   aliasFreeQuery: null,
 } as const
 
-/** The GraphQL reading of a request; a multipart upload past the parse bound has none (`carriesOversizedGraphql`). */
 export function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
-  return isOversizedMultipart(req) ? null : parseGraphqlCarriers(req)
-}
-
-/**
- * c60-2046d38526: a multipart upload past the parse bound that runs a GraphQL operation, or whose `operations` JSON is
- * itself past it. Its operation is opaque, never the bare REST key every upload of the endpoint would share.
- */
-export function carriesOversizedGraphql(req: ProtocolRequestView): boolean {
-  if (!isOversizedMultipart(req)) return false
-  const fields = parseMultipartFields(req)
-  const hasUnreadOperations =
-    fields !== null &&
-    fields.some(
-      ([name, text]) =>
-        name === UPLOAD_CARRIER_KEY && parseBoundedWireJson(text).kind === 'json_oversized',
-    )
-  return hasUnreadOperations || parseGraphqlCarriers(req) !== null
-}
-
-function parseGraphqlCarriers(req: ProtocolRequestView): ParsedGqlRequest | null {
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
   const bodyJson = multipartJsonField(req, 'operations') ?? bodyJsonOf(req.body) // multipart upload
   const bodyText = bodyTextOf(req.body)
@@ -658,6 +637,26 @@ function fidelityOf({ pairs, overflow, conflict }: ParsedGqlRequest): OperationF
   return unidentified
     ? { kind: 'opaque', reason: 'graphql_persisted_unidentified' }
     : { kind: 'exact' }
+}
+
+/**
+ * c60-2046d38526: the GraphQL operation the fields of a multipart upload past the parse bound carry: its sole
+ * `operations` part, else its `query` / `extensions` fields. `null`: none, or no single reading. It names the operation
+ * (and whether it only reads); a URL document alone is not what the upload carries.
+ */
+export function oversizedGraphqlUpload(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'graphql'> | null {
+  const fields = oversizedMultipartFields(req)
+  if (fields === null) return null
+  const operations = fields.filter(([name]) => name === UPLOAD_CARRIER_KEY)
+  if (operations.length > 1) return null
+  const whole = operations.length === 1 ? parseWireJsonText(operations[0]![1].trim()) : null
+  if (whole !== null && whole.kind !== 'unique') return null
+  const value = whole === null ? decodeFormFields(fields, null).fields : whole.value
+  // A scalar carries no envelope, and the URL document beside it would be read instead.
+  if (!isRecord(value) && !Array.isArray(value)) return null
+  return decodeGraphqlRequest({ ...req, body: { kind: 'pre_parsed_lossy', value } })
 }
 
 /** Decode a GraphQL request; `null` when the request is not GraphQL-shaped. */

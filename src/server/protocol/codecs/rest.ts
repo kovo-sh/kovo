@@ -138,20 +138,30 @@ export function slotsFromRecord(
     .map(([name, v]) => ({ name: `${prefix}${name}`, location, valueType: valueTypeOf(v) }))
 }
 
-/** A `multipart/form-data` body past the parse bound: its args are never read, whatever operation its fields name. */
-export function isOversizedMultipart(req: Pick<ProtocolRequestView, 'headers' | 'body'>): boolean {
-  return (
-    hasMediaType(req.headers, 'multipart/form-data') &&
-    (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS
-  )
+/**
+ * Named `multipart/form-data` fields of a header-declared envelope (`null` when not multipart, body-inferred, over the parse
+ * bound, or unparseable). No part-count cap (the char bound is the bound): a dropped tail could hide an `$ACTION_ID_` field.
+ */
+export function parseMultipartFields(
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
+  files?: Set<string>,
+): Array<[string, string]> | null {
+  return (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS
+    ? null
+    : multipartFieldsOf(req, files)
 }
 
 /**
- * Named `multipart/form-data` fields of a header-declared envelope (`null` when not multipart, body-inferred, or
- * unparseable). Read at any length: the framing scan is linear, and a large file part must never hide that the body carries
- * an `$ACTION_ID_` or GraphQL operation (c60-2046d38526). A reader of args refuses `isOversizedMultipart` itself.
+ * c60-2046d38526: the fields of a multipart body past the parse bound (`null` within it). They name the operation the
+ * upload carries, and nothing else reads them: its args stay unread and its decode stays unsuccessful.
  */
-export function parseMultipartFields(
+export function oversizedMultipartFields(
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
+): Array<[string, string]> | null {
+  return (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS ? multipartFieldsOf(req) : null
+}
+
+function multipartFieldsOf(
   req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   files?: Set<string>,
 ): Array<[string, string]> | null {
@@ -213,7 +223,7 @@ function claimsJson(req: Pick<ProtocolRequestView, 'headers'>, text: string): bo
 
 /** A multipart body is read only when its envelope decodes and every part is a named field. */
 function multipartBodyRead(req: ProtocolRequestView, text: string): RestBodyRead {
-  if (isOversizedMultipart(req)) return { kind: 'unread', reason: 'oversized' }
+  if (text.length > MAX_JSON_PARSE_CHARS) return { kind: 'unread', reason: 'oversized' }
   const env = decodeMultipartEnvelope(headerCI(req.headers, 'content-type'), text)
   return env?.boundarySource === 'header' &&
     env.parts.length > 0 &&
@@ -280,7 +290,7 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch<'
   } else {
     // Multipart parts are body leaves (as form fields); `filename=` parts are typed `file`.
     const files = new Set<string>(),
-      parts = isOversizedMultipart(req) ? null : parseMultipartFields(req, files)
+      parts = parseMultipartFields(req, files)
     const { fields } = decodeFormFields(parts ?? [], req.query)
     assignArgs(args, fields)
     argSlots.push(

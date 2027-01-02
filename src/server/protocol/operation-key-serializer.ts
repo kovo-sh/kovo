@@ -15,7 +15,17 @@ export function serializeOperationKey(
   return `${socketIo ? 'socketio:' : ''}${method} ${path}${opId ? `#${opId}` : ''}` as CanonicalOperationKey
 }
 
-/** `''` for REST / path-encoded tRPC, except the explicit `oversized_body` operation. */
+const OVERSIZED_CARRIED_PREFIX = `${OVERSIZED_OP_ID}:`
+
+/**
+ * c60-2046d38526: the key segment of an upload past the parse bound whose fields name `opId`. The request stays REST with
+ * an unread body; only its key tells it from another operation of the same endpoint.
+ */
+export const oversizedCarriedOpId = (opId: string): string => `${OVERSIZED_CARRIED_PREFIX}${opId}`
+
+/** `''` for REST / path-encoded tRPC, except an `oversized_body` operation, bare or naming what it carries. */
 export function operationKeySuffixOf(transport: string, opId: string): string {
-  return opId === OVERSIZED_OP_ID || (transport !== 'rest' && transport !== 'trpc') ? opId : ''
+  return opId === OVERSIZED_OP_ID ||
+    opId.startsWith(OVERSIZED_CARRIED_PREFIX) ||
+    (transport !== 'rest' && transport !== 'trpc') ? opId : ''
 }

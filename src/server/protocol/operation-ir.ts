@@ -12,16 +12,17 @@
 import {
   OVERSIZED_OP_ID,
   operationKeySuffixOf,
+  oversizedCarriedOpId,
   serializeOperationKey,
   type CanonicalOperationKey,
 } from './operation-key-serializer.ts'
 import {
-  carriesOversizedGraphql,
   decodeGraphqlRequest,
   decodeGraphqlResponse,
   graphqlOverlapSets,
   graphqlResponseHasTypedTargetDenial,
   inspectGraphqlRequestView,
+  oversizedGraphqlUpload,
   type GraphqlSlotInfo,
   type GraphqlSlotSelection,
 } from './codecs/graphql.ts'
@@ -34,7 +35,11 @@ import {
   rpcStreamServesBeside,
   type RpcEventStream,
 } from './codecs/jsonrpc.ts'
-import { decodeNextActionRequest, decodeNextActionResponse } from './codecs/next-action.ts'
+import {
+  decodeNextActionRequest,
+  decodeNextActionResponse,
+  oversizedFormActionOpId,
+} from './codecs/next-action.ts'
 import { decodeSocketIoRequest, decodeSocketIoResponse } from './codecs/socketio.ts'
 import {
   decodeRestRequest,
@@ -214,7 +219,7 @@ function matchTransport(view: ProtocolRequestView): CodecRequestMatch {
     const { typeCandidates } = match.framing
     return { ...match, framing: { kind: 'graphql_ws', graphqlWs, typeCandidates } }
   }
-  if (view.body.kind === 'json_oversized' || carriesOversizedGraphql(view))
+  if (view.body.kind === 'json_oversized')
     return {
       transport: 'rest',
       bodyRead: { kind: 'unread', reason: 'oversized' },
@@ -264,6 +269,13 @@ function batchViewOf(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 's
   }
 }
 
+/** The key opId of a request: a REST upload past the parse bound is keyed by the operation its fields carry, if any. */
+function keyOpIdOf(view: ProtocolRequestView, match: CodecRequestMatch): string {
+  if (match.transport !== 'rest') return match.opId
+  const carried = oversizedFormActionOpId(view) ?? oversizedGraphqlUpload(view)?.opId
+  return carried === undefined ? match.opId : oversizedCarriedOpId(carried)
+}
+
 /** Decode a request into its canonical logical operation. Pure; never throws on malformed bodies (falls back to REST). */
 export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest {
   const view = toRequestView(req)
@@ -273,7 +285,7 @@ export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest
     transport: match.transport,
     method: method ?? view.method,
     pathTemplate: pathTemplate ?? view.pathTemplate,
-    opId: match.opId,
+    opId: keyOpIdOf(view, match),
   }
   const repeats = carrierRepeatsKey(view, match.transport)
   const fidelity: OperationFidelity = repeats
