@@ -191,6 +191,8 @@ export interface GateNodeLike {
   readonly local?: boolean
   readonly interactive?: boolean
   readonly online?: boolean
+  /** compute-pool.json `state`: a `draining` node takes no new work, so it is never the host that stays usable. */
+  readonly state?: string
   /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a merge gate or merge-train check. */
   readonly gateDisabled?: boolean
 }
@@ -292,7 +294,9 @@ export function selectQuarantined(
   nodes: readonly GateNodeLike[],
   breaker: readonly BreakerHealth[],
 ): BreakerVerdict {
-  const remotes = nodes.filter(n => !n.local && !n.interactive && n.online !== false)
+  const remotes = nodes.filter(
+    n => !n.local && !n.interactive && n.online !== false && n.state !== 'draining',
+  )
   const tripped = remotes.flatMap(n => {
     const health = breaker.find(b => b.tripped && matchesNode(n, b.node))
     return health ? [{ node: n.name, health }] : []
@@ -321,11 +325,10 @@ export function drainUnhealthyGateNodes<N extends GateNodeLike>(
   nodes: readonly N[],
   opts: HealthFilterOpts = {},
 ): N[] {
-  return dropUnhealthyNodes(
-    nodes.filter(n => n.gateDisabled !== true),
-    opts,
-  )
+  return dropUnhealthyNodes(nodes.filter(takesGates), opts)
 }
+
+const takesGates = (n: GateNodeLike) => n.gateDisabled !== true
 
 type HealthFilterOpts = { env?: Env; say?: Say; now?: number }
 
@@ -408,7 +411,12 @@ async function main(argv: readonly string[]): Promise<number> {
     )
     nodes = breaker.filter(b => b.node !== 'local').map(b => ({ name: b.node }))
   }
-  const quarantined = selectQuarantined(nodes, breaker).quarantined.map(q => q.health.node)
+  // As the merge-gate pick sees them; a `gateDisabled` node takes static checks only, so that pick decides for it.
+  const forGates = selectQuarantined(nodes.filter(takesGates), breaker).quarantined
+  const forChecks = selectQuarantined(nodes, breaker).quarantined.filter(q =>
+    nodes.some(n => n.name === q.node && !takesGates(n)),
+  )
+  const quarantined = [...forGates, ...forChecks].map(q => q.health.node)
   process.stdout.write(
     argv.includes('--json')
       ? `${JSON.stringify({ breaker, quarantined })}\n`

@@ -33,7 +33,7 @@ import { plansFork } from './prove-round-universe-machine.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { personaIdOf, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -612,10 +612,10 @@ export function mintPasswordCanary(
   state: RoundState,
   mintOpts: Record<string, unknown> | undefined,
 ): PasswordCanaryMint {
-  const persona = mintOpts?.persona
+  const persona = personaIdOf(mintOpts?.persona)
   if (typeof persona !== 'string' || persona.trim() === '') {
     throw new ProveSandboxApiMisuseError(
-      'kovo.mint("passwordCanary"): opts.persona must name the round persona whose password rotates',
+      'kovo.mint("passwordCanary"): opts.persona must be the user (or persona id) whose password rotates',
       PASSWORD_CANARY_USAGE,
     )
   }

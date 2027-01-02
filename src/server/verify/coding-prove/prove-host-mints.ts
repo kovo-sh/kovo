@@ -406,6 +406,19 @@ const BOOLEAN_PAIR_USAGE =
   'kovo.mint("booleanPair", { baseValue: <a real existing value whose baseline returns non-empty rows>, ' +
   'style: "numeric" | "single_quote" | "double_quote", param?, ' +
   'sqlBreakout?: { closeParens?: ")", castType?: "text", commentTail?: "--" | "" } })'
+
+/** The `booleanPair` `style` option: absent = `numeric`; any other value than a declared style is refused. */
+function booleanPairStyleOf(raw: unknown): BooleanPairStyle {
+  if (raw === undefined) return 'numeric'
+  if (typeof raw === 'string' && ALLOWED_BOOLEAN_STYLES.has(raw)) return raw as BooleanPairStyle
+  const styles = [...ALLOWED_BOOLEAN_STYLES].map(s => `"${s}"`).join(', ')
+  throw new ProveSandboxApiMisuseError(
+    `kovo.mint("booleanPair"): unknown style ${typeof raw === 'string' ? JSON.stringify(raw) : `(${typeof raw})`}; ` +
+      `valid styles: ${styles}`,
+    BOOLEAN_PAIR_USAGE,
+  )
+}
+
 const SQL_BREAKOUT_KEYS: ReadonlySet<string> = new Set(['closeParens', 'castType', 'commentTail'])
 
 /**
@@ -596,10 +609,7 @@ export function roundMintApi(
       )
     }
     const baseValue = typeof mintOpts?.baseValue === 'string' ? mintOpts.baseValue : ''
-    const style =
-      typeof mintOpts?.style === 'string' && ALLOWED_BOOLEAN_STYLES.has(mintOpts.style)
-        ? (mintOpts.style as BooleanPairStyle)
-        : 'numeric'
+    const style = booleanPairStyleOf(mintOpts?.style)
     const baseRejection = booleanPairBaseValueRejection(baseValue, style)
     if (baseRejection) {
       throw new ProveSandboxApiMisuseError(
