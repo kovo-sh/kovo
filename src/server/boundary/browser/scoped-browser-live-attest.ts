@@ -161,6 +161,15 @@ function typedTextOf(value: string, what: string): string {
 }
 
 /**
+ * When the script handed the lease one nonce, as lengths of its typed text: before the nonce's first character, and once
+ * it was whole. Equal for a nonce no typing handed over (a URL, a file).
+ */
+export interface NonceHandOver {
+  readonly from: number
+  readonly to: number
+}
+
+/**
  * The script-surface taint ledger + C-8 attestor of one live lease. Built before the root page exists; `attach` arms
  * the root page as its first `goto` starts, `witness` is what the lease's custody hands the verify layer.
  */
@@ -170,8 +179,8 @@ export class LiveExecAttestation {
   #attestor: ShortAliasHostExecutionAttestor | null = null
   #attached: Promise<void> | null = null
   readonly #taints: LiveScriptTaint[] = []
-  /** The nonces the script handed this lease by URL or value. */
-  readonly #exposed = new Set<string>()
+  /** The nonces the script handed this lease by URL or value, each with its first hand-over. */
+  readonly #exposed = new Map<string, NonceHandOver>()
   /** Everything typed into the lease, in order: a nonce typed one key at a time is whole only here. */
   #typed = ''
   #scriptNavigations = 0
@@ -355,36 +364,64 @@ export class LiveExecAttestation {
     for (const nonce of this.#nonces()) {
       const parts = taintedUrlParts(url, nonce)
       this.#taints.push(...parts)
-      if (parts.length > 0) this.#exposed.add(nonce)
+      if (parts.length > 0) this.#expose(nonce, this.#typed.length)
     }
   }
 
   /** A script-typed / submitted value entering the lease. */
   noteValue(value: string, what: string): void {
+    const before = this.#typed.length
     this.#typed += typedTextOf(value, what)
-    this.#noteTyped(what, n => sinkNoncePlaneMayCarry(value, n) || this.#newlyTyped(n))
+    this.#noteTyped(what, n =>
+      sinkNoncePlaneMayCarry(value, n) ? before : this.#newlyTypedFrom(n),
+    )
   }
 
-  /** The lease's whole typed text may spell `nonce`, which nothing handed it before. */
-  #newlyTyped(nonce: string): boolean {
-    return !this.#exposed.has(nonce) && sinkNoncePlaneMayCarry(this.#typed, nonce)
+  /** Where in the lease's whole typed text `nonce`, which nothing handed it before, may start (`null`: nowhere). */
+  #newlyTypedFrom(nonce: string): number | null {
+    if (this.#exposed.has(nonce) || !sinkNoncePlaneMayCarry(this.#typed, nonce)) return null
+    let from = this.#typed.length
+    while (from > 0 && !sinkNoncePlaneMayCarry(this.#typed.slice(from), nonce)) from -= 1
+    return from
   }
 
-  #noteTyped(what: string, carries: (nonce: string) => boolean): void {
-    const carried = this.#nonces().filter(carries)
-    if (carried.length > 0) this.#taints.push({ kind: 'typed', what })
-    for (const nonce of carried) this.#exposed.add(nonce)
+  /** `startOf`: the typed length before the nonce's first character (`null`: not carried). */
+  #noteTyped(what: string, startOf: (nonce: string) => number | null): void {
+    let carried = false
+    for (const nonce of this.#nonces()) {
+      const from = startOf(nonce)
+      if (from === null) continue
+      carried = true
+      this.#expose(nonce, from)
+    }
+    if (carried) this.#taints.push({ kind: 'typed', what })
+  }
+
+  #expose(nonce: string, from: number): void {
+    if (!this.#exposed.has(nonce)) this.#exposed.set(nonce, { from, to: this.#typed.length })
+  }
+
+  /** How much text the script typed into the lease so far. */
+  typedLength(): number {
+    return this.#typed.length
+  }
+
+  /** The first hand-over of `nonce` (`undefined`: not one of {@link exposedNonces}). */
+  handOverOf(nonce: string): NonceHandOver | undefined {
+    return this.#exposed.get(nonce)
   }
 
   /** The nonces the script handed this lease so far, by URL or by value. */
   exposedNonces(): readonly string[] {
-    return [...this.#exposed]
+    return [...this.#exposed.keys()]
   }
 
   /** In-memory files the script set on an input (their raw content as given). */
   noteFiles(files: readonly BrowserInputFile[]): void {
     for (const f of files)
-      this.#noteTyped('setInputFiles', n => sinkNoncePlaneMayCarry(`${f.name}\n${f.content}`, n))
+      this.#noteTyped('setInputFiles', n =>
+        sinkNoncePlaneMayCarry(`${f.name}\n${f.content}`, n) ? this.#typed.length : null,
+      )
   }
 
   /** A script dialog listener's view: `accept(promptText)` is a typed value entering the page. */

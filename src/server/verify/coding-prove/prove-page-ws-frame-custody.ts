@@ -8,12 +8,19 @@
  *   way it reached the app, which leaves the cited write unproven (`recorded_frame_carried_nonce`).
  * - **Too short, never "not found".** An app may encode, compress or chunk what was typed in any way, so a search that finds
  *   no nonce proves nothing. A nonce is random, so no encoding of it is shorter than its random bytes: only while all the
- *   page sent since the nonce was typed is shorter than that do its frames clear ({@link SentSinceExposure}).
+ *   page sent since the nonce's first character was typed is shorter than that do its frames clear
+ *   ({@link SentSinceHandOver}).
  */
 import { isErr } from '../../core/fx/result.ts'
 import { REQUEST_BODY_MAX_BYTES } from '../../core/budgets/request-body-budget.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
+import {
+  type SentMessages,
+  sentAfter,
+  sentMessage,
+  toldBytes,
+} from '../../boundary/browser/page-sent-messages.ts'
 import type { LiveExposedSocketFrame } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { encodeWsFramesJson } from '../../protocol/operation-ir.ts'
@@ -60,17 +67,15 @@ const PAGE_WS_FRAME = 'coding_prove.live_round.page_ws_frame'
 /** The random bytes of a sink nonce: Base64URL text, six bits a character. */
 const nonceByteLength = (nonce: string): number => Math.floor((nonce.length * 6) / 8)
 
-/** How much one page's recorded frames can have told the app since a nonce was typed into it. */
-class SentSinceExposure {
-  readonly #sent = new Map<string, { readonly first: string; alike: boolean; bytes: number }>()
+/** How much one page's frames can have told the app since the script began to type a nonce into it. */
+class SentSinceHandOver {
+  readonly #sent = new Map<string, SentMessages>()
 
-  /** Count `text` in: whether the frames so far have room for `nonce`. Repeats of one message say no more than it does. */
-  mayHold(nonce: string, text: string, byteLength: number): boolean {
-    const sent = this.#sent.get(nonce) ?? { first: text, alike: true, bytes: 0 }
+  /** Count `message` in, after what the page sent `whileTyped`: whether the frames so far have room for `nonce`. */
+  mayHold(nonce: string, message: SentMessages, whileTyped: SentMessages | undefined): boolean {
+    const sent = sentAfter(this.#sent.get(nonce) ?? whileTyped, message)
     this.#sent.set(nonce, sent)
-    sent.alike &&= text === sent.first
-    sent.bytes += byteLength
-    return (sent.alike ? byteLength : sent.bytes) >= nonceByteLength(nonce)
+    return toldBytes(sent) >= nonceByteLength(nonce)
   }
 }
 
@@ -155,7 +160,7 @@ export function pageWsFrameRecorder(
   page: HopDial,
   note: (handles: readonly string[], breach: Omit<NonceBreach, 'handle'>) => void,
 ): (frame: LiveExposedSocketFrame, sender: NonceBreachSender) => void {
-  const sent = new SentSinceExposure()
+  const sent = new SentSinceHandOver()
   return (frame, sender) => {
     const sentAtMs = Date.now()
     const exposed = state.browserExecNonces.filter(m => frame.nonces.includes(m.nonce))
@@ -176,7 +181,10 @@ export function pageWsFrameRecorder(
       case 'recorded_exchange': {
         core.onCounter?.(`${PAGE_WS_FRAME}.recorded_exchange`)
         const { wireText, byteLength } = custody.message
-        const carried = exposed.filter(m => sent.mayHold(m.nonce, wireText, byteLength))
+        const message = sentMessage(wireText, byteLength)
+        const carried = exposed.filter(({ nonce }) =>
+          sent.mayHold(nonce, message, frame.sentWhileTyped.get(nonce)),
+        )
         note(
           carried.map(m => m.handle),
           { sender, sentAtMs, reason: 'recorded_frame_carried_nonce' },

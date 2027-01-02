@@ -297,8 +297,7 @@ export async function openIsolatedLivePage(
     sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
   const pageSocketTap = liveRoundSocketTap({
-    ...{ round, ledger: wsTap, inOpener },
-    exposedNonces: () => witness.exposedNonces(),
+    ...{ round, ledger: wsTap, inOpener, witness },
     secrets: () => secrets,
   })
   const withheld = new WithheldPageRequests()

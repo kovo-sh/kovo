@@ -476,7 +476,8 @@ describe('when, and by whose page, a breach was sent', () => {
   }
   const uncommitted = unsealed('uncommitted_hop_carried_nonce')
   const binaryFrame = (nonce: string) => ({
-    ...{ nonces: [nonce], url: new URL('/live', ORIGIN), body: { kind: 'binary' } as const },
+    ...{ nonces: [nonce], sentWhileTyped: new Map(), url: new URL('/live', ORIGIN) },
+    body: { kind: 'binary' } as const,
   })
 
   test('an image the judged document asked for is sealed; the same image of any other page is not', async () => {
@@ -780,6 +781,38 @@ describe('a live lease on the wire', () => {
       )
       for (const key of lease.nonce) await socket.frame(JSON.stringify({ ins: key }))
       assert.deepEqual([...new Set(lease.breaches)], ['recorded_frame_carried_nonce'])
+    }))
+
+  for (const [name, pieceOf] of [
+    ['text', key => key],
+    ['encoded text', key => btoa(key)],
+    ['binary, the last one text', (key, last) => (last ? key : Buffer.from(key))],
+  ] as const satisfies readonly (readonly [
+    string,
+    (key: string, last: boolean) => string | Buffer,
+  ])[])
+    test(`one frame per key while the nonce is still being typed delivers it all the same (${name})`, () =>
+      onLease(async lease => {
+        const socket = await lease.browser.socket(`${origin.replace('http', 'ws')}/live`)
+        for (const [i, key] of [...lease.nonce].entries()) {
+          assert.deepEqual(lease.breaches, [], 'not whole yet')
+          await lease.press(key)
+          await socket.frame(pieceOf(key, i === lease.nonce.length - 1))
+        }
+        assert.deepEqual(lease.breaches, ['recorded_frame_carried_nonce'])
+      }))
+
+  test('frames that hold no typed character, sent before and between the keys, are no breach', () =>
+    onLease(async lease => {
+      const socket = await lease.browser.socket(`${origin.replace('http', 'ws')}/live`)
+      // Whatever a page sent before the first key cannot hold the nonce, even where its characters happen to spell it.
+      await socket.frame([...lease.nonce].join(' '))
+      for (const key of lease.nonce) {
+        await lease.press(key)
+        await socket.frame('{}')
+      }
+      assert.deepEqual(lease.breaches, [])
+      assert.equal(lease.frames.length, 1, 'recorded once the nonce was whole')
     }))
 
   test('a text frame that holds the whole nonce, encoded or not, is a second way it reached the app', () =>

@@ -64,6 +64,7 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
     events.push({ what: 'frame', atMs: Date.now() })
     typed.tap.onExposedSocketFrame({
       nonces: [typed.nonce],
+      sentWhileTyped: new Map(),
       url: new URL('/live', ORIGIN),
       body: binary
         ? { kind: 'binary' }
