@@ -448,18 +448,18 @@ test('capture keeps per-origin observed headers for multi-origin apps and the le
     [API, { Authorization: 'Bearer api_scoped_token_1234567890' }],
     [APP, { Authorization: 'Bearer app_scoped_token_1234567890', 'x-csrf-token': 'csrf_app' }],
   ])
-  const multi = buildObservedHeaderMaps(buckets, [API, APP], APP, { cookies: [], origins: [] })
+  const multi = buildObservedHeaderMaps(buckets, [API, APP], APP, { cookies: [], origins: [] }, new Set())
   assert.equal(multi.observedHeaders.Authorization, 'Bearer app_scoped_token_1234567890', 'verify origin wins the flat map')
   assert.deepEqual(multi.observedHeadersByOrigin?.[API], { Authorization: 'Bearer api_scoped_token_1234567890' })
 
   const onlyApp = new Map([[APP, { Authorization: 'Bearer only' }]])
-  const single = buildObservedHeaderMaps(onlyApp, [APP], APP, { cookies: [], origins: [] })
+  const single = buildObservedHeaderMaps(onlyApp, [APP], APP, { cookies: [], origins: [] }, new Set())
   assert.equal(single.observedHeadersByOrigin, undefined)
   const stored = makeJwt({ sub: 'u1', scope: 'read' }, 'storage')
   const jwtOnly = buildObservedHeaderMaps(new Map(), [APP], APP, {
     cookies: [],
     origins: [{ origin: APP, localStorage: [{ name: 'auth', value: stored }] }],
-  })
+  }, new Set())
   assert.deepEqual(jwtOnly, { observedHeaders: { Authorization: `Bearer ${stored}` } })
 
   // End to end through the vault: each origin receives its own Authorization header.
