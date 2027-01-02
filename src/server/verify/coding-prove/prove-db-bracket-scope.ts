@@ -16,6 +16,8 @@
  *     DB-bracket request both producers hand the kernel, and the one live row-bound custody premise both mint.
  * Never branches on a route, table or column name.
  */
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
@@ -74,7 +76,7 @@ import {
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { grantedTokensOf, roundHoldOn } from './prove-round-origin-lease.ts'
-import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
+import { admitRoundHop } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -522,7 +524,7 @@ const factLogHighWater = (log: NonNullable<ReturnType<typeof evidenceFactLog>>):
 
 /**
  * Acquire the round's lease on `origin` (over its current dial: a forked round holds its fork's own lane) and open the
- * bracket's seq cursor (see {@link DbBracketQuiesceCursor}).
+ * bracket's seq cursor (see {@link DbBracketQuiesceCursor}). Refused the lease, the bracket must not open.
  */
 export async function openDbBracketCursor(
   core: ProveHostCore,
@@ -530,20 +532,21 @@ export async function openDbBracketCursor(
   origin: string,
   signal: AbortSignal,
   plant: HopPlantProvenance,
-): Promise<DbBracketQuiesceCursor> {
+): Promise<Result<DbBracketQuiesceCursor, NoOriginTurn>> {
   const dial = activeDialOf(state.fork)
-  await roundHopQuiesceOf(core, state, origin, signal, plant, dial)
+  const admission = await admitRoundHop(core, state, origin, signal, plant, dial)
+  if (isErr(admission)) return admission
   const log = evidenceFactLog(core.evidence)
-  if (log === undefined) return { kind: 'unbound' }
+  if (log === undefined) return ok({ kind: 'unbound' })
   const hold = roundHoldOn(core, state.session, origin, dial)
   core.onCounter?.('coding_prove.db_row_read.quiesce_cursor_anchored')
-  return {
+  return ok({
     kind: 'cursor',
     startSeq: factLogHighWater(log) + 1,
     startOrder: nextHostTick(state),
     anchorOrigin: origin,
     heldTokens: hold === undefined ? [] : grantedTokensOf(hold),
-  }
+  })
 }
 
 /** The seq-span reject of a cursor whose round hold a throttle sleep yielded inside the span (a lease race). */

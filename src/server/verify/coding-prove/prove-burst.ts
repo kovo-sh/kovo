@@ -14,9 +14,10 @@
  */
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
-import { unwrapOrThrow } from '../../core/fx/result.ts'
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { err, isErr, mapResult, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { releaseRoundQuiesce, roundQuiesceLeaseOf } from './prove-round-origin-lease.ts'
+import { releaseRoundQuiesce, roundQuiesceHoldOf } from './prove-round-origin-lease.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import {
   prepareExchange,
@@ -25,13 +26,18 @@ import {
 } from './prove-host-dispatch.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
+import { admitRoundHop, heldAdmission, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 import { UNPLANTED_HOP, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { FetchRedirectMode } from './prove-fetch-init.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
-import { noAnswerError, proveSendFailureOf } from './prove-transport-error.ts'
+import {
+  type NoAnswer,
+  noAnswerError,
+  noTurnAnswer,
+  proveSendFailureOf,
+} from './prove-transport-error.ts'
 
 const KOVO_SYNC_BARRIER_USAGE =
   'await kovo.sync([() => user.fetch(a, init), () => user.fetch(b, init), ...]) (each thunk issues exactly one request)'
@@ -110,7 +116,9 @@ export async function dispatchBurst(
     // One global acquisition order (sorted lanes) so two multi-origin bursts can never deadlock on each other.
     for (const lane of [...new Set(prepared.map(laneOf))].sort()) {
       const arms = prepared.filter(p => laneOf(p) === lane)
-      admission.set(lane, await burstQuiesceOf(core, state, leaseKey, arms[0]!, signal, arms))
+      const admitted = await burstQuiesceOf(core, state, leaseKey, arms[0]!, signal, arms)
+      if (isErr(admitted)) throw noAnswerError(noTurnAnswer(admitted.error, 'http'))
+      admission.set(lane, admitted.value)
     }
     if ([...admission.values()].some(a => a.kind !== 'round_lease')) {
       core.onCounter?.('coding_prove.sync.not_quiesced')
@@ -129,20 +137,24 @@ export async function dispatchBurst(
       prepared.map(p => sendPreparedExchange(core, state, p, admission.get(laneOf(p))!)),
     )
     const recorded: RecordedProveExchange[] = []
-    let failure: PromiseRejectedResult | undefined
+    let failure: NoAnswer | undefined
     for (const [i, s] of settled.entries()) {
-      if (s.status === 'fulfilled')
+      const sent = s.status === 'fulfilled' ? s.value : err(proveSendFailureOf(s.reason, 'http'))
+      if (isErr(sent)) failure ??= sent.error
+      else
         recorded.push(
-          unwrapOrThrow(recordPreparedExchange(core, state, prepared[i]!, s.value), noAnswerError),
+          unwrapOrThrow(
+            recordPreparedExchange(core, state, prepared[i]!, sent.value),
+            noAnswerError,
+          ),
         )
-      else failure ??= s
     }
     const released = releasesByRound.get(state) ?? []
     released.push(Object.freeze({ releaseTick, exchangeIds: recorded.map(r => r.exchangeId) }))
     releasesByRound.set(state, released)
     if (failure !== undefined) {
       core.onCounter?.('coding_prove.burst.arm_failed')
-      throw noAnswerError(proveSendFailureOf(failure.reason, 'http'))
+      throw noAnswerError(failure)
     }
     const unstable = recorded.find(r => r.status >= 500 || r.status === 429)
     if (unstable !== undefined) {
@@ -174,15 +186,9 @@ async function burstQuiesceOf(
   { resolvedUrl: { origin }, dial }: PreparedExchange,
   signal: AbortSignal,
   arms: readonly PreparedExchange[],
-): Promise<ProveHopQuiesce> {
-  if (leaseKey === null)
-    return roundHopQuiesceOf(core, state, origin, signal, burstPlantOf(arms), dial)
-  const leaseToken = await roundQuiesceLeaseOf(
-    core,
-    { session: leaseKey, clock: state.clock, caller: state.caller },
-    origin,
-    signal,
-    dial,
-  )
-  return leaseToken === null ? { kind: 'hop_lease' } : { kind: 'round_lease', leaseToken }
+): Promise<Result<ProveHopQuiesce, NoOriginTurn>> {
+  if (leaseKey === null) return admitRoundHop(core, state, origin, signal, burstPlantOf(arms), dial)
+  const round = { session: leaseKey, clock: state.clock, caller: state.caller }
+  const hold = await roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove', dial)
+  return mapResult(hold, heldAdmission)
 }
