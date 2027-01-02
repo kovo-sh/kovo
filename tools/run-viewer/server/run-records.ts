@@ -129,7 +129,7 @@ export class RunRecords {
       /** Read-only: request times and the saved endpoint list are looked up here. */
       client: db,
       findRun: () => ok({ id: runId, projectId, status }),
-      getRunTenant: () => 'default',
+      findRunTenant: () => ok('default'),
       eventsOfKinds: (_runId: string, kinds: readonly string[]) =>
         db
           .prepare(
