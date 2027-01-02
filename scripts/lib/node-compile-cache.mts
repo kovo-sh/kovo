@@ -1,16 +1,16 @@
 /**
  * Where Node's on-disk V8 compile cache (`NODE_COMPILE_CACHE`) lives. Entries are keyed by absolute path, so there are
  * two kinds of folder:
- *   - a checkout `<dir>/wt` that a remote job or merge gate makes on a pool machine owns `<dir>/node-compile-cache`
- *     ({@link checkoutCompileCacheShellLines}). `<dir>` is the gate slot, which keeps the folder for the next gate, or
- *     the one-time `$REMOTE_TMP`, which takes it along;
+ *   - each command in a checkout that a remote job or merge gate makes on a pool machine has its own in `/dev/shm`
+ *     ({@link checkoutCompileCacheShellLines}), removed by the script's EXIT trap. On disk, processes that end together
+ *     queue for the lock of the one folder they all rename into: up to a minute at their exit (2027-01-02, btrfs);
  *   - everything else (sessions, local gates, fast tests) shares `$HOME/.cache/kovo/node-compile-cache`, the same path
  *     worker-gate.sh and run-fast-tests.sh default to ({@link ensureNodeCompileCacheEnv}).
  * `KOVO_NODE_COMPILE_CACHE=0` opts out; an explicitly set `NODE_COMPILE_CACHE` is respected. Fail-open: an unwritable
  * folder means Node compiles cold, and one line says why.
  *
- * The spawn path never walks a cache. Size eviction (node-compile-cache-prune.sh) has two callers: run-fast-tests.sh, at
- * most once per 30 minutes per folder and never for a slot's folder, and the release of a gate slot (pool-remote-run.mts).
+ * The spawn path never walks a cache. Size eviction (node-compile-cache-prune.sh) has one caller: run-fast-tests.sh, at
+ * most once per 30 minutes per folder.
  */
 import { accessSync, constants as fsConstants, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -19,7 +19,7 @@ import { join } from 'node:path'
 /** `$HOME`-relative shared folder (shell callers spell it `$HOME/.cache/kovo/node-compile-cache`). */
 const NODE_COMPILE_CACHE_HOME_SUBDIR = join('.cache', 'kovo', 'node-compile-cache')
 
-/** Name of a checkout's own folder, beside its `wt`. run-fast-tests.sh knows a slot's folder by this name. */
+/** Name of a checkout's folder beside its `wt`, used where `/dev/shm` is missing or refuses (macOS). */
 export const CHECKOUT_COMPILE_CACHE_DIR = 'node-compile-cache'
 
 export type NodeCompileCacheStatus =
@@ -60,13 +60,20 @@ export function nodeCompileCacheNotice(status: NodeCompileCacheStatus): string |
 }
 
 /**
- * POSIX sh lines, run on the pool machine with `$WT` set and before the command starts: the folder of this checkout,
- * unless the caller set one. Both opt-outs turn the cache off for everything in the checkout.
+ * POSIX sh lines, run on the pool machine with `$WT` set and before the command starts: a folder in memory for this
+ * command, unless the caller set one. Its name records the script's shell as owner, so dead-shm-dirs.mts removes what a
+ * killed script left; `$ncc_own` tells the EXIT trap what to remove ({@link COMPILE_CACHE_REMOVE_LINE}). Both opt-outs turn
+ * the cache off for everything in the checkout.
  */
 export function checkoutCompileCacheShellLines(): string[] {
   return [
-    'ncc_dir="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${WT%/*}/' +
-      `${CHECKOUT_COMPILE_CACHE_DIR}}}"`,
+    'ncc_dir="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-}}"',
+    'if [ -z "$ncc_dir" ] && [ "${KOVO_NODE_COMPILE_CACHE:-}" != 0 ]; then',
+    // Field 22 of the stat line, counted after the command name, which may hold spaces.
+    `  if ncc_start=$(awk '{ sub(/.*\\) /, ""); print $20 }' "/proc/$$/stat" 2>/dev/null) &&`,
+    '    ncc_own=$(mktemp -d "/dev/shm/kovo-ncc-$$-$ncc_start-XXXXXX" 2>/dev/null); then ncc_dir=$ncc_own',
+    `  else ncc_own=; ncc_dir="\${WT%/*}/${CHECKOUT_COMPILE_CACHE_DIR}"; fi`,
+    'fi',
     'if [ "${KOVO_NODE_COMPILE_CACHE:-}" = 0 ] || [ "$ncc_dir" = 0 ] || [ "$ncc_dir" = off ]; then',
     '  ncc_dir=',
     'elif ! mkdir -p "$ncc_dir" 2>/dev/null || [ ! -w "$ncc_dir" ]; then',
@@ -78,3 +85,7 @@ export function checkoutCompileCacheShellLines(): string[] {
     'else unset NODE_COMPILE_CACHE; export NODE_DISABLE_COMPILE_CACHE=1 KOVO_FAST_TEST_COMPILE_CACHE=0; fi',
   ]
 }
+
+/** EXIT-trap line, once no process is left in the checkout; the trap may run before the folder exists. */
+export const COMPILE_CACHE_REMOVE_LINE =
+  '  if [ -n "${ncc_own:-}" ]; then rm -rf -- "$ncc_own" || true; fi'

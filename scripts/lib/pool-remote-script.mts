@@ -190,7 +190,7 @@ function remoteWarmGateSlotLines(): string[] {
 
 function gateSlotLines(leased: readonly string[]): string[] {
   return [
-    'slot=0; SLOT_DIR=; slot_warm=0; wt_reaped=0',
+    'slot=0; SLOT_DIR=; slot_warm=0',
     'slot_root=$(cd "$KOVO_TMPDIR" && pwd -P)',
     'slot_locks="$slot_root.kovo-gate-locks"',
     'if (umask 077; mkdir -p "$slot_locks") && [ -w "$slot_locks" ]; then',

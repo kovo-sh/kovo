@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# The one size limit for a Node compile cache folder. Sourced by run-fast-tests.sh (the shared folder, at most every
-# 30 minutes) and shipped inside the remote gate script (pool-remote-run.mts: a slot's own folder, when the slot is given back).
+# The one size limit for a Node compile cache folder. Sourced by run-fast-tests.sh, at most every 30 minutes
+# per folder.
 #
 # kovo_prune_compile_cache DIR LIMIT_KB: when DIR holds more than LIMIT_KB, delete the least recently accessed bytecode
 # files until it fits. Victims go to batched `xargs rm`, never one process per file.

@@ -1,36 +1,48 @@
 /**
- * Every checkout a remote job or merge gate makes on a pool machine has its own Node compile cache folder, beside its
- * `wt`. On 2027-01-01 one gate trimmed the folder all jobs shared and seven tests of the gate beside it hit their limit.
+ * Every command a remote job or merge gate runs on a pool machine has its own Node compile cache folder, in `/dev/shm`. On
+ * 2027-01-01 one gate trimmed the folder all jobs shared and seven tests of the gate beside it hit their limit; on
+ * 2027-01-02 processes waited up to a minute at their exit for the lock of the one folder on disk they all wrote into.
  *
  * The real generated scripts run under /bin/sh against a real repository; the commands in them run a real Node.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { sweepDeadShmDirs } from '../scripts/lib/dead-shm-dirs.mts'
+import { envSetDigest } from '../scripts/lib/gate-unit-cache-tracer-hooks.mts'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import { buildRemoteExecScript } from '../scripts/lib/pool-exec-remote.mts'
 import { buildRemoteGateScript, buildRemoteJobScript } from '../scripts/lib/pool-remote-script.mts'
 import { machineId } from '../scripts/lib/remote-job-result.mts'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { currentPidNamespace } from '../src/server/runtime/sandbox/worker-backend-owner.ts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
-const ROOT = resolve(import.meta.dirname, '..')
 const SHARED = '.cache/kovo/node-compile-cache'
-const LINUX = { skip: process.platform !== 'linux' && 'gate slots and fallocate are Linux only' }
+const LINUX = { skip: process.platform !== 'linux' && 'gate slots and /dev/shm are Linux only' }
 /** Prints the folder the command was given, then compiles one module of the checkout into it. */
 const SHOW = 'echo "dir=${NODE_COMPILE_CACHE-unset}"; node main.mjs'
 
-type Path = 'gate' | 'pool-exec-gate' | 'pool-exec' | 'remote-exec'
+/** Named after the script's shell, in the shape dead-shm-dirs.mts reads an owner from. */
+const IN_MEMORY = /^\/dev\/shm\/kovo-ncc-(\d+)-\d+-[A-Za-z0-9]{6}$/
+const COUNT = 'echo "entries=$(find "$NODE_COMPILE_CACHE" -type f | wc -l)"'
+
+const PATHS = ['gate', 'pool-exec-gate', 'pool-exec', 'remote-exec'] as const
+type Path = (typeof PATHS)[number]
 
 /** `warm`: the slots are on disk, as on a worker. Otherwise `/tmp`, where a slot never keeps its checkout. */
 function rig(t: TestContext, where: 'warm' | 'tmpfs' = 'warm') {
@@ -50,7 +62,7 @@ function rig(t: TestContext, where: 'warm' | 'tmpfs' = 'warm') {
   git('commit', '-q', '-m', 'init')
   const sha = git('rev-parse', 'HEAD')
   let runs = 0
-  const run = async (path: Path, cmd: string, extra: NodeJS.ProcessEnv = {}) => {
+  const prepare = (path: Path, cmd: string, extra: NodeJS.ProcessEnv = {}) => {
     const runId = `r${++runs}`
     const remoteTmp = at('tmp', `kovo-remote-${runId}`)
     mkdirSync(remoteTmp)
@@ -84,115 +96,145 @@ function rig(t: TestContext, where: 'warm' | 'tmpfs' = 'warm') {
       KOVO_TMPDIR: at('tmp'),
       ...extra,
     }
+    return { script, env, remoteTmp }
+  }
+  const run = async (path: Path, cmd: string, extra: NodeJS.ProcessEnv = {}, status = 0) => {
+    const { script, env, remoteTmp } = prepare(path, cmd, extra)
     const opts = { cwd: root, env, signal: t.signal }
     const res = await spawnAsync(t, '/bin/sh', ['-c', script], opts)
-    assert.equal(res.status, 0, `${path}: ${res.stdout}\n${res.stderr}`)
-    const dir = /^dir=(.*)$/m.exec(res.stdout)?.[1]
-    return { ...res, dir, remoteTmp }
+    assert.equal(res.status, status, `${path}: ${res.stdout}\n${res.stderr}`)
+    return { ...res, dir: dirOf(res.stdout), remoteTmp }
+  }
+  /** Start a command that compiles into its folder and then stays; the script, the command's pid and the folder. */
+  const start = async (path: Path) => {
+    const pidFile = at(`pid-${runs + 1}`)
+    const cmd = `${SHOW}; echo $$ >"${pidFile}.new"; mv "${pidFile}.new" "${pidFile}"; exec sleep 300`
+    const { script, env } = prepare(path, cmd)
+    const { child, output } = startForTest(t, '/bin/sh', ['-c', script], { cwd: root, env })
+    while (!existsSync(pidFile)) {
+      assert.equal(child.exitCode ?? child.signalCode, null, output())
+      await delay(20)
+    }
+    const dir = dirOf(output()) ?? ''
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    return { child, output, dir, cmdPid: Number(readFileSync(pidFile, 'utf8')) }
   }
   const slot = (n: number) => at('tmp', `kovo-gate-slot-${n}`)
-  return { at, git, run, slot }
+  return { at, run, slot, start }
 }
 
-/** The bytecode files below `dir`, by name. */
-const entries = (dir: string): string[] =>
-  existsSync(dir)
-    ? readdirSync(dir, { recursive: true, encoding: 'utf8' })
-        .filter(f => /(^|\/)[0-9a-f]{8}$/.test(f))
-        .sort()
-    : []
+const dirOf = (out: string) => /^dir=(.*)$/m.exec(out)?.[1]
+
+for (const path of PATHS)
+  test(
+    `${path}: a folder in memory that Node fills, gone when the command ends, however it ends`,
+    LINUX,
+    async t => {
+      const r = rig(t)
+      for (const code of [0, 3]) {
+        const res = await r.run(path, `${SHOW}; ${COUNT}; exit ${code}`, {}, code)
+        assert.match(res.dir ?? '', IN_MEMORY)
+        assert.match(
+          res.stdout,
+          /^entries= *2$/m,
+          'both modules of the checkout are compiled into it',
+        )
+        assert.equal(existsSync(res.dir!), false, `exit ${code}`)
+      }
+      const cut = await r.start(path)
+      assert.equal(IN_MEMORY.exec(cut.dir)?.[1], String(cut.child.pid), 'the script owns it')
+      assert.ok(existsSync(cut.dir))
+      const exit = once(cut.child, 'exit')
+      cut.child.kill('SIGTERM')
+      assert.deepEqual(await exit, [143, null], cut.output())
+      assert.equal(existsSync(cut.dir), false, 'SIGTERM')
+      assert.equal(existsSync(r.at('home', SHARED)), false, 'the shared folder is not touched')
+    },
+  )
 
 test(
-  "a gate in a slot uses the slot's folder, and the next gate there finds its entries",
-  LINUX,
+  'the folder of a killed script goes with the next sweep, that of a live one stays',
+  {
+    skip:
+      LINUX.skip ||
+      (currentPidNamespace() !== 'pid:[4026531836]' && 'needs the initial PID namespace'),
+  },
   async t => {
-    const r = rig(t)
-    const own = join(r.slot(0), 'node-compile-cache')
-    const first = await r.run('gate', SHOW)
-    assert.equal(first.dir, own)
-    const kept = entries(own)
-    assert.equal(kept.length, 2, 'both modules of the checkout are compiled into it')
-    const second = await r.run(
-      'gate',
-      `find "$NODE_COMPILE_CACHE" -type f; export NODE_DEBUG_NATIVE=COMPILE_CACHE; ${SHOW}`,
-    )
-    assert.equal(second.dir, own)
-    for (const f of kept) assert.ok(second.stdout.includes(join(own, f)), `${f} was there at start`)
-    assert.match(second.stdout + second.stderr, /lib\.mjs.* was accepted/, 'Node reads the entry')
-    assert.deepEqual(entries(own), kept)
-    assert.equal(existsSync(r.at('home', SHARED)), false, 'the shared folder is not touched')
+    const job = await rig(t).start('remote-exec')
+    // The command outlives its script, in a session of its own.
+    t.after(() => process.kill(job.cmdPid, 'SIGKILL'))
+    await sweepDeadShmDirs()
+    assert.ok(existsSync(job.dir), 'its owner lives')
+    const exit = once(job.child, 'exit')
+    job.child.kill('SIGKILL')
+    await exit
+    assert.ok(existsSync(job.dir), 'nothing removed it at the kill')
+    await sweepDeadShmDirs()
+    assert.equal(existsSync(job.dir), false)
   },
 )
 
-test('a slot that is disposed takes its folder along', LINUX, async t => {
-  const cold = rig(t, 'tmpfs')
-  assert.equal((await cold.run('gate', SHOW)).dir, join(cold.slot(0), 'node-compile-cache'))
-  assert.equal(existsSync(cold.slot(0)), false)
-  const warm = rig(t)
-  const gate = await warm.run('pool-exec-gate', SHOW)
-  assert.equal(gate.dir, join(warm.slot(0), 'node-compile-cache'))
-  assert.equal(existsSync(warm.slot(0)), false)
-})
-
-test('a one-time checkout uses its own folder, which is gone after the job', LINUX, async t => {
-  const r = rig(t)
-  const commit = 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work; ' + SHOW
-  for (const [path, cmd] of [
-    ['pool-exec', SHOW],
-    ['remote-exec', SHOW],
-    ['remote-exec', commit], // a job with a result: its $REMOTE_TMP stays until the result is collected
-  ] as const) {
-    const count = 'echo "entries=$(find "$NODE_COMPILE_CACHE" -type f | wc -l)"'
-    const res = await r.run(path, `${cmd}; ${count}`)
-    assert.equal(res.dir, join(res.remoteTmp, 'node-compile-cache'), path)
-    assert.match(res.stdout, /^entries= *2$/m, path)
-    assert.equal(existsSync(join(res.remoteTmp, 'node-compile-cache')), false, path)
-    assert.equal(existsSync(join(res.remoteTmp, 'out.bundle')), cmd === commit)
-  }
-  // A gate that got no slot: the lock folder cannot be made.
-  writeFileSync(`${r.at('tmp')}.kovo-gate-locks`, '')
-  const gate = await r.run('gate', SHOW)
-  assert.match(gate.stderr, /no slot acquired/)
-  assert.equal(gate.dir, join(gate.remoteTmp, 'node-compile-cache'))
-  assert.equal(existsSync(gate.remoteTmp), false)
-  assert.equal(existsSync(r.at('home', SHARED)), false)
-})
-
 test(
-  "a slot's folder is trimmed when the slot is given back, never by a run in it",
+  'each gate in a slot starts with an empty folder, and what earlier gates left on disk goes',
   LINUX,
   async t => {
     const r = rig(t)
+    const left = join(r.slot(0), 'node-compile-cache')
     const other = join(r.slot(1), 'node-compile-cache')
-    mkdirSync(join(r.slot(1), 'wt'), { recursive: true })
-    const fill = (dir: string) =>
-      `mkdir -p "${dir}/v" && for i in 1 2 3; do fallocate -l 180M "${dir}/v/0000000$i" && ` +
-      `touch -d "2026-01-0$i" "${dir}/v/0000000$i"; done`
-    execFileSync('sh', ['-c', fill(other)])
-    // The gate runs the real fast-test runner at a 1 MB limit: in any other folder it would trim at its start.
-    mkdirSync(r.at('suites'))
+    for (const d of [left, other]) mkdirSync(join(d, 'v'), { recursive: true })
+    const first = await r.run('gate', `${COUNT}; ${SHOW}`)
+    assert.equal(existsSync(left), false)
+    assert.ok(existsSync(join(r.slot(0), 'wt')), 'the slot keeps its checkout')
+    assert.ok(existsSync(other), 'a slot removes its own only')
+    const second = await r.run('gate', `${COUNT}; ${SHOW}`)
+    for (const gate of [first, second]) assert.match(gate.stdout, /^entries= *0$/m)
+    assert.notEqual(second.dir, first.dir)
+    // A test file that reads its whole environment still hits the gate unit cache in the next gate.
+    const key = (dir = '') => envSetDigest({ HOME: '/h', NODE_COMPILE_CACHE: dir }, [])
+    assert.equal(key(second.dir), key(first.dir))
+    assert.notEqual(key('/elsewhere'), key(first.dir))
+    const cold = rig(t, 'tmpfs')
+    await cold.run('gate', SHOW)
+    assert.equal(existsSync(cold.slot(0)), false, 'a slot without a checkout goes whole')
+  },
+)
+
+test(
+  'without a usable /dev/shm the folder beside the checkout is used, and gone after the command',
+  LINUX,
+  async t => {
+    const r = rig(t)
+    mkdirSync(r.at('bin'))
+    const real = execFileSync('sh', ['-c', 'command -v mktemp'], { encoding: 'utf8' }).trim()
     writeFileSync(
-      r.at('suites', 'one.test.ts'),
-      "import { test } from 'node:test'\ntest('ok', () => {})\n",
+      r.at('bin', 'mktemp'),
+      `#!/bin/sh\ncase "$*" in */dev/shm/*) exit 1 ;; esac\nexec ${real} "$@"\n`,
     )
-    const quarantine = r.at('q.json')
-    writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
-    const suite = `--suites-only --jobs 1 --tests-dir "${r.at('suites')}" --quarantine "${quarantine}"`
-    const res = await r.run(
-      'gate',
-      `${fill('$NODE_COMPILE_CACHE')} && bash "${ROOT}/scripts/run-fast-tests.sh" ${suite} && ` +
-        'echo "during=$(ls "$NODE_COMPILE_CACHE/v" | tr "\\n" " ")"',
-      {
-        KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB: '1',
-        KOVO_FAST_TEST_TIMINGS: '0',
-        KOVO_CACHE_DIR: r.at('cache'),
-      },
-    )
-    assert.match(res.stdout, /^during=00000001 00000002 00000003 $/m)
-    assert.match(res.stderr, /node-compile-cache: evicting/)
-    const own = join(r.slot(0), 'node-compile-cache')
-    assert.deepEqual(readdirSync(join(own, 'v')), ['00000002', '00000003'], 'the oldest went')
-    assert.deepEqual(readdirSync(join(other, 'v')), ['00000001', '00000002', '00000003'])
+    chmodSync(r.at('bin', 'mktemp'), 0o755)
+    const PATH = `${r.at('bin')}:${dirname(process.execPath)}:${process.env.PATH ?? ''}`
+    const commit = 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work; ' + SHOW
+    for (const [path, cmd] of [
+      ['gate', SHOW],
+      ['pool-exec-gate', SHOW],
+      ['pool-exec', SHOW],
+      ['remote-exec', SHOW],
+      ['remote-exec', commit], // a job with a result: its $REMOTE_TMP stays until the result is collected
+    ] as const) {
+      const res = await r.run(path, `${cmd}; ${COUNT}`, { PATH })
+      const home = path === 'gate' || path === 'pool-exec-gate' ? r.slot(0) : res.remoteTmp
+      assert.equal(res.dir, join(home, 'node-compile-cache'), path)
+      assert.match(res.stdout, /^entries= *2$/m, path)
+      assert.equal(existsSync(res.dir), false, path)
+      assert.equal(existsSync(join(res.remoteTmp, 'out.bundle')), cmd === commit)
+    }
+    // A gate that got no slot: the lock folder cannot be made.
+    rmSync(`${r.at('tmp')}.kovo-gate-locks`, { recursive: true })
+    writeFileSync(`${r.at('tmp')}.kovo-gate-locks`, '')
+    const gate = await r.run('gate', SHOW, { PATH })
+    assert.match(gate.stderr, /no slot acquired/)
+    assert.equal(gate.dir, join(gate.remoteTmp, 'node-compile-cache'))
+    assert.equal(existsSync(gate.remoteTmp), false)
+    assert.equal(existsSync(r.at('home', SHARED)), false)
   },
 )
 
@@ -218,6 +260,7 @@ test('opt-outs, explicit folders and an unwritable folder', LINUX, async t => {
       const res = await r.run(path, probe, explicit)
       assert.equal(res.dir, mine, `${path} ${JSON.stringify(explicit)}`)
       assert.match(res.stdout, /^on=true$/m)
+      assert.ok(existsSync(mine), 'a folder the caller set is not removed')
     }
     const res = await r.run(path, probe, { NODE_COMPILE_CACHE: r.at('file', 'x') })
     assert.equal(res.dir, 'unset', path)

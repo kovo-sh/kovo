@@ -1,7 +1,7 @@
 /**
- * Which `NODE_COMPILE_CACHE` folder a spawn gets. A checkout `<dir>/wt` that a remote job or merge gate makes on a pool
- * machine has its own `<dir>/node-compile-cache` (`checkoutCompileCacheShellLines`; the whole generated scripts run in
- * compile-cache-per-checkout.test.ts). Everything else, dispatch-worker (`ensureNodeCompileCacheEnv`), worker-gate.sh and
+ * Which `NODE_COMPILE_CACHE` folder a spawn gets. A command in a checkout that a remote job or merge gate makes on a pool
+ * machine has its own in `/dev/shm`, or beside the checkout where there is none (`checkoutCompileCacheShellLines`; the whole
+ * generated scripts run in compile-cache-per-checkout.test.ts). Everything else, dispatch-worker (`ensureNodeCompileCacheEnv`), worker-gate.sh and
  * run-fast-tests.sh, shares `$HOME/.cache/kovo/node-compile-cache` (no `kovo-node-compile-cache` / `$XDG_CACHE_HOME`
  * split). The worker spawn path never walks or prunes a cache.
  */
@@ -41,7 +41,7 @@ function checkoutCacheDir(wt: string, home: string, extra: Record<string, string
   })
 }
 
-test('a pool checkout gets the folder beside it, every other caller $HOME/.cache/kovo/node-compile-cache', t => {
+test('a pool command gets its own folder in memory, every other caller $HOME/.cache/kovo/node-compile-cache', t => {
   const home = mkdtempSync(join(tmpdir(), 'ncc-home-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const want = join(home, SHARED)
@@ -52,9 +52,15 @@ test('a pool checkout gets the folder beside it, every other caller $HOME/.cache
 
   const xdg = { XDG_CACHE_HOME: join(home, 'xdg') }
   for (const dir of ['kovo-gate-slot-0', 'kovo-gate-slot-1', 'kovo-remote-abc123']) {
-    const own = join(home, 'tmp', dir, 'node-compile-cache')
-    assert.equal(checkoutCacheDir(join(home, 'tmp', dir, 'wt'), home), own)
-    assert.equal(checkoutCacheDir(join(home, 'tmp', dir, 'wt'), home, xdg), own)
+    const beside = join(home, 'tmp', dir, 'node-compile-cache')
+    for (const extra of [{}, xdg]) {
+      const own = checkoutCacheDir(join(home, 'tmp', dir, 'wt'), home, extra)
+      // These lines alone have no EXIT trap to remove it.
+      t.after(() => rmSync(own, { recursive: true, force: true }))
+      if (process.platform === 'linux')
+        assert.match(own, /^\/dev\/shm\/kovo-ncc-\d+-\d+-[A-Za-z0-9]{6}$/)
+      else assert.equal(own, beside)
+    }
   }
   assert.equal(existsSync(want) && readdirSync(want).length, 0, 'the shared folder stays empty')
 

@@ -188,7 +188,7 @@ fi
 # Share one V8 cache with hermetic children in EVERY run mode, so this sits above the scoped exec: it exports or unsets
 # NODE_COMPILE_CACHE, and buildHermeticTestEnv (runtime-profile.ts) hands that to each child. When over budget, evict the
 # least recently accessed bytecode files first so a cold checkout does not flush the warm dependency cache.
-# A checkout on a pool machine brings its own folder in NODE_COMPILE_CACHE; everything else shares one (node-compile-cache.mts).
+# A command on a pool machine brings its own folder in NODE_COMPILE_CACHE; everything else shares one (node-compile-cache.mts).
 FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${HOME:-/tmp}/.cache/kovo/node-compile-cache}}"
 if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == off || "${KOVO_NODE_COMPILE_CACHE:-}" == 0 ]] ||
   ! mkdir -p "$FAST_TEST_COMPILE_CACHE_DIR"; then
@@ -197,9 +197,8 @@ else
   export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
   # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
   # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. A runner
-  # nested in a `node --test` suite never prunes a cache dir it only inherited. A gate slot's folder is trimmed when the
-  # slot is given back (pool-remote-run.mts), never while tests run.
-  (( CHECK_ONLY == 1 )) || [[ "$NODE_COMPILE_CACHE" == */kovo-gate-slot-*/node-compile-cache ]] ||
+  # nested in a `node --test` suite never prunes a cache dir it only inherited.
+  (( CHECK_ONLY == 1 )) ||
     [[ -n "${NODE_TEST_CONTEXT:-}" && -z "${KOVO_FAST_TEST_COMPILE_CACHE:-}" ]] || (
     flock -n 9 || exit 0
     stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"

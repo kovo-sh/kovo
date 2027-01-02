@@ -164,9 +164,12 @@ export function pathState(raw: RawFs, root: string, rel: string, deep: boolean):
   return link === null ? s : { ...s, digest: sha256(`120000:${link}\n${s.digest}`) }
 }
 
-/** An env value with every unit temp root rewritten, so per-run sandbox paths key identically. */
+/** The compile cache folder of one remote command (node-compile-cache.mts): new for each gate, and never a unit input. */
+const COMMAND_COMPILE_CACHE = /\/dev\/shm\/kovo-ncc-\d+-\d+-[A-Za-z0-9]{6}/g
+
+/** An env value with every unit temp root and the compile cache folder rewritten, so per-run paths key identically. */
 function normalizeEnvValue(value: string, tempRoots: readonly string[]): string {
-  let out = value
+  let out = value.replace(COMMAND_COMPILE_CACHE, '<compile-cache>')
   for (const r of [...tempRoots].sort((a, b) => b.length - a.length))
     out = out.split(r).join('<unit-tmp>')
   return out
