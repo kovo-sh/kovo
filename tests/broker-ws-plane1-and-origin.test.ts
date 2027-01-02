@@ -496,7 +496,7 @@ test(
         },
         {
           ...grant(),
-          scopePolicy: { mode: 'staging_isolated', targetOrigins: [ORIGIN], runId: RUN },
+          scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [ORIGIN], runId: RUN },
         },
         AbortSignal.timeout(3_000),
       )

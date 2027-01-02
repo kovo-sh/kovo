@@ -71,7 +71,6 @@ import { routeEveryHop } from './wire-tap-native-hops.ts'
 import { assembleProbeVisitResult, captureProbeSnapshot } from './scoped-browser-probe-snapshot.ts'
 import type { VerifiedTraceSinkBuilder } from './scoped-browser-probe-snapshot.ts'
 import {
-  assertBrowserTierEnabled,
   boundedVisitActions,
   resolveVisitTimeoutMs,
   validateSameSiteFetch,
@@ -239,7 +238,7 @@ export function captureConsoleMessages(
 /** Validate a one-shot visit before any browser context opens; returns the normalized target. */
 function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitRequest, grant: Grant) {
   const { hasDestructiveInput } = host.helpers
-  const tier = assertBrowserTierEnabled(grant)
+  const tier = grant.tier ?? 1
   const { initialOrigin, targetUrl } = validateVisitTarget(req, grant, hasDestructiveInput)
   if (req.selector !== undefined) validateSafeSelector(req.selector, initialOrigin, grant)
   if (

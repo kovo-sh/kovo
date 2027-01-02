@@ -6,7 +6,7 @@
  *     host's `kovo.browser` (built from `seam.browser`) reaches it — `seam.browser_bound`;
  *     a cell without one fails closed (`seam.in_process.browser_unbound`), never an HTTP GET posing as a render.
  *   - repo: `whitebox` mounts a CoW clone under the project's `/repos` root (`rt.repo` reads it) and removes it on
- *     dispose; `blackbox` is refused.
+ *     dispose; a missing source is refused.
  *   - LLM: `cassette` hands the engine the seam's own provider port through the cassette observer.
  *   - `run_cell.executions` per cell.
  */
@@ -205,10 +205,15 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
     assert.equal(existsSync(join(reposDir, 'cell')), false, 'cell repo mount removed at dispose')
   })
 
-  it('a cell without source is refused before its engine runs', async () => {
+  it('a cell whose source is missing is refused before its engine runs', async () => {
+    const repoDir = join(makeRepo(), 'missing')
     await assert.rejects(
-      runContractCell({ repo: { kind: 'blackbox' }, llm: { kind: 'live' }, withBrowser: false }),
-      { name: 'RunIntakeRefusedError', code: 'source_missing' },
+      runContractCell({
+        repo: { kind: 'whitebox', repoDir },
+        llm: { kind: 'live' },
+        withBrowser: false,
+      }),
+      { code: 'ENOENT' },
     )
   })
 

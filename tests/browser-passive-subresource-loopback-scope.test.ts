@@ -139,7 +139,7 @@ const legacyGrant = (): Grant => ({
 })
 const scopedGrant = (): Grant => ({
   ...legacyGrant(),
-  scopePolicy: { mode: 'prod_readonly', targetOrigins: [APP] },
+  scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [APP] },
 })
 
 const isLoopbackLiteralOrigin = (origin: string) => new URL(origin).hostname === '127.0.0.1'

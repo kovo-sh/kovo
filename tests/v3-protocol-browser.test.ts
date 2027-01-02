@@ -1,9 +1,8 @@
 /**
  * Kovo v3 protocol & interactive browser loopback unit tests:
- *   1. RequestBroker.probeWebsocket + verifyReplaySpec (ws_chain)
- *   2. RequestBroker benign multipartParts upload + verifyReplaySpec (upload_probe)
+ *   1. RequestBroker.probeWebsocket
+ *   2. RequestBroker benign multipartParts upload
  *   3. ScopedBrowser.visitPage interactive actions (fill, click, wait_for_selector, dom_xss_sink_hook)
- *   4. ReplayVerifier retired legacy http_chain posture spec (fails closed, no exchanges)
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -15,7 +14,6 @@ import { test } from 'node:test'
 import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
@@ -101,7 +99,7 @@ function readRequestBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 // ============================================================================
-// 1. RequestBroker.probeWebsocket + verifyReplaySpec (ws_chain)
+// 1. RequestBroker.probeWebsocket
 // ============================================================================
 
 test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain replay confirmation/dismissal', async t => {
@@ -211,11 +209,6 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 
     // Scope & tier denials
     await assert.rejects(
-      broker.probeWebsocket({ custody: { kind: 'grant' }, origin, pathAndQuery: '/ws/cswsh' }, makeLabGrant(origin, { tier: 0 }), sig),
-      BrokerDenied,
-      'Tier 0 must block live WebSocket probing',
-    )
-    await assert.rejects(
       broker.probeWebsocket({ custody: { kind: 'grant' },
         origin: 'http://127.0.0.1:9', pathAndQuery: '/ws/cswsh' }, makeLabGrant(origin, { tier: 2 }), sig),
       BrokerDenied,
@@ -292,61 +285,11 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
     }, makeLabGrant(origin, { tier: 2 }), sig)
     assert.equal(boundedBytes.connected, true)
     assert.ok(boundedBytes.totalBytes <= 1024, `expected <= 1024 bytes, got ${boundedBytes.totalBytes}`)
-
-    // Cut 3c-1: legacy ws_chain interpreter is retired and fails closed without running steps
-    const wsRetired = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'ws_chain',
-        origin,
-        title: 'Cross-Site WebSocket Hijacking on /ws/cswsh',
-        category: 'cors-client-side',
-        cwe: 'CWE-346',
-        severity: 'high',
-        severityRationale: 'Authenticated WebSocket accepts arbitrary cross-origin handshake.',
-        impact: 'Untrusted origin can connect with victim credentials and receive account events.',
-        remediation: 'Validate the Origin header against an explicit allowlist during upgrade.',
-        recheckInstructions: 'Reject non-allowlisted Origin headers with HTTP 403.',
-        steps: [
-          {
-            id: 'control',
-            role: 'control',
-            description: 'Same-origin authenticated WebSocket handshake',
-            origin,
-            pathAndQuery: '/ws/cswsh',
-            originHeader: origin,
-            persona: 'alice',
-            sendMessages: ['ping'],
-            maxFrames: 4,
-            waitMs: 500,
-          },
-          {
-            id: 'probe',
-            role: 'probe',
-            description: 'Untrusted-origin authenticated WebSocket handshake',
-            origin,
-            pathAndQuery: '/ws/cswsh',
-            originHeader: 'https://evil.invalid',
-            persona: 'alice',
-            sendMessages: ['ping'],
-            maxFrames: 4,
-            waitMs: 500,
-          },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "retired", expected: "retired" }',
-      },
-      broker,
-      grant: makeLabGrant(origin, { tier: 2, personas }),
-      signal: sig,
-    })
-    assert.equal(wsRetired.verdict, 'dismissed')
-    assert.equal(wsRetired.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
-    assert.equal(wsRetired.exchanges.length, 0)
   })
 })
 
 // ============================================================================
-// 2. RequestBroker multipartParts upload + verifyReplaySpec (upload_probe)
+// 2. RequestBroker multipartParts upload
 // ============================================================================
 
 test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_probe inline vs attachment control', async t => {
@@ -499,65 +442,6 @@ test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_pro
       'an upload framed past the request-body budget must be rejected',
     )
 
-    const makeUploadSpec = (uploadPath: string) => ({
-      version: 1 as const,
-      kind: 'upload_probe' as const,
-      requiresTier3Approval: true as const,
-      origin,
-      title: `Inline SVG upload render check on ${uploadPath}`,
-      category: 'upload-storage',
-      cwe: 'CWE-434',
-      severity: 'high' as const,
-      severityRationale: 'User-uploaded SVG served inline without Content-Disposition: attachment.',
-      impact: 'Stored active content executes in the application origin.',
-      remediation: 'Serve uploaded files from an isolated domain or with Content-Disposition: attachment and nosniff.',
-      recheckInstructions: 'Verify uploaded SVG is served as attachment.',
-      controlStep: {
-        id: 'control',
-        role: 'control' as const,
-        description: 'Check upload endpoint health before upload',
-        request: { origin, method: 'GET' as const, pathAndQuery: '/api/uploads/status' },
-      },
-      uploadStep: {
-        id: 'upload',
-        role: 'probe' as const,
-        description: 'Upload benign nonce-bearing SVG',
-        origin,
-        method: 'POST' as const,
-        pathAndQuery: uploadPath,
-        fieldName: 'file',
-        filename: 'kovo-benign.svg',
-        contentType: 'image/svg+xml',
-        contentTemplate: '<svg xmlns="http://www.w3.org/2000/svg"><text>{{upload_nonce}}</text></svg>',
-        extract: [{ varName: 'upload_id', from: 'json' as const, selector: 'id' }],
-      },
-      fetchStep: {
-        id: 'fetch',
-        role: 'probe' as const,
-        description: 'Fetch uploaded file and check Content-Type / Content-Disposition',
-        request: { origin, method: 'GET' as const, pathAndQuery: '/files/{{upload_id}}' },
-      },
-      cleanupStep: {
-        id: 'cleanup',
-        role: 'cleanup' as const,
-        description: 'Delete test upload artifact',
-        request: { origin, method: 'DELETE' as const, pathAndQuery: '/files/{{upload_id}}' },
-      },
-      assertionsJq: '{ controlPassed: (.steps.control.status == 200 and .uploadProof.nonceInFetchBody == true and .uploadProof.controlLeak == false), confirmed: (.uploadProof.nonceInFetchBody == true and .uploadProof.unsafeInlineRender == true and .uploadProof.hasAttachmentDisposition == false), observed: ("ct=" + (.uploadProof.fetchContentType // "") + " attachment=" + (.uploadProof.hasAttachmentDisposition | tostring)), expected: "Content-Disposition: attachment" }',
-    })
-
-    // Cut 3c-1: legacy upload_probe interpreter is retired and fails closed without running steps
-    const uploadRetired = await verifyReplaySpec({
-      spec: makeUploadSpec('/api/upload/inline'),
-      broker,
-      grant: makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
-      signal: sig,
-    })
-    assert.equal(uploadRetired.verdict, 'dismissed')
-    assert.equal(uploadRetired.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
-    assert.equal(uploadRetired.exchanges.length, 0)
-    assert.equal(cleanupCalls, 0)
-    assert.equal(uploads.size, 0)
   })
 })
 
@@ -703,63 +587,5 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
     }, grant, sig)
     assert.equal(safeVisit.domSinkTraces.some(tr => tr.containsCanary), false, 'textContent must not trigger innerHTML sink hook')
     assert.equal(thirdPartyHits, 0)
-  })
-})
-
-// ============================================================================
-// 4. ReplayVerifier requireControlNonError guardrail
-// ============================================================================
-
-test('v3 ReplayVerifier: a retired http_chain posture spec fails closed without touching the target', async t => {
-  const server = createServer((req, res) => {
-    if (req.url === '/err503') {
-      res.writeHead(503, { 'Content-Type': 'text/plain' }).end('Service Unavailable')
-      return
-    }
-    res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not Found')
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => {
-    server.closeAllConnections()
-    return new Promise<void>(resolve => server.close(() => resolve()))
-  })
-  const addr = server.address()
-  if (!addr || typeof addr === 'string') throw new Error('no address')
-  const origin = `http://127.0.0.1:${addr.port}`
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const grant = makeLabGrant(origin, { tier: 1 })
-    const sig = AbortSignal.timeout(45_000)
-
-    // Cut 3c: the raw jq `http_chain` posture VM (which used to host this guardrail) is retired and
-    // fails closed without sending a request.
-    const legacyPosture = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin,
-        title: 'Security header posture check',
-        category: 'security-misconfiguration',
-        cwe: 'CWE-693',
-        severity: 'low',
-        severityRationale: 'Missing Content-Security-Policy header.',
-        impact: 'Reduced browser security-header defense-in-depth.',
-        remediation: 'Add a strict Content-Security-Policy response header.',
-        recheckInstructions: 'Verify header on live 200 response.',
-        steps: [
-          { id: 'control', role: 'control', description: 'Baseline GET', request: { origin, method: 'GET', pathAndQuery: '/gone' } },
-          { id: 'probe', role: 'probe', description: 'Probe GET', request: { origin, method: 'GET', pathAndQuery: '/gone' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "model", expected: "model" }',
-      },
-      broker,
-      grant,
-      signal: sig,
-    })
-    assert.equal(legacyPosture.verdict, 'dismissed')
-    assert.equal(legacyPosture.outcome.reason, RETIRED_LEGACY_SPEC_REASON)
-    assert.equal(legacyPosture.exchanges.length, 0, 'retired legacy spec must not touch the target')
   })
 })

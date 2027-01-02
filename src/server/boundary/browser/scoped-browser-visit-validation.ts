@@ -1,6 +1,6 @@
 /**
  * Fail-closed pre-flight validation shared by every {@link ScopedBrowser} entry point (pooled and isolated visits):
- * Tier-0 refusal, visit path / scope checks, interactive action and same-site fetch
+ * visit path / scope checks, interactive action and same-site fetch
  * screening. Everything here runs BEFORE Playwright launches; the destructive-payload predicate stays owned by the
  * `scoped-browser.ts` facade and is passed in.
  */
@@ -31,16 +31,6 @@ export interface ValidatedSameSiteFetch {
   origin: string
   method: 'GET' | 'HEAD' | 'OPTIONS'
   credentials: 'include' | 'same-origin' | 'omit'
-}
-
-/** Tier 0 (offline prepared mode) never drives a browser; returns the effective tier otherwise. */
-export function assertBrowserTierEnabled(grant: Grant): number {
-  const tier = grant.tier ?? 1
-  if (tier === 0)
-    throw new BrokerDenied(
-      'Scoped browser inspection is disabled in Tier 0 (offline prepared mode).',
-    )
-  return tier
 }
 
 function isMalformedVisitPath(pathAndQuery: string): boolean {

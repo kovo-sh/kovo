@@ -26,11 +26,12 @@ import { basename, join, resolve } from 'node:path'
 import {
   createPersona,
   newProject,
-  projectEnvironment,
+  isScanTargetOrigin,
   newRun,
   runCommand,
   type PersonaPlantedRow,
 } from '../../domain.ts'
+import type { CapabilityTier } from '../../domain/approval.ts'
 import type { PersonaPrivilege } from '../../domain/persona.ts'
 import { maxRpsPerOriginCeiling } from '../../domain/primitives.ts'
 import {
@@ -215,12 +216,13 @@ export type InProcessServices = Pick<
 >
 
 /**
- * The cell's source binding: `whitebox` mounts `repoDir` (a CoW clone, never the operator's checkout itself) under the
- * project's `/repos` root, where the session resolves it exactly like a synced repo; `blackbox` mounts nothing.
+ * The cell's source: `repoDir` is mounted (a CoW clone, never the operator's checkout itself) under the project's
+ * `/repos` root, where the session resolves it exactly like a synced repo.
  */
-export type InProcessRepoBinding =
-  | { readonly kind: 'whitebox'; readonly repoDir: string }
-  | { readonly kind: 'blackbox' }
+export interface InProcessRepoBinding {
+  readonly kind: 'whitebox'
+  readonly repoDir: string
+}
 
 /**
  * What the caller knows of how the target runs: `host_process`, a loopback server it started itself in no container
@@ -234,9 +236,9 @@ export interface InProcessExecutionSeamOptions {
   readonly services: InProcessServices
   /** Target origin (the run's ONE approved seed). */
   readonly target: string
-  readonly environment: 'public' | 'local-lab'
+  readonly environment: 'local-lab'
   /** Operator-approved capability tier of the run (`newRun.capabilityTier`). */
-  readonly capabilityTier: 0 | 1 | 2 | 3
+  readonly capabilityTier: CapabilityTier
   readonly goal: string
   readonly personas: readonly InProcessPersonaConfig[]
   /** `selectProfilePool` substring over the Store's model profiles; a filter matching 0 enabled profiles fails closed. */
@@ -288,35 +290,23 @@ const mountName = (repoDir: string): string => {
 }
 
 /** White-box: CoW-clone the repo under the project's repos root; returns the mount owner dir to remove at dispose. */
-function mountCellRepo(
-  storage: Store,
-  projectId: string,
-  repo: InProcessRepoBinding,
-): string | null {
-  switch (repo.kind) {
-    case 'blackbox':
-      return null
-    case 'whitebox': {
-      const source = resolve(repo.repoDir)
-      const owner = join(projectReposDir(storage.directory, projectId), 'cell')
-      mkdirSync(owner, { recursive: true })
-      try {
-        // COPYFILE_FICLONE reflinks where the filesystem supports it and copies otherwise; symlinks stay verbatim.
-        cpSync(source, join(owner, mountName(source)), {
-          recursive: true,
-          verbatimSymlinks: true,
-          mode: fsConstants.COPYFILE_FICLONE,
-          filter: composeSafeCpFilter(source),
-        })
-      } catch (err) {
-        rmSync(owner, { recursive: true, force: true })
-        throw err
-      }
-      return owner
-    }
-    default:
-      return assertNever(repo, 'InProcessRepoBinding')
+function mountCellRepo(storage: Store, projectId: string, repo: InProcessRepoBinding): string {
+  const source = resolve(repo.repoDir)
+  const owner = join(projectReposDir(storage.directory, projectId), 'cell')
+  mkdirSync(owner, { recursive: true })
+  try {
+    // COPYFILE_FICLONE reflinks where the filesystem supports it and copies otherwise; symlinks stay verbatim.
+    cpSync(source, join(owner, mountName(source)), {
+      recursive: true,
+      verbatimSymlinks: true,
+      mode: fsConstants.COPYFILE_FICLONE,
+      filter: composeSafeCpFilter(source),
+    })
+  } catch (err) {
+    rmSync(owner, { recursive: true, force: true })
+    throw err
   }
+  return owner
 }
 
 /**
@@ -329,11 +319,11 @@ function createApprovedRun(
   rate: CellRate,
 ): {
   run: Run
-  repoMount: string | null
+  repoMount: string
 } {
   const { storage } = opts
-  if (projectEnvironment({ seeds: [opts.target] }) !== opts.environment)
-    throw new Error(`in-process cell target ${opts.target} is not a ${opts.environment} address`)
+  if (!isScanTargetOrigin(opts.target))
+    throw new Error(`in-process cell target ${opts.target} is not a local-lab address`)
   const project = storage.createProject(
     newProject.parse({
       requestId: randomUUID(),
@@ -477,13 +467,12 @@ function cellFsSentinel(opts: InProcessExecutionSeamOptions): SeamFsSentinelBind
 
 /**
  * P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
- * `fork_unavailable`; a live session checks out the run's LabRunner forks). The rule of `runForkUniverseBinding`: only
- * a remote target attests that it has no lab. A lab target (declared so, on loopback, or with a mounted sentinel) may
- * well be forkable, just not by this cell, so nothing is attested and its live writes stay sealed, unless the caller
- * runs the target itself as a plain host process ({@link CellTargetHosting}).
+ * `fork_unavailable`; a live session checks out the run's LabRunner forks). The lab target may well be forkable, just not
+ * by this cell, so nothing is attested and its live writes stay sealed, unless the caller runs the target itself as a
+ * plain host process ({@link CellTargetHosting}).
  */
 function cellForkUniverse(
-  opts: Pick<InProcessExecutionSeamOptions, 'environment' | 'target' | 'targetHosting'>,
+  opts: Pick<InProcessExecutionSeamOptions, 'target' | 'targetHosting'>,
   fsSentinel: SeamFsSentinelBinding,
 ): V9Option7ExecutionSeam['v9ForkUniverse'] {
   const reason = 'in_process_cell_no_lab_fork'
@@ -496,13 +485,8 @@ function cellForkUniverse(
           'in-process cell: a host_process target is a loopback origin without a mounted lab sentinel',
         )
       return noLab
-    case 'unattested': {
-      const labTarget =
-        opts.environment === 'local-lab' ||
-        isAttachableOrigin(opts.target) ||
-        fsSentinel.kind === 'mounted_lab'
-      return labTarget ? { kind: 'unavailable', reason } : noLab
-    }
+    case 'unattested':
+      return { kind: 'unavailable', reason }
     default:
       return assertNever(hosting, 'CellTargetHosting')
   }
@@ -597,9 +581,7 @@ export async function createInProcessExecutionSeam(
   const fsSentinel = cellFsSentinel(opts)
   const seedRoutes = seedTemplateRoutes(opts.seedTemplates ?? [], opts.target)
   const { run, repoMount } = createApprovedRun(opts, vaultCredentials(opts.personas), rate)
-  const removeRepoMount = (): void => {
-    if (repoMount) rmSync(repoMount, { recursive: true, force: true })
-  }
+  const removeRepoMount = (): void => rmSync(repoMount, { recursive: true, force: true })
   const counters = new Map<string, number>()
   const bump = (name: string, by = 1): void =>
     void counters.set(name, (counters.get(name) ?? 0) + by)
@@ -631,11 +613,10 @@ export async function createInProcessExecutionSeam(
   }
   let graph: ReturnType<typeof composeRun>
   try {
-    releaseCanaryListener = await leaseLocalLabCanaryListener(
-      services.canaryBroker,
-      opts.environment,
-      { bump, event: (kind, message, detail) => void storage.event(run.id, kind, message, detail) },
-    )
+    releaseCanaryListener = await leaseLocalLabCanaryListener(services.canaryBroker, {
+      bump,
+      event: (kind, message, detail) => void storage.event(run.id, kind, message, detail),
+    })
     graph = composeRun(
       {
         storage,
@@ -690,11 +671,11 @@ export async function createInProcessExecutionSeam(
       v9ForkUniverse: forkUniverse,
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
-    // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).
+    // Fail closed: a cell never runs without its source.
     const contract = resolveCodingSwarmSeamContract(seam, opts.target)
-    if ((opts.repo.kind === 'whitebox') !== (contract.repo.kind === 'mounted'))
+    if (contract.repo.kind !== 'mounted')
       throw new Error(
-        `in-process cell ${opts.repo.kind} repo binding did not resolve (repo port ${contract.repo.kind})`,
+        `in-process cell repo binding did not resolve (repo port ${contract.repo.kind})`,
       )
     bump('seam.in_process.cells_bound')
     if (rate.kind === 'set' && rate.clamped) bump('seam.in_process.max_rps_clamped')

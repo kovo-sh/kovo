@@ -332,13 +332,12 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       },
     )
 
-    // 4c. Running Investigation run under strict approval
+    // 4c. Running Investigation run
     const { id: investigationRunId } = storage.createRun({
       requestId: randomUUID(),
       projectId,
-      goal: 'Investigate access-control boundaries and state-changing mutation routes under strict approval.',
+      goal: 'Investigate access-control boundaries and state-changing mutation routes.',
       capabilityTier: 3,
-      approvalPolicy: 'strict',
       approvedPersonaIds: [persona1.id, persona2.id],
       budgetUsd: 35,
       budgetRequests: 2000,
