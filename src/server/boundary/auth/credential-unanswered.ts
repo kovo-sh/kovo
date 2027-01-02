@@ -15,7 +15,7 @@ export type NotConnected = { readonly kind: 'not_connected'; readonly message: s
 export type RefusedByPolicy = { readonly kind: 'refused_by_policy'; readonly message: string }
 /** The request was sent, or perhaps sent, and no whole answer came. */
 type CutOff = { readonly kind: 'cut_off'; readonly message: string }
-/** Somebody answered, with what Kovo cannot read: no HTTP, a broken or unknown coding, or too much of it. */
+/** Somebody answered, with what Kovo cannot read: no HTTP, an odd status, a broken or unknown coding, or too much. */
 type UnreadableAnswer = { readonly kind: 'unreadable_answer'; readonly message: string }
 
 export type CredentialUnanswered = NotConnected | CutOff | RefusedByPolicy | UnreadableAnswer
@@ -66,6 +66,7 @@ function kindOfStamp(error: Error): UnansweredKind | null {
     case 'body_cut':
       return 'cut_off'
     case 'unreadable_body':
+    case 'unusable_status':
       return 'unreadable_answer'
     case 'deadline_abort':
     case 'h2_unavailable':

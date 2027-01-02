@@ -370,3 +370,56 @@ test('G6-L1 known limits: a static custom key is refused, a tenant created on ev
   await lab.signIn()
   assert.deepEqual(lab.header(), { 'x-org-id': tenant(2) })
 })
+
+/** Whether Kovo sent this request: the page sends its own with `fetch`, which adds this header. */
+const isReplay = (headers: IncomingHttpHeaders) => headers['sec-fetch-mode'] === undefined
+
+test('a page that answers with status 999 is skipped, and another page proves the same session', async t => {
+  const signedIn = async (pages: readonly string[]) => {
+    const lab = await issuedHeaderLab(t, {
+      ...{ issue, pages },
+      answer: (headers, path) =>
+        path === '/api/odd' && isReplay(headers) ? { status: 999 } : anyOrg(() => ({}))(headers, path),
+    })
+    await lab.signIn()
+    return { lab, session: [lab.header(), lab.companions()] }
+  }
+  const { lab, session } = await signedIn(['/api/odd', '/api/me'])
+  assert.ok(lab.requests.some(({ path, headers }) => path === '/api/odd' && isReplay(headers)))
+  assert.deepEqual(session, (await signedIn(['/api/me'])).session)
+  assert.deepEqual(session, [{ 'x-session': token(2) }, { 'x-org-id': ORG }])
+})
+
+test('with one page alone, status 999 to any one replay of it, or to all, proves no session', async t => {
+  const issued = (n: number) => ({
+    ...{ 'access-token': `at-3Kd8Wq5Zt7Yb${n}`, client: `cl-6Vx1Mn4Rf9Gh${n}` },
+    ...{ uid: ADA, 'x-org-id': ORG },
+  })
+  const labWhere = async (isOdd: (replay: number) => boolean) => {
+    let replays = 0
+    const lab = await issuedHeaderLab(t, {
+      issue: issued,
+      answer: headers => {
+        if (isReplay(headers) && isOdd((replays += 1))) return { status: 999 }
+        const sent = Object.entries(issued(Number(String(headers.client).at(-1))))
+        return sent.every(([name, value]) => headers[name] === value) ? { status: 200 } : SIGNED_OUT
+      },
+    })
+    return { lab, replays: () => replays }
+  }
+  const whole = await labWhere(() => false)
+  await whole.lab.signIn()
+  const { 'x-org-id': org, ...credential } = issued(2)
+  assert.deepEqual(whole.lab.header(), credential)
+  assert.deepEqual(whole.lab.companions(), { 'x-org-id': org })
+  const all = whole.replays()
+  // The first sign-in: all four headers, then each left out. The second: the same, then each half of the token made up and
+  // out of date, the identifier made up, all four again, and the token missing.
+  assert.equal(all, 1 + 4 + (1 + 4 + 2 + 2 + 1 + 1 + 1))
+  const places = Array.from({ length: all }, (_, at) => (replay: number) => replay === at + 1)
+  for (const [at, isOdd] of [...places, () => true].entries()) {
+    const { lab } = await labWhere(isOdd)
+    await assert.rejects(lab.signIn(), unproven('replay_failed'), `replay ${at + 1} of ${all}`)
+    assert.equal(lab.persona().session, null)
+  }
+})

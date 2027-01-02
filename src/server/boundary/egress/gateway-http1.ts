@@ -314,6 +314,10 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
         const status = res.statusCode ?? 0
         assertPinnedPeer(res.socket, dial.addresses)
         dial.admitStatus(status)
+        if (status < 200 || status > 599) {
+          const unusable = new Error(`The answer has status ${status}, which is not one of 200 to 599.`)
+          return fail(stampWireFailure(unusable, 'unusable_status'))
+        }
         const headers = responseHeadersFromRawHeaders(res.rawHeaders)
         const head = { status, statusText: res.statusMessage ?? '', headers }
         const settle = (response: Response) => {

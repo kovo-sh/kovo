@@ -68,6 +68,8 @@ export type WireFailureKind =
   | 'body_cut'
   /** The body has a coding the gateway cannot undo. */
   | 'unreadable_body'
+  /** The answer has a status outside 200 to 599, which a `Response` cannot hold. */
+  | 'unusable_status'
 /** The wire phase an abort interrupted: the TCP/TLS/proxy dial, the wait for response headers, or the body read. */
 export type WirePhase = 'connect' | 'headers' | 'body'
 
@@ -81,6 +83,7 @@ const WIRE_FAILURE_KINDS: readonly WireFailureKind[] = [
   'tls_failed',
   'body_cut',
   'unreadable_body',
+  'unusable_status',
 ]
 const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
   connect: 'connect_timeout',
