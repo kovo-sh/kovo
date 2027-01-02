@@ -22,7 +22,7 @@ on a branch whose commit has no image yet, it runs the nearest published one and
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
 `remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
 a running server to the new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it.
-While a scan is at work on the older server, they leave it alone and answer `needs_human`: tell the user that the update goes on
+While a scan is at work on the older server, `kovo setup` leaves it alone and answers `needs_human`: tell the user that the update goes on
 after the scan, run the `kovo wait <run-id> --json` of `remediation[]`, then the same command again. The line with `--force`
 ends the scan: run it only when the user asks for that. A scan that is only paused is kept, and `warnings` says how to go on with it.
 `kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` never swaps the server alone. While the server

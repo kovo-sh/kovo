@@ -7,7 +7,7 @@
  *   - setup also moves one that an older CLI started in vain on the database of a newer server;
  *   - when the pinned image is refused, `remediation[].command` carries the command that fixes it;
  *   - a final release moves the server of a preview of its version, unless that is the very build it was promoted from;
- *   - a server with a scan at work is not replaced before the scan is over or the user says so, by whatever command.
+ *   - setup does not replace a server with a scan at work before the scan is over or the user says so.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -19,7 +19,7 @@ import {
   startStack,
   writeState,
 } from '../packages/cli/src/stack.mjs'
-import { cmdUp } from '../packages/cli/src/stack-up.mjs'
+import { SETUP_LINES } from '../packages/cli/src/setup-job-poll.mjs'
 import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import {
   DEFAULT_IMAGE_TAG,
@@ -147,7 +147,7 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
   const withEngine = ctx => ({ ...ctx, stackRuntime: h.readyRuntime })
   const setup = {
     startStack: undefined,
-    restartServer: (ctx, home, lines) => kovo.restartServer(withEngine(ctx), home, lines),
+    restartServer: (ctx, home) => kovo.restartServer(withEngine(ctx), home),
     loadImages: async () => {},
   }
   const cli = (args, more = {}) => h.cli(args, { ...host, setup: { ...setup, ...more } })
@@ -359,34 +359,21 @@ test('a scan that starts while setup downloads the new server is not cut off eit
   assertAsked(r, out, ['kovo setup --json', 'kovo setup --force --json'])
 })
 
-test('a lab boot leaves an older server with a scan at work alone, before it starts or stops anything', async t => {
+test('the start of setup asks when it would replace the server, for an update or for other settings, and only then', async t => {
   const r = await reinstalled(t)
-  r.docker.runs = AT_WORK
-  const asked = await r.cli(['lab', 'boot', '--json'], { labBoot: () => assert.fail('a lab boot') })
-  assertAsked(r, asked, [`kovo lab boot --repo ${r.repo} --json`, 'kovo up --force --json'])
-  r.docker.runs = { openRuns: [] }
-  const over = await r.cli(['lab', 'boot', '--json'], { labBoot: labFileMissing })
-  assert.equal(over.envelope.status, 'lab_file_needed', over.stdout)
-  assert.equal(r.docker.ups, 1)
-})
-
-test('kovo up asks when it would replace the server, for an update or for other settings, and only then', async t => {
-  const r = await reinstalled(t)
-  const up = flags => cmdUp(r.ctx, { json: true, dir: r.home, ...flags }, { setup: r.setup })
-  const asks = now => error => {
+  const start = flags => startStack(r.ctx, { json: true, dir: r.home, ...flags }, SETUP_LINES)
+  const asks = error => {
     assert.match(error.message, /a scan is at work on it \(run-7\)/)
     assert.equal(error.status, 'needs_human')
-    assert.ok(error.message.includes(now), error.message)
     return true
   }
   r.docker.runs = AT_WORK
-  r.ctx.stdout = () => {}
-  await assert.rejects(up({}), asks(`kovo up --force --json --dir ${r.home}`))
+  await assert.rejects(start({}), asks)
   assert.equal(r.docker.ups, 0)
-  assert.equal(await up({ force: true }), 0)
+  await start({ force: true })
   assert.equal(r.docker.ups, 1)
   // Compose leaves a server with the same settings as it is.
-  assert.equal(await up({}), 0)
-  await assert.rejects(up({ port: '8123' }), asks('--port 8123'))
+  await start({})
+  await assert.rejects(start({ port: '8123' }), asks)
   assert.equal(r.docker.ups, 2)
 })

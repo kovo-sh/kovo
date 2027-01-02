@@ -43,7 +43,7 @@ import { keyQuestion, leaveKeyToEarlier } from './model-key-after-back.mjs'
 import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
-import { kovoCommand, printedCommand, sameCommand } from './user-command.mjs'
+import { kovoCommand, printedCommand } from './user-command.mjs'
 import { INSTALL_DIR, KOVO_IMAGE_REPOSITORY } from './version.mjs'
 import { assertNever, capital, CliError, isQuestion, readState, StillRunning } from './util.mjs'
 
@@ -457,6 +457,10 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
   const message = [`${failure}.`, server, `${seen}${so}.`, `${text}${further}`, ...ifNot, ...held].join(' ')
   return new CliError(message, { hint: inspect, remediation })
 }
+
+/** The command that runs now, once more. @param {object} ctx @param {string} command @param {Record<string, any>} flags as typed */
+const sameCommand = (ctx, command, flags) => kovoCommand([command, ...Object.entries(flags).flatMap(([flag, value]) =>
+  (value === undefined || value === false ? [] : [`--${flag}`, ...(value === true ? [] : [String(value)])]))], ctx)
 
 /** @param {object} ctx @param {{ dir?: string }} flags */
 const backCommand = (ctx, flags) => kovoCommand(['upgrade', '--back', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)

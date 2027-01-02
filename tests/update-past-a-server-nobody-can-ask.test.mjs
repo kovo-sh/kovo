@@ -1,16 +1,14 @@
 /**
- * `kovo setup`, `kovo up` and `kovo lab boot` after an update of the CLI: a scan at work is never cut off without a word, and nothing but
- * such a scan holds the update up. The real CLI and the real stack start run on a stand-in Docker with one server container, a stand-in
+ * `kovo setup` after an update of the CLI: a scan at work is never cut off without a word, and nothing but such a scan holds the update
+ * up. The real CLI and the real stack start run on a stand-in Docker with one server container, a stand-in
  * network and a temp home.
  */
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
+import { SETUP_LINES } from '../packages/cli/src/setup-job-poll.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
-import { restartServer, writeState } from '../packages/cli/src/stack.mjs'
-import { cmdUp } from '../packages/cli/src/stack-up.mjs'
+import { restartServer, startStack, writeState } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import {
   DEFAULT_IMAGE_TAG,
@@ -158,7 +156,7 @@ async function updated(t) {
   const withEngine = ctx => ({ ...ctx, stackRuntime: h.readyRuntime })
   const setup = {
     ...{ startStack: undefined, readContainerSessionToken: undefined, loadImages: async () => {} },
-    restartServer: (ctx, home, lines) => restartServer(withEngine(ctx), home, lines),
+    restartServer: (ctx, home) => restartServer(withEngine(ctx), home),
     checkHealth: async (ctx, conn) => {
       try {
         const res = await request(`${conn.url}/health`, { headers: {} })
@@ -170,46 +168,24 @@ async function updated(t) {
   }
   const cli = (args, more = {}, clock = {}) =>
     h.cli(args, { ...host, ...clock, setup: { ...setup, ...more } })
-  let out = ''
-  const upCtx = withEngine({
-    ...createContext({
+  const startCtx = withEngine(
+    createContext({
       ...{ ...host, env: {}, homedir: h.home, platform: 'linux' },
-      stdout: text => void (out += text),
-      stderr: () => {},
+      ...{ stdout: () => {}, stderr: () => {} },
     }),
-  })
-  const up = async flags => {
-    out = ''
-    await cmdUp(upCtx, { json: true, dir: h.home, ...flags }, { setup: h.setup })
-    return JSON.parse(out)
-  }
-  return { ...h, world, cli, up, old }
-}
-
-const HTML = { 'content-type': 'text/html' }
-const ELSES = {
-  'a server of files': { status: 404, headers: HTML, text: '<h1>Not Found</h1>' },
-  'the dev server of an app, which answers every path': {
-    ...{ status: 200, headers: HTML },
-    text: '<!doctype html><div id="root"></div>',
-  },
-}
-
-for (const [what, answer] of Object.entries(ELSES)) {
-  test(`after kovo down and an update, ${what} at Kovo's old port does not keep kovo up --port from starting Kovo`, async t => {
-    const { world, up } = await updated(t)
-    world.server = null
-    world.others['8000'] = answer
-    const started = await up({ port: '8123' })
-    assert.equal(started.status, 'ok')
-    assert.equal(world.server.port, '8123')
-  })
+  )
+  /** The start of the stack that setup makes. */
+  const start = flags => startStack(startCtx, { json: true, dir: h.home, ...flags }, SETUP_LINES)
+  return { ...h, world, cli, start, old }
 }
 
 test('after kovo down and an update, kovo setup names the port that the dev server of an app has, not a scan', async t => {
   const { world, cli } = await updated(t)
   world.server = null
-  world.others['8000'] = ELSES['the dev server of an app, which answers every path']
+  world.others['8000'] = {
+    ...{ status: 200, headers: { 'content-type': 'text/html' } },
+    text: '<!doctype html><div id="root"></div>',
+  }
   const { envelope, stdout } = await cli(['setup', '--json'])
   assert.match(envelope.data.message, /already allocated/, stdout)
 })
@@ -221,12 +197,6 @@ test('an update goes on by itself when the session on this computer was ended in
   const { envelope, stdout } = await cli(['setup', '--json'])
   assert.equal(envelope.status, 'lab_file_needed', stdout)
   assert.equal(world.ups, 1)
-})
-
-test('kovo up goes on the same way with an ended session', async t => {
-  const { world, up } = await updated(t)
-  world.token = 'd'.repeat(64)
-  assert.equal((await up({})).status, 'ok')
 })
 
 test('an older server that is still at its start holds nothing up', async t => {
@@ -260,33 +230,29 @@ test('a server that runs and gives no answer may have a scan: setup stops, and n
   assert.equal(world.ups, 1)
 })
 
-test('kovo up and kovo lab boot stop the same way, and kovo up --force goes on', async t => {
-  const { world, cli, up } = await silentWithScan(t)
-  await assert.rejects(up({}), { status: 'needs_human' })
-  const { envelope, stdout } = await cli(['lab', 'boot', '--json'])
-  assert.equal(envelope.status, 'needs_human', stdout)
-  assert.deepEqual([world.ups, world.replaced], [0, []])
-  assert.equal((await up({ force: true })).status, 'ok')
-  assert.equal(world.ups, 1)
-})
+/** The CLI on a computer with Kovo's own Docker was updated; the older server is the last one that ran there. */
+async function updatedMachine(t, make) {
+  const pc = make(t)
+  await pc.world.ready?.()
+  const revision = OLD['org.opencontainers.image.revision']
+  writeState(pc.home, {
+    ...{ tag: OLD_TAG, port: 8000, bind: '127.0.0.1', project: 'kovo' },
+    server: {
+      pinned: { kind: 'release', tag: OLD_TAG },
+      running: { kind: 'labeled', version: OLD_TAG, revision },
+    },
+  })
+  writeSession(pc.home, { url: OLD_URL, origin: OLD_URL, token: TOKEN })
+  return pc
+}
 
-for (const [system, { make, skip }] of Object.entries(SYSTEMS))
+for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
   test(
     `${system}: after kovo down and an update, kovo setup leaves the start of the machine to its background job`,
     { skip },
     async t => {
-      const pc = make(t)
-      const { home, world } = pc
-      await world.ready?.()
-      const revision = OLD['org.opencontainers.image.revision']
-      writeState(home, {
-        ...{ tag: OLD_TAG, port: 8000, bind: '127.0.0.1', project: 'kovo' },
-        server: {
-          pinned: { kind: 'release', tag: OLD_TAG },
-          running: { kind: 'labeled', version: OLD_TAG, revision },
-        },
-      })
-      writeSession(home, { url: OLD_URL, origin: OLD_URL, token: TOKEN })
+      const pc = await updatedMachine(t, make)
+      const { world } = pc
       const down = await pc.cli('down', '--json')
       assert.equal(world.on, false, down.said)
       world.did.length = 0
@@ -309,46 +275,31 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS))
     },
   )
 
-test('kovo up repairs a session.json that nobody can read, as before, and --force gets past it', async t => {
-  for (const flags of [{}, { force: true }]) {
-    const { world, up, home } = await updated(t)
-    writeFileSync(join(home, 'session.json'), '{"version":1,"tok', { mode: 0o600 })
-    assert.equal((await up(flags)).status, 'ok')
-    assert.equal(world.ups, 1)
-  }
-})
+  test(
+    `${system}: a server that answers is asked also when Kovo's own Docker counts as off, before anything starts`,
+    { skip },
+    async t => {
+      const pc = await updatedMachine(t, make)
+      const { world } = pc
+      // As on Windows, where the first start of a newer CLI has to replace the Docker of an older one, and would end the scan with it.
+      Object.assign(world, { on: false, healthy: true, runs: AT_WORK })
+      world.did.length = 0
+      const { said } = await pc.cli('setup', '--json')
+      assert.match(said, /a scan is at work on it \(run-7\)/)
+      assert.deepEqual([world.did, world.on], [[], false])
+    },
+  )
+}
 
-test('the image behind the same name was replaced: kovo up does not end the scan without a word', async t => {
-  const { world, up } = await updated(t)
-  assert.equal((await up({})).status, 'ok')
+test('the image behind the same name was replaced: a start of setup does not end the scan without a word', async t => {
+  const { world, start } = await updated(t)
+  await start({})
+  assert.equal(world.ups, 1)
   world.runs = AT_WORK
   // `--pull` brings another image for the tag, as for a local KOVO_IMAGE that was built again.
   world.pinnedId = 'sha256:newer'
-  await up({ pull: true }).catch(error => assert.equal(error.status, 'needs_human'))
+  await assert.rejects(start({ pull: true }), { status: 'needs_human' })
   assert.deepEqual(world.replaced, [])
-})
-
-test('the command that kovo up --no-wait names for later is the same one', async t => {
-  const { world, up } = await updated(t)
-  world.runs = AT_WORK
-  // As `cli.mjs` gives the flags of `kovo up --no-wait --json`.
-  await assert.rejects(up({ wait: false }), error => {
-    const [, again] = error.remediation.map(({ command }) => command)
-    assert.match(again, /--no-wait/)
-    return true
-  })
-})
-
-test('a scan that starts while kovo lab boot looks at the images: the answer names the lab boot, not only kovo up', async t => {
-  const { world, cli } = await updated(t)
-  world.onImageLook = () => void (world.runs = AT_WORK)
-  const { envelope, stdout } = await cli(['lab', 'boot', '--json'])
-  assert.deepEqual(world.replaced, [])
-  assert.equal(envelope.status, 'needs_human', stdout)
-  assert.ok(
-    envelope.remediation.some(({ command }) => command?.startsWith('kovo lab boot')),
-    stdout,
-  )
 })
 
 test('a question that the start job left is not shown once its scan is over', async t => {

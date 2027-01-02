@@ -31,7 +31,7 @@ import { isStartedByUp, planOf } from './lab-now.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
-import { kovoCommand, sameCommand } from './user-command.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { capital, CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   assertImagePin, assertServerPin, nearestImageWarning, errorFixes,
@@ -70,12 +70,11 @@ export { pullProxyImage, pullStackImages }
  * for /health: it is off, or runs the image of an older CLI. A tag an older CLI saved is not passed on: after a reinstall it would
  * name a server this CLI refuses. Nobody asked for this restart, so it turns private copies neither on nor off, whatever switch the
  * command that needs it was given.
- * @param {import('./active-scans.mjs').StartLines} [lines] of that command
  * @returns {Promise<{ kind: 'started' } | { kind: 'failed', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }>}
  */
-export async function restartServer(ctx, home, lines) {
+export async function restartServer(ctx, home) {
   try {
-    await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home }, lines)
+    await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home })
     return { kind: 'started' }
   } catch (error) {
     if (isQuestion(error)) throw error
@@ -153,15 +152,11 @@ async function replacesServer(ctx, config) {
   return String(named.stdout ?? '').trim() !== image
 }
 
-/** @param {{ dir?: string, json?: boolean, force?: boolean }} flags @returns {import('./active-scans.mjs').StartLines} */
-export const upLines = (ctx, flags) =>
-  ({ again: sameCommand(ctx, 'up', flags), now: sameCommand(ctx, 'up', { force: true, ...flags }) })
-
 /**
- * When it fails in an update, the labs are as before it. A start that would cut off a scan asks first, and names `lines`.
- * @param {import('./active-scans.mjs').StartLines} [lines] of the command that starts it, when that is not `kovo up`
+ * When it fails in an update, the labs are as before it. With `lines`, a start that would cut off a scan asks first, and names them.
+ * @param {object} ctx @param {Record<string, any>} flags @param {import('./active-scans.mjs').StartLines | null} [lines]
  */
-export const startStack = (ctx, flags, lines = upLines(ctx, flags)) => orLabsAsBefore(ctx, flags, () => startServer(ctx, flags, lines))
+export const startStack = (ctx, flags, lines = null) => orLabsAsBefore(ctx, flags, () => startServer(ctx, flags, lines))
 
 async function startServer(ctx, flags, lines) {
   const home = resolveHome(ctx, flags.dir)
@@ -185,7 +180,7 @@ async function startServer(ctx, flags, lines) {
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   await pullProxyImage(ctx, config, flags)
   // The downloads can take long: a scan can have started since the command looked first.
-  if (await replacesServer(ctx, config)) tellLabNews(ctx, await askBeforeNewServer(ctx, config, flags, lines))
+  if (lines !== null && (await replacesServer(ctx, config))) tellLabNews(ctx, await askBeforeNewServer(ctx, config, flags, lines))
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   await beforeNewServer(ctx, config, log)
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
