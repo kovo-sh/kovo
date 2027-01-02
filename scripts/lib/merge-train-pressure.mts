@@ -19,10 +19,11 @@
  * the train host is down or unrecorded.
  *
  * Prediction (PRESSURE-FRESH-STATS a, merge-train-queue-wait.mts): the LIVE wait of the oldest non-held `queued` ticket
- * of `<queue dir>/merge-train-queue.json` (waiting since the latest of `enqueuedAt` and `requeues[].at`). A ticket whose
- * own pre-enqueue check is being run again (`recheck_pending`, its owner alive) waits for that check, not for the train:
- * it is left out while the re-check runs, as the claim leaves it queued (merge-train-batch-size.mts). No queued
- * ticket ahead always admits; otherwise it parks only while that oldest wait exceeds 20 min
+ * of `<queue dir>/merge-train-queue.json` (waiting since the latest of `enqueuedAt` and `requeues[].at`) that the next
+ * group may take (merge-train-batch-size.mts). Left out (`WaitsFor`): a ticket whose own pre-enqueue check is being run
+ * again (`recheck_pending`, its owner alive), one that gates alone, and a `low` one, which others overtake on purpose:
+ * parking new work lands none of them sooner (2027-01-02: such tickets, up to 177 min old, parked 11 runs). `status`
+ * names the oldest left-out one. No such queued ticket ahead always admits; otherwise it parks only while that oldest wait exceeds 20 min
  * (`PRESSURE_QUEUED_WAIT_TARGET_MS`). No queue-count cap and no historical window: the pressure clears the moment the
  * old ticket is claimed or lands. The in-flight count and the 60 min landed e2l median (merge-train-e2l.mts) are
  * `status` telemetry only. A run never counts its own stream's ticket as waiting ahead of it.
@@ -63,6 +64,7 @@ import {
   measureNormalE2l,
   type NormalE2l,
 } from './merge-train-e2l.mts'
+import { gatesAlone } from './merge-train-batch-size.mts'
 import { activeHold, type HoldView, type OperatorHold } from './merge-train-operator.mts'
 import {
   PRESSURE_QUEUED_WAIT_TARGET_MS,
@@ -74,6 +76,7 @@ import {
 } from './merge-train-queue-wait.mts'
 import {
   TICKET_PRIORITIES,
+  entryPriority,
   isTestsOnlyDiff,
   isTrainToolingDiff,
   parseCriticalReason,
@@ -195,9 +198,10 @@ const queuedWaitTargetMin = PRESSURE_QUEUED_WAIT_TARGET_MS / 60_000
 
 /**
  * What a queued ticket waits for. `operator_hold`: kept queued on purpose (merge-train-operator.mts); `own_check`: its
- * pre-enqueue check is being run again by a live process (a dead owner's ticket is claimable: it waits for the train).
+ * pre-enqueue check is being run again by a live process (a dead owner's ticket is claimable: it waits for the train);
+ * `own_turn`: it gates alone, in no group; `higher_priority`: a `low` one, which the other lanes overtake.
  */
-type WaitsFor = 'train' | 'operator_hold' | 'own_check'
+type WaitsFor = 'train' | 'operator_hold' | 'own_check' | 'own_turn' | 'higher_priority'
 
 type LiveTicket =
   | {
@@ -236,7 +240,9 @@ function readQueue(file: string): QueueDoc {
 function waitsFor(q: QueueDoc, e: Record<string, unknown>, branch: string): WaitsFor {
   if (activeHold(q as HoldView, branch) !== null) return 'operator_hold'
   const recheck = recheckPendingFact(e)
-  return recheck !== null && ownerAlive(recheck.pid, recheck.owner) ? 'own_check' : 'train'
+  if (recheck !== null && ownerAlive(recheck.pid, recheck.owner)) return 'own_check'
+  if (gatesAlone(e)) return 'own_turn'
+  return entryPriority(e) === 'low' ? 'higher_priority' : 'train'
 }
 
 function liveTickets(file: string, q: QueueDoc): LiveTicket[] {
@@ -306,6 +312,18 @@ function pressureOf(inputs: Inputs, self: string | null): Pressure {
     nowMs: inputs.nowMs,
   })
   return assess(prediction)
+}
+
+/** The longest-waiting queued ticket the pressure leaves out, so that nobody forgets it (never one held on purpose). */
+function oldestLeftOut(inputs: Inputs) {
+  const oldest = inputs.tickets
+    .flatMap(t =>
+      t.state === 'queued' && t.waitsFor !== 'train' && t.waitsFor !== 'operator_hold' ? [t] : [],
+    )
+    .sort((a, b) => a.sinceMs - b.sinceMs)[0]
+  if (oldest === undefined) return null
+  const waitMin = Math.max(0, Math.round((inputs.nowMs - oldest.sinceMs) / 60_000))
+  return { branch: oldest.branch, waitMin, waitsFor: oldest.waitsFor }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -533,6 +551,7 @@ export async function status(env: Env) {
     queuedWaitTargetMin,
     prediction: pressure?.prediction ?? null,
     overTarget: pressure ? pressure.kind === 'over' : null,
+    oldestLeftOut: inputs ? oldestLeftOut(inputs) : null,
     // Telemetry only: the landed e2l of the last 60 min (median / sample count / excluded), never a parking trigger.
     e2lMedianMin: inputs ? e2lMedianMin(inputs.e2l) : null,
     e2lSamples: inputs?.e2l.samplesMin.length ?? null,
@@ -652,6 +671,7 @@ async function main(argv: readonly string[]): Promise<number> {
         s,
         [
           `${s.prediction ? predictionText(s.prediction) : 'prediction=unknown'} queued_wait_target_min=${s.queuedWaitTargetMin} over_target=${s.overTarget}`,
+          `oldest_left_out=${s.oldestLeftOut ? `${s.oldestLeftOut.branch} wait_min=${s.oldestLeftOut.waitMin} waits_for=${s.oldestLeftOut.waitsFor}` : 'none'}`,
           `e2l_median_min=${s.e2lMedianMin ?? 'none'} e2l_samples=${s.e2lSamples} excluded_e2l_tickets=${s.excludedE2lTickets} main_red=${s.mainRed}`,
           `parked=${s.parkedCount}${s.parked.map(x => ` ${x.stream}(${x.priority})`).join('')}`,
           `last_release=${s.lastRelease ? `${s.lastRelease.stream}@${s.lastRelease.at} via ${s.lastRelease.cause.kind}` : 'none'}`,

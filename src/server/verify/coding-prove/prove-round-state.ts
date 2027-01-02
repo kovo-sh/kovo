@@ -361,6 +361,8 @@ export interface RoundState {
   bracketPeer: BracketPeerCustody
   /** Ms every `kovo.control` exit lists the drop dir (`0`: none); a settlement whose control watch fell short raises it. */
   asyncFsControlHoldMs: number
+  /** Whether a phase resolved by the two-write tie-break of a sentinel read: the round may settle as that read alone. */
+  usedStagedSentinelRead: boolean
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
   /** Which vault credentials the round's session reads present (`prove-vault-atom-isolation.ts`). */
@@ -529,6 +531,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'preProbeObserve'
   | 'bracketPeer'
   | 'asyncFsControlHoldMs'
+  | 'usedStagedSentinelRead'
   | 'vaultAtomReads'
   | 'standingSettlement'
   | 'earlierRounds'
@@ -558,6 +561,7 @@ export const newRoundExecLedgers = (): Pick<
   preProbeObserve: 'unsent',
   bracketPeer: 'deferrable',
   asyncFsControlHoldMs: 0,
+  usedStagedSentinelRead: false,
   vaultAtomReads: { kind: 'whole_login' },
   standingSettlement: null,
   earlierRounds: [],
@@ -593,6 +597,7 @@ export function subRoundOf(
     },
     dbRowSnapshots: newDbBracketLedger(),
     postReads: [],
+    usedStagedSentinelRead: false,
   }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,
