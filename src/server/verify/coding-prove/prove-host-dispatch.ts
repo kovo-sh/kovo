@@ -521,6 +521,7 @@ async function sendAdmittedExchange(
     core,
     state.clock,
     p.signal,
+    p.method,
     async () => {
       // Drawn per attempt: a throttled hop's code may have expired while it waited.
       const wire = await drawHopWire(core, state, p, aroundWait)

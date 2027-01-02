@@ -4,8 +4,9 @@
  * all of them once more, so `persona-identity-reads.ts` can tell what differs by caller from what differs by time. A visitor
  * the app handed a cookie is asked again with that cookie, since a remembered visitor may be shown more than a new one.
  *
- * Asked once per run and origin, before any request a scan step sends, and only where at least two personas can sign in and
- * one names such a page. A path that failed for any caller teaches nothing (`broker.identity_baseline.failed`).
+ * Each page is asked once per run and origin, before any request a scan step sends, and only where at least two personas
+ * can sign in and one names such a page. A path that failed for any caller teaches nothing
+ * (`broker.identity_baseline.failed`); one the broker held back is asked again before the next such request.
  */
 import { randomUUID } from 'node:crypto'
 import type { HostExchangeKind } from '../../core/ids/host-exchange-kind.ts'
@@ -75,7 +76,7 @@ export interface IdentityBaselineInput {
   readonly from: BrokerHttpRequest
   readonly releaseVisitorJar: (session: string) => void
   readonly note: (pathAndQuery: string, reader: IdentityReader, answer: IdentityAnswer) => void
-  /** Every page was read: settle what `persona`'s jar holds since, before any other jar is cloned from it. */
+  /** `page` and maybe others were read: settle what `persona`'s jar holds since, before any other jar is cloned from it. */
   readonly settlePersona: (
     persona: ResolvedPersona,
     page: BrokerHttpRequest & JarIsolationScope,
@@ -222,16 +223,20 @@ async function readPage(
   return 'read'
 }
 
-/** One origin's question under way or answered. */
-interface BaselineFlight {
-  readonly settled: Promise<void>
-  /** The quiesce lease its requests ride; a caller that holds another one would wait for itself. */
-  readonly leaseToken: string | undefined
-}
+/** One origin's question. */
+type OriginBaseline =
+  /** Under way or answered. `leaseToken`: the quiesce lease it rides; a caller with another one would wait for itself. */
+  | {
+      readonly kind: 'asked'
+      readonly settled: Promise<void>
+      readonly leaseToken: string | undefined
+    }
+  /** Only `paths` still have to be asked. */
+  | { readonly kind: 'open'; readonly paths: readonly string[] }
 
 /** The baselines of every live run, one per run and origin, each under a clock of its own rather than any caller's. */
 export class IdentityBaselines {
-  readonly #flights = new Map<string, Map<string, BaselineFlight>>()
+  readonly #origins = new Map<string, Map<string, OriginBaseline>>()
   readonly #stops = new Map<string, AbortController>()
   readonly #runtime: HostRuntime
 
@@ -240,8 +245,8 @@ export class IdentityBaselines {
   }
 
   /**
-   * Wait until `origin` was asked in run `runKey`, asking it now if nobody did. It never throws; an aborted caller stops
-   * waiting and the others go on. `inputOf` gets the signal its requests run under.
+   * Wait until `origin` was asked in run `runKey`, asking now what nobody asked yet. It never throws; an aborted
+   * caller stops waiting and the others go on. `inputOf` gets the signal its requests run under.
    */
   async ensure(
     runKey: string,
@@ -249,65 +254,70 @@ export class IdentityBaselines {
     inputOf: (signal: AbortSignal) => IdentityBaselineInput,
     caller: AbortSignal,
   ): Promise<void> {
-    const flights = this.#flights.get(runKey) ?? new Map<string, BaselineFlight>()
-    const known = flights.get(x.origin)
-    if (known === undefined) {
+    const origins = this.#origins.get(runKey) ?? new Map<string, OriginBaseline>()
+    const known = origins.get(x.origin)
+    if (known?.kind !== 'asked') {
       const plan = baselinePlanOf(x.personas, x.origin)
       if (plan === null) return
-      this.#flights.set(runKey, flights)
+      this.#origins.set(runKey, origins)
       const stop = this.#stops.get(runKey) ?? new AbortController()
       this.#stops.set(runKey, stop)
-      const settled = this.#ask(plan, x, inputOf, stop.signal).then(isAnswered => {
-        if (!isAnswered) flights.delete(x.origin)
+      const paths = known?.paths ?? plan.paths
+      const settled = this.#ask({ ...plan, paths }, x, inputOf, stop.signal).then(open => {
+        if (open.length > 0) origins.set(x.origin, { kind: 'open', paths: open })
       })
-      flights.set(x.origin, { settled, leaseToken: x.from.leaseToken })
+      origins.set(x.origin, { kind: 'asked', settled, leaseToken: x.from.leaseToken })
       return untilAborted(settled, caller)
     }
     if (x.from.leaseToken !== undefined && x.from.leaseToken !== known.leaseToken) return
     return untilAborted(known.settled, caller)
   }
 
-  /** `false`: Kovo itself stopped, or held a request back, before every page was settled. */
+  /** The pages that are still open: those the broker held back, or all of `paths` when Kovo itself stopped. */
   async #ask(
     { handles, paths }: NonNullable<ReturnType<typeof baselinePlanOf>>,
     asked: Pick<IdentityBaselineInput, 'origin' | 'event'>,
     inputOf: (signal: AbortSignal) => IdentityBaselineInput,
     stop: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<readonly string[]> {
+    const held: string[] = []
     try {
-      return await underDeadline(this.#runtime, BROKER_REAUTH_DEADLINE_MS, async deadline => {
+      await underDeadline(this.#runtime, BROKER_REAUTH_DEADLINE_MS, async deadline => {
         const signal = AbortSignal.any([stop, deadline])
         const x = inputOf(signal)
+        const finished: string[] = []
         let read = 0
         for (const path of paths) {
           const page = await readPage(x, handles, path, signal)
-          if (page === 'held_back') return false
+          if (page === 'held_back') held.push(path)
+          else finished.push(path)
           if (page === 'read') read += 1
         }
         for (const handle of read > 0 ? handles : []) {
           const persona = x.personas.get(handle)
-          const page = paths[0]
+          const page = finished[0]
           if (persona === undefined || page === undefined) continue
           signal.throwIfAborted()
           await x.settlePersona(persona, baselineRequest(x, page, { kind: 'persona', handle }))
         }
-        const detail = { origin: x.origin, personas: handles.length, pages: paths.length, read }
+        if (finished.length === 0) return
+        const detail = { origin: x.origin, personas: handles.length, pages: finished.length, read }
         record(x, IDENTITY_BASELINE_EVENT, 'Identity pages read as every caller.', detail)
-        return !stop.aborted
       })
+      return stop.aborted ? paths : held
     } catch (err) {
-      if (stop.aborted || isHostStop(err)) return false
+      if (stop.aborted || isHostStop(err)) return paths
       record(asked, IDENTITY_BASELINE_FAILED_EVENT, 'The identity pages could not be settled.', {
         ...{ origin: asked.origin, errorClass: errorClassOf(err) },
       })
-      return true
+      return held
     }
   }
 
   disposeRun(runKey: string): void {
     this.#stops.get(runKey)?.abort()
     this.#stops.delete(runKey)
-    this.#flights.delete(runKey)
+    this.#origins.delete(runKey)
   }
 }
 

@@ -452,7 +452,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
    * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
    * session before its own-principal veto judges `write`: it rides the full broker pipeline, so a read-back
    * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
-   * and the veto stands (fail closed); one that was held back never asked, so the next write asks again.
+   * and the veto stands (fail closed); one that was held back got no answer, so the next write asks again.
    */
   private async selfPrincipalReadBack(
     req: BrokerHttpRequest,
@@ -462,15 +462,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     { method, url }: PlainWrite,
     signal: AbortSignal,
   ): Promise<void> {
-    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
+    const own = this.authCustody.selfPrincipals.selfReadBackPath(
       runKey,
       handle,
       method,
       url.pathname,
     )
-    if (pathAndQuery === null) return
+    if (own === null) return
     const readBack: BrokerHttpRequest = {
-      ...{ origin: url.origin, method: 'GET', pathAndQuery, personaHandle: handle },
+      ...{ origin: url.origin, method: 'GET', pathAndQuery: own.path, personaHandle: handle },
       ...{ followRedirects: false, hopCustody: req.hopCustody },
       egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
       ...(req.runId !== undefined ? { runId: req.runId } : {}),
@@ -483,7 +483,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     try {
       const options = { bypassConcurrency: true }
       const read = await this.executePreparedHttp(null, readBack, grant, signal, options)
-      if (isErr(read)) this.authCustody.selfPrincipals.readBackHeld(runKey, handle, pathAndQuery)
+      if (isErr(read)) own.untry()
     } catch (err) {
       this.brokerCustodyHost(req, grant, handle, signal, signal).event(
         'broker.persona_self_read_back_failed',

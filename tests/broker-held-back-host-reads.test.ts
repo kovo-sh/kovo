@@ -1,10 +1,12 @@
 /**
- * A request the broker held back never left Kovo, so a question the host asks an app with it is still open (<2s, one
+ * A request the broker held back got no answer, so a question the host asks an app with it is still open (<2s, one
  * in-memory `app-a`, no socket):
  *   (a) the identity baseline of an origin that was cooling down is asked once the origin takes requests again;
  *   (b) so is the one read that tells an own account from an unrelated row with the same number;
  *   (c) clean twins: a question the app did answer is asked once;
- *   (d) a request that is held back after the app answered its first hop is never called unsent.
+ *   (d) a request that is held back after the app answered its first hop is never called unsent;
+ *   (e) two identity pages, one held back: the answered one is settled at once and never asked again, and the held one
+ *       is asked once, when the hold ends.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -17,6 +19,14 @@ import {
 } from '../src/server/boundary/transport/broker-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import {
+  IDENTITY_BASELINE_EVENT,
+  type IdentityBaselineInput,
+  IdentityBaselines,
+} from '../src/server/boundary/transport/broker-identity-baseline.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
+import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
@@ -26,14 +36,20 @@ const IDS = { owner: 2, member: 3 } as const
 type User = keyof typeof TOKENS
 
 /** One run against `app-a`. `/limited/*` answers 429, `/down` 502; `recordStatus`: what `/api/users/<id>` answers. */
-function startRun(t: TestContext, { verifyPath = null as string | null, recordStatus = 200 } = {}) {
+function startRun(
+  t: TestContext,
+  { verifyPath = null as string | Readonly<Record<User, string>> | null, recordStatus = 200 } = {},
+) {
   let clock = 1_800_000_000_000
   const runId = `run-${randomUUID()}`
   const wire: string[] = []
+  let isLimited = true
   const persona = (handle: User): ResolvedPersona => ({
     ...{ id: `persona-${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
     ...{ authKind: 'bearer', headerName: null, secret: TOKENS[handle], canaryMarkers: [] },
-    ...(verifyPath === null ? {} : { verifyPath }),
+    ...(verifyPath === null
+      ? {}
+      : { verifyPath: typeof verifyPath === 'string' ? verifyPath : verifyPath[handle] }),
   })
   const grant: Grant = {
     ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 200 },
@@ -63,7 +79,7 @@ function startRun(t: TestContext, { verifyPath = null as string | null, recordSt
       const reply = (status: number, body: unknown) => ({
         ...{ status, headers, body: JSON.stringify(body) },
       })
-      if (url.pathname.startsWith('/limited/'))
+      if (url.pathname.startsWith('/limited/') && isLimited)
         return { status: 429, headers: { ...headers, 'retry-after': '60' }, body: '{}' }
       if (url.pathname === '/down') return reply(502, {})
       if (url.pathname === '/api/expired') return reply(401, { detail: 'expired' })
@@ -102,7 +118,8 @@ function startRun(t: TestContext, { verifyPath = null as string | null, recordSt
   }
   /** How often `line` reached the app since the last look at it. */
   const sent = (line: string) => wire.splice(0).filter(one => one === line).length
-  return { send, holds, sent, wait: (ms: number) => void (clock += ms) }
+  const wait = (ms: number) => void (clock += ms)
+  return { send, holds, sent, wire, wait, liftLimit: () => void (isLimited = false) }
 }
 
 const HELD = { throttled: BrokerThrottled, circuit_open: BrokerCircuitOpen } as const
@@ -156,5 +173,118 @@ describe('a question of the host that was held back stays open', () => {
       (e: unknown) => e instanceof BrokerThrottled && e.wire === 'sent',
     )
     assert.equal(run.sent('GET /api/expired'), 1)
+  })
+
+  for (const held of ['member', 'owner'] as const)
+    it(`(e) one of two identity pages, that of ${held}`, async t => {
+      const verifyPath = { owner: '/api/users/me', member: '/api/users/me', [held]: '/limited/me' }
+      const run = startRun(t, { verifyPath })
+      assert.equal(await run.send(null, 'GET', '/limited/me'), 429)
+      const count = async () => {
+        const before = run.wire.length
+        for (const _ of [1, 2, 3]) assert.equal(await run.send('member', 'GET', '/api/items'), 200)
+        const now = run.wire.slice(before)
+        return ['GET /api/users/me', 'GET /limited/me'].map(l => now.filter(w => w === l).length)
+      }
+      // Both accounts and a visitor, each asked twice.
+      assert.deepEqual(await count(), [6, 0], 'the answered page is asked once, the held one never')
+      run.liftLimit()
+      run.wait(61_000)
+      assert.deepEqual(await count(), [0, 6], 'then the held page alone, once')
+    })
+})
+
+describe('(e) what an identity page settles', () => {
+  const origin = toCanonicalOrigin(ORIGIN)
+  assert.ok(origin)
+  const signedIn = (handle: User, verifyPath: string): ResolvedPersona => ({
+    ...{ id: handle, handle, roleLabel: handle, originAllowlist: [ORIGIN], verifyPath },
+    ...{ authKind: 'bearer', headerName: null, secret: TOKENS[handle], canaryMarkers: [] },
+  })
+  const personas = new Map([
+    ['owner', signedIn('owner', '/first')],
+    ['member', signedIn('member', '/second')],
+  ])
+  const refusal = {
+    kind: 'throttled',
+    origin: ORIGIN,
+    retryAfterMs: 60_000,
+    detail: 'test',
+  } as const
+
+  /** Ask the baseline once per entry of `rounds`, which names the held pages; what each round asked, settled and said. */
+  async function askRounds(
+    rounds: readonly (readonly string[])[],
+    settle: (round: number) => void = () => {},
+  ) {
+    const baselines = new IdentityBaselines(liveRuntimeAtWall(() => 0))
+    const out = []
+    for (const [round, held] of rounds.entries()) {
+      const asked = new Set<string>()
+      const settled: string[] = []
+      const events: unknown[] = []
+      const x = {
+        ...{ origin: origin!, personas },
+        from: {
+          ...({ method: 'GET', hopCustody: 'host_choreography' } as const),
+          ...{ origin: ORIGIN, pathAndQuery: '/' },
+          egress: { plane: 'script_http', roundId: null } as const,
+        },
+        event: (kind: string, _message: string, { pages, read }: Record<string, unknown>) =>
+          void events.push({ kind, pages, read }),
+      }
+      const input: IdentityBaselineInput = {
+        ...x,
+        ask: async ({ pathAndQuery }) => {
+          if (held.includes(pathAndQuery)) return err({ refusal, wire: 'unsent' })
+          asked.add(pathAndQuery)
+          return ok({ status: 200, body: '{"id":"a"}', exchange: { setCookies: [] } })
+        },
+        releaseVisitorJar: () => {},
+        note: () => {},
+        settlePersona: async ({ handle }, page) => {
+          settled.push(`${handle} ${page.pathAndQuery}`)
+          settle(round)
+        },
+      }
+      await baselines.ensure('run-a', x, () => input, new AbortController().signal)
+      out.push({ asked: [...asked], settled, events })
+    }
+    return out
+  }
+  const READ = { kind: IDENTITY_BASELINE_EVENT, pages: 1, read: 1 }
+  const FIRST = { asked: ['/first'], settled: ['owner /first', 'member /first'], events: [READ] }
+  const SECOND = {
+    asked: ['/second'],
+    settled: ['owner /second', 'member /second'],
+    events: [READ],
+  }
+  const NOTHING = { asked: [], settled: [], events: [] }
+
+  it('does not wait for the other page, whichever is held', async () => {
+    const second = ['/second']
+    assert.deepEqual(await askRounds([second, second, [], []]), [FIRST, NOTHING, SECOND, NOTHING])
+    const first = ['/first']
+    assert.deepEqual(await askRounds([first, first, [], []]), [SECOND, NOTHING, FIRST, NOTHING])
+  })
+
+  it('a failure to settle closes only the answered page', async () => {
+    const [one, two, three] = await askRounds([['/second'], [], []], round => {
+      if (round === 0) throw new RangeError('broken')
+    })
+    assert.deepEqual(one?.asked, ['/first'])
+    assert.deepEqual([two, three], [SECOND, NOTHING])
+  })
+
+  it('a stop of the run while settling leaves every page open', async () => {
+    const [one, two] = await askRounds([['/second'], []], round => {
+      if (round === 0)
+        throw new KillSwitchTrippedError({
+          ...{ active: true, reason: 'stop', trippedBy: 'test' },
+          ...{ trippedAt: 1, tenantId: null, generation: 1 },
+        })
+    })
+    assert.deepEqual(one?.asked, ['/first'])
+    assert.deepEqual(two?.asked, ['/first', '/second'])
   })
 })

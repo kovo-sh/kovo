@@ -118,9 +118,6 @@ function wireIdOf(leaf: unknown): WireIdSpelling | null {
   return spelled === null || spelled.spelling === '' ? null : (spelled.spelling as WireIdSpelling)
 }
 
-const readBackPathOf = (parent: string, id: string): string =>
-  `${parent.split('/').map(encodeURIComponent).join('/')}/${id}`
-
 /** The JSON text of a wire-spelled scalar: a number is its verbatim numeral, so `1` and `"1"` stay distinct. */
 function scalarText(leaf: unknown): string {
   const spelled = typeof leaf === 'string' ? readSpelledLeaf(leaf) : null
@@ -442,14 +439,14 @@ export class PersonaSelfPrincipalLedger {
    * is not an ancestor of a named collection (`/api` of `/api/me` would read `/api/<id>`, the namespace, not a table):
    * a sibling collection such as `/api/users` of `/api/users/me` holds the identity record itself. The read rides the
    * broker as any persona `GET` does ({@link observe}); a read-back attesting the record scopes the id before the veto is
-   * judged, anything else leaves the veto standing.
+   * judged, anything else leaves the veto standing. `untry`: the app was not asked, so the next write names it again.
    */
   selfReadBackPath(
     runKey: string,
     handle: string,
     method: string,
     pathname: string,
-  ): string | null {
+  ): { readonly path: string; readonly untry: () => void } | null {
     if (SAFE_METHODS.has(method.toUpperCase())) return null
     for (const [id, own] of this.selfIds.get(`${runKey}\0${handle}`) ?? []) {
       const named = collectionsNaming(pathname, id)
@@ -459,17 +456,11 @@ export class PersonaSelfPrincipalLedger {
       for (const parent of own.selfReadParents) {
         if (own.readBackTried.has(parent) || named.some(c => ancestorOrSelf(parent, c))) continue
         own.readBackTried.add(parent)
-        return readBackPathOf(parent, id)
+        const path = `${parent.split('/').map(encodeURIComponent).join('/')}/${id}`
+        return { path, untry: () => void own.readBackTried.delete(parent) }
       }
     }
     return null
-  }
-
-  /** The read-back of `path` never left Kovo: it counts as not tried, so {@link selfReadBackPath} names it again. */
-  readBackHeld(runKey: string, handle: string, path: string): void {
-    for (const [id, own] of this.selfIds.get(`${runKey}\0${handle}`) ?? [])
-      for (const parent of own.readBackTried)
-        if (readBackPathOf(parent, id) === path) own.readBackTried.delete(parent)
   }
 
   /**

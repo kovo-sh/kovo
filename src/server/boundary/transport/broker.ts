@@ -388,14 +388,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const groupRunKey = normalizeRunKey(runKey)
     const state = this.health(lane, readConfiguredRps())
-    const open = this.circuitRefusal(origin, state, routeTemplate, lane)
     if (!state.openReason) state.openUntil = undefined
-    if (open !== null) return err(open)
 
     for (;;) {
+      const open = this.circuitRefusal(origin, state, routeTemplate, lane)
+      if (open !== null) return err(open)
       signal.throwIfAborted()
-      const opened = this.circuitRefusal(origin, state, routeTemplate, lane)
-      if (opened !== null) return err(opened)
       const now = this.now()
       const configuredRps = readConfiguredRps()
       const rps = Math.max(1, Math.min(configuredRps, state.adaptiveRps ?? configuredRps))
