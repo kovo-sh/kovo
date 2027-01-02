@@ -29,7 +29,6 @@ import type {
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 
 // kovo-cap: physical:BROKER_RESPONSE_BODY_HARD_MAX_BYTES — a body at the registered broker capture ceiling may be cut.
 const ENVELOPE_CEILING_BYTES = 4 * 1024 * 1024
@@ -52,7 +51,7 @@ export type PayloadWalk =
   | { readonly kind: 'ceiling' }
 
 /** Trimmed values of one case-insensitive header name, every repeated line kept in recorded order. */
-const headerValues = (lines: WireHeaderLines | null, name: string): readonly string[] =>
+export const headerValues = (lines: WireHeaderLines | null, name: string): readonly string[] =>
   (lines ?? []).filter(([n]) => n.trim().toLowerCase() === name).map(([, v]) => v.trim())
 
 const UNDECLARED: DeclaredLength = Object.freeze({ kind: 'undeclared' })
@@ -289,17 +288,6 @@ const opaqueTag = (values: readonly string[]): string | null => {
     ? tag
     : null
 }
-/** Request headers that steer caches and conditions (RFC 9110 10.1.3, 13.1; RFC 9111 5.2, 5.4), never the content. */
-const REVALIDATION_NEUTRAL: ReadonlySet<string> = new Set([
-  'cache-control',
-  'pragma',
-  'referer',
-  'if-none-match',
-  'if-modified-since',
-  'if-match',
-  'if-unmodified-since',
-  'if-range',
-])
 const single = (values: readonly string[]): string | null =>
   values.length === 1 && values[0] !== undefined && values[0] !== '' ? values[0] : null
 
@@ -345,42 +333,6 @@ function sameJar(a: SealInputCarriedExchange, b: SealInputCarriedExchange): bool
     const [va, vb] = [headerValues(linesA, name), headerValues(linesB, name)]
     return va.length === vb.length && va.every((v, i) => v === vb[i])
   })
-}
-
-/**
- * `a` and `b` ask for the same representation: equal non-credential request headers apart from the
- * {@link REVALIDATION_NEUTRAL} ones, and equal values of `accept-encoding` and of every header either reply names in `Vary`.
- */
-export function sameSelection(a: SealInputCarriedExchange, b: SealInputCarriedExchange): boolean {
-  const varied = new Set(
-    [a, b].flatMap(e =>
-      headerValues(e.wire.responseHeaders, 'vary').flatMap(v =>
-        v.split(',').map(n => n.trim().toLowerCase()),
-      ),
-    ),
-  )
-  const plane = (e: SealInputCarriedExchange) => {
-    const lines = (e.wire.requestHeaders ?? []).filter(([n]) => {
-      const name = n.trim().toLowerCase()
-      return varied.has(name) || !REVALIDATION_NEUTRAL.has(name)
-    })
-    const names = new Set(lines.map(([n]) => n.trim().toLowerCase()))
-    // A repeated header is two readings: it compares equal to nothing.
-    if (e.wire.requestHeaders === null || names.size !== lines.length) return null
-    return {
-      requestHeaders: Object.fromEntries(lines),
-      attestedAuthHeaders: e.request.attestedAuthHeaders,
-    }
-  }
-  const [pa, pb] = [plane(a), plane(b)]
-  const values = (e: SealInputCarriedExchange, name: string): string =>
-    JSON.stringify(headerValues(e.wire.requestHeaders, name))
-  return (
-    pa !== null &&
-    pb !== null &&
-    nonCredHeadersMatch(pa, pb) &&
-    [...varied, 'accept-encoding'].every(name => values(a, name) === values(b, name))
-  )
 }
 
 /** RFC 9110 status codes the framing rules name exactly (a 2xx / 3xx class fold would admit `206` / `303`). */

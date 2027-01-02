@@ -100,8 +100,8 @@ import {
   contentBody,
   frameResponseWireBody,
   isRevalidationCandidate,
+  headerValues,
   revalidatedBody,
-  sameSelection,
   type ResponseFrame,
   decodeRawWireJson,
   isUnnarrowedArgs as isStructuredValue,
@@ -758,6 +758,54 @@ const sameEpochTarget = (x: SealInputCarriedExchange, y: SealInput): boolean =>
   y.epoch.id === x.epoch.id &&
   y.target === x.target &&
   (!('request' in y) || y.request.origin === x.request.origin)
+
+/** Request headers that steer caches and conditions (RFC 9110 10.1.3, 13.1; RFC 9111 5.2, 5.4), never the content. */
+// @syntactic-regex: wire-grammar RFC 9110 §10.1.3 / §13.1, RFC 9111 §5.2 / §5.4 — cache and conditional request fields
+const REVALIDATION_NEUTRAL: ReadonlySet<string> = new Set([
+  'cache-control',
+  'pragma',
+  'referer',
+  'if-none-match',
+  'if-modified-since',
+  'if-match',
+  'if-unmodified-since',
+  'if-range',
+])
+/**
+ * `a` and `b` ask for the same representation: equal non-credential request headers apart from the
+ * {@link REVALIDATION_NEUTRAL} ones, and equal values of `accept-encoding` and of every header either reply names in `Vary`.
+ */
+function sameSelection(a: SealInputCarriedExchange, b: SealInputCarriedExchange): boolean {
+  const varied = new Set(
+    [a, b].flatMap(e =>
+      headerValues(e.wire.responseHeaders, 'vary').flatMap(v =>
+        v.split(',').map(n => n.trim().toLowerCase()),
+      ),
+    ),
+  )
+  const plane = (e: SealInputCarriedExchange) => {
+    const lines = (e.wire.requestHeaders ?? []).filter(([n]) => {
+      const name = n.trim().toLowerCase()
+      return varied.has(name) || !REVALIDATION_NEUTRAL.has(name)
+    })
+    const names = new Set(lines.map(([n]) => n.trim().toLowerCase()))
+    // A repeated header is two readings: it compares equal to nothing.
+    if (e.wire.requestHeaders === null || names.size !== lines.length) return null
+    return {
+      requestHeaders: Object.fromEntries(lines),
+      attestedAuthHeaders: e.request.attestedAuthHeaders,
+    }
+  }
+  const [pa, pb] = [plane(a), plane(b)]
+  const values = (e: SealInputCarriedExchange, name: string): string =>
+    JSON.stringify(headerValues(e.wire.requestHeaders, name))
+  return (
+    pa !== null &&
+    pb !== null &&
+    nonCredHeadersMatch(pa, pb) &&
+    [...varied, 'accept-encoding'].every(name => values(a, name) === values(b, name))
+  )
+}
 
 /**
  * Resolves every `304` frame's issuer over the sealed exchanges (raw custody reads stay inside the seal): the one
