@@ -67,7 +67,7 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
     throw new Error('Enable local lab in Project settings before starting LabRunner.')
   }
   const labConfig = labConfigOfProject(project.labConfig)
-  const repoDir = resolvePrimaryLabRepoDir(db.directory, project.id, labConfig.repo)
+  const repoDir = resolvePrimaryLabRepoDir(db.directory, project.id, project.labConfig.repo)
   if (inflightBootSentinelsByRun.has(run.id)) {
     throw new Error('LabRunner is already starting for this run; wait for the in-flight boot to finish.')
   }

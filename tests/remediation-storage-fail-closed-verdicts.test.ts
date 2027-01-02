@@ -80,7 +80,7 @@ test('clone: a genuinely empty repo syncs empty; a failing HEAD probe fails clos
     cloneOpts(work, emptyOrigin),
   )
   assert.equal(empty.length, 1)
-  assert.equal(empty[0]!.commitSha, undefined)
+  assert.equal(empty[0]!.commitSha, null)
   assert.equal(empty[0]!.treeCount, 0)
 
   const fullOrigin = bareOrigin(work, 'full', true)
