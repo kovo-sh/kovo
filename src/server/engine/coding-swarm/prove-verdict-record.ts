@@ -58,9 +58,7 @@ function sentRequestOf(
       formPairs: [],
     }
   const probe = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
-  return probe === undefined
-    ? 'no_recorded_exchange'
-    : { ...probe, formPairs: formPairsOf(probe) }
+  return probe === undefined ? 'no_recorded_exchange' : { ...probe, formPairs: formPairsOf(probe) }
 }
 
 const formPairsOf = ({ requestHeaders, rawRequestBody }: HostExchangeFact): string[] =>

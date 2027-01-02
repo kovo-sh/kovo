@@ -246,7 +246,12 @@ test('a confirmation the sink refused is an open row of its operation, with no f
   assert.equal(out.confirmed, false)
   assert.equal(confirms.length, 0)
   assert.equal('receipt' in out || 'receiptId' in out, false)
-  for (const field of ['probeMethod', 'probeDispatch', 'probeProtocolOp', 'attestedOwners'] as const)
+  for (const field of [
+    'probeMethod',
+    'probeDispatch',
+    'probeProtocolOp',
+    'attestedOwners',
+  ] as const)
     assert.deepEqual(out[field], persisted.out[field], field)
 
   assert.equal(taps.length, 1)

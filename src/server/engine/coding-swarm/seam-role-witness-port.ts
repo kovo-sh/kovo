@@ -433,11 +433,18 @@ const PRE_KERNEL_STAGES: readonly PreKernelStage[] = [
   'timeout_aborted_inflight',
 ]
 
-const PRE_KERNEL_STAGE_OF_ERROR = {
-  script_error: 'script_error',
-  http_error: 'transport_error',
-  sandbox_timeout: 'timeout_aborted_inflight',
-} as const satisfies Record<ProofScriptErrorClass, PreKernelStage>
+function preKernelStageOf(errorClass: ProofScriptErrorClass): PreKernelStage {
+  switch (errorClass) {
+    case 'script_error':
+      return 'script_error'
+    case 'http_error':
+      return 'transport_error'
+    case 'sandbox_timeout':
+      return 'timeout_aborted_inflight'
+    default:
+      return assertNever(errorClass, 'ProofScriptErrorClass')
+  }
+}
 
 /**
  * How one routable proof's final verdict reached settlement. A rejection whose round failed (`errorClass`) before any
@@ -454,7 +461,7 @@ export function seamVerdictPathOf(
   if (confirmed || errorClass === undefined || round !== 1) return judged
   const ids = timeline.map(x => x.exchangeId)
   return kis.isUnjudged(probeExchangeId === null ? ids : [...ids, probeExchangeId])
-    ? { kind: 'pre_kernel', stage: PRE_KERNEL_STAGE_OF_ERROR[errorClass] }
+    ? { kind: 'pre_kernel', stage: preKernelStageOf(errorClass) }
     : judged
 }
 
