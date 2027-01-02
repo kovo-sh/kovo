@@ -18,7 +18,11 @@
  * attested tenant, or one matching two parties, is `tenantless` (it may be any party's co-tenant).
  */
 import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
-import { setCookieAttributes, setCookieLines } from '../../core/http/html-wire-codec.ts'
+import {
+  setCookieAttributes,
+  setCookieEntries,
+  setCookieExpiresAt,
+} from '../../core/http/html-wire-codec.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -282,13 +286,16 @@ function cookieNames(p: FactEvidenceProjection, arm: CustodyArm): string | null 
  * refuses), or it only sends back cookies `arm` itself sent, each under its own name with its value unchanged (a rolling
  * session's new expiry). For a recorded line, broker custody decides by value HMAC when it sealed any `Set-Cookie`, one
  * for every line; else the sealed `Cookie` and `Set-Cookie` values do. A cleared, renamed, changed, masked or unread
- * cookie is no such answer.
+ * cookie is no such answer, nor is a line whose comma may fold a second cookie. Without custody an `Expires` that decides
+ * the expiry is silent too: the kernel has no clock, and a deletion may resend the value it drops (a redeemed invite).
  */
 function mintsNoCredential(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const wire = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
   if ('kind' in wire) return false
   if (wire.length === 0) return true
-  const lines = wire.flatMap(l => setCookieLines(p.view.read(l)))
+  const entries = wire.flatMap(l => setCookieEntries(p.view.read(l)))
+  if (entries.some(segments => segments.length !== 1)) return false
+  const lines = entries.flat()
   const sealed = arm.fact.wireAuthCustody?.setCookieTransitions ?? []
   if (sealed.length > 0) {
     const held = arm.fact.wireAuthCustody?.wireCredentialAtoms ?? []
@@ -309,6 +316,9 @@ function mintsNoCredential(p: FactEvidenceProjection, arm: CustodyArm): boolean 
   return lines.every(line => {
     const cookie = setCookieAttributes(line)
     if (cookie === null || cookie.value === '' || isMaskedWireValue(cookie.value)) return false
+    // Only a positive `Max-Age` moves with the clock; a deletion and a fixed date read the same at any time.
+    const expiry = setCookieExpiresAt(cookie, 0)
+    if (expiry !== undefined && expiry === setCookieExpiresAt(cookie, 1)) return false
     return sent.has(`${cookie.name}=${cookie.value}`)
   })
 }
