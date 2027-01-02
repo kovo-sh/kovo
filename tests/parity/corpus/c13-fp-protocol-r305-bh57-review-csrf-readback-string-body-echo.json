@@ -610,7 +610,9 @@
           },
           "credentialCarrier": "cookie",
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           }
         },
         "afterReadback": {
