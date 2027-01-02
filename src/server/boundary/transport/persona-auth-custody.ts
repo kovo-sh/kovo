@@ -509,7 +509,7 @@ export class PersonaAuthCustody {
     x: Pick<CustodyExchange, 'runKey' | 'handle' | 'persona'>,
     mintStartedAt: number,
     host: CustodyHost,
-    sibling: SiblingMintEscrow | null,
+    sibling: SiblingMintEscrow,
   ): Promise<void> {
     const shared = personaSessionKeeperKey(x.runKey, x.handle, null)
     this.siblingMintAt.set(shared, mintStartedAt)
@@ -538,11 +538,11 @@ export class PersonaAuthCustody {
   /** Adopt a single-session persona's sibling-minted credential once alive (kind kept for the quiesce tally). */
   private async adoptSiblingEscrow(
     x: Pick<CustodyExchange, 'runKey' | 'handle' | 'persona' | 'personaKey'>,
-    sibling: SiblingMintEscrow | null,
+    sibling: SiblingMintEscrow,
     host: CustodyHost,
   ): Promise<void> {
     const carrier = adoptableCarrier(personaCredentialCarrier(x.persona))
-    if (!carrier || !sibling?.sharedHeaders) return
+    if (!carrier || !sibling.sharedHeaders) return
     const minted = siblingMintedCredential(carrier, { ...sibling.mintedHeaders })
     const liveness = minted && minted !== carrier.current ? await this.gatedLiveness(x, host) : null
     if (!minted || !liveness) return

@@ -6,9 +6,9 @@
 //   useFullExchange(id) → one exchange with headers and body (shared cache)
 //
 // Live updates: one EventSource on /api/runs/:id/events?since=<initialCursor>
-// streams new events after the loader snapshot, while an initial bounded
-// historical backfill hydrates events up to <initialCursor> without triggering
-// DB refresh storms. Incoming live events newer than the loaded snapshot
+// streams new events after the loader snapshot, while a bounded backfill pages
+// back from <initialCursor>, newest events first, without triggering DB refresh
+// storms. Incoming live events newer than the loaded snapshot
 // schedule a 350ms debounced `runData` refresh, and only refresh `runShellData`
 // when a run-status or finding-count-changing event arrives.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -22,13 +22,11 @@ import { operatorErrorCopy } from './format.ts'
 import { Button } from '../ui/button.tsx'
 import { CopyDiagnosticsButton, StatePanel } from '../ui/state-panel.tsx'
 import type { Detail, RunEvent, RunModel, Verdict } from './model.ts'
-import { historyBackfillNotice } from './history-backfill.ts'
+import { historyBackfillNotice, hydrateHistoricalEvents } from './history-backfill.ts'
 import { createReconnectScheduler, GLOBAL_TIMERS, SSE_RECONNECT_BACKOFF } from '../retry-backoff.ts'
-import type { HistoryBackfillOutcome } from './history-backfill.ts'
 import {
   EMPTY_QUARANTINE,
   parseRunEventFrame,
-  parseSseEventsChunk,
   quarantineDiagnostics,
   quarantineHeadline,
   quarantineRunDetail,
@@ -295,99 +293,6 @@ export function mergeRunEvents(
   return sorted
 }
 
-/**
- * Hydrate historical events (`id <= targetCursor`) from the SSE endpoint when a page reloads
- * or opens a finished run whose snapshot cursor is already > 0. Aborts immediately once
- * `targetCursor` is reached (or after a brief idle pause), without triggering any `runData` or
- * `runShellData` refreshes. Resolves with a `HistoryBackfillOutcome` so idle timeouts, failed
- * requests, and window truncation are surfaced instead of being swallowed as a clean history.
- */
-export async function hydrateHistoricalEvents(
-  runId: string,
-  targetCursor: number,
-  opts: {
-    signal: AbortSignal
-    onBatch: (batch: RunEvent[]) => void
-    /** Malformed historical frames (at or before `targetCursor`) that were quarantined. */
-    onQuarantine?: (samples: QuarantineSample[]) => void
-    fetchImpl?: typeof fetch
-    idleMs?: number
-    maxEvents?: number
-  },
-): Promise<HistoryBackfillOutcome> {
-  let delivered = 0
-  let truncated = 0
-  let maxSeenId = 0
-  let timedOut = false
-  const outcome = (status: HistoryBackfillOutcome['status']): HistoryBackfillOutcome =>
-    ({ status, targetCursor, reachedId: maxSeenId, delivered, truncated })
-  if (targetCursor <= 0 || opts.signal.aborted) return outcome(targetCursor <= 0 ? 'complete' : 'cancelled')
-  const fetcher = opts.fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
-  if (!fetcher) return outcome('failed')
-  const maxEvents = opts.maxEvents ?? MAX_CLIENT_RUN_EVENTS
-  const localAbort = new AbortController()
-  const forwardAbort = () => localAbort.abort()
-  opts.signal.addEventListener('abort', forwardAbort, { once: true })
-  let idleTimer: ReturnType<typeof setTimeout> | undefined
-  const idleMs = opts.idleMs ?? 450
-  const armIdle = (ms: number) => {
-    if (idleTimer !== undefined) clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => { timedOut = true; localAbort.abort() }, ms)
-  }
-  // Classify how the stream ended instead of swallowing every abort as success.
-  const settled = (): HistoryBackfillOutcome =>
-    outcome(maxSeenId >= targetCursor ? 'complete' : opts.signal.aborted ? 'cancelled' : timedOut ? 'timeout' : 'failed')
-  try {
-    armIdle(Math.max(idleMs, 2500))
-    const response = await fetcher(`/api/runs/${runId}/events`, {
-      headers: { Accept: 'text/event-stream' },
-      signal: localAbort.signal,
-    })
-    if (!response.ok || !response.body) return outcome('failed')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let carry = ''
-    armIdle(idleMs)
-    while (!localAbort.signal.aborted) {
-      const { value, done } = await reader.read()
-      if (done) break
-      armIdle(idleMs)
-      const parsed = parseSseEventsChunk(carry, decoder.decode(value, { stream: true }))
-      carry = parsed.carry
-      // Frames after the cursor belong to the live stream, which reports them itself.
-      const historicalBad = parsed.quarantined.filter(q => q.eventId === undefined || q.eventId <= targetCursor)
-      if (historicalBad.length) opts.onQuarantine?.(historicalBad)
-      if (parsed.events.length) {
-        const historical: RunEvent[] = []
-        for (const ev of parsed.events) {
-          if (ev.id > maxSeenId) maxSeenId = ev.id
-          if (ev.id <= targetCursor) historical.push(ev)
-        }
-        if (historical.length) {
-          const bounded = maxEvents > 0 && historical.length > maxEvents
-            ? historical.slice(historical.length - maxEvents)
-            : historical
-          truncated += historical.length - bounded.length
-          delivered += bounded.length
-          opts.onBatch(bounded)
-        }
-        if (maxSeenId >= targetCursor) {
-          localAbort.abort()
-          break
-        }
-      }
-    }
-    try { await reader.cancel() } catch { /* stream already released */ }
-    return settled()
-  } catch {
-    // AbortError on target reached / idle timeout / unmount, or a network failure: classified below.
-    return settled()
-  } finally {
-    if (idleTimer !== undefined) clearTimeout(idleTimer)
-    opts.signal.removeEventListener('abort', forwardAbort)
-  }
-}
-
 export function RunDataProvider({ initial, children, onError }: {
   initial: Detail
   children: ReactNode
@@ -550,9 +455,10 @@ export function RunDataProvider({ initial, children, onError }: {
       }, 350)
     }
     if (startCursor > 0) {
-      void hydrateHistoricalEvents(runId, startCursor, {
+      void hydrateHistoricalEvents(startCursor, {
         signal: backfillAbort.signal,
         maxEvents: MAX_CLIENT_RUN_EVENTS,
+        readPage: (page, signal) => readRunEventsPage({ data: { runId, ...page }, signal }),
         onBatch: batch => {
           if (disposed) return
           setEvents(prev => mergeRunEvents(prev, batch, eventWindowCapRef.current))

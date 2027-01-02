@@ -10,6 +10,7 @@ import type { z } from 'zod'
 import { legacyLabSeedCommandMigration, shortText } from '../../domain.ts'
 import type { importProjectSpec, LabConfig } from '../../domain.ts'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
+import { isContainer, jsonText, walkJson } from '../core/json/json-walk.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActivity } from '../run-status.ts'
 import * as tables from './schema.ts'
@@ -25,13 +26,28 @@ import {
 
 const YAML_SPEC_PATH_KEY_LINE_RE = /^(\s*["']?\/[A-Za-z0-9_/{}:.#-]+["']?\s*:)([\s\S]*)$/
 
-function redactJsonSpecValues(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return redact(value)
-  if (depth >= 64 || value === null || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map(item => redactJsonSpecValues(item, depth + 1))
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, redactJsonSpecValues(entry, depth + 1)]),
-  )
+/** Redacts every string value of a freshly parsed spec in place, at any depth; keys stay as they are. */
+function redactJsonSpecValues(document: object): void {
+  walkJson(document, document, (key, value, around) => {
+    if (isContainer(value)) return value
+    // `JSON.parse` made `key` an own property, so this also writes a field named `__proto__` as plain data.
+    if (typeof value === 'string') (around as Record<string, unknown>)[key] = redact(value)
+    return null
+  })
+}
+
+/**
+ * A spec that came with line breaks is indented. Indentation grows with the square of the depth and `JSON.stringify` calls
+ * itself once per level, so a spec nested too deep for it is written on one line: the same document, without the layout.
+ */
+function jsonSpecText(document: object, isMultiline: boolean): string {
+  if (!isMultiline) return jsonText(document)
+  try {
+    return JSON.stringify(document, null, 2)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return jsonText(document)
+  }
 }
 
 function redactNonJsonSpecContent(content: string): string {
@@ -98,16 +114,14 @@ export function redactProjectSpecContent(content: string): string {
   const trimmed = content.trimStart()
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     let parsed: unknown
-    let validJson = false
     try {
       parsed = JSON.parse(content)
-      validJson = true
     } catch {
-      validJson = false
+      return redactNonJsonSpecContent(content)
     }
-    if (validJson) {
-      const sanitized = redactJsonSpecValues(parsed)
-      return content.includes('\n') ? JSON.stringify(sanitized, null, 2) : JSON.stringify(sanitized)
+    if (isContainer(parsed)) {
+      redactJsonSpecValues(parsed)
+      return jsonSpecText(parsed, content.includes('\n'))
     }
   }
   return redactNonJsonSpecContent(content)

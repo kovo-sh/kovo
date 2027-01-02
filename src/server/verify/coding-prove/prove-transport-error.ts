@@ -53,7 +53,10 @@ export const noAnswer = (message: string, reasonCode: string): NoAnswer => ({
 export const noAnswerError = (n: NoAnswer): ProveHttpTransportError =>
   new ProveHttpTransportError(n.message, n.reasonCode, n.retryAfterMs, n.circuit)
 
-/** A {@link NoAnswer}, thrown INTO the script as a catchable error. */
+/**
+ * A {@link NoAnswer}, thrown INTO the script as a catchable error. Its class is read only where a throw ends: what the
+ * script let escape, and a host settlement or standalone host send that a leg without an answer ended.
+ */
 export class ProveHttpTransportError extends Error {
   readonly reasonCode: string
   /**

@@ -81,14 +81,66 @@ const custodiedPersonaOf = (
 ): CodingProvePersonaInfo | undefined =>
   personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona))
 
+/** The claim a third-tenant peer is picked against: its two tenants and the prober whose declared rank bounds the peer. */
+export interface ThirdTenantPeerClaim {
+  readonly ownerTenant: string
+  readonly proberTenant: string
+  readonly prober: string
+}
+
 /**
- * The third-tenant peer: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`, never a
- * `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide authority,
- * never an outsider), and never one whose declared rank sits strictly BELOW the prober's declared rank (its denial may
- * be a role gate, never a tenancy boundary; an undeclared side never orders the pair). Among those, one whose
- * host-custodied role EQUALS the prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the
- * control varies), then lexicographically first. Role values are compared for equality / declared rank only, never
- * classified by name.
+ * Whether `id` is an outsider of the claim: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`,
+ * never a `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide
+ * authority, never an outsider).
+ */
+function isThirdTenantOutsider(
+  personaMap: PeerCustodyMap,
+  { ownerTenant, proberTenant }: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  const tenant = liveTenantOf(personaMap, id)
+  const info = custodiedPersonaOf(personaMap, id)
+  if (tenant === null || info === undefined) return false
+  if (tenant === ownerTenant || tenant === proberTenant) return false
+  return personaCustodyOf(info) !== 'recon_only' && !holdsPlatformScope(info)
+}
+
+/**
+ * Whether the host may pick `id` as the claim's peer: an outsider (`isThirdTenantOutsider`) whose declared rank is not
+ * strictly BELOW the prober's (its denial may be a role gate; an undeclared side never orders the pair).
+ */
+function isThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  claim: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  if (!isThirdTenantOutsider(personaMap, claim, id)) return false
+  const [info, proberInfo] = [id, claim.prober].map(p => custodiedPersonaOf(personaMap, p))
+  const rank = info === undefined ? null : declaredPersonaRank(info)
+  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
+  return proberRank === null || rank === null || rank >= proberRank
+}
+
+/**
+ * Whether a denial the script recorded as `id` may be cited: `id` is a peer the host could pick itself. A platform-scope
+ * prober outranks every outsider, so no rank can qualify one: its recorded outsider denial still reaches the kernel,
+ * which names the real veto (the prober's own instance-wide grant). The host never sends a replay for such a prober.
+ */
+export function isCitableThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  claim: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  const prober = custodiedPersonaOf(personaMap, claim.prober)
+  return prober !== undefined && holdsPlatformScope(prober)
+    ? isThirdTenantOutsider(personaMap, claim, id)
+    : isThirdTenantPeer(personaMap, claim, id)
+}
+
+/**
+ * The third-tenant peer: among the eligible personas (`isThirdTenantPeer`), one whose host-custodied role EQUALS the
+ * prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the control varies), then
+ * lexicographically first. Role values are compared for equality / declared rank only, never classified by name.
  */
 export function thirdTenantPeerOf(
   personaMap: PeerCustodyMap,
@@ -96,21 +148,11 @@ export function thirdTenantPeerOf(
   proberTenant: string,
   prober: string,
 ): string | null {
-  const proberInfo = custodiedPersonaOf(personaMap, prober)
-  const proberRole = proberInfo?.role ?? null
-  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
-  const admits = (id: string): boolean => {
-    const tenant = liveTenantOf(personaMap, id)
-    const info = custodiedPersonaOf(personaMap, id)
-    if (tenant === null || info === undefined) return false
-    if (tenant === ownerTenant || tenant === proberTenant) return false
-    if (personaCustodyOf(info) === 'recon_only' || holdsPlatformScope(info)) return false
-    const rank = declaredPersonaRank(info)
-    return proberRank === null || rank === null || rank >= proberRank
-  }
+  const proberRole = custodiedPersonaOf(personaMap, prober)?.role ?? null
+  const claim: ThirdTenantPeerClaim = { ownerTenant, proberTenant, prober }
   const equalRank = (id: string): number =>
     proberRole !== null && custodiedPersonaOf(personaMap, id)?.role === proberRole ? 0 : 1
-  const peers = [...personaMap.keys()].filter(admits).sort()
+  const peers = [...personaMap.keys()].filter(id => isThirdTenantPeer(personaMap, claim, id)).sort()
   return peers.sort((a, b) => equalRank(a) - equalRank(b))[0] ?? null
 }
 

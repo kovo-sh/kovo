@@ -362,7 +362,7 @@ export async function runDagDispatch(opts, host) {
     const promoteOwn = async landed => {
       if (!ownTarget || !nodeOpts.promoteMain) return landed
       // promoteTargetToMain relays a red node's code unchanged; a changed code is the promotion's own outcome
-      const exit = await host.nodeTarget.promote(nodeOpts, landed.exit)
+      const exit = await host.nodeTarget.promote(nodeOpts, landed.exit, abort)
       return exit === landed.exit ? landed : { exit, detail: 'promote-main-unsettled' }
     }
     ;({ exit: exitCode, detail } = await promoteOwn({ exit: exitCode, detail }))

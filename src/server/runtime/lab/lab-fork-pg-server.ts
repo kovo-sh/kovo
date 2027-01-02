@@ -81,6 +81,14 @@ const S0_DUMP_TARGET = '/kovo-pg-s0.sql'
 const S0_HBA_TARGET = '/kovo-pg-hba.conf'
 
 /**
+ * The dump's one encoding. Left alone, `pg_dumpall` writes each database in its own encoding, and the engine runner
+ * decodes the whole output as UTF-8, so every other byte would be lost. The live server converts instead, and fails the
+ * dump on a byte it cannot convert (`SQL_ASCII`). By environment, which `pg_dumpall` hands to each `pg_dump`: its
+ * `--encoding` flag does not exist before PostgreSQL 11.
+ */
+const DUMP_ENCODING = ['--env', 'PGCLIENTENCODING=UTF8']
+
+/**
  * The init container's script (paths, port, the live flags and the bootstrap role ride `--env`, never spliced into the script):
  * `initdb` as the live bootstrap role (so the dump's `GRANTED BY` grantors hold the same implicit ADMIN they hold live)
  * with local `trust` on a `/tmp` socket only and no TCP listener, restore, then install the live `pg_hba.conf`.
@@ -231,7 +239,8 @@ async function stagePgS0(
   const epilogue = s0EpilogueSql(spec, input.identities)
   const noRolePasswords = spec.rolePasswords.kind === 'attested_identities'
   const argv = [
-    ...['exec', ...passwordEnv(live.auth, 'PGPASSWORD'), live.container, 'pg_dumpall'],
+    ...['exec', ...DUMP_ENCODING, ...passwordEnv(live.auth, 'PGPASSWORD')],
+    ...[live.container, 'pg_dumpall'],
     ...(noRolePasswords ? ['--no-role-passwords'] : []),
     ...['--no-password', `--username=${live.user}`, `--database=${live.database}`],
   ]

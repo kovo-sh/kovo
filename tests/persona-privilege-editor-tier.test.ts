@@ -121,6 +121,7 @@ describe('core role ladder: editor is a privileged mid tier', () => {
       founder: 'owner',
     }
     const port = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [
@@ -136,6 +137,7 @@ describe('core role ladder: editor is a privileged mid tier', () => {
     assert.equal(port.outranks('principal', 'teacher', TENANT), true)
     assert.equal(port.outranks('founder', 'teacher', TENANT), true)
     const inverted = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [witness('teacher', 'principal', '/api/d')],

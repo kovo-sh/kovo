@@ -2,12 +2,13 @@
  * Total, fail-closed Compose service lowering into `LabServiceSpec` for `LabRunner` stacks.
  *
  * Admitted: image / repo-root build (no args / target), command / entrypoint, `expose`, environment, `depends_on`,
- * network aliases, a non-root `user`, healthchecks, stack-private named volumes (each a fresh per-run labelled
- * volume), and `mem_limit` / `deploy.resources.limits.{memory,cpus,pids}` (clamped to registered ceilings at launch).
- * Every other directive the lab cannot honour (`ports` host publishes, binds, tmpfs, other `deploy` keys, `profiles`,
- * `env_file`, forbidden security keys) is rejected with an explicit reason; nothing is silently dropped.
+ * network aliases (and `container_name` as one), a non-root `user`, `working_dir`, `hostname`, `init`, healthchecks,
+ * stack-private named volumes (each a fresh per-run labelled volume), and `mem_limit` / `cpus` / `pids_limit` /
+ * `deploy.resources.limits.{memory,cpus,pids}` (clamped to registered ceilings at launch).
+ * {@link SERVICE_KEY_HANDLING} names what happens to every key the parser admits: lowered, decided by the lab itself,
+ * or rejected with an explicit reason; nothing is silently dropped.
  */
-import type { ComposeServiceSource } from '../../compose-parse.ts'
+import type { ComposeServiceKey, ComposeServiceSource } from '../../compose-parse.ts'
 import { classifyDeclaredContainerUser } from './lab-container-user.ts'
 import {
   isForbiddenComposeKey,
@@ -17,6 +18,7 @@ import {
   assertSafeLabNamedVolumeMount,
   composeHealthcheckToSpec,
   deriveHealthPathFromHealthcheck,
+  lowerProcessSettings,
   validateEnvMap,
 } from './lab-proxy-spec.ts'
 import type { LabConfig, LabNamedVolumeMount, LabServiceSpec } from './lab-proxy-spec.ts'
@@ -25,6 +27,82 @@ function rejectDirective(service: string, directive: string, reason: string): ne
   throw new Error(
     `Unsupported compose service directive "${directive}" rejected on lab service "${service}": ${reason}.`,
   )
+}
+
+/**
+ * `lowered`: reaches the `LabServiceSpec`, or its own lowering refuses it. `forbidden`: {@link rejectForbiddenKeys}.
+ * `lab_owned`: the lab decides it for every container, whatever the file says: lifecycle (`restart`,
+ * `stop_grace_period`), `labels`, `logging`, `cap_drop` (always ALL) and `read_only` (on, except for database images).
+ */
+type ServiceKeyHandling = 'lowered' | 'forbidden' | 'lab_owned' | { readonly reject: string }
+
+const LAB_RESOLVER = { reject: 'the lab runs its own resolver on an isolated network' } as const
+const NO_TERMINAL = { reject: 'lab containers run without a terminal or an open stdin' } as const
+
+const SERVICE_KEY_HANDLING: Readonly<Record<ComposeServiceKey, ServiceKeyHandling>> = {
+  image: 'lowered',
+  build: 'lowered',
+  command: 'lowered',
+  entrypoint: 'lowered',
+  environment: 'lowered',
+  expose: 'lowered',
+  depends_on: 'lowered',
+  volumes: 'lowered',
+  healthcheck: 'lowered',
+  networks: 'lowered',
+  container_name: 'lowered',
+  hostname: 'lowered',
+  user: 'lowered',
+  working_dir: 'lowered',
+  init: 'lowered',
+  mem_limit: 'lowered',
+  cpus: 'lowered',
+  pids_limit: 'lowered',
+  deploy: 'lowered',
+  ports: 'forbidden',
+  network_mode: 'forbidden',
+  cap_add: 'forbidden',
+  devices: 'forbidden',
+  privileged: 'forbidden',
+  pid: 'forbidden',
+  ipc: 'forbidden',
+  uts: 'forbidden',
+  userns_mode: 'forbidden',
+  security_opt: 'forbidden',
+  sysctls: 'forbidden',
+  extra_hosts: 'forbidden',
+  restart: 'lab_owned',
+  stop_grace_period: 'lab_owned',
+  labels: 'lab_owned',
+  logging: 'lab_owned',
+  cap_drop: 'lab_owned',
+  read_only: 'lab_owned',
+  profiles: { reject: 'profiles are not selected by the lab' },
+  env_file: { reject: 'pass environment values explicitly' },
+  tmpfs: { reject: 'tmpfs overlays; DB data dirs are provisioned automatically' },
+  secrets: { reject: 'secrets are not supported; pass values through environment' },
+  configs: { reject: 'configs are not supported; pass values through environment' },
+  shm_size: { reject: 'lab containers keep the engine default /dev/shm size' },
+  platform: { reject: 'the lab runs the image for the platform of its engine' },
+  tty: NO_TERMINAL,
+  stdin_open: NO_TERMINAL,
+  ulimits: { reject: 'lab containers keep the engine default ulimits' },
+  oom_score_adj: { reject: 'the lab does not tune the OOM killer' },
+  memswap_limit: { reject: 'lab containers get no swap beyond their memory limit' },
+  dns: LAB_RESOLVER,
+  dns_search: LAB_RESOLVER,
+  domainname: LAB_RESOLVER,
+  mac_address: { reject: 'the engine assigns the address' },
+}
+
+/** Reject every directive the lab cannot honour; `null` and `false` declare nothing beyond the default. */
+function rejectUnhonouredKeys({ name, config }: ComposeServiceSource): void {
+  for (const [key, handling] of Object.entries(SERVICE_KEY_HANDLING)) {
+    const value = config[key]
+    if (typeof handling === 'string' || value === undefined || value === null || value === false)
+      continue
+    rejectDirective(name, key, handling.reject)
+  }
 }
 
 /** Legacy (detached) build gate: repo-root context only, no args / target, jail-free dockerfile path check. */
@@ -49,13 +127,6 @@ function rejectForbiddenKeys(source: ComposeServiceSource): void {
   for (const key of Object.keys(config)) {
     if (key.startsWith('x-')) continue
     const lower = key.toLowerCase()
-    if (lower === 'secrets' || lower === 'configs') {
-      rejectDirective(
-        name,
-        key,
-        `${lower} are not supported; pass values through environment or env_file`,
-      )
-    }
     if (lower === 'ports' || !isForbiddenComposeKey(lower)) continue
     const value = config[key]
     const isEmptyList = Array.isArray(value) && value.length === 0
@@ -93,13 +164,7 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
   }
 
   const limits = lowerResourceLimits(name, config)
-  if (config.profiles !== undefined)
-    rejectDirective(name, 'profiles', 'profiles are not selected by the lab')
-  if (config.env_file !== undefined)
-    rejectDirective(name, 'env_file', 'pass environment values explicitly')
-  if (config.tmpfs !== undefined) {
-    rejectDirective(name, 'tmpfs', 'tmpfs overlays; DB data dirs are provisioned automatically')
-  }
+  rejectUnhonouredKeys(source)
 
   const namedVolumes = lowerStackPrivateVolumes(source)
   checkDetachedBuild(source)
@@ -132,6 +197,7 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
 
   const healthcheck = composeHealthcheckToSpec(normalized.healthcheck)
   const healthPath = deriveHealthPathFromHealthcheck(healthcheck)
+  const networkAliases = lowerNetworkAliases(source)
   return {
     name,
     ...(image !== undefined ? { image } : {}),
@@ -143,11 +209,29 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
     ...(healthcheck !== undefined ? { healthcheck } : {}),
     ...(env !== undefined ? { env } : {}),
     ...(normalized.dependsOn.length > 0 ? { dependsOn: normalized.dependsOn } : {}),
-    ...(normalized.networkAliases.length > 0 ? { networkAliases: normalized.networkAliases } : {}),
+    ...(networkAliases.length > 0 ? { networkAliases } : {}),
     ...(user !== undefined ? { user } : {}),
     ...(namedVolumes.length > 0 ? { namedVolumes } : {}),
+    ...lowerProcessSettings(name, {
+      workingDir: normalized.workingDir,
+      hostname: config.hostname,
+      init: config.init,
+    }),
     ...limits,
   }
+}
+
+/** Network aliases plus `container_name`, which Compose's DNS answers too; the lab names the container itself. */
+function lowerNetworkAliases({ name, config, normalized }: ComposeServiceSource): string[] {
+  const containerName = config.container_name
+  if (containerName === undefined || containerName === null) return normalized.networkAliases
+  if (typeof containerName !== 'string' || !SAFE_SERVICE_NAME.test(containerName))
+    rejectDirective(
+      name,
+      'container_name',
+      `the lab answers it as a network alias, which must match ${SAFE_SERVICE_NAME.source}`,
+    )
+  return [...new Set([...normalized.networkAliases, containerName])]
 }
 
 /**
@@ -176,13 +260,32 @@ function lowerMemoryValue(service: string, directive: string, value: unknown): s
   return `${mb}m`
 }
 
+function lowerCpusValue(service: string, directive: string, value: unknown): string {
+  const cpus = typeof value === 'string' || typeof value === 'number' ? Number(value) : Number.NaN
+  if (!Number.isFinite(cpus) || cpus <= 0)
+    rejectDirective(service, directive, `invalid cpus ${JSON.stringify(value)}`)
+  return String(cpus)
+}
+
+/** A positive whole PIDs limit (a string one comes from `${VAR}`); `-1` (unlimited) is never given to a lab container. */
+function lowerPidsValue(service: string, directive: string, value: unknown): number {
+  const pids = typeof value === 'string' || typeof value === 'number' ? Number(value) : Number.NaN
+  if (!Number.isSafeInteger(pids) || pids <= 0)
+    rejectDirective(
+      service,
+      directive,
+      `not a positive integer pids limit: ${JSON.stringify(value)}`,
+    )
+  return pids
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * Lowers compose `mem_limit` and `deploy.resources.limits.{memory,cpus,pids}` onto the lab's `memoryLimit` / `cpus` /
- * `pidsLimit` (launch clamps them to the registered container ceilings). Every other `deploy` key fails closed, as does
- * a `mem_limit` that disagrees with `deploy.resources.limits.memory`.
+ * Lowers compose `mem_limit` / `cpus` / `pids_limit` and `deploy.resources.limits.{memory,cpus,pids}` onto the lab's
+ * `memoryLimit` / `cpus` / `pidsLimit` (launch clamps them to the registered container ceilings). Every other `deploy`
+ * key fails closed, as does a service-level limit that disagrees with its `deploy.resources.limits` twin.
  */
 function lowerResourceLimits(
   name: string,
@@ -192,6 +295,10 @@ function lowerResourceLimits(
   const memLimit = config.mem_limit
   if (memLimit !== undefined && memLimit !== null)
     out.memoryLimit = lowerMemoryValue(name, 'mem_limit', memLimit)
+  if (config.cpus !== undefined && config.cpus !== null)
+    out.cpus = lowerCpusValue(name, 'cpus', config.cpus)
+  if (config.pids_limit !== undefined && config.pids_limit !== null)
+    out.pidsLimit = lowerPidsValue(name, 'pids_limit', config.pids_limit)
   const deploy: unknown = config.deploy
   if (deploy === undefined || deploy === null) return out
   const only = (value: unknown, key: string, path: string): Record<string, unknown> => {
@@ -212,24 +319,18 @@ function lowerResourceLimits(
       if (out.memoryLimit !== undefined && out.memoryLimit !== memoryLimit)
         rejectDirective(name, path, `conflicts with mem_limit ${out.memoryLimit}`)
       out.memoryLimit = memoryLimit
-    } else if (key === 'cpus' && (typeof value === 'string' || typeof value === 'number')) {
-      const cpus = Number(value)
-      if (!Number.isFinite(cpus) || cpus <= 0)
-        rejectDirective(name, path, `invalid cpus ${JSON.stringify(value)}`)
-      out.cpus = String(cpus)
-    } else if (
-      key === 'pids' &&
-      typeof value === 'number' &&
-      Number.isSafeInteger(value) &&
-      value > 0
-    ) {
-      out.pidsLimit = value
+    } else if (key === 'cpus') {
+      const cpus = lowerCpusValue(name, path, value)
+      if (out.cpus !== undefined && out.cpus !== cpus)
+        rejectDirective(name, path, `conflicts with cpus ${out.cpus}`)
+      out.cpus = cpus
+    } else if (key === 'pids') {
+      const pidsLimit = lowerPidsValue(name, path, value)
+      if (out.pidsLimit !== undefined && out.pidsLimit !== pidsLimit)
+        rejectDirective(name, path, `conflicts with pids_limit ${out.pidsLimit}`)
+      out.pidsLimit = pidsLimit
     } else {
-      rejectDirective(
-        name,
-        path,
-        'only memory, cpus, and a positive integer pids limit are honoured',
-      )
+      rejectDirective(name, path, 'only memory, cpus and pids limits are honoured')
     }
   }
   return out

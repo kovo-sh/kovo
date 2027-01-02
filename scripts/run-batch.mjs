@@ -120,6 +120,19 @@ export function runBatch(opts, deps = {}) {
 
   return new Promise((resolveBatch) => {
     let finished = false
+    /** Stop one running job: SIGTERM, the same rescue / checkpoint grace as a job timeout, then SIGKILL. */
+    const stopJob = async (j) => {
+      j.killing = true
+      if (!j.timedOut) killGroup(j, 'SIGTERM') // a timed-out job has it already: a second one aborts remote-exec's rescue
+      let timer
+      const expired = new Promise((r) => (timer = setTimeout(r, timeoutKillGraceMs(j, killGraceMs), true)))
+      if (await Promise.race([j.closed, expired])) killGroup(j, 'SIGKILL')
+      clearTimeout(timer)
+      ledger?.remove(j)
+      j.state = 'killed'
+      j.endedAt ??= Date.now()
+      j.last = statusLine(readTail(j.logPath)) || j.last
+    }
     const finish = async (reason) => {
       if (finished) return
       finished = true
@@ -130,23 +143,12 @@ export function runBatch(opts, deps = {}) {
       for (const j of jobs) clearJobTimers(j)
       cancelWait?.()
       const running = jobs.filter((j) => j.state === 'running')
-      if (running.length > 0) {
-        for (const j of running) {
-          j.killing = true
-          killGroup(j, 'SIGTERM')
-        }
-        await Promise.race([
-          Promise.all(running.map((j) => j.closed)),
-          new Promise((r) => setTimeout(r, killGraceMs).unref?.()),
-        ])
-        for (const j of running) {
-          if (j.state === 'running') killGroup(j, 'SIGKILL')
-          ledger?.remove(j)
-          j.state = 'killed'
-          j.endedAt ??= Date.now()
-          j.last = statusLine(readTail(j.logPath)) || j.last
-        }
+      const graceMs = Math.max(0, ...running.map((j) => timeoutKillGraceMs(j, killGraceMs)))
+      if (graceMs > killGraceMs) {
+        const names = running.map((j) => j.name).join(',')
+        stderr.write(`[run-batch] ${reason}: waiting up to ${Math.round(graceMs / 1000)}s for running jobs to save work: ${names}\n`)
       }
+      await Promise.all(running.map(stopJob))
       failover.close(reason === 'SIGINT' ? 130 : 143) // killed relaunches never keep a `running` row
       if (hooks.size > 0) {
         // Signals only get a short grace for in-flight hooks; a normal end waits up to HOOK_DRAIN_MS.

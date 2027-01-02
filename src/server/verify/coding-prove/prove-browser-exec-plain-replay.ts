@@ -7,16 +7,19 @@
  *
  * The render is the round's clean twin whatever it shows. One that called the binding goes to the kernel, which rejects
  * the pair; one that did not settle, loaded another document or ended on another client route is withheld. A payload in
- * the document's own path is never replayed: the plain path is another page to the kernel (`clean_twin_not_same_page`).
+ * the document's own path is replayed only where it stands in one path segment alone and the served document is whole
+ * without it: the kernel takes the plain path for the same page only when the server sent the same document for both.
  */
 import {
   CLEAN_TWIN_TAG,
   type InertControlBrowser,
+  landsOn,
   observedVisitOf,
   pageOf,
   plainHrefOf,
   samePage,
   sweptRecordOf,
+  wirePageOf,
 } from './prove-browser-exec-twin-controls.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import type { SweptRender } from './prove-browser-render-sweep.ts'
@@ -51,6 +54,12 @@ function servedInputOf(
   return carriesBodyTruncatedMark(fact.responseHeaders) ? 'unread' : 'absent'
 }
 
+/** `nonce` stands in one path segment of `url`, and nowhere else the server sees. */
+function soleInputSegment(url: URL, nonce: string): boolean {
+  const holding = url.pathname.split('/').filter(segment => segment.includes(nonce))
+  return holding.length === 1 && !url.search.includes(nonce)
+}
+
 /** A client-side router's route in the fragment: what stands before its own query. */
 const fragmentRouteOf = (url: string): string => new URL(url).hash.split('?', 1)[0] ?? ''
 
@@ -77,18 +86,22 @@ export async function plainReplayTwinOf(
   const { attestationNonce: nonce, committedUrls, priorExchangeCount } = probe
   const count = (outcome: string) =>
     browser.emitCounter(`coding_prove.browser_exec.plain_replay.${outcome}`)
-  if (!clientRouted(control, committedUrls[0], nonce)) {
+  const document = new URL(probe.documentLoad?.finalUrl ?? committedUrls[0])
+  const inPath = document.pathname.includes(nonce)
+  if (inPath || !clientRouted(control, committedUrls[0], nonce)) {
     const served = servedInputOf(probe, browser.log)
     if (served === 'present') count('unrun.server_rendered_input')
     if (served !== 'absent') return null
   }
-  if (new URL(probe.documentLoad?.finalUrl ?? committedUrls[0]).pathname.includes(nonce)) {
+  if (inPath && !soleInputSegment(document, nonce)) {
     count('unrun.input_in_document_path')
     return null
   }
   const url = plainHrefOf(committedUrls[0], nonce)
-  // Nothing stands in for the nonce in a landing URL here, so none is read back: the document must be the probe's own.
-  const visit = await observedVisitOf(probe, url, nonce, nonce, priorExchangeCount, browser)
+  // The document must be the probe's own, its path read with the input made plain too.
+  const page = inPath ? pageOf(plainHrefOf(document.href, nonce)) : wirePageOf(probe)
+  const onPage = landsOn(page)
+  const visit = await observedVisitOf(probe, url, nonce, onPage, priorExchangeCount, browser)
   if (visit.kind === 'unrun') {
     count(`unrun.${visit.reason}`)
     return null

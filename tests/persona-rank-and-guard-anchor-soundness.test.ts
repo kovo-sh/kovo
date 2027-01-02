@@ -101,6 +101,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
       memberExchange: { persona: m },
     })
     const port = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [
@@ -119,6 +120,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     assert.equal(port.outranks('aud', 'superadmin_bob', 'other'), false, 'witness is tenant-scoped')
     assert.equal(port.outranks('boss', 'boss', 't'), false)
     const declaredOnly = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [],

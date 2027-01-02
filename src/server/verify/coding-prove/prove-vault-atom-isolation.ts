@@ -11,6 +11,7 @@
  *  - {@link proveOnOneVaultAtom}: runs the candidates as fresh 2-round proofs (fresh logins); the first confirmation
  *    stands, else round 1's own rejection does.
  */
+import { isErr } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { AttestedWireAtom } from '../../core/ports/arm-identity-port.ts'
 import type {
@@ -25,7 +26,7 @@ import { postVerdictSubRound } from './choreography/spine.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { causalRoleReceipts } from './prove-exchange-views.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
+import { sendExchange } from './prove-host-dispatch.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { DecisiveSlot } from './prove-host-gap.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -39,7 +40,6 @@ import type {
   VaultAtomRead,
 } from './prove-round-state.ts'
 import { sameTarget } from './prove-sealed-round-facts.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
 
 const FSI = 'forced_session_invalidation'
 const BYSTANDER_READ_UNPROVEN = `${FSI}_bystander_read_unproven`
@@ -108,19 +108,17 @@ async function replayAlone(
 ): Promise<number | null> {
   const sub = postVerdictSubRound(state, name => core.onCounter?.(name))
   sub.vaultAtomReads = lone
-  try {
-    const sent = await dispatchExchange(core, sub, src.actorPersona, {
-      ...{ method: src.method, url: src.rawRequestUrl, body: src.rawRequestBody },
-      headers: alignProbeNegotiation(core, src.rawRequestHeaders, src),
-      ...replayProveWireBody(src),
-    })
-    const [only, ...others] = wireAtomsOf(core, sent)
-    return only && others.length === 0 && inSlot(only, lone.atom) ? sent.status : null
-  } catch (err) {
-    if (!(err instanceof ProveHttpTransportError)) throw err
-    core.onCounter?.(`${COUNTER}.replay_failed.${err.reasonCode}`)
+  const sent = await sendExchange(core, sub, src.actorPersona, {
+    ...{ method: src.method, url: src.rawRequestUrl, body: src.rawRequestBody },
+    headers: alignProbeNegotiation(core, src.rawRequestHeaders, src),
+    ...replayProveWireBody(src),
+  })
+  if (isErr(sent)) {
+    core.onCounter?.(`${COUNTER}.replay_failed.${sent.error.reasonCode}`)
     return null
   }
+  const [only, ...others] = wireAtomsOf(core, sent.value)
+  return only && others.length === 0 && inSlot(only, lone.atom) ? sent.value.status : null
 }
 
 /**
