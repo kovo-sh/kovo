@@ -49,7 +49,8 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_auditor', 'child_prover']
+const KINDS: readonly SwarmSessionKind[] = ['root', 'root_solo', 'child_auditor', 'child_prover']
+const ROOT_KINDS: readonly SwarmSessionKind[] = ['root', 'root_solo']
 
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: ['https://app-a.test'],
@@ -91,7 +92,7 @@ describe('KV-shared static head, one-line opening tail', () => {
       assert.ok(opening.indexOf('Your area:') < opening.indexOf(tail), kind)
       assert.equal(tail.includes('\n'), false, kind)
       // The Root tail carries the conditional spawn-or-solo opening; the token pin covers its exact size.
-      if (kind !== 'root')
+      if (!ROOT_KINDS.includes(kind))
         assert.ok(
           estimatePromptTokens(tail) < 40,
           `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
@@ -113,7 +114,8 @@ describe('KV-shared static head, one-line opening tail', () => {
     for (const kind of ['child_auditor', 'child_prover'] as const) {
       assert.ok(headOf(kind).includes('kovo-board fact'), kind)
     }
-    assert.ok(headOf('root').includes(renderRootProgressLegend()))
+    for (const kind of ROOT_KINDS)
+      assert.ok(headOf(kind).includes(renderRootProgressLegend()), kind)
   })
 
   test('the session prompt token pins hold (in process and through the real script)', async t => {

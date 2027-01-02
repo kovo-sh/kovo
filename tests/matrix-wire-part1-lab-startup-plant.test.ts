@@ -307,7 +307,7 @@ describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host plant
       ],
     )
     const { summaries, prove } = await seamPersonas(t, enriched)
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const prompt = buildWorkerSystemPrompt(
         {
           allowedOrigins: [ORIGIN],
