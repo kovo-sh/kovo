@@ -12,17 +12,10 @@
  * own confirmation kernel, no live role-denial ledger (RBAC settles on the persisted role premise), and releases
  * each round's jars and egress judge at round end.
  */
-import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
-import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
-import { hostCookieCustodyBrokerFields } from '../boundary/transport/broker-host-cookie-custody.ts'
-import { brokerBodyFields } from '../boundary/transport/broker-wire-body.ts'
-import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
-import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Store } from '../store.ts'
-import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../verify/coding-prove/persona-aliases.ts'
 import {
   checkPersistedProveArtifactVersion,
   type ArtifactVersionCheck,
@@ -40,6 +33,7 @@ import {
 } from '../verify/coding-prove/retest-prove-script.ts'
 import { RETEST_WIRE_BODY_RECORDED, sendBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
 import { provePersonasOfGrant, retestFactLogOf } from '../verify/replay/replay-prove-retest.ts'
+import { retestBrokerRequest } from '../verify/replay/retest-broker-request.ts'
 
 /** A finding's stored prove artifact: `absent` when it was confirmed without one, else current or retired. */
 export type Gate6StoredProveArtifact =
@@ -74,52 +68,26 @@ export function loadGate6ProveArtifact(
 function brokerProveSend(
   broker: RequestBroker,
   grant: Grant,
-  scope: { runId: string; assignmentId?: string },
+  scope: { runId: string; assignmentId: string | undefined },
   factLog: HostFactLog,
   tenantOf: (persona: string) => string | null,
   onCounter: ((name: string) => void) | undefined,
 ): RetestProveScriptDeps['send'] {
   let seq = 0
-  const send = async (
-    persona: string,
-    req: RuntimeHttpRequest,
-    signal: AbortSignal,
-  ): Promise<RuntimeHttpResponse> => {
-    const url = new URL(req.url)
-    const anonymous = canonicalPersonaId(persona) === ANONYMOUS_PERSONA
-    const brokerReq: BrokerHttpRequest = {
-      origin: url.origin,
-      method: req.method.toUpperCase() as HttpMethod,
-      pathAndQuery: `${url.pathname}${url.search}`,
-      ...(req.headers ? { headers: { ...req.headers } } : {}),
-      ...brokerBodyFields(req),
-      ...(anonymous ? {} : { persona }),
-      ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
-      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
-      ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
-      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
-      ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
-      ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
-      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
-      runId: scope.runId,
-      ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
-      followRedirects: false,
-      hopCustody: 'host_choreography',
-      egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
-    }
+  return async (persona, req, signal) => {
+    const brokerRequest = retestBrokerRequest(persona, req, { ...scope, grant })
     return sendBrokerProveHop({
       factLog,
-      brokerRequest: brokerReq,
+      brokerRequest,
       scriptRequest: req,
       grant,
-      actorTenant: anonymous ? null : tenantOf(persona),
+      actorTenant: brokerRequest.persona === undefined ? null : tenantOf(persona),
       execute: armed => broker.executeHttp(armed, grant, signal),
       exchangeIdOf: () => `${scope.runId}:g6:x${++seq}`,
       onRecordedUnadmitted: () => onCounter?.(GATE6_DISPATCH_UNADMITTED_COUNTER),
       onWireBodyRecorded: () => onCounter?.(RETEST_WIRE_BODY_RECORDED),
     })
   }
-  return send
 }
 
 /** A Gate-6 retest fact closed a dispatch the origin quiesce barrier never admitted (send-time mark kept). */
@@ -139,10 +107,7 @@ export function gate6ProveRetestDeps(input: {
   const personas = provePersonasOfGrant(input.grant)
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
   const factLog = retestFactLogOf(input.grant)
-  const scope = {
-    runId: input.runId,
-    ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
-  }
+  const scope = { runId: input.runId, assignmentId: input.assignmentId }
   const tenantOf = (p: string) => tenants.get(p) ?? null
   const recording = bindRecordedEvidence(
     factLog,
