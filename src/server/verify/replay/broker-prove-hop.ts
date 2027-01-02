@@ -56,7 +56,10 @@ import {
   type LiveExchangeWallClock,
   liveExchangeWallClock,
 } from '../coding-prove/oob/custody-snapshot.ts'
-import { originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
+import {
+  originDispatchLedgerOf,
+  type RunHostOrder,
+} from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import { attestBinaryUpload } from '../coding-prove/support/binary-upload-attestation.ts'
 import {
@@ -99,6 +102,7 @@ interface BrokerProveHop {
   readonly grant: Pick<Grant, 'personas' | 'secrets'>
   readonly actorTenant: string | null
   readonly clock: LiveExchangeWallClock
+  readonly order: RunHostOrder
 }
 
 /**
@@ -145,6 +149,7 @@ export async function sendBrokerProveHop(hop: {
       grant: hop.grant,
       actorTenant: hop.actorTenant,
       clock,
+      order: dispatch.landed(),
     })
     if (dispatch.recorded(fact) === 'recorded_unadmitted') hop.onRecordedUnadmitted(fact)
     if (carriesWireBody(brokerRequest)) hop.onWireBodyRecorded(fact)
@@ -245,6 +250,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     actorPrivilege: actor === null ? null : (hop.grant.personas?.get(actor)?.privilege ?? null),
     durationMs: res.durationMs,
     ...hop.clock,
+    ...hop.order,
     timestampMs: hop.clock.startedAt,
     ...responseEgressAttestationOf(res),
     // One stamp rule with the live seam: an anonymous hop's round jar is broker isolation, never an actor identity. A

@@ -5,10 +5,8 @@
  * need a low-privilege writer). Sync, zero-I/O, no clock/randomness/regex. Prototype pollution is exempt (its
  * proof is structural: a host-minted canary under a prototype segment).
  *
- * C60-TINY-BATCH-4: request bodies and host order are read only through sealed `EvidenceView`s
- * (`protocol_state_arms`, `legacy_host_window`): the raw wire body wins over the folded `requestJson` record, and the
- * cross-tenant mint orders before the probe only by the host-window rule (a stamped probe never orders against the
- * mint's bare completion seq: the probe may have been sent before the mint landed).
+ * C60-TINY-BATCH-4: request bodies are read only through sealed `EvidenceView`s (`protocol_state_arms`,
+ * `legacy_host_window`): the raw wire body wins over the folded `requestJson` record.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
@@ -24,10 +22,7 @@ import type {
   TimelineEpoch,
 } from '../evidence-view/types.ts'
 import type { EvidenceBindingDimension } from '../support/evidence-binding.ts'
-import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
-import { isValidBaselineObjectId } from './tenancy-secondary-fk.ts'
 import { readOwnPrimaryId } from '../support/shared-authz-bedrock.ts'
-import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import * as H from './protocol-state-helpers.ts'
 
 /** Host-attested writer authority (persona vault classification), never LLM-supplied arguments. */
@@ -56,9 +51,9 @@ type PremiseBase = {
 type Site = { readonly file: string; readonly line: number }
 
 /**
- * Host-attested evidence that a field is restricted (role-independent kinds first). `capability_unlock` is RETIRED:
- * a denied-then-granted capability bracket proves the writer gained a capability, never that the written field was
- * restricted (a PIM / JIT self-activation is a legitimate grant), so the gate rejects it as a missing premise.
+ * Host-attested evidence that a field is restricted. A source line that merely names the field (FP-04), a foreign
+ * tenant's id stored in the writer's own field (FP-10) and a denied-then-granted capability bracket (DEL-07b) prove no
+ * restriction, so none of them is a kind.
  */
 export type RestrictedFieldPremise = PremiseBase &
   (
@@ -75,18 +70,6 @@ export type RestrictedFieldPremise = PremiseBase &
         readonly bindSite: Site & { readonly obligationId: string }
         readonly managedSite: Site
       }
-    | { readonly kind: 'cross_tenant_reference'; readonly mint: HostCanaryMintRecord }
-    | {
-        readonly kind: 'whitebox_declared_restriction'
-        readonly file: string
-        readonly line: number
-        readonly restriction: string
-      }
-    | {
-        readonly kind: 'capability_unlock'
-        readonly deniedBefore: H.ProtocolExchange
-        readonly grantedAfter: H.ProtocolExchange
-      }
   )
 
 export type RestrictedFieldPremiseKind = RestrictedFieldPremise['kind']
@@ -97,16 +80,8 @@ export interface MassPremiseFields {
   readonly restrictedFieldPremise?: RestrictedFieldPremise | null
 }
 
-/** Premise kinds that only prove a restriction against a low-privilege writer (permit lists may branch on role). */
-const ROLE_DEPENDENT: ReadonlySet<string> = new Set(['whitebox_declared_restriction'])
-/** Sufficient restriction proofs; the retired `capability_unlock` kind is deliberately absent (fails closed). */
-const PREMISE_KINDS: ReadonlySet<string> = new Set([
-  'schema_read_only',
-  'whitebox_server_managed',
-  'cross_tenant_reference',
-  ...ROLE_DEPENDENT,
-])
-const FOREIGN_MINT_PURPOSES: ReadonlySet<string> = new Set(['victim_seed', 'victim_baseline_id'])
+/** Sufficient restriction proofs; every other kind a record may still carry fails closed as a missing premise. */
+const PREMISE_KINDS: ReadonlySet<string> = new Set(['schema_read_only', 'whitebox_server_managed'])
 
 export const MASS_PREMISE_REJECTS = {
   writer_authority_missing: [
@@ -122,16 +97,12 @@ export const MASS_PREMISE_REJECTS = {
     'Restricted-field premise is for another operation or field.',
   ],
   restricted_premise_identity_field: [
-    'non_identity_field_or_foreign_tenant_host_mint',
-    "The field is the record's own id; choosing it crosses no boundary without a foreign-record proof.",
+    'non_identity_field',
+    "The field is the record's own id; choosing it crosses no boundary.",
   ],
   elevated_writer_role_dependent_premise: [
     'low_priv_writer_for_role_dependent_premise',
     'Role-dependent premise needs a low-privilege writer.',
-  ],
-  cross_tenant_unproven: [
-    'foreign_tenant_host_mint',
-    'Reference value is not a host-minted foreign-tenant id.',
   ],
   twin_operation_mismatch: [
     'same_decoded_operation_twin',
@@ -244,47 +215,6 @@ const PATH_BOUND: ReadonlySet<string> = new Set(['rest', 'trpc'])
 
 const pathKey = (p: H.JsonPath): string => p.join('\u0001')
 
-function crossTenantProven(
-  p: Extract<RestrictedFieldPremise, { kind: 'cross_tenant_reference' }>,
-  auth: WriterAuthority,
-  ctx: MassPremiseContext,
-): boolean {
-  const m = p.mint
-  const probe = ctx.arms[3]!
-  if (!m || typeof m !== 'object' || typeof ctx.value !== 'string' || ctx.value !== m.canary)
-    return false
-  // Same structural id floor as the tenancy kernel: no small ints / generic words / coerced scalars.
-  if (!isValidBaselineObjectId(m.canary) || !FOREIGN_MINT_PURPOSES.has(m.purpose)) return false
-  const [owner, writerTenant] = [normStr(m.ownerTenant), normStr(auth.tenant)]
-  if (!isNamedTenant(owner) || !isNamedTenant(writerTenant) || owner === writerTenant) return false
-  const ownerPersona = normStr(m.ownerPersona)
-  if (!ownerPersona || ownerPersona === normStr(auth.principalId)) return false
-  const at = H.cleanStr(m.mintedInExchangeId)
-  if (!at || ctx.arms.some(a => H.cleanStr(a.exchangeId) === at)) return false
-  return H.finite(m.mintedSeq) && mintPrecedes(m.mintedSeq, probe)
-}
-
-const ORDER_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise-mint' })
-
-/**
- * The host mint landed before the probe was sent, judged by the sealed view's host-window order: the mint is a bare
- * completion seq (unstamped), so only a wholly unstamped probe orders against it (seq-only); a stamped probe is a mixed
- * comparison and never orders (a mint that landed mid-flight referenced no existing foreign object at send time).
- */
-function mintPrecedes(mintedSeq: number, probe: H.ProtocolExchange): boolean {
-  const view = sealLiveEvidenceView({
-    kind: 'protocol_state_arms',
-    epoch: ORDER_EPOCH,
-    custody: 'legacy_host_window',
-    exchanges: [
-      { exchangeId: 'mint', seq: mintedSeq, method: 'GET', pathAndQuery: '/', status: 0 },
-      { ...probe, exchangeId: 'probe', status: 0 },
-    ],
-  })
-  const [mint, prb] = [view.ref('mint'), view.ref('probe')]
-  return !('kind' in mint) && !('kind' in prb) && view.order(mint, prb) === 'before'
-}
-
 const WRAPPER_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise-wrapper' })
 
 /**
@@ -360,8 +290,8 @@ function isOwnRecordId({ wp, rp, arms }: MassPremiseContext): boolean {
 
 /**
  * Restricted-field premise gate (run LAST, after the persistence twin passed): host-verified writer authority bound
- * to the writing principal, a host-verified premise bound to the probe operation and exact DTO path, writer
- * privilege compatible with the premise kind, and a self-proving check for the cross-tenant kind.
+ * to the writing principal, a host-verified premise bound to the probe operation and exact DTO path, and writer
+ * privilege compatible with the premise.
  */
 export function assessMassPremise(
   input: MassPremiseFields,
@@ -403,18 +333,14 @@ export function assessMassPremise(
   if (!op || !twinOp || op.operationKey !== twinOp.operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
-  // These kinds only prove the server normally sets the field. For a record's own primary id that is no boundary: a
-  // caller choosing an unused id for its own record gains nothing, so only a foreign host mint proves harm.
-  const serverSet = p.kind === 'schema_read_only' || p.kind === 'whitebox_server_managed'
-  if (serverSet && isOwnRecordId(ctx)) return 'restricted_premise_identity_field'
+  // A premise only proves the server normally sets the field. For a record's own primary id that is no boundary: a caller
+  // choosing an unused id for its own record gains nothing.
+  if (isOwnRecordId(ctx)) return 'restricted_premise_identity_field'
   // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input
   // surface a role-branching permit list may widen for an elevated writer (an admin setting `role` is not an FP proof).
-  const roleDependent =
-    ROLE_DEPENDENT.has(p.kind) || (p.kind === 'schema_read_only' && p.declaration !== 'read_only')
+  const roleDependent = p.kind === 'schema_read_only' && p.declaration !== 'read_only'
   if (roleDependent && auth.privilege !== 'low_priv') {
     return 'elevated_writer_role_dependent_premise'
   }
-  if (p.kind === 'cross_tenant_reference' && !crossTenantProven(p, auth, ctx))
-    return 'cross_tenant_unproven'
   return null
 }

@@ -196,7 +196,9 @@
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           },
           "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
           "requestJson": {
@@ -300,7 +302,9 @@
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           },
           "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
           "requestJson": {

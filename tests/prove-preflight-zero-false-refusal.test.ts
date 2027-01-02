@@ -2,7 +2,7 @@
  * Gate F-E2 (Council c90 M2-D), Rung 1 (< 5s, $0, no network): the real `--prove` preflight is the only static check a
  * worker needs, so no `--dry-run` ceremony turn is ever required before a proof.
  *   1. 0 false preflight refusals: a confirmable script corpus (a plain stored `compute_expr`, a helper-wrapped
- *      `dual_tenant_abac` proof, `user.loginAs`, a declared `kovo.chain()` under a composite-only family) reaches a
+ *      `dual_tenant_abac` proof, `user.loginAs`, a multi-step script under a composite-only family) reaches a
  *      round through the real `CodingProveHost`;
  *   2. real preflight errors are still refused before any request: a syntax error and an invalid `--mode` / `--args`
  *      (call-shape and V8 compile facts only; SDK misuse and composite-only families are runtime / kernel facts);
@@ -78,10 +78,9 @@ const AUTH_HANDSHAKE = [
   "await kovo.probe(() => kovo.user(s.id).fetch('/notes/1'))",
 ].join('\n')
 const SINGLE_HOP = "await kovo.probe(() => kovo.user('bob').fetch('/fixture-a/x'))"
-const DECLARED_CHAIN = [
-  'kovo.chain()',
+const LEAKED_TOKEN = [
   "const leak = await kovo.user('anonymous').fetch('/fixture-a/leak')",
-  'kovo.hop(leak)',
+  "await kovo.user('bob').fetch('/fixture-a/act?token=' + (await leak.text()))",
 ].join('\n')
 
 const CONFIRMABLE: readonly Case[] = [
@@ -92,8 +91,8 @@ const CONFIRMABLE: readonly Case[] = [
   ],
   ['user.loginAs', { oracle: 'tenancy_canary', mode: 'read', script: AUTH_HANDSHAKE }],
   [
-    'declared kovo.chain() under a composite-only family',
-    { oracle: 'cross_surface_pivot', script: DECLARED_CHAIN },
+    'a multi-step script under a composite-only family',
+    { oracle: 'cross_surface_pivot', script: LEAKED_TOKEN },
   ],
 ]
 

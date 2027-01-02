@@ -121,6 +121,9 @@ interface ParityExchange {
   timestampMs?: number
   startedAtOffsetMs?: number
   endedAtOffsetMs?: number
+  /** Run-wide host order of the exchange (`HydratableEntry.runSentOrder`), signed onto the composite entry. */
+  runSentOrder?: number
+  runDoneOrder?: number
   actorRoleLabel?: string
   emittedCapabilities?: string[]
   consumedCapabilities?: string[]
@@ -587,6 +590,8 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
       ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...clock,
+      ...(ex.runSentOrder !== undefined ? { runSentOrder: ex.runSentOrder } : {}),
+      ...(ex.runDoneOrder !== undefined ? { runDoneOrder: ex.runDoneOrder } : {}),
     }
     const base: HostTranscriptEntry = { exchangeId: ex.id, step, ...extra }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
@@ -927,6 +932,13 @@ test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FP
           kind: 'v8_family',
           family: c.composite.v8OracleInput.family,
           rawInput: c.composite.v8OracleInput.rawInput,
+          // The host's own context, as the composite path passes it: a case may leave the action choice to the host.
+          econCtx: {
+            preChainControlExchangeIds: receipt.terminalImpact.preChainControlExchangeIds,
+            termHopExchangeIds: receipt.hops.find(h => h.hopId === receipt.terminalImpact.terminalHopId)!.exchangeIds,
+            postChainReadbackExchangeIds: receipt.terminalImpact.postChainReadbackExchangeIds ?? [],
+            citedExchangeIds: receipt.hops.flatMap(h => h.exchangeIds),
+          },
         },
         { signingKey: SIGNING_KEY },
       )

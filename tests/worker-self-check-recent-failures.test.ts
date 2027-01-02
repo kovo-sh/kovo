@@ -200,7 +200,10 @@ describe('the worker self-check runs the suites that recently failed other branc
     const [main, tip] = [git(wt, 'rev-parse', 'main'), git(wt, 'rev-parse', BRANCH)]
     const state = train(failed(BRANCH, [ESCAPE]), failed(`${BRANCH}-r2`, [ESCAPE]))
     const at = { repoRoot: wt, env: { ...env, KOVO_STATE_DIR: state }, branch: BRANCH, main }
-    assert.deepEqual(jobGateFailureLines({ ...at, tip, git: gitOf }), [])
+    assert.deepEqual(jobGateFailureLines({ ...at, tip, git: gitOf }), {
+      kind: 'lines',
+      lines: [],
+    })
     const failure = {
       status: 'GATE_FAILED',
       failedTests: [ESCAPE],
@@ -209,8 +212,9 @@ describe('the worker self-check runs the suites that recently failed other branc
     }
     const ticket = { branch: BRANCH, stream: STREAM, state: 'failed', failure }
     put(state, 'merge-train-queue.json', JSON.stringify({ entries: [ticket] }))
-    const [line] = jobGateFailureLines({ ...at, tip, git: gitOf })
-    assert.match(line ?? '', /"overlap":\["tests\/far-escape\.test\.ts"\]/)
+    const sent = jobGateFailureLines({ ...at, tip, git: gitOf })
+    assert.ok(sent.kind === 'lines')
+    assert.match(sent.lines[0] ?? '', /"overlap":\["tests\/far-escape\.test\.ts"\]/)
   })
 
   test('a malformed history fails the self-check: never read as an empty one', () => {

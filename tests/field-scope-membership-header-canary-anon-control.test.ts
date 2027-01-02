@@ -147,6 +147,12 @@ const run = (exchanges: readonly Ex[]) =>
     claim: CLAIM,
   })
 
+/** Every membership check holds; the exact-value match leaves the policy to the source (FP-06). */
+function policyOpen(v: ReturnType<typeof run>): void {
+  assert.equal(v.confirmed, false, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+}
+
 const DENIED = { error: 'unauthorized' }
 /** A genuine anonymous replay of `t1`: same target and header slot, no credential, rejected 401. */
 const REAL_REPLAY = inHeader('anon-replay', null, P1.canary, 401, DENIED)
@@ -154,9 +160,9 @@ const REAL_REPLAY = inHeader('anon-replay', null, P1.canary, 401, DENIED)
 const HEALTH = ex('health', null, 'GET', '/health', 200, { status: 'ok' })
 const ANON_401 = ex('anon-me', null, 'GET', '/api/me', 401, { error: 'unauthorized' })
 
-test('clean twin: header-canary arms with a real anonymous replay confirm', () => {
+test('FP-06: header-canary arms with a real anonymous replay leave the policy open', () => {
   const v = run(transcript([REAL_REPLAY]))
-  assert.equal(v.confirmed, true, v.reason)
+  policyOpen(v)
 })
 
 test('Trap 2: header-canary arms with only unrelated public traffic fail closed (no anonymous replay)', () => {
@@ -180,16 +186,16 @@ test('visibility veto: an unrelated public response showing a canary vetoes desp
   assert.equal(v.rejectedBy, 'membership_canary_visible', v.reason)
 })
 
-test('TP: a header-canary replay matches whatever the header name case', () => {
+test('FP-06: a header-canary replay matches whatever the header name case', () => {
   const v = run(transcript([{ ...REAL_REPLAY, requestHeaders: { 'X-Filter': P1.canary } }]))
-  assert.equal(v.confirmed, true, v.reason)
+  policyOpen(v)
 })
 
 for (const [slot, carrier] of Object.entries({ path: inPath, query: inQuery, body: inBody })) {
-  test(`TP: ${slot}-canary arms with a real anonymous replay confirm beside unrelated public traffic`, () => {
+  test(`FP-06: ${slot}-canary arms with a real anonymous replay stay open beside unrelated public traffic`, () => {
     const replay = carrier('anon-replay', null, P1.canary, 401, DENIED)
     const v = run(transcript([HEALTH, ANON_401, replay], carrier))
-    assert.equal(v.confirmed, true, v.reason)
+    policyOpen(v)
   })
 }
 
@@ -221,10 +227,10 @@ for (const [slot, carrier] of Object.entries({ header: inHeader, query: inQuery,
     carrier(id, null, value, status, res)
   const decoys = [replay('anon-f1', P1.decoy), replay('anon-f2', P2.decoy)]
 
-  test(`TP: ${slot}-canary arms confirm when every arm is also replayed anonymously and refused`, () => {
+  test(`FP-06: ${slot}-canary arms stay open when every arm is also replayed anonymously and refused`, () => {
     const trues = [replay('anon-t1', P1.canary), replay('anon-t2', P2.canary)]
     const v = run(transcript([replay('anon-b0', 'none'), ...trues, ...decoys], carrier))
-    assert.equal(v.confirmed, true, v.reason)
+    policyOpen(v)
   })
 
   test(`FP: refused ${slot} decoy replays never stand in for an anonymous replay of a true arm`, () => {

@@ -3,7 +3,8 @@
  * one claim is `canonical_refusal`: the member's canonical read is a wire `403` on both sides of the probe, and the probe
  * is a non-canonical spelling (RFC 3986) of that request, served the superior's exact marked answer. A `403` on another
  * operation, beside a query / header change, or on a non-canonical spelling (a default-deny path policy refuses those
- * while it grants the canonical read) says nothing about the probe: the policy stays open.
+ * while it grants the canonical read) says nothing about the probe: the policy stays open. So does a `403` sent with
+ * `Retry-After`: it may be a throttle.
  * Writes have no claim here and refuse (`wire_rbac_arms_unbound`): a policy that lets a member overwrite the role a
  * superior assigned is wire-identical to a self-promotion.
  */
@@ -94,6 +95,15 @@ function canonicalSegments(x: SightingExchange): readonly string[] | null {
   return segments?.some(s => s.includes('..')) ? null : segments
 }
 
+/**
+ * Whether the refusal `x` may be a throttle, not an access decision: its recorded response headers name a `Retry-After`. A
+ * view without a response-header plane names none; the fact graph every live round is sealed from always records one.
+ */
+export function mayBeThrottle(view: EvidenceView, { ref }: SightingExchange): boolean {
+  const lines = view.wireHeaders(ref, 'response', 'retry-after')
+  return !('kind' in lines) && lines.length > 0
+}
+
 /** The wire readings the claim is judged on. */
 function readerOf({ view, ledger }: WireRbacInput) {
   const headersOf = ({ request: { headers } }: SightingExchange) =>
@@ -129,10 +139,10 @@ function readerOf({ view, ledger }: WireRbacInput) {
     },
     /** A whole `2xx` whose complete body holds no protocol error. */
     served: (x: SightingExchange) => outcomeIsWholeOk(outcome(x)) && text(x) !== null,
-    denied: (x: SightingExchange) => outcomeIsAuthDenial(outcome(x)),
+    denied: (x: SightingExchange) => outcomeIsAuthDenial(outcome(x)) && !mayBeThrottle(view, x),
     /** A `401` is a lost session and an envelope denial is no canonical `403`. */
     wire403: (x: SightingExchange) =>
-      outcome(x).kind === 'forbidden' && outcome(x).source === 'wire',
+      outcome(x).kind === 'forbidden' && outcome(x).source === 'wire' && !mayBeThrottle(view, x),
     reads: ({ ref }: SightingExchange): boolean => {
       const op = view.decodedOperation(ref)
       return op.ok && op.value.isReadOperation

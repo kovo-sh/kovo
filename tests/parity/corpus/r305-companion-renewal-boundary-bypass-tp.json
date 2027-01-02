@@ -2,7 +2,7 @@
   "id": "r305-companion-renewal-boundary-bypass-tp",
   "side": "tp",
   "archetype": "companion-renewal-custody-boundary-noisy-tp",
-  "description": "Symmetric noisy TP twin for companion renewal beside a steady vault cookie: confirms under prior 400 setup retry, 303 PRG write mint, charset=utf-8 content types, RFC 3339 timestamps, bare % in body, small integer _id, spare chunk clears, and 403 masks bridged via companionRenewal.refusalProofs with proofExchangeId. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms.",
+  "description": "Symmetric noisy TP twin for companion renewal beside a steady vault cookie: confirms under prior 400 setup retry, 303 PRG write mint, charset=utf-8 content types, RFC 3339 timestamps, bare % in body, small integer _id, spare chunk clears, and 403 masks bridged via companionRenewal.refusalProofs with proofExchangeId. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/core/ports/kernel-host-ports.ts",
@@ -32,7 +32,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

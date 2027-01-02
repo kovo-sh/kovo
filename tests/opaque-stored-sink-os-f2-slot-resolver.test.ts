@@ -109,6 +109,7 @@ function diffRound() {
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     isSinkHandle: handle => handle === NONCE || handle === OTHER,
+    isBlindExecHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
