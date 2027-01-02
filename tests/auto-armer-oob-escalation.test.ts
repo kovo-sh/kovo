@@ -236,7 +236,7 @@ function fakeEscalation(sentinel: InternalSentinelPort, verdicts: ProveOobRoundA
       const mint = { token: `tok${minted.length}`, carrier, value: `http://broker/${carrier}` }
       return { kind: 'minted', mint }
     },
-    replay: async () => true,
+    replay: async () => 'carried' as const,
     attest: async () => verdicts.shift() ?? assert.fail('unexpected attest'),
     onCounter: (name: string) => counters.push(name),
   }

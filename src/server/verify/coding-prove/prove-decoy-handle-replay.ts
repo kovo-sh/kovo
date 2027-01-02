@@ -9,12 +9,13 @@
  * that sent its own decoy gets none, nor does a handle sent as a credential header, whose control is the same request
  * without it (`minted-reach-effect.ts`), nor an owner that reads back its own record.
  */
+import { isErr } from '../../core/fx/result.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { capabilityStringsOf } from '../policy-corroboration/issued-capability.ts'
 import { requestSlotsOf, swappedValueOf } from '../policy-corroboration/decoy-selector-control.ts'
 import { kisFactOf } from '../replay/kernel-input-snapshot.ts'
 import { absentIdLike } from './choreography/anon-control.ts'
-import { replayRequestOf } from './prove-control-replay.ts'
+import { swappedRequestOf } from './prove-control-replay.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { roundAuthJarIdOf } from './prove-auth-jar-transition.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -85,9 +86,10 @@ async function sendDecoy(
 ): Promise<void> {
   const decoy = absentIdLike(handle)
   if (decoy === null) return core.onCounter?.(`${COUNTER}.no_decoy`)
-  const request = replayRequestOf(read, [[handle, decoy]])
+  const request = swappedRequestOf(read, [[handle, decoy]])
+  if (isErr(request)) return core.onCounter?.(`${COUNTER}.failed.${request.error.reasonCode}`)
   const sent = await withHostSendFailure(async () => {
-    const prepared = await prepareExchange(core, state, read.actorPersona, request, false)
+    const prepared = await prepareExchange(core, state, read.actorPersona, request.value, false)
     // A refused decoy is the answer asked for: it never signs the sender in again.
     return dispatchPreparedExchange(core, state, { ...prepared, disableAutoReauth: true })
   })

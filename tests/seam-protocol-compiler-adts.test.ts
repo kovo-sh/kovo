@@ -10,12 +10,13 @@ import {
   RequestCarrierError,
   type BinaryCarrierProjection,
 } from '../src/server/protocol/request-body-encoder.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { binaryCarrierBodyOf } from '../src/server/verify/coding-prove/prove-http-body.ts'
 
 test('binary projection union: text / wire kinds encode; an unprojected binary carrier throws', () => {
   const textHeaders: Record<string, string> = {}
   const text = encodeRequestBody({ body: new Uint8Array() }, textHeaders, {
-    binary: binaryCarrierBodyOf,
+    binary: raw => valueOf(binaryCarrierBodyOf(raw)),
     serializeJson: true,
   })
   assert.deepEqual(text, { body: '' })
@@ -25,7 +26,7 @@ test('binary projection union: text / wire kinds encode; an unprojected binary c
     { bodyBase64: Buffer.from('hi').toString('base64') },
     {},
     {
-      binary: binaryCarrierBodyOf,
+      binary: raw => valueOf(binaryCarrierBodyOf(raw)),
       serializeJson: true,
     },
   )

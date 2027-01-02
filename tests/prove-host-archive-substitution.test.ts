@@ -8,9 +8,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { parseTar } from '../src/server/core/http/archive-tar.ts'
+import { flatMapResult, mapResult, type Result } from '../src/server/core/fx/result.ts'
 import {
+  type BodyNotBuilt,
   buildMultipartParts,
-  ProveHttpBodyError,
 } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import {
   archiveEntriesOf,
@@ -19,9 +20,10 @@ import {
   TAR_LAYOUT,
   ZIP_LAYOUT,
 } from '../src/server/verify/coding-prove/prove-sandbox-archive.ts'
-import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { swapWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
 
 const HANDLE = '__KOVO_MINT_0123456789abcdef__'
@@ -30,47 +32,52 @@ const FORMATS = [
   { what: 'tar', layout: TAR_LAYOUT, build: buildTarArchive },
 ] as const
 
-const mapBytes = (bytes: Buffer, plaintext: string): Buffer =>
-  Buffer.from(
-    mapProveWireBodyText({ bodyBase64: bytes.toString('base64') }, t =>
+const mapBytes = (bytes: Buffer, plaintext: string): Result<Buffer, BodyNotBuilt> =>
+  mapResult(
+    swapWireBodyText({ bodyBase64: bytes.toString('base64') }, t =>
       t.replaceAll(HANDLE, plaintext),
-    ).bodyBase64!,
-    'base64',
+    ),
+    body => Buffer.from(body.bodyBase64!, 'base64'),
   )
-const refuses = (code: string) => (e: unknown) =>
-  e instanceof ProveHttpBodyError && e.reasonCode === code
+const zipOf = (raw: unknown): Buffer =>
+  valueOf(flatMapResult(archiveEntriesOf(raw, ZIP_LAYOUT), buildZipArchive))
 
 describe('handle substitution inside archives', () => {
   for (const { what, layout, build } of FORMATS) {
     const of = (text: string) =>
-      build(
-        archiveEntriesOf(
-          [
-            { name: `d/${text}.txt`, data: `id=${text}` },
-            { name: 'raw.bin', data: new Uint8Array([0xff, 0, 0x80]) },
-          ],
-          layout,
+      valueOf(
+        flatMapResult(
+          archiveEntriesOf(
+            [
+              { name: `d/${text}.txt`, data: `id=${text}` },
+              { name: 'raw.bin', data: new Uint8Array([0xff, 0, 0x80]) },
+            ],
+            layout,
+          ),
+          build,
         ),
       )
     for (const plaintext of ['v', 'x'.repeat(HANDLE.length), 'long-é-'.repeat(9)]) {
       it(`${what}: a ${Buffer.byteLength(plaintext)}-byte plaintext equals the archive built with it`, () => {
-        assert.deepEqual(mapBytes(of(HANDLE), plaintext), of(plaintext))
+        assert.deepEqual(valueOf(mapBytes(of(HANDLE), plaintext)), of(plaintext))
       })
     }
     it(`${what}: an archive nested in an archive is rebuilt too`, () => {
-      const nest = (inner: Buffer) =>
-        buildZipArchive(archiveEntriesOf([{ name: 'in', data: inner }], ZIP_LAYOUT))
-      assert.deepEqual(mapBytes(nest(of(HANDLE)), 'v'), nest(of('v')))
+      const nest = (inner: Buffer) => zipOf([{ name: 'in', data: inner }])
+      assert.deepEqual(valueOf(mapBytes(nest(of(HANDLE)), 'v')), nest(of('v')))
     })
     it(`${what}: an untouched archive keeps its exact bytes; one changed byte is no host archive`, () => {
-      assert.deepEqual(mapBytes(of('plain'), 'v'), of('plain'))
+      assert.deepEqual(valueOf(mapBytes(of('plain'), 'v')), of('plain'))
       const foreign = Buffer.concat([of(HANDLE), Buffer.from([0])])
-      assert.throws(() => mapBytes(foreign, 'v'), refuses('binary_substitution_length_mismatch'))
+      assert.equal(
+        failureOf(mapBytes(foreign, 'v')).reasonCode,
+        'binary_substitution_length_mismatch',
+      )
     })
     it(`${what}: a substitution past the request body bound is refused`, () => {
-      assert.throws(
-        () => mapBytes(of(HANDLE), 'x'.repeat(1024 * 1024)),
-        refuses('request_body_too_large'),
+      assert.equal(
+        failureOf(mapBytes(of(HANDLE), 'x'.repeat(1024 * 1024))).reasonCode,
+        'request_body_too_large',
       )
     })
   }
@@ -91,9 +98,9 @@ describe('one multipart serializer', () => {
   })
   it('an oversized body is refused, never cut', () => {
     const value = 'x'.repeat(1024 * 1024)
-    assert.throws(
-      () => buildMultipartParts([{ name: 'a', value }]),
-      refuses('request_body_too_large'),
+    assert.equal(
+      failureOf(buildMultipartParts([{ name: 'a', value }])).reasonCode,
+      'request_body_too_large',
     )
   })
 })
@@ -147,7 +154,7 @@ describe('live proof round', () => {
     // The ZIP the target received is byte for byte the one built from the TAR's (resolved) entry: valid CRCs included.
     const members = tar.ok ? tar.members : []
     assert.equal(members.length, 1)
-    assert.deepEqual(got.get('zip'), buildZipArchive(archiveEntriesOf(members, ZIP_LAYOUT)))
+    assert.deepEqual(got.get('zip'), zipOf(members))
     for (const bytes of got.values()) assert.equal(bytes.includes('__KOVO_MINT_'), false)
     assert.ok((rt.counters()['coding_prove.wire_body.sealed'] ?? 0) > 0)
   })

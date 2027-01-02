@@ -9,11 +9,12 @@ import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 import {
   replayDifferentialArm,
-  replayRequestOf,
+  swappedRequestOf,
 } from '../src/server/verify/coding-prove/prove-control-replay.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -150,20 +151,24 @@ const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange =
 describe('replay request builder and spine refusals', () => {
   it('swaps handles everywhere and reproduces the attested anti-forgery binding', () => {
     const swaps = [['H_EXPR', 'H_BENIGN']] as const
-    const bound = replayRequestOf(
-      recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'host_bound' } }),
-      swaps,
+    const bound = valueOf(
+      swappedRequestOf(
+        recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'host_bound' } }),
+        swaps,
+      ),
     )
     assert.equal(bound.url, '/calc?v=H_BENIGN')
     assert.equal(bound.headers?.['x-note'], 'H_BENIGN')
     assert.equal(bound.body, 'v=H_BENIGN')
     assert.equal(bound.csrf, 'auto')
-    const omitted = replayRequestOf(
-      recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' } }),
-      swaps,
+    const omitted = valueOf(
+      swappedRequestOf(
+        recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' } }),
+        swaps,
+      ),
     )
     assert.equal(omitted.csrf, 'omit')
-    assert.equal('csrf' in replayRequestOf(recorded({}), swaps), false)
+    assert.equal('csrf' in valueOf(swappedRequestOf(recorded({}), swaps)), false)
   })
 
   const refusalOf = async (srcs: readonly [RecordedProveExchange, RecordedProveExchange]) => {

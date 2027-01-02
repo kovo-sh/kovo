@@ -23,7 +23,7 @@ import {
 import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
-import { sendReplay, type HandleSwap } from './prove-control-replay.ts'
+import { type HandleSwap, type ReplayFailure, sendReplay } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -32,9 +32,8 @@ import { rehandleExecMints } from './prove-exec-mints.ts'
 import { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { MathMintRecord, RoundState } from './prove-round-state.ts'
-import type { NoAnswer } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
-import { replayProveWireBody } from './prove-recorded-wire-body.ts'
+import { swapRecordedWireBody } from './prove-recorded-wire-body.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import {
   replayStoredRender,
@@ -126,7 +125,7 @@ async function lowerTierReplay(
     return { kind: 'no_lower_persona' }
   }
   // A declared lower persona whose replay never completed: the kernel fails it closed, unlike `no_lower_persona`.
-  const failed = (cause: 'transport' | 'error') => {
+  const failed = (cause: 'transport' | 'body_not_built' | 'error') => {
     core.onCounter?.(`coding_prove.compute_expr.actor_boundary.replay_failed.${cause}`)
     return { kind: 'replay_failed', cause } as const
   }
@@ -136,7 +135,16 @@ async function lowerTierReplay(
   } catch {
     return failed('error')
   }
-  if (isErr(sent)) return failed('transport')
+  if (isErr(sent)) {
+    switch (sent.error.kind) {
+      case 'no_answer':
+        return failed('transport')
+      case 'body_not_built':
+        return failed('body_not_built')
+      default:
+        return assertNever(sent.error, 'ReplayFailure')
+    }
+  }
   const delivery = sent.value
   core.onCounter?.(`coding_prove.compute_expr.actor_boundary.${lower.privilege}_replay`)
   if (delivery.kind === 'stored' && delivery.renders.length > 0)
@@ -150,20 +158,22 @@ async function lowerDeliveryOf(
   state: RoundState,
   persona: string,
   src: LowerReplaySource,
-): Promise<Result<ComputeExprLowerDelivery, NoAnswer>> {
-  const resend = (
+): Promise<Result<ComputeExprLowerDelivery, ReplayFailure>> {
+  const resend = async (
     ex: RecordedProveExchange,
     swaps: readonly HandleSwap[] = [],
-  ): ReturnType<typeof sendExchange> => {
+  ): Promise<Result<RecordedProveExchange, ReplayFailure>> => {
     // A sealed wire body holds the sent plaintext: name its challenges by handle again so a swap reaches them.
     const named = rehandleExecMints(state, ex.usedHandles)
+    const wire = swapRecordedWireBody(ex, t => swapHandleMap(named(t), swaps)!)
+    if (isErr(wire)) return wire
     const body = swapHandleMap(ex.rawRequestBody, swaps)
     return sendExchange(core, state, persona, {
       method: ex.method,
       url: swapHandleMap(ex.rawRequestUrl, swaps)!,
       headers: probeAnonReplayHeaders(core, ex).headers,
       ...(body !== undefined ? { body } : {}),
-      ...replayProveWireBody(ex, t => swapHandleMap(named(t), swaps)!),
+      ...wire.value,
     })
   }
   switch (src.kind) {

@@ -371,7 +371,7 @@ export async function bracketDbRowReadPreWindow(
         )
   if (peerArm === null) core.onCounter?.('coding_prove.db_row_read.peer_unarmed')
   else b.peer = { arm: peerArm, dispatch }
-  const controls = peerArm === null ? [anon] : [anon, peerArm]
+  const controls = peerArm === null ? anon : [...anon, peerArm]
   await runArmSandwich(state, { intent, arms: controls, onCounter }, dispatch)
 }
 

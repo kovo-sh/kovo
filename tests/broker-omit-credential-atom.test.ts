@@ -403,7 +403,7 @@ test('the host replays a recorded write verbatim on the frozen fork, without ano
   const jar = state.personaSessionOf('owner')
   const omit = omits('cookie:csrftoken')
   const resent = await sendOnHostJar(
-    ...([core, state, source.actorPersona, replayRequestOf(source, [])] as const),
+    ...([core, state, source.actorPersona, replayRequestOf(source)] as const),
     {
       sessionKey: roundReadbackJarSessionKey(state.session),
       cookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: jar },

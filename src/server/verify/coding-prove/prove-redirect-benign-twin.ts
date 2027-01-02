@@ -89,7 +89,7 @@ export function planRedirectBenignTwin(
   const host = new URL(canaryOrigin).host.toLowerCase()
   if (host === '') return skipped('canary_origin_invalid')
   const carries = (value: string): boolean => value.toLowerCase().includes(host)
-  const verbatim = replayRequestOf(variant, [])
+  const verbatim = replayRequestOf(variant)
   if (verbatim.multipartParts !== undefined || verbatim.bodyBase64 !== undefined)
     return skipped('structured_body')
   const at = variant.pathAndQuery.indexOf('?')

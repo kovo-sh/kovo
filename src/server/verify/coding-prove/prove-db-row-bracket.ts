@@ -458,7 +458,7 @@ export async function bracketDbRowPreWindow(
     body: hop.resolvedBody,
   })
   const anonMode = intent.mode === 'delete' ? 'delete_anon_control' : 'bracket_anon'
-  const arm = preProbeAnonArm(core, state, hop, decoded.operationKey, anonMode, onCounter)
+  const anon = preProbeAnonArm(core, state, hop, decoded.operationKey, anonMode, onCounter)
   const peer = selectDischargingPeer(
     core,
     address,
@@ -492,7 +492,7 @@ export async function bracketDbRowPreWindow(
     core.onCounter?.('coding_prove.db_row_bracket.peer_deferred')
   } else if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
   if (peerArm !== null) state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
-  const controlArms = peerArm === null ? [arm] : [arm, peerArm]
+  const controlArms = peerArm === null ? anon : [...anon, peerArm]
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
   return 'opened_on_hop'

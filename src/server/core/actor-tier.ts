@@ -11,7 +11,7 @@ import { assertNever } from '../run-status.ts'
 export type LowerTierReplay<R> =
   | { readonly kind: 'replayed'; readonly replay: R }
   | { readonly kind: 'no_lower_persona' }
-  | { readonly kind: 'replay_failed'; readonly cause: 'transport' | 'error' }
+  | { readonly kind: 'replay_failed'; readonly cause: 'transport' | 'body_not_built' | 'error' }
 
 /** Declared privilege tier of the probe actor (the core declared-role ladder over configured personas). */
 export type ActorTier<R> =

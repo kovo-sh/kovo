@@ -30,7 +30,7 @@ import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { TemporalRoundAblation } from './prove-causal-temporal-producer.ts'
-import { type HandleSwap, replayRequestOf } from './prove-control-replay.ts'
+import { type HandleSwap, type ReplayFailure, swappedRequestOf } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { sendExchange } from './prove-host-dispatch.ts'
 import type { DecisiveSlot } from './prove-host-gap.ts'
@@ -49,7 +49,6 @@ import {
 } from './prove-round-state.ts'
 import { temporalRoundArmsOf } from './prove-temporal-revocation-settlement.ts'
 import { temporalSurfaceOf } from './prove-temporal-diff-synthesis.ts'
-import type { NoAnswer } from './prove-transport-error.ts'
 
 const COUNTER = 'coding_prove.temporal_revocation.credential_ablation'
 /** The settlement tag of every hop sent here: none of them is a role the script's arms are derived from. */
@@ -81,13 +80,15 @@ const sameSlot = (a: RuntimeHostOmitCredentialAtom, b: RuntimeHostOmitCredential
   a.carrier === b.carrier && a.name === b.name
 
 /** Sends `src` again as its persona, verbatim but for `swaps` and for what `part` changes of its credentials. */
-function resend(
+async function resend(
   { core, state }: Pick<AblationRound, 'core' | 'state'>,
   src: RecordedProveExchange,
   part: Partial<Pick<PreparedExchange, 'sessionKey' | 'hostCookieCustody'>>,
   swaps: readonly HandleSwap[] = [],
-): ReturnType<typeof sendExchange> {
-  const request = { ...replayRequestOf(src, swaps), role: ABLATION_ROLE }
+): Promise<Result<RecordedProveExchange, ReplayFailure>> {
+  const replay = swappedRequestOf(src, swaps)
+  if (isErr(replay)) return replay
+  const request = { ...replay.value, role: ABLATION_ROLE }
   return sendExchange(core, state, src.actorPersona, request, { ...part, disableAutoReauth: true })
 }
 
@@ -97,7 +98,7 @@ async function resendPerAtom(
   atoms: readonly RuntimeHostOmitCredentialAtom[],
   partOf: (atom: RuntimeHostOmitCredentialAtom) => Parameters<typeof resend>[2],
   swaps: readonly HandleSwap[] = [],
-): Promise<Result<RecordedProveExchange[], NoAnswer>> {
+): Promise<Result<RecordedProveExchange[], ReplayFailure>> {
   const answers: RecordedProveExchange[] = []
   for (const atom of atoms) {
     const sent = await resend(round, round.replay, partOf(atom), swaps)
@@ -139,14 +140,14 @@ export async function armTemporalCredentialAblation(
         ? await leaveOneOutOfRead(round)
         : await leaveOneOutOfWrite(round)
   if (!isErr(sent)) return sent.value
-  // A leg the wire never answered proves nothing: the round settles without it, and the kernel rejects.
+  // A leg the wire never answered, or one never built, proves nothing: the round settles without it, and the kernel rejects.
   core.onCounter?.(`${COUNTER}.send_failed.${sent.error.reasonCode}`)
   return NONE
 }
 
 async function leaveOneOutOfRead(
   round: AblationRound,
-): Promise<Result<TemporalRoundAblation, NoAnswer>> {
+): Promise<Result<TemporalRoundAblation, ReplayFailure>> {
   const { core, replay, anonControl, atoms } = round
   const sent = await resendPerAtom(round, atoms, atom => without(round, atom))
   if (isErr(sent)) return sent
@@ -240,7 +241,7 @@ function freshWriteOf({ core, state, input, replay }: AblationRound): FreshWrite
  */
 async function leaveOneOutOfWrite(
   round: AblationRound,
-): Promise<Result<TemporalRoundAblation, NoAnswer>> {
+): Promise<Result<TemporalRoundAblation, ReplayFailure>> {
   const { core, replay, atoms } = round
   const write = freshWriteOf(round)
   if (write === null) return ok(NONE)
@@ -275,7 +276,7 @@ async function writeBetweenReads(
   round: AblationRound,
   { swaps, before, after }: FreshWrite,
   part: Parameters<typeof resend>[2],
-): ReturnType<typeof sendExchange> {
+): ReturnType<typeof resend> {
   const readBefore = await resend(round, before, {})
   if (isErr(readBefore)) return readBefore
   const sent = await resend(round, round.replay, part, swaps)
@@ -288,7 +289,7 @@ async function writeBetweenReads(
 async function sendSubsetLegs(
   round: AblationRound,
   reads: TemporalSubsetReads,
-): Promise<Result<TemporalRoundAblation, NoAnswer>> {
+): Promise<Result<TemporalRoundAblation, ReplayFailure>> {
   const { core, state, effectBefore, effectAfter, replay, anonControl, atoms } = round
   const drift =
     atoms.length !== reads.atoms.length + reads.omit.length ||

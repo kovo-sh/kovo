@@ -8,6 +8,7 @@ import {
   decodeBrokerBodyBase64,
   sealWireRequestBody,
 } from '../../src/server/boundary/transport/broker-wire-body.ts'
+import { valueOf } from './result-arms.ts'
 import { buildMultipartParts } from '../../src/server/verify/coding-prove/prove-http-body.ts'
 
 /** The wire body of one request, its `content-type` line set on `headers`; `undefined` when it carries none. */
@@ -27,7 +28,7 @@ export function multipartWireOf(parts: unknown): {
   readonly contentType: string
 } {
   const headers = stageOutboundHeaders({})
-  const bytes = sealedBodyOf({ multipartParts: buildMultipartParts(parts) }, headers)
+  const bytes = sealedBodyOf({ multipartParts: valueOf(buildMultipartParts(parts)) }, headers)
   if (bytes === undefined) throw new Error('multipart parts sealed as an empty body')
   return { bytes, contentType: headers['content-type'] ?? '' }
 }

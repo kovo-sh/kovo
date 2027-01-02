@@ -130,7 +130,7 @@ export async function driveFormLoginAntiAbuseRound(
     sessionKey,
     cookieCustody: { kind: 'none' },
   })
-  const verbatim = { ...replayRequestOf(control, []), body: slot.body }
+  const verbatim = { ...replayRequestOf(control), body: slot.body }
   const fail = (reason: string): FormLoginDriveResult => {
     count(`preflight_failed.${reason}`)
     return { kind: 'preflight_failed', reason }

@@ -29,6 +29,7 @@
  *   - `unauthPrivateWitness` (`NeedUnauthPrivateWitness`) / `siblingGuard` (`NeedSiblingGuardWitness`): the guard denials a
  *     served anonymous read / create of a `missing_authentication` round lacks (`prove-missing-auth-witness.ts`).
  */
+import { isErr } from '../../../core/fx/result.ts'
 import { roundRoleWitnessesOf } from '../prove-fork-round-ledger.ts'
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
@@ -49,8 +50,11 @@ import {
   type MissingAuthWitnessPorts,
 } from '../prove-missing-auth-witness.ts'
 import { recordedProbeModeOf } from '../prove-universal-intent.ts'
-import { ProveHttpBodyError } from '../prove-http-body.ts'
-import { replayProveWireBody, retagRecordedExchange } from '../prove-recorded-wire-body.ts'
+import {
+  replayProveWireBody,
+  retagRecordedExchange,
+  swapRecordedWireBody,
+} from '../prove-recorded-wire-body.ts'
 import {
   type AnonControlOutcome,
   sendCustodiedAnonControl,
@@ -233,7 +237,8 @@ function withFreshWireMint(
   mintDelta: () => string,
 ): FreshMintSwap {
   const texts: string[] = []
-  replayProveWireBody(probe, t => (texts.push(t), t))
+  // Read only: no text is changed.
+  swapRecordedWireBody(probe, t => (texts.push(t), t))
   const carried = [...state.deltaMints.values()].flatMap(m => {
     const { value } = m
     if (typeof value !== 'string') return []
@@ -248,14 +253,11 @@ function withFreshWireMint(
   if ([raw.url, ...Object.values(raw.headers)].some(c => c.includes(mint.mintId)))
     return swapRefused('delta_mint_ambiguous')
   const fresh = mintDelta()
-  try {
-    const swapped = replayProveWireBody(probe, t => t.split(mint.value).join(fresh))
-    const { method, url, headers } = raw
-    return { kind: 'swapped', request: { method, url, headers, ...swapped } }
-  } catch (err) {
-    if (!(err instanceof ProveHttpBodyError)) throw err
-    return swapRefused(`structured_body_mint_unswappable: ${err.message}`)
-  }
+  const swapped = swapRecordedWireBody(probe, t => t.split(mint.value).join(fresh))
+  if (isErr(swapped))
+    return swapRefused(`structured_body_mint_unswappable: ${swapped.error.message}`)
+  const { method, url, headers } = raw
+  return { kind: 'swapped', request: { method, url, headers, ...swapped.value } }
 }
 
 /** The fresh-bracket broker (module doc). */

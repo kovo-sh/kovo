@@ -62,7 +62,6 @@ const LISTED: readonly string[] = [
   'PermissionDeniedError',
   'PersonaAuthError',
   'ProtocolParamError',
-  'ProveHttpBodyError',
   'ProveHttpTransportError',
   'ProveSandboxApiMisuseError',
   'ProveSettlementPhaseEndedError',

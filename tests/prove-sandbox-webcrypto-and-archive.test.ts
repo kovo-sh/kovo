@@ -23,7 +23,6 @@ import {
   type CodingProveHostOptions,
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/index.ts'
-import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import {
   ProveRoundClock,
@@ -262,6 +261,9 @@ describe('proof realm archive.zip / archive.tar', () => {
   it('an oversized archive fails closed before allocation (request_body_too_large), bad entries are TypeErrors', async () => {
     const max = PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes
     const ctx = realm()
+    const isRealmTypeError = new Script('e => e instanceof TypeError').runInContext(ctx) as (
+      e: unknown,
+    ) => unknown
     const started = Date.now()
     for (const src of [
       `archive.zip([{ name: 'big', data: new Uint8Array(${max}) }])`,
@@ -270,8 +272,10 @@ describe('proof realm archive.zip / archive.tar', () => {
     ]) {
       assert.throws(
         () => new Script(src).runInContext(ctx),
-        (err: unknown) =>
-          err instanceof ProveHttpBodyError &&
+        (err: { name: string; reasonCode: string; message: string }) =>
+          // What a script sees of it: its own realm's `TypeError`, by name and reason code.
+          isRealmTypeError(err) === true &&
+          err.name === 'ProveHttpBodyError' &&
           err.reasonCode === 'request_body_too_large' &&
           String(max) !== '' &&
           err.message.includes(`${max}-byte`),
