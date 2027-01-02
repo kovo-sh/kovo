@@ -210,7 +210,7 @@ it('--dry-run lists the premise params without sending a request', async () => {
   const call = { oracle: 'authority_twin_mass_assign', script: '' }
   const dry = await host.runProofScript(call, { dryRun: true })
   assert.equal(dry.reasonCode, 'dry_run_ready', brief(dry))
-  assert.match(dry.hint ?? '', /params \[[^\]]*restrictionAnchor, restriction\]/)
+  assert.match(dry.hint ?? '', /params \[[^\]]*\brestrictionAnchor, restriction, [^\]]*\]/)
 })
 
 it('the target-derived leaves of the fact pass through the rejection scrub', () => {

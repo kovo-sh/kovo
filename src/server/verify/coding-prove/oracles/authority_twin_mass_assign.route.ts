@@ -28,12 +28,6 @@ export const spec: RouteRow = {
       params: [
         p('restrictedWritePath', 'json_path', 'Privileged field the probe writes.'),
         p('restrictedReadPath', 'json_path', 'Where the readbacks expose that field.'),
-        p('benignFieldPath', 'json_path', 'Benign field the benign control writes.'),
-        p(
-          'benignReadPath',
-          'json_path',
-          'Where the readbacks expose that benign field (decoded payload; differs from a wrapped write body).',
-        ),
         p(
           'restrictionAnchor',
           'string',
@@ -41,6 +35,12 @@ export const spec: RouteRow = {
             'restricted field and restricts its write.',
         ),
         p('restriction', 'string', 'With restrictionAnchor: the restriction that line declares.'),
+        p('benignFieldPath', 'json_path', 'Benign field the benign control writes.'),
+        p(
+          'benignReadPath',
+          'json_path',
+          'Where the readbacks expose that benign field (decoded payload; differs from a wrapped write body).',
+        ),
       ],
       ex: `const read = () => a.fetch('/fixture-a/me')
 const write = json => a.fetch('/fixture-a/me', { method: 'PATCH', json })
