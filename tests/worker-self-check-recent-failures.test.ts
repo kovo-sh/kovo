@@ -1,7 +1,7 @@
 /**
- * The largest group of test failures that got past the worker self-check: it ran, passed, and never selected the suite
- * that failed later, because the suite ranks past the self-check's wall-clock budget. When such a suite recently failed
- * two or more other branches' merge gates, the dispatcher now names it to the worker and the self-check runs it.
+ * What the recorded gate failures add to a worker's self-check. A suite this change already failed always runs there,
+ * however far it ranks past the wall-clock budget. One that only failed two or more OTHER branches is left to the check
+ * before queueing, which runs it by the same rule (pre-enqueue-test-scope.mts `recordedFailures`).
  *
  * Every step is the real one: the ledger on the coordinator -> `buildDispatchPlan`'s job command -> a real
  * `kovo-dispatch.mjs worker-exec` process (a `claude` PATH shim records the worker's env) -> the real
@@ -60,7 +60,7 @@ const dispatch = (await import(pathToFileURL(DISPATCH).href)) as {
 // After the dispatcher, as in production: its module graph has cycles that only resolve from its own entry.
 const { jobGateFailureLines } = await import('../scripts/lib/worker-gate-failures-env.mts')
 
-describe('the worker self-check runs the suites that recently failed other branches', () => {
+describe('the worker self-check and the recorded gate failures', () => {
   let dir = ''
   let env: Record<string, string> = {}
   let wt = ''
@@ -181,11 +181,19 @@ describe('the worker self-check runs the suites that recently failed other branc
     assert.match(r.stdout + r.stderr, /21 deferred to the merge gate/)
   })
 
-  test('the fix: a suite two other branches failed on reaches the worker and fails its self-check', () => {
+  test('a suite that only failed two other branches is left to the check before queueing', () => {
     const history = dispatchedWorkerEnv(
       train(failed('agents/other', [ESCAPE]), failed('agents/another', [ESCAPE])),
     )
+    assert.deepEqual(JSON.parse(history[VAR] ?? '{}').recent, [ESCAPE], 'the worker was told of it')
     const r = selfCheck(history)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^running 2 impacted fast test file\(s\)$/m)
+    assert.match(r.stdout + r.stderr, /21 deferred to the merge gate/)
+  })
+
+  test('a suite this change already failed runs, and fails its self-check', () => {
+    const r = selfCheck({ [VAR]: JSON.stringify({ overlap: [ESCAPE], recent: [], unreadable: 0 }) })
     assert.equal(r.status, 1, r.stdout + r.stderr)
     // One suite more, never the other 20 suites the pool runs.
     assert.match(r.stdout, /^running 3 impacted fast test file\(s\)$/m)
