@@ -19,6 +19,7 @@ import {
   readStepJson,
 } from '../src/server/kernel/support/json-leaves.ts'
 import { recordedJsonPayload } from '../src/server/kernel/support/v8-family-evidence.ts'
+import { withRefusedVisitorEntries } from './helpers/refused-visitor-reads.ts'
 
 const CUT = { 'content-type': 'application/json', 'x-kovo-truncated': 'budget' }
 const DOC = '{"id":"42","role":"member"}'
@@ -211,7 +212,7 @@ describe('recall-ae3e5c1feb: an unrelated unread response no longer vetoes an an
     probe: Record<string, unknown> = {},
   ) =>
     assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING }),
         {
           ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
@@ -233,7 +234,7 @@ describe('recall-ae3e5c1feb: an unrelated unread response no longer vetoes an an
           ...READABLE,
           ...probe,
         }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],

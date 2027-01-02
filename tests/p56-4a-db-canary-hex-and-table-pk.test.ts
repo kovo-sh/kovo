@@ -100,7 +100,6 @@ describe('canaryTokenOf: the hex tail before the base64url draw', () => {
       [{ owner: 'alice', plaintext }],
       { personas: [] },
       new AbortController().signal,
-      'one',
     )
     assert.deepEqual(located, [{ kind: 'row', table: 'notes', pk: '7', plantIndex: 0 }])
   })

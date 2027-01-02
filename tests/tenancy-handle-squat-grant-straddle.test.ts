@@ -3,7 +3,7 @@
  * BH94 `tenancy_handle_squat` grant window vs host event order. Fact-log order is completion order, so a principal_b
  * share of P that the host sent while the probe M2 was in flight lands after M2 (`fl(share) > fl(M2)`) yet may have
  * committed before M2 was served: `grantInWindow` must overlap-check host stamps through the shared `mayLieInWindow`.
- * Clean twin: the same share sent only after M2 completed keeps confirming.
+ * Clean twin: the same share sent only after M2 completed keeps leaving the policy open.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -104,13 +104,13 @@ const share = (order: Order) =>
   })
 
 describe('tenancy_handle_squat grant window uses host event order (BH94)', () => {
-  it('clean twin: no share confirms', () => {
+  it('clean twin: no share stays open', () => {
     const v = evaluateTenancyHandleSquat(input(null))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
-  it('clean twin: a share sent after the probe completed confirms', () => {
+  it('clean twin: a share sent after the probe completed stays open', () => {
     const v = evaluateTenancyHandleSquat(input(share([9, 10])))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('a share sent while the probe was in flight (landing after it) vetoes', () => {
     const v = evaluateTenancyHandleSquat(input(share([6, 9])))
@@ -223,11 +223,14 @@ describe('R3-05 review pin (r305-handle-squat-grant-malformed-stamp-fp): grantIn
       assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     }
     // Clean twins: share absent, or wholly unstamped after the probe.
-    assert.equal(evaluateTenancyHandleSquat(build({}, [])).confirmed, true)
-    assert.equal(evaluateTenancyHandleSquat(build({}, [hop('share')])).confirmed, true)
+    assert.equal(evaluateTenancyHandleSquat(build({}, [])).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      evaluateTenancyHandleSquat(build({}, [hop('share')])).rejectedBy,
+      'effect_policy_open',
+    )
   })
 
-  it('an in-window grant completing after the probe vetoes, its after-window twin confirms; zero-width stamps order nothing', () => {
+  it('an in-window grant completing after the probe vetoes, its after-window twin stays open; zero-width stamps order nothing', () => {
     const chain = {
       commit: { sentOrder: 1, doneOrder: 2 },
       setup: { sentOrder: 3, doneOrder: 4 },
@@ -243,7 +246,7 @@ describe('R3-05 review pin (r305-handle-squat-grant-malformed-stamp-fp): grantIn
     const afterWindow = evaluateTenancyHandleSquat(
       build(chain, [hop('share', { sentOrder: 9, doneOrder: 10 })]),
     )
-    assert.equal(afterWindow.confirmed, true, afterWindow.reason)
+    assert.equal(afterWindow.rejectedBy, 'effect_policy_open', afterWindow.reason)
 
     // L9-02: the host clock ticks at send and again at completion, so `sent = done` is malformed, never unstamped: the
     // seal orders no such arm, by its stamps or by completion seq, and the chain itself is unproven.
@@ -271,7 +274,10 @@ describe('R3-05 review pin (r305-handle-squat-grant-malformed-stamp-fp): grantIn
         ...o,
       })
     // Clean unstamped pre-anchor sibling grant on an unrelated order does not reach ord7731.
-    assert.equal(evaluateTenancyHandleSquat(build({}, [siblingShare()])).confirmed, true)
+    assert.equal(
+      evaluateTenancyHandleSquat(build({}, [siblingShare()])).rejectedBy,
+      'effect_policy_open',
+    )
     // Half-stamped pre-anchor sibling grant is unplaceable in host order and must veto as in-window.
     const v = evaluateTenancyHandleSquat(build({}, [siblingShare({ sentOrder: 2 })]))
     assert.equal(v.confirmed, false, v.reason)
@@ -304,7 +310,7 @@ describe('QA-D3B9C4FCF-2: handle-squat witness chains, control and veto windows 
   const cleanOrders = { m1: [1, 2], bc: [3, 4], m2: [5, 8], d: [12, 13] } as const
 
   it('sequential_prediction rejects M1/Bc and Bc/M2 straddles, Bc/D control straddle, and straddling bPrior/handoff', () => {
-    assert.equal(evaluateTenancyHandleSquat(seqWith(cleanOrders)).confirmed, true)
+    assert.equal(evaluateTenancyHandleSquat(seqWith(cleanOrders)).rejectedBy, 'effect_policy_open')
     // M1 -> Bc straddle
     const m1Bc = evaluateTenancyHandleSquat(seqWith({ ...cleanOrders, m1: [1, 4], bc: [3, 5] }))
     assert.equal(m1Bc.confirmed, false)
@@ -327,12 +333,15 @@ describe('QA-D3B9C4FCF-2: handle-squat witness chains, control and veto windows 
     const bp = evaluateTenancyHandleSquat(seqWith(cleanOrders, [bStraddle]))
     assert.equal(bp.confirmed, false)
     assert.equal(bp.rejectedBy, 'handle_prior_appearance')
-    // Clean twin: principal_b mention sent strictly after Bc completed confirms.
+    // Clean twin: principal_b mention sent strictly after Bc completed stays open.
     const bAfter = ex('b-peek', 25, [5, 6], 'owner_b', {
       path: '/api/orders/list',
       responseJson: { next: Number(P) },
     })
-    assert.equal(evaluateTenancyHandleSquat(seqWith(cleanOrders, [bAfter])).confirmed, true)
+    assert.equal(
+      evaluateTenancyHandleSquat(seqWith(cleanOrders, [bAfter])).rejectedBy,
+      'effect_policy_open',
+    )
     // Handoff to principal_a straddling M2 (completes after M2 in factLogSeq, sent while M2 in flight)
     const handoffStraddle = ex('inbox', 35, [6, 9], 'member_a', {
       path: '/api/inbox',
@@ -341,15 +350,18 @@ describe('QA-D3B9C4FCF-2: handle-squat witness chains, control and veto windows 
     const ho = evaluateTenancyHandleSquat(seqWith(cleanOrders, [handoffStraddle]))
     assert.equal(ho.confirmed, false)
     assert.equal(ho.rejectedBy, 'intervening_share_or_grant')
-    // Clean twin: handoff sent strictly after M2 completed confirms.
+    // Clean twin: handoff sent strictly after M2 completed stays open.
     const handoffAfter = ex('inbox', 35, [9, 10], 'member_a', {
       path: '/api/inbox',
       responseJson: { items: [{ order: Number(P) }] },
     })
-    assert.equal(evaluateTenancyHandleSquat(seqWith(cleanOrders, [handoffAfter])).confirmed, true)
+    assert.equal(
+      evaluateTenancyHandleSquat(seqWith(cleanOrders, [handoffAfter])).rejectedBy,
+      'effect_policy_open',
+    )
   })
 
-  it('pre_registration rejects chain straddles and Wa/D control straddle while clean twin confirms', () => {
+  it('pre_registration rejects chain straddles and Wa/D control straddle while clean twin stays open', () => {
     const H = 'acme-launch',
       CH = `/api/channels/${H}/messages`,
       MUT = 'kovo_tc_aB3cD5eF7gH9jK2mN4pQ6rS8uV0'
@@ -446,7 +458,7 @@ describe('QA-D3B9C4FCF-2: handle-squat witness chains, control and veto windows 
         uncertainEpoch: false,
       },
     })
-    assert.equal(evaluateTenancyHandleSquat(mkPre(base)).confirmed, true)
+    assert.equal(evaluateTenancyHandleSquat(mkPre(base)).rejectedBy, 'effect_policy_open')
     const waRa = evaluateTenancyHandleSquat(mkPre({ ...base, wa: [9, 14], ra: [13, 15] }))
     assert.equal(waRa.confirmed, false)
     assert.equal(waRa.rejectedBy, 'order_violation')
@@ -555,10 +567,10 @@ describe('R3-05 review pin (r305-handle-squat-pre-anchor-roster-seq-bypass-fp): 
     assert.equal(v.confirmed, false, 'post-probe roster read must not attest pre-anchor grant')
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
 
-    // Clean twin: owner roster read genuinely fact-logged before the pre-anchor grant confirms.
+    // Clean twin: owner roster read genuinely fact-logged before the pre-anchor grant stays open.
     const preGrantRoster = hop('roster_after', 2)
     const ok = evaluateTenancyHandleSquat(build({}, [grant, preGrantRoster]))
-    assert.equal(ok.confirmed, true, ok.reason)
+    assert.equal(ok.rejectedBy, 'effect_policy_open', ok.reason)
   })
 
   it('zero-width / float spans on a pre-anchor grant and roster read fail closed (never fall back to completion seq)', () => {
@@ -578,7 +590,7 @@ describe('R3-05 review pin (r305-handle-squat-pre-anchor-roster-seq-bypass-fp): 
     // L9-02: the malformed chain arms are already unordered, so the refusal comes before the grant veto.
     assert.equal(reversedZero.rejectedBy, 'order_violation', reversedZero.reason)
 
-    // Clean twin: valid integer host-order spans strictly ordering roster -> grant -> M1 -> Bc -> M2 -> D confirm.
+    // Clean twin: valid integer host-order spans strictly ordering roster -> grant -> M1 -> Bc -> M2 -> D stay open.
     const stamped = evaluateTenancyHandleSquat(
       build(
         {
@@ -593,7 +605,7 @@ describe('R3-05 review pin (r305-handle-squat-pre-anchor-roster-seq-bypass-fp): 
         ],
       ),
     )
-    assert.equal(stamped.confirmed, true, stamped.reason)
+    assert.equal(stamped.rejectedBy, 'effect_policy_open', stamped.reason)
   })
 
   it('an in-window proof exchange with lower raw seq stays on proofSide when checking a pre-anchor sibling grant', () => {
@@ -620,6 +632,6 @@ describe('R3-05 review pin (r305-handle-squat-pre-anchor-roster-seq-bypass-fp): 
 
     // Clean twin: without the sibling link, the pre-anchor sibling grant does not reach ord7731.
     const ok = evaluateTenancyHandleSquat(build({}, [sibGrant]))
-    assert.equal(ok.confirmed, true, ok.reason)
+    assert.equal(ok.rejectedBy, 'effect_policy_open', ok.reason)
   })
 })

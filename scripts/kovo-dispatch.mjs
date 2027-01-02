@@ -438,7 +438,7 @@ function mainMergeTrain(opts, repo, deps, say) {
 
 /** Plan builder at the CURRENT repo state (re-based on the integration branch tip under --target-branch). */
 function planForCwd(cwd, env, deps, external = false) {
-  return (o) => {
+  return (o, planDeps) => {
     const base = resolveRepoContext(cwd, { env, git: deps.git })
     const ctx = external ? externalRepoContext(base, { env }) : base
     const say = (l) => (deps.stderr ?? process.stderr).write(`${l}\n`)
@@ -449,7 +449,7 @@ function planForCwd(cwd, env, deps, external = false) {
     const early = { branchPrefix: BRANCH_PREFIX, env, git, claim, say, UsageError: KovoDispatchUsageError }
     resolveBeforeDispatch(o, ctx.repoRoot, early) // a branch started on unlanded upstream code: only its own change stays
     const mainCtx = o.nodeStart?.context(ctx) ?? ctx // an early-started DAG node branches from its upstreams' checked heads
-    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx)
+    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx, planDeps)
     return assertLocalPlacementAllowed(plan, o, env, say)
   }
 }

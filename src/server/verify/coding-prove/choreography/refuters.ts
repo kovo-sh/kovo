@@ -370,7 +370,7 @@ export const isPathSafeSegment = (v: string): boolean => /^[^/?#\\\s]+$/.test(v)
  * An item write anchor IS the source path; a create anchor (`POST <collection>`) names the source by the one scalar its
  * response served that the probe request also addresses (the owner path's own static segments excluded).
  */
-function sourceItemPathOf(
+export function sourceItemPathOf(
   probe: RecordedRoundExchange,
   owner: RecordedRoundExchange,
 ): string | 'ambiguous' | null {

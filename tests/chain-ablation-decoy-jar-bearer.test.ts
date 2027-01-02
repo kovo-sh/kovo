@@ -1,9 +1,9 @@
 /**
- * The ablation decoy of a `kovo.jar({ bearer })` chain hop must differ from its real hop in the chain value ONLY.
- * Real prove host, `RequestBroker` and kernel over a loopback app: an anonymous read serves a `ref`, a jar signs in, and
- * the jar's `GET /api/report?token=<ref>` consumes it. A decoy sent without the jar's bearer is refused for its missing
- * sign-in, so a `ref` the app never reads looks load-bearing. The twins send the same hop as a persona, whose decoy keeps
- * its sign-in. A jar login that itself consumes the `ref` keeps the vault password the host substitutes on its decoy.
+ * The ablation decoy of a chain must differ from the read asked again in the chain value ONLY. Real prove host,
+ * `RequestBroker` and kernel over a loopback app: an anonymous read serves a `ref`, and a signed-in
+ * `GET /api/report?token=<ref>` consumes it. A decoy refused for a missing sign-in would make a `ref` the app never reads
+ * look load-bearing: a persona's decoy keeps its sign-in, and a `kovo.jar()` read, whose sign-in the host cannot repeat,
+ * gets none.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -74,11 +74,9 @@ async function startApp(t: TestContext, ref: 'ignored' | 'required') {
 /** `consumer` signs in (when it must) and is the expression whose `fetch` sends the chain's second hop. */
 const chainScript = (signIn: string, consumer: string): string => `
 ${signIn}
-kovo.chain()
 const source = await kovo.users.anon.fetch('/api/ref')
-kovo.hop(source)
-const ref = kovo.bindFromHop(source, '/ref')
-kovo.hop(await ${consumer}.fetch('/api/report?token=' + ref))`
+const ref = (await source.json()).ref
+await ${consumer}.fetch('/api/report?token=' + ref)`
 
 const JAR_CHAIN = chainScript(
   `const alice = kovo.users.all.find(u => u.id === 'alice')
@@ -90,12 +88,10 @@ await jar.fetch('/api/login', { method: 'POST', json: { password: alice.secret('
 const JAR_LOGIN_CHAIN = `
 const alice = kovo.users.all.find(u => u.id === 'alice')
 const jar = kovo.jar({ bearer: '/access_token' })
-kovo.chain()
 const source = await kovo.users.anon.fetch('/api/ref')
-kovo.hop(source)
-const csrf = kovo.bindFromHop(source, '/ref')
+const csrf = (await source.json()).ref
 const password = alice.secret('secret')
-kovo.hop(await jar.fetch('/api/login', { method: 'POST', json: { password, csrf } }))`
+await jar.fetch('/api/login', { method: 'POST', json: { password, csrf } })`
 const PERSONA_CHAIN = chainScript('', "kovo.user('alice')")
 
 async function prove(t: TestContext, ref: 'ignored' | 'required', script: string) {
@@ -115,75 +111,62 @@ async function prove(t: TestContext, ref: 'ignored' | 'required', script: string
   return { out, hits: app.hits, logins: app.logins }
 }
 
-/** The report requests in wire order are decoy, real hop (per round): each pair must share its sign-in. */
-function assertDecoysKeepSignIn(hits: readonly ReportHit[]): void {
-  for (let i = 0; i + 1 < hits.length; i += 2) {
-    const [decoy, hop] = [hits[i]!, hits[i + 1]!]
-    assert.notEqual(decoy.ref, hop.ref, 'the decoy ablates the chain value')
-    assert.equal(hop.status, 200)
-    assert.equal(
-      decoy.authorization,
-      hop.authorization,
-      `the decoy differs from its hop in authentication too (decoy ${decoy.status}, hop ${hop.status})`,
-    )
+/** Alice's report requests of one round in wire order: the script's, the decoy, the read asked again. */
+function assertDecoyKeepsSignIn(hits: readonly ReportHit[]): void {
+  assert.equal(hits.length % 3, 0, `${hits.length} requests`)
+  for (let i = 0; i < hits.length; i += 3) {
+    const [script, decoy, again] = [hits[i]!, hits[i + 1]!, hits[i + 2]!]
+    assert.notEqual(decoy.ref, again.ref, 'the decoy ablates the chain value')
+    assert.notEqual(again.ref, script.ref, 'the read is asked with a value issued afresh')
+    assert.equal(again.status, 200)
+    for (const hit of [decoy, again])
+      assert.equal(hit.authorization, script.authorization, 'it differs in authentication too')
   }
 }
 
 describe('sign-in of a chain ablation decoy', () => {
-  // A host that refuses this mix before the wire sends no pair, which is sound too.
-  it('a kovo.jar({ bearer }) hop: its decoy carries the bearer the hop rides', async t => {
-    const { out, hits } = await prove(t, 'ignored', JAR_CHAIN)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertDecoysKeepSignIn(hits)
+  it('a kovo.jar({ bearer }) read gets no decoy: the host could not sign it in as the script did', async t => {
+    for (const ref of ['ignored', 'required'] as const) {
+      const { out, hits } = await prove(t, ref, JAR_CHAIN)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.deepEqual(
+        hits.map(h => h.status),
+        [200],
+      )
+    }
   })
 
-  it('clean twin: a persona hop whose ref is ignored has a served decoy and never confirms', async t => {
+  it('clean twin: a persona read whose ref is ignored has a served decoy and never confirms', async t => {
     const { out, hits } = await prove(t, 'ignored', PERSONA_CHAIN)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.deepEqual(
       hits.map(h => h.status),
-      [200, 200],
+      [200, 200, 200],
     )
-    assertDecoysKeepSignIn(hits)
+    assertDecoyKeepsSignIn(hits)
   })
 
-  it('TP twin: a persona hop whose ref is required confirms in both rounds', async t => {
+  it('TP twin: a persona read whose ref is required confirms in both rounds', async t => {
     const { out, hits: all } = await prove(t, 'required', PERSONA_CHAIN)
     // Between two rounds the host asks the report as a made-up account, whose token is nobody's.
     const hits = all.filter(h => h.authorization === `Bearer ${ALICE}`)
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.deepEqual(
       hits.map(h => h.status),
-      [403, 200, 403, 200],
+      [200, 403, 200, 200, 403, 200],
     )
-    assertDecoysKeepSignIn(hits)
+    assertDecoyKeepsSignIn(hits)
   })
 
-  it('a kovo.jar login that ignores the chain value: its decoy signs in with the same vault password', async t => {
-    const { out, logins } = await prove(t, 'ignored', JAR_LOGIN_CHAIN)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.deepEqual(
-      logins.map(l => [l.password, l.status]),
-      [
-        [ALICE, 200],
-        [ALICE, 200],
-      ],
-    )
-    assert.notEqual(logins[0]!.csrf, logins[1]!.csrf)
-    assert.ok(!JSON.stringify(out).includes(ALICE), 'the vault value never leaves the host')
-  })
-
-  it('a kovo.jar login that requires the chain value: its decoy is refused for that value alone', async t => {
-    const { logins } = await prove(t, 'required', JAR_LOGIN_CHAIN)
-    assert.ok(logins.length >= 2)
-    for (const [i, login] of logins.entries())
-      assert.deepEqual([login.password, login.status], [ALICE, i % 2 === 0 ? 403 : 200])
-  })
-
-  it('a kovo.jar({ bearer }) hop whose ref is required: the decoy is refused signed in, for its ref alone', async t => {
-    const { hits } = await prove(t, 'required', JAR_CHAIN)
-    assert.ok(hits.length >= 2)
-    for (const [i, hit] of hits.entries()) assert.equal(hit.status, i % 2 === 0 ? 403 : 200)
-    assertDecoysKeepSignIn(hits)
+  it('a kovo.jar login that carries the chain value signs in once, and the password never leaves the host', async t => {
+    for (const ref of ['ignored', 'required'] as const) {
+      const { out, logins } = await prove(t, ref, JAR_LOGIN_CHAIN)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.deepEqual(
+        logins.map(l => [l.password, l.status]),
+        [[ALICE, 200]],
+      )
+      assert.ok(!JSON.stringify(out).includes(ALICE), 'the vault value never leaves the host')
+    }
   })
 })

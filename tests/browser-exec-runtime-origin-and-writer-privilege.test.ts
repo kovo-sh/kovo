@@ -142,7 +142,7 @@ describe('an armed page records every callback tuple and the document load', () 
       documentLoad,
     }
     const render = async () => result
-    const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+    const runtime = withRenderedLivePages({ visitPage: render })
     const nav = {
       persona: 'bob',
       url,
@@ -246,7 +246,6 @@ function app(
       >[2]),
     ),
     visitPage,
-    runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
   return createCodingProveHost({
     ...proveHostTestPorts(run.evidence),

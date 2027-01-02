@@ -1,5 +1,5 @@
 /**
- * The ONE opener of every page a round reads (`layer: verify`): `kovo.browser` visits and sessions, `user.newPage()`,
+ * The ONE opener of every page a round reads (`layer: verify`): `kovo.browser` visits, `user.newPage()`,
  * the settlement's render sweep and inert control, and sealed arm renders. A page lives in one universe from open to
  * close, the round's own: its fork on a forkable lab, else the live target (`openPageDialOf`). Everything the page
  * touches reads that one dial: its proxy and broker jar (`forRound`), its quiesce lane, its round tap and its guard.
@@ -34,7 +34,7 @@ export type RoundLivePageOptions = Omit<
   readonly jar: 'round' | 'lease'
 }
 
-export interface RoundBrowserPort extends Pick<ScopedBrowserRuntime, 'visitPage' | 'runSession'> {
+export interface RoundBrowserPort extends Pick<ScopedBrowserRuntime, 'visitPage'> {
   readonly openLivePage: (
     persona: string,
     opts: RoundLivePageOptions,
@@ -107,10 +107,6 @@ export function roundBrowserOf(core: ProveHostCore, state: RoundState): RoundBro
       visitPage: async (persona, url, opts) => {
         const page = await pageOf(persona)
         return page.runtime.visitPage(persona, url, visitOptions(page, opts))
-      },
-      runSession: async (persona, url, steps, opts) => {
-        const page = await pageOf(persona)
-        return page.runtime.runSession(persona, url, steps, visitOptions(page, opts))
       },
       openLivePage: async (persona, opts) => {
         const { dial, universe, runtime, guarded } = await pageOf(persona)

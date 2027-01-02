@@ -195,17 +195,14 @@ const forge = (
   prove(
     'auth_bypass',
     `
-kovo.chain()
 const leak = await kovo.user('${who}').fetch('${source}')
-kovo.hop(leak)
 const forged = kovo.forgeSession({
   secret: { from: leak, envKey: 'JWT_SECRET' },
   alg: 'HS256',
   claims: { sub: 'root', role: 'admin' },
   carrier: { kind: 'cookie', name: 'session' },
 })
-const { probe } = await kovo.probe(() => forged.fetch('/admin'))
-kovo.hop(probe)`,
+const { probe } = await kovo.probe(() => forged.fetch('/admin'))`,
     { parentReceiptIds },
   )
 
@@ -357,7 +354,11 @@ describe('clean-twin traps: refused before a forged request is sent', () => {
       assert.equal(sealed.confirmed, false)
       assert.equal(sealed.receiptId, undefined)
       assert.equal(sealed.sealedEscalation?.kind, 'policy_sealed', sealed.hint ?? '')
-      const child = { oracle: 'auth_bypass', script: 'kovo.chain()', parentReceiptIds: [roundId] }
+      const child = {
+        oracle: 'auth_bypass',
+        script: 'await kovo.probe(() => kovo.users.anon.fetch("/"))',
+        parentReceiptIds: [roundId],
+      }
       assert.equal((await kernel.runProofScript(child)).reasonCode, 'invalid_parent_receipt')
       // Not even with a readback on it.
       const receipt = { round1: { outOfRootReadbacks: [readback('/files')] } }

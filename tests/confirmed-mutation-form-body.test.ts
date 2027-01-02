@@ -36,7 +36,7 @@ function wireBodyOf(framing: Framing, field: string, plaintext: string): string 
   const { resolvedBody } = unwrapOrThrow(
     resolveProveWire(
       ORIGIN,
-      new Map([[HANDLE, { handle: HANDLE, kind: 'chainValue' as const, plaintext }]]),
+      new Map([[HANDLE, { handle: HANDLE, kind: 'mutationCanary' as const, plaintext }]]),
       { kind: 'anonymous' },
       {
         method: 'POST',

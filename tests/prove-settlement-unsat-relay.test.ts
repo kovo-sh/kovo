@@ -129,7 +129,7 @@ interface RedirectArm {
 
 async function settleRedirect(arms: readonly RedirectArm[], counters: string[] = []) {
   const origin = 'https://qa-host.invalid'
-  const headers = { 'content-type': 'text/plain', origin: 'null' }
+  const headers = { 'content-type': 'text/plain', origin: 'null', 'sec-fetch-site': 'cross-site' }
   const state = {
     choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
