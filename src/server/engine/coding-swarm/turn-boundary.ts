@@ -13,7 +13,12 @@ import { parseVariantOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { BoardLeadHost, BoardLeadRow } from './board-lead-lifecycle.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import { leadStateLabel } from './lead-state-machine.ts'
-import { formatLeadSealNotices, type LeadSealNotice } from './policy-seal-facts.ts'
+import {
+  formatSealNotices,
+  type PolicySealFact,
+  type SealNotice,
+  type SealNoticeSubject,
+} from './policy-seal-facts.ts'
 import * as role from './root-session.ts'
 import type { RootFrontier } from './root-surface-facts.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
@@ -63,7 +68,7 @@ interface WireFeedbackState {
   readonly pending: WireAnswers
   /** In the current conversation already. */
   readonly shown: WireAnswers
-  /** `<lead>:<round>` of every seal shown beside a lead in the current conversation. */
+  /** `<lead or row>:<round>` of every seal shown beside one in the current conversation. */
   readonly shownSeals: Set<string>
 }
 
@@ -112,7 +117,8 @@ export async function runRootTurnBoundary(
 
 /**
  * Append the role's unseen board events (one `user` message) and advance the session's board cursor, then the answers other
- * workers drew on the routes of the leads it follows (one more), then what anyone sealed there (one more).
+ * workers drew on the routes of the leads it follows (one more), then what anyone sealed on the operations it works on (one
+ * more).
  */
 export async function deliverBoardDelta(
   d: Pick<TurnBoundaryDeps, 'o' | 'session' | 'swarmCounter' | 'readWire'>,
@@ -132,12 +138,7 @@ export async function deliverBoardDelta(
     swarmCounter('board.wire_feedback_delivered', answers.length)
     await session.append({ role: 'user', content })
   }
-  const notices = unseenLeadSeals(o, wire.shownSeals)
-  const sealed = formatLeadSealNotices(notices)
-  if (sealed !== null) {
-    swarmCounter('board.seal_feedback_delivered', notices.length)
-    await session.append({ role: 'user', content: sealed })
-  }
+  await appendSeals(d, unseenSeals(o, wire.shownSeals))
   return events
 }
 
@@ -202,26 +203,66 @@ function unseenWireAnswers(
 }
 
 /**
- * The access-control seals on the routes of the leads this session holds or posted, its own included, each once per lead and
- * conversation: a claimed lead stays with its holder, who decides what is left to prove. The Root reads every seal as a
- * foothold, so it is told beside its own leads alone.
+ * The access-control seals on the operations this session works on, its own included, each once per subject and conversation:
+ * those of the leads it holds or posted, and of the row of the open work it is on. A claim stays with its holder, who decides
+ * what is left to prove. The Root reads every seal as a foothold, so it is told beside its own work alone.
  */
-function unseenLeadSeals(
+function unseenSeals(
   { board: { leads }, role: session, workerId }: TurnBoundaryDeps['o'],
   shown: Set<string>,
-): readonly LeadSealNotice[] {
+): readonly SealNotice[] {
   if (!role.followsWireAnswers(session) || leads.sealedFootholds.length === 0) return []
-  return leads.rows().flatMap(({ lead, state }) => {
+  const noticeOf = (
+    key: string | number,
+    subject: SealNoticeSubject,
+    standing: readonly PolicySealFact[],
+  ): SealNotice[] => {
+    const seals = standing.filter(s => !shown.has(`${key}:${s.roundId}`))
+    for (const s of seals) shown.add(`${key}:${s.roundId}`)
+    return seals.length === 0 ? [] : [{ subject, seals }]
+  }
+  const ofLeads = leads.rows().flatMap(({ lead, state }) => {
     const isHeld = state.kind === 'claimed' && state.workerId === workerId
     const isOwn =
       lead.workerId === workerId &&
       (state.kind === 'open' || state.kind === 'claimed' || state.kind === 'settled_policy_sealed')
     if (!isHeld && !isOwn) return []
-    const keyOf = (roundId: string) => `${lead.seq}:${roundId}`
-    const seals = leads.seals.onLead(lead).filter(s => !shown.has(keyOf(s.roundId)))
-    for (const s of seals) shown.add(keyOf(s.roundId))
-    return seals.length === 0 ? [] : [{ seq: lead.seq, state: leadStateLabel(state), seals }]
+    const subject = { kind: 'lead', seq: lead.seq, state: leadStateLabel(state) } as const
+    return noticeOf(lead.seq, subject, leads.seals.onLead(lead))
   })
+  const ofRow = leads
+    .frontierLeases()
+    .flatMap(({ claim, name, workerId: holder }) =>
+      holder === workerId && claim.kind === 'operation'
+        ? noticeOf(name, { kind: 'frontier_row' }, leads.seals.onOperation(claim))
+        : [],
+    )
+  return [...ofLeads, ...ofRow]
+}
+
+/**
+ * The seals this session drew in a conversation a checkpoint closed and `told` leaves out. Their verdicts left its context
+ * with that conversation, and the board it opens on holds no event of its own.
+ */
+function sealsOfEarlierProofs(
+  { board: { leads }, role: session, workerId }: TurnBoundaryDeps['o'],
+  told: readonly SealNotice[],
+): readonly SealNotice[] {
+  if (!role.followsWireAnswers(session)) return []
+  const rounds = new Set(told.flatMap(n => n.seals.map(s => s.roundId)))
+  const seals = leads.seals.drawnBy(workerId).filter(s => !rounds.has(s.roundId))
+  return seals.length === 0 ? [] : [{ subject: { kind: 'earlier_proof' }, seals }]
+}
+
+/** Append `notices` as one `user` message (none: nothing). */
+async function appendSeals(
+  { session, swarmCounter }: Pick<TurnBoundaryDeps, 'session' | 'swarmCounter'>,
+  notices: readonly SealNotice[],
+): Promise<void> {
+  const content = formatSealNotices(notices)
+  if (content === null) return
+  swarmCounter('board.seal_feedback_delivered', notices.length)
+  await session.append({ role: 'user', content })
 }
 
 /**
@@ -250,11 +291,12 @@ export function acknowledgeWorkerEvents(
   role.workerEventsOf(session)?.eventsRead()
 }
 
-/** A fresh `<worker>.r<N>` conversation's resume facts; it was shown no role facts and no worker events yet. */
-async function appendResumeFacts(
-  { o, session, latestRound }: TurnBoundaryDeps,
-  state: TurnBoundaryState,
-): Promise<void> {
+/**
+ * A fresh `<worker>.r<N>` conversation's resume facts, then the seals it no longer holds, before its first turn can prove one
+ * of them again; it was shown no role facts and no worker events yet.
+ */
+async function appendResumeFacts(d: TurnBoundaryDeps, state: TurnBoundaryState): Promise<void> {
+  const { o, session, latestRound } = d
   state.seenResets = session.checkpointResets
   state.roleProgress = role.FRESH_ROLE_PROGRESS
   role.workerEventsOf(o.role)?.conversationOpened()
@@ -269,6 +311,8 @@ async function appendResumeFacts(
     latestRound: latestRound(),
   })
   await session.append({ role: 'user', content }, { metadata: { checkpointResumeFacts: true } })
+  const followed = unseenSeals(o, shownSeals)
+  await appendSeals(d, [...followed, ...sealsOfEarlierProofs(o, followed)])
 }
 
 /** Append the worker events the conversation does not hold yet; the surface tally they were read off (`null`: none pushed). */
