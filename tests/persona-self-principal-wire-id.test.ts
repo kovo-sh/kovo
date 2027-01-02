@@ -107,7 +107,8 @@ test('an own id served as a double is shielded under the integer its paths name,
       ledger.sharedPrincipalAddressedBy('r', `/api/users/${id}/password`, 'any_persona'),
       { kind: 'addressed', handle: 'owner' },
     )
-    assert.equal(ledger.selfReadBackPath('r', 'owner', 'PUT', `/x/${id}`), `/api/users/${id}`)
+    const readBack = ledger.selfReadBackPath('r', 'owner', 'PUT', `/x/${id}`)
+    assert.equal(readBack?.path, `/api/users/${id}`)
   }
 })
 
