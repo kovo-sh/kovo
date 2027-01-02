@@ -15,9 +15,9 @@ import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { freeze } from '../src/server/runtime/lab-copy-gate/freeze.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { appFolderVolumeOf } from '../src/server/runtime/lab-copy-gate/lab-record.ts'
-import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { assertFault } from './helpers/lab-copy-ends.ts'
 
 const { APP_FOLDER_VOLUME } = await import('../packages/cli/src/lab-mount-policy.mjs' as string)
 
@@ -88,13 +88,12 @@ async function measured(
   const recorded = { lab, app: { container: APP, port: 3000 }, services: [], kovo: [] } as never
   const room = { freeMemory: () => freeMemory, freeDisk: () => Infinity }
   const still = (): void => assert.fail('the lab stands still')
-  const freezing = freeze(shop, recorded, id as never, room, never, still)
-  const err = await freezing.catch((err: unknown) => err)
-  if (err instanceof Refused) {
+  const end = await freeze(shop, recorded, id as never, room, never, still)
+  if (!end.ok && end.error.kind === 'refused') {
     assert.equal(made, null)
-    return err.refusal
+    return end.error.refusal
   }
-  assert.match(String(err), /that is enough/)
+  assertFault(end, 'said_no', /that is enough/)
   assert.ok(made !== null)
   return { kind: 'measured', host: (made as { HostConfig: Record<string, unknown> }).HostConfig }
 }

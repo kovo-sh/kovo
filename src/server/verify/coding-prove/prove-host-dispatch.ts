@@ -231,7 +231,11 @@ async function sendPreparedHop(
   const { ride } = prepared
   const persona =
     ride.kind === 'jar'
-      ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
+      ? ride.account.recordedAs(
+          state,
+          { ...prepared, ...recordedTargetOf(prepared.resolvedUrl) },
+          sent.res,
+        )
       : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
   if (isErr(recorded)) return recorded

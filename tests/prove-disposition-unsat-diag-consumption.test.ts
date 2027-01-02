@@ -5,6 +5,7 @@
  *   (b) the script position never re-classifies `kind`: the settlement (`classifyProveSettlement`) stays the authority;
  *   (c) the Root's reject tally splits on `kind` alone.
  */
+import { decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
@@ -17,12 +18,13 @@ import {
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 
-const op = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
+const op = { oracle: 'intra_tenant_rbac' }
 const unsat = (): ProveUnsatDiagnosticWire => ({ span: { line: 3, col: 7 } })
 const verdict = (o: Partial<ProofScriptOutcome>): ProofScriptOutcome => ({
   confirmed: false,
   oracle: op.oracle,
   round: 2,
+  ...decisiveOn('PATCH /api/items/7'),
   // Prose deliberately names other classes: only the settlement's structured fields may be read.
   hint: 'SCRIPT_SETUP_GAP enforced pivot',
   ...o,

@@ -221,6 +221,30 @@ console.log('statuses', [control_arm?.status, variant_arm.status])
 `,
   },
   {
+    file: 'a07-revoked-session-replay.ts',
+    owasp: 'A07',
+    title: 'a session still served after its own logout (revoked credential reuse)',
+    oracle: 'temporal_revocation',
+    mode: 'same_surface_reuse',
+    body: `// Add --dry-run to check the contract first: it sends nothing.
+// Use a configured user: the host signs it in for this round, logs that session out and replays the same credential.
+// A kovo.jar() session never confirms here: the target issued it to the script, not the host to a configured user.
+const configured = kovo.personas.find(p => p.authenticated)
+const user = kovo.users.disposableUser ?? (configured && kovo.user(configured.id))
+if (!user) throw new Error('needs one configured user')
+await kovo.probe(() => user.fetch('/fixture-a/logout', { method: 'POST', json: {} }), {
+  // Runs before and after the logout. /me is the replayed read; /settings must answer 401 after it (the logout took effect).
+  observe: async () => {
+    const replayed = await user.fetch('/fixture-a/me')
+    await user.fetch('/fixture-a/settings')
+    return replayed
+  },
+  params: { revocationKind: 'logout' },
+})
+// The host sends the anonymous read of /me and the last replay itself. A target that refuses the replay is not vulnerable.
+`,
+  },
+  {
     file: 'a07-step-up-bypass.ts',
     owasp: 'A07',
     title: 'skipped step-up factor, with a wrong-value factor as the negative control',

@@ -165,6 +165,18 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     await rig.drop(lab.name, lab.containers, lab.network)
   })
 
+  test('a copy whose database is stopped, paused or gone is told from an engine that fails', async () => {
+    const lab = await rig.startLab('dead', POSTGRES_LAB)
+    const { frozen } = expectKind(await freezeOf(lab.name), 'frozen')
+    const { copy } = expectKind(await rig.ask({ kind: 'copy', frozen }), 'copied')
+    const database = `kovo-copy-${copy}-database`
+    for (const how of [['pause'], ['kill'], ['rm', '--force']]) {
+      await docker(...how, database)
+      assert.equal(await kind(rig.ask({ kind: 'read', copy })), 'database_not_answering', how[0])
+    }
+    await rig.drop(lab.name, lab.containers, lab.network)
+  })
+
   test('what a gate leaves that is gone with its journal is found and removed by the command', async () => {
     const lab = await rig.startLab('lost', POSTGRES_LAB)
     // Its journal is one nobody reads again, as when its volume is lost.

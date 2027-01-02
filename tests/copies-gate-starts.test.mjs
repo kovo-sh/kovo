@@ -498,7 +498,7 @@ test('a lab is in the record only while it is ready: not during a boot, a restor
     assert.deepEqual(record.labs(), [OTHER, entry()])
     // The gate's own reader takes it, name and ids.
     assert.ok(isLabName(project))
-    assert.deepEqual(recordedLab(record.file, project), entry())
+    assert.deepEqual(recordedLab(record.file, project), { ok: true, value: entry() })
   }
   state.upFails = true
   assert.equal((await boot()).kind, 'failed')

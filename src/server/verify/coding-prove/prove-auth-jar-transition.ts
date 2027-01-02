@@ -38,7 +38,11 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieAttributes } from '../../core/http/html-wire-codec.ts'
 import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
-import { JarAccountCustody, jarAccountPersonaOf } from './prove-auth-jar-account.ts'
+import {
+  hopCarriesPersonaSecret,
+  JarAccountCustody,
+  jarAccountPersonaOf,
+} from './prove-auth-jar-account.ts'
 import {
   sealJarAtomAlgebra,
   wireAtomsFingerprint,
@@ -79,7 +83,6 @@ import { inAfterEachCleanup } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import type { normalizeUserFetchCall, ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
-import { carriesPersonaSecret, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 
 type NormalizedUserFetchCall = ReturnType<typeof normalizeUserFetchCall>
 import {
@@ -403,11 +406,7 @@ async function sendJarHop(
   ledger.byExchangeId.set(recorded.exchangeId, record)
   if (bearer.kind === 'declared')
     bearer.custody.settle(core, owner.session, recorded.exchangeId, prepared)
-  const { resolvedHeaders, resolvedBody } = prepared
-  const personaSecret = carriesPersonaSecret(roundSecretCustodyOf(owner), [
-    ...Object.values(resolvedHeaders).map(String),
-    resolvedBody ?? '',
-  ])
+  const personaSecret = hopCarriesPersonaSecret(owner, prepared)
   if (personaSecret) record.personaSecretExchangeIds.add(recorded.exchangeId)
   record.account.settle({
     exchange: recorded,

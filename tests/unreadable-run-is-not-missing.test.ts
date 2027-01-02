@@ -46,6 +46,27 @@ function liveRun(store: Store): string {
   return id
 }
 
+/** Until it is disposed, run rows can be read and the tenant that owns a run cannot. */
+function unreadableTenants(store: Store): Disposable {
+  store.client.exec('ALTER TABLE projects RENAME TO projects_away')
+  return {
+    [Symbol.dispose]: () => store.client.exec('ALTER TABLE projects_away RENAME TO projects'),
+  }
+}
+
+/** Until it is disposed, `store` serves `tenantId` alone. */
+function servingOnly(store: Store, tenantId: string): Disposable {
+  const session = store.session as { tenantId?: string }
+  session.tenantId = tenantId
+  return { [Symbol.dispose]: () => void delete session.tenantId }
+}
+
+const answerOf = async (response: Response) => [
+  response.status,
+  [...response.headers],
+  await response.text(),
+]
+
 /** Until it is disposed, no run row can be read. */
 function unreadableRuns(store: Store): Disposable {
   store.client.exec('ALTER TABLE runs RENAME TO runs_away')
@@ -66,6 +87,25 @@ test('the timeline says "not found" for a missing run only', async t => {
   assert.equal(ask(runId).status, 200)
 })
 
+test('the timeline tells a run of another tenant from one whose tenant cannot be read', async t => {
+  const store = tempStore(t)
+  const runId = liveRun(store)
+  store.setRunTenant(runId, 'tenant-a')
+  const ask = (id: string) => runTimelineResponse(() => store, { kind: 'timeline', runId: id })
+  const missing = await answerOf(ask(randomUUID()))
+  assert.equal(missing[0], 404)
+  {
+    using _ = servingOnly(store, 'tenant-b')
+    assert.deepEqual(await answerOf(ask(runId)), missing)
+  }
+  {
+    using _ = unreadableTenants(store)
+    assert.throws(() => ask(runId), /no such table: (main\.)?projects/)
+  }
+  using _ = servingOnly(store, 'tenant-a')
+  assert.equal(ask(runId).status, 200)
+})
+
 test('the live event stream says "not found" for a missing run only', async t => {
   await withEnv({ KOVO_DATA_DIR: makeTempDir(t, 'kovo-unreadable-run-stream-') }, async () => {
     const runtime = getAppRuntime()
@@ -79,6 +119,15 @@ test('the live event stream says "not found" for a missing run only', async t =>
     {
       using _ = unreadableRuns(store)
       assert.throws(() => ask(runId), UNREADABLE)
+    }
+    store.setRunTenant(runId, 'tenant-a')
+    {
+      using _ = servingOnly(store, 'tenant-b')
+      assert.deepEqual(await answerOf(ask(runId)), await answerOf(ask(randomUUID())))
+    }
+    {
+      using _ = unreadableTenants(store)
+      assert.throws(() => ask(runId), /no such table: (main\.)?projects/)
     }
     const stream = ask(runId)
     assert.equal(stream.status, 200)

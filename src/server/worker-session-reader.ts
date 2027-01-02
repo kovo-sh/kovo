@@ -6,12 +6,13 @@ import { parseProveHeader } from './engine/coding-swarm/kovo-run-prove-text.ts'
 import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
 import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { loadRunPersonaKeyring } from './boundary/custody/vault.ts'
+import { unwrapOrThrow } from './core/fx/result.ts'
 import { requireRedactionKeyring } from './core/result/stage-result.ts'
 import { redact } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
 import type { Store } from './store.ts'
-import { createSessionQuery, SessionDbUnreadableError } from './session-query/index.ts'
-import type { SessionRead, SessionToolCall, SessionTurn } from './session-query/index.ts'
+import { createSessionQuery } from './session-query/index.ts'
+import type { SessionToolCall, SessionTurn } from './session-query/index.ts'
 
 export { testPersonaAuth } from './boundary/auth/persona-auth-probe.ts'
 export { personaCheckProgress } from './boundary/auth/persona-check-ask.ts'
@@ -374,14 +375,11 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
 
   const sessionId = parseSessionId(assignment.sessionId)
   if (sessionId === null) throw new Error('Worker assignment session id is not a custody token.')
-  let session: SessionRead
-  try {
-    session = createSessionQuery(storage.directory).session(sessionId)
-  } catch (err) {
-    // Locked (SQLITE_BUSY) / corrupt session DB: never hand back the rows read so far as if they were the transcript.
-    if (err instanceof SessionDbUnreadableError) throw new WorkerSessionUnreadableError(err.cause, err.turnsRead)
-    throw err
-  }
+  // An unreadable session DB: never hand back the rows read so far as if they were the transcript.
+  const session = unwrapOrThrow(
+    createSessionQuery(storage.directory).session(sessionId),
+    ({ cause, turnsRead }) => new WorkerSessionUnreadableError(cause, turnsRead),
+  )
   const turns: WorkerSessionTurn[] = []
   const unreadableRows = session.kind === 'read' ? session.unreadableRows : 0
   for (const turn of session.kind === 'read' ? session.turns : []) {

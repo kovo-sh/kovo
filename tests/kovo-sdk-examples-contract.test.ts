@@ -20,6 +20,7 @@ import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   lintProofScriptBeforeRun,
@@ -44,7 +45,8 @@ const examples = Object.keys(KOVO_SDK_DOCS)
 
 /** A two-tenant run that can settle every oracle (topology / capability never refuse the call). */
 const ORACLES: ProvePreflightOracles = {
-  routesOracle: oracle => resolveOracleRoute(oracle) !== null,
+  // As `CodingProveHost.routesOracle`: the route table, or a kernel family the host settles.
+  routesOracle: oracle => resolveOracleRoute(oracle) !== null || v8FamilySpecOf(oracle) !== null,
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
   personas: UNBOUND_PERSONAS,

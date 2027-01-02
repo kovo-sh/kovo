@@ -358,6 +358,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'id or an unfilled slot throws.',
     'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: wrap the send in',
     '`kovo.probe(...)` (kovo-run then runs the script as a proof round).',
+    'Replaying a session after its logout (`temporal_revocation`) needs such a configured user, never a `kovo.jar()`:',
+    '/kovo-sdk/examples/a07-revoked-session-replay.ts.',
   ),
   jar: member(
     '(opts?: { readonly bearer?: string }) => KovoAuthJar',
@@ -367,6 +369,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
     "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
+    'A jar session replayed after its logout never confirms `temporal_revocation`: the host must have signed the session in',
+    'itself, so send login, logout and replay as `kovo.user(id)` or `kovo.users.disposableUser`.',
   ),
   forgeSession: member(
     "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",
@@ -399,6 +403,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'ONE account for both rounds and never rotates it on a `429`.',
     "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
     "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
+    'Use it as the subject of a revocation that ends the whole account (`password_reset`, `account_disable`).',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
