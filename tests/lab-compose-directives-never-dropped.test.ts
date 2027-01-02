@@ -40,7 +40,7 @@ async function runArgv(stack: {
   const docker = async (args: string[]): Promise<string> => {
     assertSandboxRuleArgv(args, 'lab')
     if (args[0] === 'run') runs.push(args)
-    if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+    if (args[0] === 'inspect' && args.includes('{{.ID}}')) return 'a'.repeat(64)
     return args[0] === 'inspect' ? '172.18.0.5' : ''
   }
   const stateDir = join(scratch, 'state')

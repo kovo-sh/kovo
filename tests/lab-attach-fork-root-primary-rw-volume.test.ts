@@ -83,7 +83,7 @@ function fakeEngine(t: TestContext, forkHostPort: number) {
     const [verb] = args
     const target = args.at(-1) ?? ''
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
-    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       const labels = { 'com.docker.compose.project': 'app-a' }
       return [

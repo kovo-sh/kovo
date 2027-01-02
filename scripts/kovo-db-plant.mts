@@ -402,7 +402,7 @@ async function containersPublishing(
   if (ids.length === 0) return []
   const labels = composeProjectLabels(runtime)
   const format =
-    '[{{json .Id}},{{json .NetworkSettings.Ports}}' +
+    '[{{json .ID}},{{json .NetworkSettings.Ports}}' +
     labels.map(l => `,{{json (index .Config.Labels ${JSON.stringify(l)})}}`).join('') +
     ']'
   const lines = (await exec.run(['inspect', '--format', format, ...ids], signal))

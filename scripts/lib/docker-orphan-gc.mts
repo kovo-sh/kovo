@@ -29,10 +29,11 @@ const ORPHAN_MARKER = '__KOVO_ORPHAN__='
 const ROW_TAG = '__KOVO_ORPHAN_C__'
 const STAT_TAG = '__KOVO_ORPHAN_S__'
 const DOCKER_STEP_TIMEOUT_SEC = 45
-/** `docker inspect` row: short id, label count, `dev.kovo.lab` value (`-` = absent), name, start time. */
+/** `docker inspect` row: short id, label count, `dev.kovo.lab` value (`-` = absent), name, start time (as JSON: plain, Podman prints
+ * a date with spaces in it). */
 const INSPECT_FORMAT =
-  `${ROW_TAG} {{printf "%.12s" .Id}} {{len .Config.Labels}} ` +
-  `{{with index .Config.Labels "${LAB_LABEL_KEY}"}}{{.}}{{else}}-{{end}} {{.Name}} {{.State.StartedAt}}`
+  `${ROW_TAG} {{printf "%.12s" .ID}} {{len .Config.Labels}} ` +
+  `{{with index .Config.Labels "${LAB_LABEL_KEY}"}}{{.}}{{else}}-{{end}} {{.Name}} {{json .State.StartedAt}}`
 
 /**
  * One POSIX sh scan. Both capture paths (local runner, pool-scheduler sshExec) keep ~4 KiB of stdout, so the node
@@ -105,7 +106,7 @@ export function parseOrphanScan(stdout: string): OrphanScan {
     .filter(l => l.startsWith(`${ROW_TAG} `))
     .map(l => {
       const [, id = '', count = '', lab = '-', rawName = '', startedAt = ''] = l.split(' ')
-      const started = Date.parse(startedAt)
+      const started = Date.parse(startedAt.replaceAll('"', ''))
       return {
         id,
         name: rawName.replace(/^\//, ''),

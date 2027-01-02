@@ -198,7 +198,7 @@ describe('early lab container exit', () => {
       // An image-declared non-root user keeps the fresh named volume (it inherits the image's ownership of /data).
       if (args[0] === 'image' && args[1] === 'inspect') return '1000:1000'
       if (args[0] === 'inspect' && args.includes('{{json .State}}')) return JSON.stringify(state)
-      if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+      if (args[0] === 'inspect' && args.includes('{{.ID}}')) return 'a'.repeat(64)
       if (args[0] === 'logs') return 'starting gitapp\nfatal: cannot create /data/git\n'
       return ''
     })

@@ -46,7 +46,7 @@ function fakeEngine(imageUser: string) {
     assertSandboxRuleArgv(args, 'lab')
     calls.push(args)
     if (args[0] === 'image' && args[1] === 'inspect') return `${imageUser}\n`
-    if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+    if (args[0] === 'inspect' && args.includes('{{.ID}}')) return 'a'.repeat(64)
     if (args[0] === 'inspect') return '172.18.0.5'
     return ''
   }

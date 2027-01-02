@@ -314,7 +314,7 @@ async function readLaunchedForkBoot(
   return { containerId, entropy }
 }
 
-export const LAUNCHED_FORK_FORMAT = '[{{json .Id}},{{json .State.StartedAt}}]'
+export const LAUNCHED_FORK_FORMAT = '[{{json .ID}},{{json .State.StartedAt}}]'
 
 /** The databases of a fork all of whose containers run, each in the one that stands in for its live container. */
 export function forkSqlOf(
