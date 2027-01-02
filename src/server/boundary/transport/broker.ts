@@ -16,7 +16,7 @@ import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
-import { buildPersonaHeader, personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
+import { personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
 import { resolvePrivilegeClass } from '../custody/principal.ts'
 import {
@@ -26,6 +26,7 @@ import {
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import { jarCookieHeaderOf, madeUpTwinExchangeOf } from './broker-host-cookie-custody.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
+import { siblingMintEscrow } from './persona-sibling-escrow.ts'
 import type {
   OriginQuiesceBarrier,
   OriginQuiesceHoldDeadline,
@@ -730,13 +731,13 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     mint: IsolatedFreshMint,
   ): Promise<void> {
     const persona = grant.personas?.get(personaHandle)
-    const shared = persona ? buildPersonaHeader(persona, requireCanonicalOrigin(mint.origin)) : null
+    const escrow = siblingMintEscrow(persona, requireCanonicalOrigin(mint.origin), mint.headers)
     await underDeadline(this.runtime, BROKER_REAUTH_DEADLINE_MS, deadline =>
       this.authCustody.probeSessionConcurrency(
         { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },
         mint.startedAt,
         this.brokerCustodyHost(req, grant, personaHandle, undefined, deadline),
-        { mintedHeaders: mint.headers, sharedHeaders: shared ? { ...shared } : null },
+        escrow,
       ))
   }
 
