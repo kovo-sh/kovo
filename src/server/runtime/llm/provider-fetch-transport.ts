@@ -43,6 +43,7 @@ import {
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
 import { classifyProviderFailure, knownProviderFailure } from './provider-failure-classifier.ts'
+import { providerKeyHeader } from './provider-key-header.ts'
 import { attributeOpenRouterUpstream, noHostLeft, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
@@ -179,15 +180,12 @@ export function makeFetch(
     headers.delete('x-api-key')
     headers.delete('api-key')
     const endpointOrigin = new URL(endpoint).origin
-    if (
-      endpointOrigin === 'https://openrouter.ai' ||
-      settings.protocol === 'responses' ||
-      settings.protocol === 'chat-completions'
-    ) {
-      headers.set('authorization', 'Bearer ' + settings.key)
-    } else {
-      headers.set('x-api-key', settings.key)
-    }
+    const keyHeader = providerKeyHeader({
+      endpoint,
+      protocol: settings.protocol,
+      key: settings.key,
+    })
+    headers.set(keyHeader.name, keyHeader.value)
     applySessionAffinityHeaders(headers, internal.affinity) // hooks already ran once in `makeCallContext`
 
     const raw = await request.text()
