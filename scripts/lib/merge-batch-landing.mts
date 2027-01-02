@@ -32,6 +32,13 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { registryParked } from './host-parked.mts'
 import { hostPackagesMissing } from './link-worktree-deps.mts'
 import {
+  FAILED_LIST,
+  type KnownRedSuite,
+  type LaneSuites,
+  openSuiteRecords,
+  RECORDS_ENV,
+} from './merge-batch-known-red-container.mts'
+import {
   type LandingPriority,
   type MainLandingEvent,
   type MainLandingPaths,
@@ -87,11 +94,22 @@ export interface LandingCheckRequest {
 
 /**
  * `infra`: the lanes never produced a verdict (tip worktree, lane loader, spawn) — transient, never branch blame.
- * `lane`: a lane failed on the tip; `logPath` holds its output for the MAIN_RED classifier.
+ * `lane`: a lane failed on the tip; `logPath` holds its output for the MAIN_RED classifier. `suites`: what its container
+ * suites said (absent: unknown, so the failure is never known to be main's own).
+ * `known_red`: a lane failed, but only on cases of container suites that fail on the base too, and the rest of the check
+ * passed (merge-batch-known-red-container.mts). Only the landing step treats it otherwise than `lane`.
  */
 export type LandingCheckResult =
   | { ok: true; reason: '' }
-  | { ok: false; fault: 'infra' | 'lane'; reason: string; logPath: string }
+  | { ok: false; fault: 'infra'; reason: string; logPath: string }
+  | { ok: false; fault: 'lane'; reason: string; logPath: string; suites?: LaneSuites }
+  | {
+      ok: false
+      fault: 'known_red'
+      reason: string
+      logPath: string
+      known: readonly KnownRedSuite[]
+    }
 
 function git(cwd: string, args: readonly string[]): GitResult {
   const r = spawnSync('git', args, {
@@ -292,7 +310,7 @@ df_rc=0; run_docker_fidelity "$wt" "$base" "$tip" landing || df_rc=$?
 # A Docker lane without a pass settles the check: the trap ends Layer 1.
 l1_rc=0; (( df_rc != 0 )) || early_layer1_collect || l1_rc=$?
 (( df_rc != 75 )) || { echo "UNAVAILABLE docker boundary fidelity host fault (no verdict)"; exit 75; }
-(( df_rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do say "FAIL $suite"; done
+(( df_rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do say "FAIL $suite"; echo "$suite" >>"$${RECORDS_ENV}/${FAILED_LIST}"; done
 (( df_rc == 0 )) || { echo "FAILED docker landing suites (\${DOCKER_FAILED_SUITES[*]:-none ran}) exited $df_rc"; exit 4; }
 (( l1_rc == 0 )) || [[ "$EARLY_L1_STATUS" != GATE_UNAVAILABLE ]] || { echo "UNAVAILABLE $EARLY_L1_REASON"; exit 75; }
 (( l1_rc == 0 )) || { echo "FAILED \${EARLY_L1_REASON}"; exit 4; }
@@ -305,8 +323,12 @@ echo OK`
  * the early Layer-1 flip gate. Resolves `{ ok, reason }`; any lane failure or a broken lane loader is `ok: false`.
  * An aborted `stop` ends every process of the lanes, on the pool nodes too (`runTrainChild`), and rejects: a stopped lane
  * is no verdict, so nothing about it is logged or kept.
+ * `settled`: container suites that already have a result on this tip; they do not run again.
  */
-export async function runLandingChecks(req: LandingCheckRequest): Promise<LandingCheckResult> {
+export async function runLandingChecks(
+  req: LandingCheckRequest,
+  settled: readonly string[] = [],
+): Promise<LandingCheckResult> {
   const { repo, baseSha, tipSha, refs, integration, stateDir, stop } = req
   stop?.throwIfAborted()
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-landing-'))
@@ -316,6 +338,7 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
     const reason = `landing checks: cannot check out ${tipSha.slice(0, 8)} (${added.err})`
     return { ok: false, fault: 'infra', reason, logPath: '' }
   }
+  const records = openSuiteRecords(settled)
   try {
     for (const rel of ['node_modules', 'worker/node_modules']) {
       const src = join(repo, rel)
@@ -342,6 +365,7 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       env: {
         ...process.env,
         STATE_DIR: stateDir,
+        [RECORDS_ENV]: records.dir,
         LOCAL_GATE_DISABLED: layer1LocalDisabled(repo) ? '1' : '0',
       },
       say: line => {
@@ -362,13 +386,15 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
     const why = code === 4 ? poolSuiteFailures(log).map(l => `: ${l}`) : []
     // Exit 4 = a lane FAILED on the tip; anything else (BROKEN loader, UNAVAILABLE pool Layer 1, spawn error,
     // signal) produced no verdict.
-    return {
-      ok: false,
-      fault: code === 4 && last.startsWith('FAILED ') ? 'lane' : 'infra',
+    const failed = {
       reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}${why.join('')}${lost}`,
       logPath: kept.kind === 'kept' ? kept.path : '',
     }
+    return code === 4 && last.startsWith('FAILED ')
+      ? { ok: false, fault: 'lane', ...failed, suites: records.read() }
+      : { ok: false, fault: 'infra', ...failed }
   } finally {
+    records.drop()
     git(repo, ['worktree', 'remove', '--force', wt])
     rmSync(wt, { recursive: true, force: true })
   }

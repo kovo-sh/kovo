@@ -30,7 +30,9 @@
  * deferred. Each routing line of the suite ends with `caller=<lane> suite=<file>`.
  *
  * The search for the landing that broke a suite (red-culprit-probe.mts) calls `runDockerSuite` itself, in the lane of a
- * pre-queue check: on the pool at a commit that no checkout here holds.
+ * pre-queue check: on the pool at a commit that no checkout here holds. So does the merge train, in a landing's lane, when it
+ * asks whether a suite is red on the base itself (merge-batch-known-red-container.mts). For that comparison a failed run names
+ * its cases as data (`CASES_MARK`), and the suites of a landing check leave a record each (`suiteRecordsOf`).
  *
  * `--mac-answers <dir> --mac-group <pid>`: a group of suites runs on a Mac (mac-docker-group.mts), and this one waits for its
  * answer first, for as long as the group lives: the group may itself wait for a Mac (mac-docker-wait.mts). None of that
@@ -61,6 +63,13 @@ import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
 import { standDockerLanding } from './docker-landing-stand.mts'
 import { redact } from './log-redact.mts'
 import { awaitMacAnswer, type MacAnswer } from './mac-docker-answer.mts'
+import {
+  type CaseEnds,
+  type RunCases,
+  RECORDS_ENV,
+  type SuiteRecord,
+  suiteRecordsOf,
+} from './merge-batch-known-red-container.mts'
 import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from './merge-train-kernel-review-child.mts'
@@ -120,6 +129,58 @@ const STRAYS_GONE_SEC = KILL_AFTER_SEC / 6
 const END_SWEEP_SEC = KILL_AFTER_SEC / 2
 /** Starts the line that names each failed test and its cause; the suite's own last lines come before it. */
 const WHY_MARK = 'suite failed because: '
+/** Starts the line with the cases of a failed run that ended by itself: JSON (`RunCases`). */
+const CASES_MARK = 'suite failed cases: '
+/**
+ * A second reporter of the suite's run. It prints one line at the end: every case that ended, by its name with the names of its
+ * parents, and how often it passed and failed. A parent that failed only for its children is none, nor is a skipped or todo one.
+ * null: something failed that is no case (the file itself, a process that did not end by its own exit 1, an error after a test
+ * had ended), or the process of the suite ended before its test runner was done, say by `process.exit(1)` in an `after` hook.
+ * The events of the cases look the same then, and so does the end of the file; but only a runner that was done gives a
+ * `test:summary` with the file's name, and it comes before the `test:complete` of the file.
+ * The names are plain ASCII without `_`, so that the marks put on a Mac's words (tests-only-trust.mts) change none of them.
+ * Encoded, it holds no `$`, backtick or double quote: it stands in RUN_SUITE within double quotes.
+ */
+const CASES_REPORTER = `data:text/javascript,${encodeURIComponent(`
+import { resolve } from "node:path"
+export default async function* (events) {
+  const at = [], cases = new Map(), done = new Set()
+  let named = true
+  for await (const { type, data: d } of events) {
+    const e = d.details?.error
+    const isFile = d.file && d.name && resolve(d.name) === d.file
+    if (type === "test:start") at.splice(d.nesting, at.length, d.name)
+    if (type === "test:summary" && d.file) done.add(d.file)
+    if (type === "test:complete" && isFile && !done.has(d.file)) named = false
+    if (type === "test:complete" && e && "exitCode" in e && e.exitCode !== 1) named = false
+    if (type === "test:diagnostic" && d.message.includes("asynchronous activity after")) named = false
+    const failed = type === "test:fail"
+    if ((!failed && type !== "test:pass") || d.todo !== undefined || d.skip !== undefined) continue
+    if (isFile) named &&= !failed
+    else if (e?.failureType !== "subtestsFailed") {
+      const name = [...at.slice(0, d.nesting), d.name].join(" > ")
+      const ends = cases.get(name) ?? { name, passed: 0, failed: 0 }
+      ends[failed ? "failed" : "passed"] += 1
+      cases.set(name, ends)
+    }
+  }
+  const ascii = c => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+  const all = [...cases.values()]
+  yield JSON.stringify(named && all.some(c => c.failed) ? all : null).replace(/[^ -~]|_/g, ascii)
+}`)}`
+/**
+ * The run's own reporter and that one, for NODE_OPTIONS: the destination of the second is still to follow. The runner takes
+ * them out of its environment before it starts the suite, so nothing the suite runs writes there.
+ */
+const OPTIONS_WERE = 'KOVO_SUITE_NODE_OPTIONS'
+const CASES_OPTIONS = [
+  `--import=data:text/javascript,${encodeURIComponent(
+    `const { env } = process; if ("${OPTIONS_WERE}" in env) env.NODE_OPTIONS = env.${OPTIONS_WERE}; ` +
+      `if (!env.NODE_OPTIONS) delete env.NODE_OPTIONS; delete env.${OPTIONS_WERE}`,
+  )}`,
+  ...['--test-reporter=spec', '--test-reporter-destination=stdout'],
+  ...[`--test-reporter=${CASES_REPORTER}`, '--test-reporter-destination'],
+].join(' ')
 
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 export const RUN_SUITE = [
@@ -186,7 +247,8 @@ export const RUN_SUITE = [
   `[ "$limit" -gt 0 ] || { echo "no time left to run the suite on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   // A file, not a pipe: a process the suite leaves behind would hold the pipe open, and this shell with it.
   `log="$(mktemp)" || exit ${INFRA_FAULT_EXIT}`,
-  `trap 'rm -f "$log"' EXIT`,
+  `cases="$(mktemp)" || exit ${INFRA_FAULT_EXIT}`,
+  `trap 'rm -f "$log" "$cases"' EXIT`,
   'mark="KOVO_DOCKER_SUITE_RUN=$$-$EPOCHREALTIME"',
   // The pids of the suite's processes, as far as they were seen: `marked` adds those that run now.
   'own=()',
@@ -212,9 +274,11 @@ export const RUN_SUITE = [
   '    sleep 0.05',
   '  done',
   '}',
+  `options="\${NODE_OPTIONS-} ${CASES_OPTIONS}=$cases"`,
   'session_bus_off',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
-  `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
+  `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" NODE_OPTIONS="$options" ${OPTIONS_WERE}="\${NODE_OPTIONS-}" ` +
+    `timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
   '  node --test "$suite" >"$log" 2>&1 8>&- &',
   'pid=$!; began=$SECONDS; session_bus_on',
   // Ends by itself once the suite has, after a last read of the file.
@@ -235,6 +299,8 @@ export const RUN_SUITE = [
   `  [ $(( limit * 2 )) -ge ${WAIT_SEC} ] || exit ${INFRA_FAULT_EXIT}`,
   `  exit ${SUITE_TIMED_OUT_EXIT}`,
   'fi',
+  // Nothing is in it when the runner itself was killed.
+  `[ "$rc" = 0 ] || [ ! -s "$cases" ] || printf "%s%s\\n" '${CASES_MARK}' "$(<"$cases")" >&2`,
   // The caller keeps the last lines only: the failing cases and their errors become one of them.
   // One line, its cause first: a report keeps the first few hundred characters of it, and the last lines of the output.
   `[ "$rc" = 0 ] || printf "%s%s\\n" '${WHY_MARK}' "$(printf "%s\\n" "\${out##*failing tests:}" | grep -vE '^ +at |^$|^test at |^ +(generatedMessage|code|operator|diff): |^ +}$' | paste -sd "|" -)" >&2`,
@@ -249,7 +315,13 @@ type SuiteRun =
       /** All the run printed; nothing for a pass on a Mac. */
       readonly output: string
     }
-  | { readonly kind: 'failed'; readonly node: string | null; readonly why: string }
+  | {
+      readonly kind: 'failed'
+      readonly node: string | null
+      readonly why: string
+      /** One entry per run that a machine took; null for one that timed out or was lost, too. */
+      readonly runs: readonly RunCases[]
+    }
   /** `node` started the suite, which ran out of its own time there. */
   | { readonly kind: 'suite_timed_out'; readonly node: string; readonly why: string }
   /** `lost`: `node` took the suite, then became unreachable or gave INFRA_FAULT_EXIT; another node may still answer. */
@@ -273,6 +345,24 @@ const causeOf = (note: string): string => {
   return at === -1 ? note : note.slice(at + WHY_MARK.length)
 }
 
+const count = (n: unknown): boolean => Number.isSafeInteger(n) && Number(n) >= 0
+function isCase(c: unknown): c is CaseEnds {
+  if (typeof c !== 'object' || c === null) return false
+  const { name, passed, failed } = c as Record<string, unknown>
+  return typeof name === 'string' && count(passed) && count(failed)
+}
+
+/** The cases a failed run named; on a Mac each line of its output starts with the Mac's name. */
+function casesOf(output: string): RunCases {
+  try {
+    const said: unknown = JSON.parse([...output.matchAll(CASES_RE)].at(-1)?.[1] ?? 'null')
+    return Array.isArray(said) && said.every(isCase) ? said : null
+  } catch {
+    return null // a line of the suite or of a Mac that only looks like ours: no named cases
+  }
+}
+const CASES_RE = new RegExp(`^(?:\\S+ \\| )?${CASES_MARK}(.*)$`, 'gm')
+
 function suiteRun(out: RowToolOutcome): SuiteRun {
   if (
     out.kind === 'failed' &&
@@ -285,7 +375,10 @@ function suiteRun(out: RowToolOutcome): SuiteRun {
   if (out.kind === 'passed') return out
   const fail = toolFail(out)
   if (fail === null) throw new Error(`merge-docker-suite: a ${out.kind} run without a reason`)
-  if (fail.kind === 'violation') return { kind: 'failed', node, why: causeOf(fail.note) }
+  if (fail.kind === 'violation') {
+    const runs = [out.kind === 'failed' ? casesOf(out.output) : null]
+    return { kind: 'failed', node, why: causeOf(fail.note), runs }
+  }
   const gone =
     out.kind === 'unplaced' ||
     (out.kind === 'failed' && out.exit.kind === 'exited' && out.exit.code === INFRA_FAULT_EXIT)
@@ -330,7 +423,7 @@ function settleLost(first: Lost, second: SuiteRun): readonly [Decides, SuiteRun]
       return ['host_cleared', second]
     case 'failed': {
       const why = `on ${second.node}, no result from ${first.node}: ${second.why}`
-      return ['second_failure', { ...second, why }]
+      return ['second_failure', { ...second, why, runs: [null, ...second.runs] }]
     }
     case 'suite_timed_out':
     case 'no_verdict': {
@@ -353,7 +446,9 @@ function settle(first: Unsettled, on: FirstOn, second: SuiteRun): readonly [Deci
       return ['host_cleared', second]
     case 'failed': {
       const at = first.kind === 'failed' ? first.node : `${first.node} (out of time)`
-      return ['failed_again', { ...second, why: `on ${at} and ${second.node}: ${second.why}` }]
+      const why = `on ${at} and ${second.node}: ${second.why}`
+      const runs = [...(first.kind === 'failed' ? first.runs : [null]), ...second.runs]
+      return ['failed_again', { ...second, why, runs }]
     }
     case 'suite_timed_out':
     case 'no_verdict':
@@ -363,7 +458,8 @@ function settle(first: Unsettled, on: FirstOn, second: SuiteRun): readonly [Deci
       }
       if (first.kind === 'failed') {
         const why = `on ${first.node}, no result from a second worker: ${first.why}`
-        return ['first_failure', { ...first, why }]
+        const runs = second.node === null ? first.runs : [...first.runs, null]
+        return ['first_failure', { ...first, why, runs }]
       }
       return [second.kind === 'no_verdict' ? 'no_verdict' : 'timed_out_again', second]
     default:
@@ -463,6 +559,20 @@ export function runDockerSuite(call: SuiteCall): SuiteRun {
   return got
 }
 
+function recordOf(suite: string, got: SuiteRun): SuiteRecord {
+  switch (got.kind) {
+    case 'passed':
+      return { suite, end: 'passed' }
+    case 'failed':
+      return { suite, end: 'failed', runs: got.runs }
+    case 'suite_timed_out':
+    case 'no_verdict':
+      return { suite, end: 'no_result' }
+    default:
+      return assertNever(got)
+  }
+}
+
 function main(argv: readonly string[]): number {
   const { values } = parseArgs({
     args: [...argv],
@@ -487,6 +597,12 @@ function main(argv: readonly string[]): number {
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
   const { 'mac-answers': answers, 'mac-group': group, 'second-run': secondRun } = values
+  const records = suiteRecordsOf(process.env)
+  delete process.env[RECORDS_ENV] // not for the suite
+  if (records?.settled(test)) {
+    say('has its result on this tip already')
+    return 0
+  }
   const got = runDockerSuite({
     ...{ lane, root, commit: null, suite: test, log },
     images: images.split(' ').filter(Boolean),
@@ -499,6 +615,7 @@ function main(argv: readonly string[]): number {
       writeFileSync(secondRun, '')
     },
   })
+  records?.give(recordOf(test, got))
   switch (got.kind) {
     case 'passed':
       return 0

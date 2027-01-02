@@ -33,6 +33,7 @@ import { giveMacAnswer, type MacAnswer } from './mac-docker-answer.mts'
 import { plainDockerSuites } from './mac-docker-suites.mts'
 import { macForGroup, REAL_CLOCK } from './mac-docker-wait.mts'
 import { type Commit, type MacVm, openVm, type VmSuite } from './mac-docker-vm.mts'
+import { suiteRecordsOf } from './merge-batch-known-red-container.mts'
 import { type DockerLane, isLane, LANE_PRIORITY } from './merge-docker-suite.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -209,7 +210,9 @@ function groupOf(argv: readonly string[], stop: AbortSignal): Group | null {
   const answer = (suite: string, a: MacAnswer) => giveMacAnswer(answers, suite, a)
   const plain = plainDockerSuites(repo, [base, tip])
   const suites = new Map<string, readonly string[]>()
+  const records = suiteRecordsOf(process.env)
   for (const suite of positionals) {
+    if (records?.settled(suite)) continue // its runner waits for no answer
     const images = plain.get(suite)
     if (images) suites.set(suite, images)
     else answer(suite, { kind: 'linux' })
