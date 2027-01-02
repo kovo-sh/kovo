@@ -85,7 +85,7 @@ import {
 /** CO-S1: the signed entry also carries the broker's `Set-Cookie` cut flag, so the HMAC covers it. */
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation> & {
   responseSetCookieHeaderTruncated?: true
-} & Pick<HydratableEntry, 'jarLineage' | 'wireFraming'>
+} & Pick<HydratableEntry, 'jarLineage' | 'wireFraming' | 'runSentOrder' | 'runDoneOrder'>
 
 const BEARER_RE = /^bearer\s+/i
 
@@ -314,6 +314,9 @@ interface HostExchangeCommonFields {
   startedAt?: number
   endedAt?: number
   timestampMs?: number
+  /** The exchange's run-wide host order, read off the run's dispatch ledger as its response landed; absent = unstamped. */
+  runSentOrder?: number
+  runDoneOrder?: number
   /** The broker's own socket address for the hop, as the target saw its peer; absent = not observed. */
   egressIp?: string
   arm?: ImpactStep['arm']
@@ -539,6 +542,8 @@ const COMMON_EXCHANGE_KEYS = [
   'hostWebhookKey',
   'startedAt',
   'endedAt',
+  'runSentOrder',
+  'runDoneOrder',
   'consumedCapabilityId',
 ] as const
 

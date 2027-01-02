@@ -3,6 +3,7 @@ import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-js
 import { ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
+import { recordPrecedes } from '../oracles/family-1.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
@@ -14,6 +15,7 @@ import {
 } from '../../oracle-spec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import {
+  intermediateLifecycleState,
   scanTenantMarkers,
   normalizeGuardPath,
   normalizeTerminalVulnClass,
@@ -241,6 +243,23 @@ export function extractHostTargetMarkers<T extends HEntry>(
   return clipped ? { kind: 'clipped', seenMarkers: out } : { kind: 'markers', markers: out }
 }
 
+/**
+ * A setup write whose effect `base` already shows, so it is no action of the window `base` opens: the run-wide host order
+ * proves it landed before `base` was sent. A write that overlaps `base`, belongs to a race batch, was not accepted, or
+ * answered that its work is still pending (or in a body with no one reading) may still land inside the window: it stays an
+ * action, and the window refuses it.
+ */
+function isSettledBeforeWindow(act: HRec, base: HRec, idx: HIndex): boolean {
+  if (act.runDoneOrder === undefined || base.runSentOrder === undefined) return false
+  if (!is2xx(act.status) || act.status === 202) return false
+  if (idx.entriesById.get(act.id)?.raceBatchId?.trim()) return false
+  if (repeatsJsonKey(act.body)) return false
+  const json = parseRecJson(act)
+  if (json === undefined && act.body?.trim()) return false
+  if (intermediateLifecycleState(json, act.status).state !== null) return false
+  return recordPrecedes(act, base)
+}
+
 function hydrateEconomic(h: HCtx): void {
   const { out, raw, idx, fallbackSig, econCtx } = h
   rolesOf(h, ECON_ROLES)
@@ -267,20 +286,30 @@ function hydrateEconomic(h: HCtx): void {
       ? (out.actions as unknown[]).filter((a): a is HRec => isRecObj(a) && isPosTs(a.timestampMs))
       : []
     const actIds = new Set(acts.map(a => a.id)),
-      minTs = acts.length > 0 ? Math.min(...acts.map(a => a.timestampMs)) : null
-    const maxTs = acts.length > 0 ? Math.max(...acts.map(a => a.timestampMs)) : null
+      maxTs = acts.length > 0 ? Math.max(...acts.map(a => a.timestampMs)) : null
+    // The actions the script named itself are never dropped, nor is the last one left.
+    const windowOf = (base: HRec): readonly HRec[] => {
+      const inside = explicitActions ? acts : acts.filter(a => !isSettledBeforeWindow(a, base, idx))
+      return inside.length > 0 ? inside : acts
+    }
     const readOk = (e: HEntry): boolean =>
       !actIds.has(e.exchangeId) &&
       is2xx(e.step.status) &&
       isPosTs(e.timestampMs) &&
       stepReadsState(e.step)
     if (!h.explicit.has('baselineReadback')) {
-      const base = mapIds(
+      const reads = mapIds(
         [...econCtx.preChainControlExchangeIds, ...(econCtx.citedExchangeIds ?? [])],
         idx.entriesById,
-      ).find(e => readOk(e) && (minTs === null || e.timestampMs! <= minTs))
-      if (base) out.baselineReadback = toOracleRecord(base, fallbackSig)
+      ).flatMap(e => (readOk(e) ? [toOracleRecord(e, fallbackSig)] : []))
+      const opens = (base: HRec, window: readonly HRec[]) =>
+        window.every(a => recordPrecedes(base, a))
+      // A read before every action first; else the first one that only settled setup writes precede.
+      const base = reads.find(r => opens(r, acts)) ?? reads.find(r => opens(r, windowOf(r)))
+      if (base) out.baselineReadback = base
     }
+    const opening = recOf(h, 'baselineReadback')
+    if (!explicitActions && opening && acts.length > 0) out.actions = windowOf(opening)
     if (!h.explicit.has('finalReadback')) {
       const baseId = recOf(h, 'baselineReadback')?.id
       const fin = mapIds(
