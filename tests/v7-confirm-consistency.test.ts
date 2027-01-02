@@ -26,7 +26,6 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const executionSource = readFileSync(join(repoRoot, 'src/server/execution.ts'), 'utf8')
-const execVerifySource = readFileSync(join(repoRoot, 'src/server/verify/inline/exec-verify.ts'), 'utf8')
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -246,12 +245,8 @@ test('confirm-consistency: existing confirmed evidence (floor artifact, receipt,
   assert.equal(storage.confirmationConflictCount(run.id), 0)
 })
 
-test('confirm-consistency: engine wiring routes every evidence write through the invariant', () => {
-  // Phase-3 retest writes the diff through the store so a downgrade demotes the claim.
-  assert.match(executionSource, /recordReplaySpecVerification\(/)
+test('confirm-consistency: the engine never writes replay evidence around the store', () => {
   assert.ok(!/update\(replaySpecs\)\.set\(\{\s*lastVerificationDiff/.test(executionSource))
-  // The inline path reports the persisted status after the evidence write, never the stale row.
-  assert.match(execVerifySource, /const refreshed = findFindingRow\([\s\S]*?status: refreshed\.finding\.status/)
 })
 
 test('confirm-consistency: the database trigger rejects a direct confirmed insert without evidence', async (t) => {

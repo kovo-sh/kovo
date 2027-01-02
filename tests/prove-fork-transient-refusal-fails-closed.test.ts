@@ -79,6 +79,7 @@ const BOB = `/api/users/${BOB_ID}`
 const NOTE = '/api/notes/n-1'
 const TRANSIENT = [
   'fork_volume_clone_failed',
+  'fork_helper_image_missing',
   'run_disposed',
   'not_started',
   'db_discovery_incomplete',

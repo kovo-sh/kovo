@@ -30,8 +30,8 @@ import { Store } from '../src/server/store.ts'
 import { insertWorker } from './helpers/place-worker.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
 
-const ORIGIN_A = 'https://app.alpha.example'
-const ORIGIN_B = 'https://api.beta.example'
+const ORIGIN_A = 'https://app.alpha.localhost'
+const ORIGIN_B = 'https://api.beta.localhost'
 
 function row(origin: string, method: string, pathAndQuery: string, status: number): RunWriteExchangeRow {
   return { origin, method, pathAndQuery, status }
@@ -109,7 +109,7 @@ function makeStubBrowser(capture: { launches: number }) {
         }),
         storageState: async () => ({
           cookies: [{
-            name: 'app_session', value: 'rotated_cookie_c7b', domain: 'app.alpha.example', path: '/',
+            name: 'app_session', value: 'rotated_cookie_c7b', domain: 'app.alpha.localhost', path: '/',
             expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const,
           }],
           origins: [],
@@ -142,7 +142,7 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
       verifyPath: '/',
       storageState: {
         cookies: [{
-          name: 'app_session', value: 'seed_cookie_c7b', domain: 'app.alpha.example', path: '/',
+          name: 'app_session', value: 'seed_cookie_c7b', domain: 'app.alpha.localhost', path: '/',
           expires: -1, httpOnly: true, secure: true, sameSite: 'Lax',
         }],
         origins: [],
@@ -182,7 +182,7 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
     const capture = { launches: 0 }
     const authManager = new PersonaAuthManager({
       launchBrowserSession: makeStubBrowser(capture),
-      resolveHost: async () => ['93.184.216.34'],
+      resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => authManager.stopAll())
 

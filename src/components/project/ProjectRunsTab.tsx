@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import type { ApprovalPolicy, CapabilityTier } from '../../domain.ts'
+import type { CapabilityTier } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { assertNever, isRunInProgress } from '../../shared/run-status.ts'
 import type { RunActivity } from '../../shared/run-status.ts'
@@ -54,14 +54,14 @@ export function matchesRunStatusFilter(
 
 /** Mode badge tone + long label for a run, read from the canonical `runModeMeta` table. */
 export function scanModeBadgeInfo(
-  run: { capabilityTier: CapabilityTier; approvalPolicy: ApprovalPolicy },
+  run: { capabilityTier: CapabilityTier },
 ): { label: string; variant: 'neutral' | 'accent' | 'warn' } {
   const meta = runModeMeta[runModeOf(run)]
   return { label: meta.scanLabel, variant: meta.tone }
 }
 
 export function filterProjectRuns<
-  T extends Pick<ProjectRunSummary, 'id' | 'goal' | 'status' | 'phase' | 'capabilityTier' | 'approvalPolicy' | 'isActive'>,
+  T extends Pick<ProjectRunSummary, 'id' | 'goal' | 'status' | 'phase' | 'capabilityTier' | 'isActive'>,
 >(
   runs: readonly T[],
   options: { statusFilter: RunStatusFilter; query: string; labels?: Record<string, string | null> },

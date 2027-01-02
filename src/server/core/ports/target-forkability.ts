@@ -39,6 +39,8 @@ export type TransientForkFaultReason =
   /** A peer could not be inspected, or no uncarriable peer is a service of the target's own compose project. */
   | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
+  /** The image Kovo's own copy helpers run is not on the engine, and pulling it failed. */
+  | 'fork_helper_image_missing'
   /**
    * A live sibling was not frozen into `S_0` (`FreezeRefusalReason` leads the detail: it runs as root, binds a host path,
    * or this host cannot pause it). It is about Kovo's reach, not the target's, so the live target stays closed.

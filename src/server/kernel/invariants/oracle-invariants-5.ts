@@ -48,12 +48,6 @@ import {
   findPersistence,
 } from './oracle-invariants-4.ts'
 import { routeFamily } from '../support/origin-and-body-primitives.ts'
-export {
-  type EvidenceClassLabel,
-  IMPACT_CLASS_CWES,
-  evidenceClassLabel,
-  alignClaimClass,
-} from '../support/evidence-binding.ts'
 export { routeFamily } from '../support/origin-and-body-primitives.ts'
 
 /** Same resource tree: equal route family, or a collection readback above the mutated item. */

@@ -7,11 +7,11 @@ import type { CapabilityTier } from '../../../domain.ts'
 import {
   canonicalPathAndQuery,
   evaluateScopeRequest,
-  isRouteDenylisted,
+  isAmbiguousPath,
+  matchesRoutePrefix,
   normalizeScopeOrigin,
   originRoleFor,
 } from '../../core/scope/policy.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import {
   admissionTierToCapabilityTier,
   capabilityTierToAdmissionTier,
@@ -19,7 +19,6 @@ import {
   isLocalLabEnabled,
   isOriginInGrantScope,
   isSafeAdmissionUrl,
-  resolveGrantApprovalContext,
 } from './request-admission-scope.ts'
 import type {
   AdmissionBudgetContext,
@@ -28,7 +27,6 @@ import type {
   AdmissionRequest,
   AdmissionRequestKind,
   AdmissionTier,
-  GrantApprovalContext,
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
 import { EXPLICIT_DENYLIST_PATH_RULE } from './request-admission-types.ts'
@@ -52,16 +50,6 @@ export interface ScopeHopOptions {
   target?: AdmittedRequestTarget | undefined
 }
 
-/** Grant scope policy with the live environment mode applied (the one derivation every stage shares). */
-export function effectiveScopePolicyFor(
-  grant: AdmissionGrant,
-  approvalMeta: GrantApprovalContext,
-): ScopePolicy | undefined {
-  const policy = grant.scopePolicy
-  const liveMode = approvalMeta.liveEnvironmentMode
-  return policy && liveMode && liveMode !== policy.mode ? { ...policy, mode: liveMode } : policy
-}
-
 export function checkExplicitDenylist(
   options: RequestAdmissionEngineOptions,
   origin: CanonicalOrigin,
@@ -81,17 +69,10 @@ export function checkExplicitDenylist(
       }
     }
   }
-  if (denylist.pathPrefixes?.length) {
-    const pseudoPolicy: ScopePolicy = {
-      mode: 'prod_readonly',
-      targetOrigins: [origin],
-      routeDenylist: denylist.pathPrefixes,
-    }
-    if (isRouteDenylisted(pseudoPolicy, pathAndQuery)) {
-      return {
-        matchedRule: EXPLICIT_DENYLIST_PATH_RULE,
-        reason: `Route ${pathAndQuery} is explicitly denylisted.`,
-      }
+  if (denylist.pathPrefixes?.length && matchesRoutePrefix(denylist.pathPrefixes, pathAndQuery)) {
+    return {
+      matchedRule: EXPLICIT_DENYLIST_PATH_RULE,
+      reason: `Route ${pathAndQuery} is explicitly denylisted.`,
     }
   }
   return null
@@ -192,7 +173,7 @@ export function admitScopeHop(
       'Local-lab requests may not follow redirects outside the isolated lab network.',
     )
   }
-  const effectiveScopePolicy = effectiveScopePolicyFor(grant, resolveGrantApprovalContext(grant))
+  const effectiveScopePolicy = grant.scopePolicy
   if (
     options.requireTargetRole &&
     effectiveScopePolicy &&
@@ -219,11 +200,11 @@ export function admitScopeHop(
         scopeDecision.reason,
       )
     }
-    if (readings.some(reading => isRouteDenylisted(effectiveScopePolicy, reading))) {
+    if (readings.some(isAmbiguousPath)) {
       return fail(
-        'staging_denylist',
-        'scope_policy:staging_denylist',
-        'Redirect destination is on the staging denylist.',
+        'malformed_path',
+        'path_syntax',
+        'Redirect path is not canonical or contains ambiguous path syntax.',
       )
     }
   }

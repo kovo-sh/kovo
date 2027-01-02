@@ -24,7 +24,8 @@ export const spec: RouteRow = {
       spec: 'protocol_state_csrf_bypass csrf_bypass | mutationCanary +anon | control unauthControl > beforeRead > probe > afterRead',
       hostRoles: ['unauthControl'],
       ex: `const save = (user, init) => user.fetch('/fixture-a/profile', { method: 'POST', ...init })
-await kovo.control(() => save(a, { json: { csrf: validToken, n: 'ok' } }))
+const { csrf } = await (await a.fetch('/fixture-a/csrf')).json()
+await kovo.control(() => save(a, { json: { csrf, n: 'ok' } }))
 await kovo.control('unauthControl', () => save(kovo.users.anon, { json: { n: 'x' } }))
 await kovo.probe(
   () =>

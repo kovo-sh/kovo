@@ -171,7 +171,7 @@ describe('ambiguous request targets', () => {
     assert.deepEqual(received, [RAW], 'nothing more was sent')
   })
 
-  test('every reading is held against the denylists', async () => {
+  test('every reading is held against the operator denylist', async () => {
     const spellings = [
       '/public/..%2fadmin/users', // decoded, then dot-resolved
       '/admin/..%2fpublic', // as spelled
@@ -182,28 +182,18 @@ describe('ambiguous request targets', () => {
     ]
     for (const pathAndQuery of spellings) {
       const single = { pathAndQuery, followRedirects: false }
-      const explicit = new RequestAdmissionEngine({
-        env: { KOVO_ALLOW_LOCAL_LAB: '1' },
-        explicitDenylist: { pathPrefixes: ['/admin'] },
-      })
+      const denying = (prefix: string) =>
+        new RequestAdmissionEngine({
+          env: { KOVO_ALLOW_LOCAL_LAB: '1' },
+          explicitDenylist: { pathPrefixes: [prefix] },
+        })
       await assert.rejects(
-        send(single, labGrant(), { admissionEngine: explicit }),
+        send(single, labGrant(), { admissionEngine: denying('/admin') }),
         { reasonCode: 'explicit_denylist' },
         pathAndQuery,
       )
-      const scopePolicy = {
-        mode: 'ephemeral_lab' as const,
-        targetOrigins: [origin],
-        routeDenylist: ['/admin'],
-      }
-      await assert.rejects(
-        send(single, labGrant({ scopePolicy })),
-        { reasonCode: 'staging_denylist' },
-        pathAndQuery,
-      )
-      const other = { ...scopePolicy, routeDenylist: ['/billing'] }
-      const sent = await send(single, labGrant({ scopePolicy: other }))
-      assert.equal(sent.status, 200, `${pathAndQuery} is on no denylist`)
+      const sent = await send(single, labGrant(), { admissionEngine: denying('/billing') })
+      assert.equal(sent.status, 200, `${pathAndQuery} is not on that denylist`)
     }
     await assert.rejects(
       send({ pathAndQuery: '/static/..%2f.%2fetc%2f.%2fshadow', followRedirects: false }),

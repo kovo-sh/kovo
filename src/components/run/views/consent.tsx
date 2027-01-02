@@ -2,7 +2,7 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { canApproveDiscovery, canReviewScope } from '../../../domain.ts'
-import { capabilityTierMeta, runModeMeta, runModeOf } from '../../run-state.ts'
+import { tierMetaOf, runModeMeta, runModeOf } from '../../run-state.ts'
 import {
   CONFIGURE_MODEL_LABEL, MODEL_REQUIRED_TITLE, ModelRequiredCallout, useQuickAddModel,
 } from '../../settings/ModelRequiredGate.tsx'
@@ -61,7 +61,6 @@ function startCommand(r: Run, assetIds: string[]): Command {
     consent: true,
     saveProject: false,
     capabilityTier: r.capabilityTier,
-    approvalPolicy: r.approvalPolicy ?? 'auto_review',
     approvedPersonaIds: r.capabilityTier >= 2 ? [...r.approvedPersonaIds] : [],
   }
 }
@@ -99,7 +98,7 @@ export function ConsentView() {
       toast.show(
         discovery
           ? `Discovery approved for ${plural(count, 'host')}`
-          : `Scan started on ${plural(count, 'host')} (${capabilityTierMeta[r.capabilityTier].short})`,
+          : `Scan started on ${plural(count, 'host')} (${tierMetaOf(r.capabilityTier).short})`,
         { icon: 'check' },
       )
     } catch (failure) {
@@ -112,7 +111,7 @@ export function ConsentView() {
 
   const customGoal = isCustomRunGoal(r.goal) ? r.goal.trim() : null
   const stickySummary = consentStickySummary({
-    discovery, hostCount: count, capabilityTier: r.capabilityTier, approvalPolicy: r.approvalPolicy ?? 'auto_review',
+    discovery, hostCount: count, capabilityTier: r.capabilityTier,
   })
 
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="consent-scroll-container">

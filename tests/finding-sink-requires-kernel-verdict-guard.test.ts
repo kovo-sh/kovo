@@ -45,19 +45,10 @@ const FINDING_ROW_WRITERS: ReadonlyMap<string, string> = new Map([
     'src/server/verify/inline/exec-verify-finding-store.ts',
     'non-confirmed baseline advisory leads only (H2: a baseline row is never written confirmed)',
   ],
-  [
-    'src/server/verify/inline/exec-verify-replay.ts',
-    'H2 residual: replay-spec confirmation (follow-up stream)',
-  ],
 ])
 
 /** `file#function` sites (besides the sink and `.confirm(...)` arguments) allowed to spell `status: 'confirmed'`. */
-const CONFIRMED_LITERAL_SITES: ReadonlyMap<string, string> = new Map([
-  [
-    'src/server/oracle-spec.ts#evaluateProofPromotion',
-    'not a finding: OracleSpec promotion-readiness result',
-  ],
-])
+const CONFIRMED_LITERAL_SITES: ReadonlyMap<string, string> = new Map()
 
 const FINDING_ROW_WRITER_METHODS: ReadonlySet<string> = new Set([
   'upsertChainFinding',

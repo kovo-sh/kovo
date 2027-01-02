@@ -639,7 +639,7 @@ describe('ScopedBrowser: EgressGateway loopback proxy', () => {
     t.after(() => scoped.close())
 
     const visit = await scoped.visitPage({
-      requestGuard: UNGUARDED_REQUESTS,
+      runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: targetOrigin,
       pathAndQuery: '/app',
     }, grant, AbortSignal.timeout(10_000))
