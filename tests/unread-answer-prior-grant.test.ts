@@ -27,6 +27,7 @@ import {
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -65,7 +66,7 @@ function recorded(answer: Answer) {
       exchange: {
         ...{ origin: ORIGIN, method, pathAndQuery: path, personaHandle: who },
         ...{ status: a.status ?? 200, mediaType: type, bodyTruncated: a.cut === true },
-        reqHeaders: brokerHeaderFields({ 'content-type': 'application/json' }),
+        reqHeaders: sentHeadersOf({ 'content-type': 'application/json' }),
         respHeaders: brokerHeaderFields({ 'content-type': type }),
         body: a.body.toString(),
         ...(typeof a.body === 'string' ? {} : { rawResponseBodyBase64: a.body.toString('base64') }),
