@@ -5,25 +5,16 @@
  *   - bug: the same page over a wallet that loses spends sent together, which confirms.
  */
 import assert from 'node:assert/strict'
-import { after, before, describe, test, type TestContext } from 'node:test'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { describe, test, type TestContext } from 'node:test'
+import {
+  type AppCopy,
+  ONE_WORKSPACE,
+  proveOnForks,
+  useAuthzLoopbackHost,
+} from './helpers/authz-core-loopback.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import {
-  boundForkUniverse,
-  independentForks,
-  pooledFork,
-  testForkSql,
-} from './helpers/fork-db-ports.ts'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import {
-  createSeamScanRuntimeOnHost,
-  createSeamScanSharedHost,
-  type SeamScanSharedHost,
-} from './helpers/seam-scan-runtime.ts'
 
-let host: SeamScanSharedHost
-before(async () => void (host = await createSeamScanSharedHost()))
-after(() => host.dispose())
+useAuthzLoopbackHost()
 
 interface Wallet {
   readonly balance: number
@@ -85,10 +76,10 @@ const SCRIPT = `
     observe: w => kovo.user('member').fetch('/wallets/' + w.id) })
 `
 
-async function copyOf(t: TestContext, page: Page, loses: boolean): Promise<string> {
+async function copyOf(t: TestContext, page: Page, loses: boolean): Promise<AppCopy> {
   const wallet = { balance: 100, hold: null as number | null }
   let running = 0
-  const { origin } = await listenDisposable(t, async (req, res) => {
+  return listenDisposable(t, async (req, res) => {
     for await (const _ of req);
     const send = (status: number, body: unknown): void =>
       void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
@@ -104,39 +95,16 @@ async function copyOf(t: TestContext, page: Page, loses: boolean): Promise<strin
     running -= 1
     return send(200, { ok: true })
   })
-  return origin
 }
 
 async function prove(t: TestContext, page: Page, loses: boolean) {
-  let forks = 0
-  const port: LabForkPort = {
-    forkability: forkableAtS0,
-    prewarm: async () => ({ kind: 'ready' }),
-    fork: independentForks(async () => {
-      const forkId = `kovo_fork_${String((forks += 1)).padStart(16, '0')}`
-      const containerName = `kovo-lab-fork-${forkId}`
-      const sql = testForkSql({
-        engine: 'sqlite',
-        container: containerName,
-        file: `/data/${forkId}.db`,
-      })
-      const launched = { forkId, backend: 'sqlite_s0' as const, containerName, sql }
-      const origin = await copyOf(t, page, loses)
-      const fork = { ...launched, origin, fsSentinel: { kind: 'not_armed' as const } }
-      return { kind: 'forked', fork: pooledFork(fork, async () => {}) }
-    }),
-  }
   const member = { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-1' } }
-  const rt = await createSeamScanRuntimeOnHost(
-    { kind: 'shared', host },
-    {
-      target: await copyOf(t, page, loses),
-      personas: { member },
-      forkUniverse: boundForkUniverse(port),
-    },
-  )
-  t.after(() => rt.dispose())
-  return rt.kernel.runProofScript({ oracle: 'universal', script: SCRIPT })
+  const { out } = await proveOnForks({
+    ...{ oracle: 'universal', script: SCRIPT, guard: 'none', tenants: ONE_WORKSPACE },
+    colleagues: { member },
+    serve: () => copyOf(t, page, loses),
+  })
+  return out
 }
 
 describe('economic_conservation reads one number at one place', () => {
