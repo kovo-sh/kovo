@@ -42,6 +42,12 @@ import { custodyOf, isCredentialFree } from './credential-free.ts'
 import { servedLeavesOf } from './credential-takeover-effect.ts'
 import { changedRecordOf, isSameWrite } from './minted-write-reach.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
+import {
+  cookieJarOf,
+  isSignedOutOrJar,
+  sentCredentialsOf,
+  setCookiesOf,
+} from './issued-session.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
 import { windowOf, type RoundWindow } from './recorded-window.ts'
 import {
@@ -56,48 +62,13 @@ import {
   statusMayHaveLanded,
 } from './wire-facts.ts'
 
-/** The credentials `f` sent; `null`: not recorded. */
-function sentCredentialsOf(f: KisFact): ReadonlySet<string> | null {
-  const custody = custodyOf(f)
-  return custody === null ? null : new Set(custody.wireCredentialAtoms.map(a => a.valueHmac))
-}
-
 const jarHopOf = (f: KisFact): JarHopCustody => ({
   exchangeId: f.exchangeId,
   custody: custodyOf(f),
 })
 
-/** The cookie values the answer of `f` set. */
-const setCookiesOf = (f: KisFact): readonly string[] =>
-  (custodyOf(f)?.setCookieTransitions ?? []).flatMap(t =>
-    t.kind === 'minted' ? [t.valueHmac] : [],
-  )
-
-const isSignedOutOrJar = ({ actorPersona: who }: KisFact): boolean =>
-  isUnauthenticatedPersonaId(who) || isJarAccountPersona(who ?? '')
-
 export const wasRefused = (f: KisFact): boolean =>
   authDenialOf(foldOutcome(outcomeExchangeOf(f))).kind === 'denied'
-
-/**
- * Every exchange that shares a cookie with `probe`, directly or through one another: the capsule names no jar, so what one
- * answer set and another request sent ties them. A persona's own requests never ride such a jar. A cookie value two jars
- * share joins both, which only asks more hops to be free of vault secrets.
- */
-function cookieJarOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly KisFact[] {
-  const jar = new Set<KisFact>()
-  const values = new Set<string>()
-  const join = (f: KisFact): void => {
-    jar.add(f)
-    for (const v of [...(sentCredentialsOf(f) ?? []), ...setCookiesOf(f)]) values.add(v)
-  }
-  join(probe)
-  const others = snapshot.facts.filter(isSignedOutOrJar)
-  const isTied = (f: KisFact): boolean =>
-    !jar.has(f) && [...(sentCredentialsOf(f) ?? []), ...setCookiesOf(f)].some(v => values.has(v))
-  for (let next = others.find(isTied); next !== undefined; next = others.find(isTied)) join(next)
-  return [...jar]
-}
 
 /** What the signed-out jar of `probe` held before it (`null`: a cookie nothing recorded set, or no standing). */
 function preAuthJarOf(
