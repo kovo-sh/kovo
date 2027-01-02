@@ -21,6 +21,7 @@ import {
 } from '../../prove-causal-jwt-producer.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import { derivedJwsArmOf } from '../../prove-derived-jws-arm.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { projectKernelExchange } from '../../prove-prior-run-grants.ts'
 import {
@@ -162,14 +163,17 @@ export const variant: ProtocolVariant = {
   shape: (core, state) => {
     const roles = rolesOf(state)
     if (roles.kind === 'refused') return causalRoleReceiptGap(roles)
-    const [baseline, control, unauthControl, probe] = ROLES.map(r => roles.receiptOf(r))
-    if (!baseline || !control || !unauthControl || !probe) return null
+    const [baseline, control, unauthControl, recorded] = ROLES.map(r => roles.receiptOf(r))
+    if (!baseline || !control || !unauthControl || !recorded) return null
+    // A probe whose token the broker changed: its persona only lent that token, proven the one credential it carried.
+    const derived = derivedJwsArmOf(recorded, armCustodyOf(core, recorded).fact)
+    const probe = derived ?? recorded
     // The forged arms must be provably credential-free apart from the token the script presented.
     const roundFacts = state.exchanges.map(ex => ({
       seq: ex.seq,
       fact: armCustodyOf(core, ex).fact,
     }))
-    const forgedUnproven = [control, probe].find(ex => {
+    const forgedUnproven = (derived ? [control] : [control, probe]).find(ex => {
       const { principal, creds, fact } = armCustodyOf(core, ex)
       const jar = armJarCustodyOf({ ...ex, fact }, roundFacts)
       return !isCredentialFreeForgedArm(principal, creds, jar)
@@ -193,8 +197,9 @@ export const variant: ProtocolVariant = {
       const gap = `the causal jwt_oauth_bypass request is unarmed (${settled.reason})${remedyOf(settled.reason)}`
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     }
-    const cited = [baseline, control, unauthControl, probe]
-    return { causal: settled.result, cited, probe, vulnClass: 'jwt' }
+    // The round's own record is cited: the view above spells the token.
+    const cited = [baseline, control, unauthControl, recorded]
+    return { causal: settled.result, cited, probe: recorded, vulnClass: 'jwt' }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
 }

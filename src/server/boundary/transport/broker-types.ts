@@ -32,6 +32,7 @@ import type {
   WireCredentialSource,
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
+import type { HostDerivedJws } from '../../core/ports/host-derived-jws.ts'
 import type { NamedSecret, SecretMatch } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
@@ -213,6 +214,7 @@ export interface BrokerHttpRequest {
    * target app's own page JS. Only such requests teach the jar which cookie the app echoes as its CSRF header.
    */
   browserInitiator?: BrowserRequestInitiator
+  /** The broker itself changes the persona's JWT on the wire (`BrokerExchangeResult.derivedJws`); the caller never holds it. */
   authMutation?: BrokerAuthMutation
   /** Deliberate revocation testing only: skips the self-brick / own-principal vetoes, never re-auths (default false). */
   allowSessionDestructive?: boolean
@@ -486,6 +488,8 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   readonly wireFraming?: Readonly<WireFraming>
   /** The jar entries this persona read presented, behind an opaque handle; absent = not a snapshotted hop. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
+  /** The JWT `authMutation` sent in place of the persona's own one, behind an opaque handle; absent = none. */
+  readonly derivedJws?: HostDerivedJws
   /** The session a fork-dialed exchange rode (`forkHopSessionOf`); absent = a live exchange. */
   readonly forkSession?: ForkHopSession
   /** DJ-RCP S2 (CE-21): some hop's raw response `Set-Cookie` line exceeded the per-line header ceiling (`true` only). */

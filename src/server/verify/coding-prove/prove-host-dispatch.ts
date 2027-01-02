@@ -506,8 +506,12 @@ export async function sendPreparedExchange(
           ...(p.rawReq.csrf !== undefined ? { csrf: p.rawReq.csrf } : {}),
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
-          // The real hop must start from the cookies its decoy started from: what the decoy's answer sets is dropped.
-          ...(p.wireArm === 'chain_ablation_decoy' ? { discardResponseCookies: true } : {}),
+          ...(p.rawReq.authMutation ? { authMutation: p.rawReq.authMutation } : {}),
+          // The real hop must start from the cookies its decoy started from: what the decoy's answer sets is dropped. An
+          // answer to a forged token may end the persona's session, which its next real request still needs.
+          ...(p.wireArm === 'chain_ablation_decoy' || p.rawReq.authMutation
+            ? { discardResponseCookies: true }
+            : {}),
           ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(hopRetryAfterPolicyOf(state, p)),
           session: p.sessionKey,
@@ -645,6 +649,7 @@ export function recordPreparedExchange(
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)
+  if (wire.derivedJws) committedHostHopOf(committed).stampDerivedJws(wire.derivedJws)
   return ok(committed)
 }
 

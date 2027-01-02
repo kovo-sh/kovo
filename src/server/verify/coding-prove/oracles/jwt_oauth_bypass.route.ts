@@ -28,11 +28,13 @@ export const spec: RouteRow = {
       aliases: { baseline: ['beforeRead'] },
       hostRoles: ['unauthControl'],
       ex: `const { anon } = kovo.users
-const me = token => anon.fetch('/fixture-a/me', { headers: { Authorization: 'Bearer ' + token } })
+const headers = { Authorization: 'Bearer kovo-invalid-probe' }
 await kovo.control('baseline', () => a.fetch('/fixture-a/me'))
-await kovo.control(() => me('x'))
+await kovo.control(() => anon.fetch('/fixture-a/me', { headers }))
 await kovo.control('unauthControl', () => anon.fetch('/fixture-a/me'))
-await kovo.probe(() => me(tamperedToken))`,
+await kovo.probe(() => a.fetch('/fixture-a/me', { authMutation: { kind: 'bad_sig' } }), {
+  params: { tamperKind: 'bad_sig' },
+})`,
     },
   ],
 }

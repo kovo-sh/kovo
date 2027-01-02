@@ -119,7 +119,10 @@ import type {
   RuntimeHostCookieCustody,
   RuntimeRoundCaller,
 } from '../core/ports/kovo-scan-runtime.ts'
-import type { RuntimeHostExecMint } from '../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeHostExecMint,
+  RuntimeHttpRequest,
+} from '../core/ports/kovo-scan-runtime-http.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
 import {
@@ -154,6 +157,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly discardResponseCookies?: true
   /** DJ-AFL S3b prove-host readback bracket: raw `Cookie` fact custody (+ a frozen-fork cookie stand-in). */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
+  /** How the broker changes the persona's JWT on the wire (`RuntimeHttpRequest.authMutation`); absent = not at all. */
+  readonly authMutation?: RuntimeHttpRequest['authMutation']
   readonly forkDial?: RuntimeForkDial // P5C prove-host fork dial: the broker dials the fork, the URL stays canonical
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
@@ -360,6 +365,7 @@ export function toBrokerRequest(
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
+      ...(req.authMutation !== undefined ? { authMutation: req.authMutation } : {}),
       hopCustody: req.hopCustody,
       ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
@@ -632,7 +638,8 @@ function recordV9Exchange(
       { exchangeId: saved.id, fact, originKind: req.originKind, usePersona, res },
     )
   }
-  if (fact && e.liveRoleDenial)
+  // A refused forged token says nothing about what the persona's role may do.
+  if (fact && e.liveRoleDenial && req.authMutation === undefined)
     recordLiveRoleDenialWitness(e.liveRoleDenial, universe, host.trace, {
       factLogSeq: fact.seq,
       exchangeId: saved.id,

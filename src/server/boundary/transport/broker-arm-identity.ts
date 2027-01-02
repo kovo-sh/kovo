@@ -83,6 +83,7 @@ export interface HopWireAuthProjection {
 export interface HopWireAuthInput {
   readonly s: Pick<
     ExchangeHopState,
+    | 'prepared'
     | 'outboundHeaders'
     | 'url'
     | 'wireCredentialProvenance'
@@ -163,6 +164,10 @@ export function mintRedirectHopArmIdentity(
 function wireAuthInputOf(hop: HopWireAuthInput, inRedirectChain: boolean): WireAuthCustodyInput {
   const { s, req } = hop
   const prov = s.wireCredentialProvenance
+  // A JWT the broker changed is no credential the vault holds, though it rides in that credential's place.
+  const derived = s.prepared.derivedJws?.atom
+  const isDerived = (carrier: string, name: string): boolean =>
+    derived?.carrier === carrier && derived.name === name
   return {
     outboundHeaders: s.outboundHeaders,
     // A custom header carrying a redeemed token is a credential atom like any vault-attested one.
@@ -173,8 +178,10 @@ function wireAuthInputOf(hop: HopWireAuthInput, inRedirectChain: boolean): WireA
     nowMs: hop.nowMs,
     vault: vaultCredentialValuesOf({
       ...{ includePersona: s.includePersona, personaHandle: s.personaHandle },
-      personaHeaderValue: name => headerCI(s.personaHeaders, name),
-      ...{ vaultCookies: s.vaultCookies, provenance: prov },
+      personaHeaderValue: name =>
+        isDerived('header', name) ? '' : headerCI(s.personaHeaders, name),
+      vaultCookies: new Map([...s.vaultCookies].filter(([name]) => !isDerived('cookie', name))),
+      provenance: prov,
     }),
     jar: wireAuthJarOf(hop, inRedirectChain),
     callerAuthHeaderNames: prov.callerAuthHeaderNames,

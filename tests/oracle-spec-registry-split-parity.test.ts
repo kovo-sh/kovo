@@ -132,6 +132,7 @@
  * The K3 `cross_account_enrollment` settlement cutover adds its own route row (`cross_account_enrollment.route.ts`); the
  * probe synonym of its enrollment role and the example's anonymous read after enrollment re-pinned it.
  * The `protocol_state` row, split into one route row per sub-oracle, is gone: each new row pins its own digest.
+ * The jwt_oauth_bypass example became runnable (`authMutation` and the one garbage bearer the broker sends): re-pinned.
  * The `provesCredentialCheck` declaration (a tenancy confirm never closes the skipped check) re-pinned jwt_oauth_bypass and
  * step_up_bypass, the rest of each spec byte-identical.
  * The `--mode read` note and example naming the owner readback, one response format for every reader and the credential-free
@@ -189,7 +190,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
-  ['route:jwt_oauth_bypass', '6861fa47a82fec27'],
+  ['route:jwt_oauth_bypass', '6b68501be4a128f9'],
   ['route:csrf_bypass', '7f47f7e5a26839af'],
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
@@ -216,7 +217,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'e7d41e326998e204343139fae617808c269cd6a2da41eef27bca99ac181f2d7a'
+const PRE_SPLIT_REGISTRY_SHA256 = '9c35305d96eae1d9831818473ed298de548592971a27654c3557cf533ab8090c'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -18,7 +18,7 @@ export const KOVO_AUTH_JAR_DECLARATIONS = [
   '}',
   'interface KovoAuthJar {',
   '  readonly id: string',
-  "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
+  "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'authMutation' | 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
   '}',
   '',
 ].join('\n')

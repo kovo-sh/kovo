@@ -50,7 +50,7 @@ export function retestBrokerRequest(
   if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA)
     throw new Error(`prove retest: persona ${persona} is not configured on the retest grant`)
   const { method: rawMethod, url: rawUrl, headers, body, multipartParts, bodyBase64, ...host } = req
-  const { session, round, csrf, hopCustody, hostCookieCustody, ...flags } = host
+  const { session, round, csrf, authMutation, hopCustody, hostCookieCustody, ...flags } = host
   const { disableAutoReauth, rawRateLimitProbe, discardResponseCookies, ...facts } = flags
   const { roundMints, hostVaultSecrets, execMints, ...unsendable } = facts
   const { forkDial, ...leftOut } = unsendable
@@ -78,6 +78,7 @@ export function retestBrokerRequest(
     }),
     ...(credentialed ? { persona } : {}),
     ...(session !== undefined ? { session: roundSessionBrokerHandle(session) } : {}),
+    ...(authMutation !== undefined ? { authMutation } : {}),
     ...(disableAutoReauth === true ? { disableAutoReauth: true } : {}),
     ...(rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
     ...(discardResponseCookies === true ? { discardResponseCookies: true } : {}),

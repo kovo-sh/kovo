@@ -234,7 +234,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       redirectHopArmIdentities: readonly Readonly<HostArmIdentity>[]
     },
   ): BrokerExchangeResult {
-    const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
+    const { response, url, personaHandle, outboundHeaders, obs } = s
+    const { derivedJws } = s.prepared
+    // An app that echoes its `Authorization` header would hand the persona's claims to every reader of the body.
+    const maskJws = (text: string): string => derivedJws?.mask(text) ?? text
+    const rawBody = maskJws(s.rawBody)
     // A made-up account is nobody: its exchange names no persona and attests no persona credential.
     const isNobody = s.isMadeUpTwin
     const vaultCookieSameSite = attestVaultCookieSameSite({
@@ -257,7 +261,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       ...s.extraSecrets,
     ]
     const responsePlane = clipWireHeaders(response.headers)
-    const rawResponseHeaders = responsePlane.headers
+    const rawResponseHeaders = Object.fromEntries(
+      Object.entries(responsePlane.headers).map(([name, value]) => [name, maskJws(value)]),
+    )
     this.observeEphemeralResponseTokens({
       req,
       grant,
@@ -430,6 +436,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       jarLineage: this.mintExchangeJarLineage(speaker, runKey),
       wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),
       ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
+      ...(derivedJws ? { derivedJws } : {}),
       ...(req.forkDial ? { forkSession: forkHopSessionOf(req.forkDial, speaker) } : {}),
       ...(response.setCookieLineTruncated === true
         ? { responseSetCookieHeaderTruncated: true }

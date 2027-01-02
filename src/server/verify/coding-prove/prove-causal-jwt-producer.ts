@@ -55,6 +55,7 @@ import {
   typedDeltaEffectOf,
 } from './prove-causal-temporal-producer.ts'
 import { requestBodyViewOf } from './prove-csrf-request-view.ts'
+import { withDerivedJwsArm } from './prove-derived-jws-arm.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -337,7 +338,7 @@ export function settleJwtOauthBypassCausal(
   const round = {
     exchanges: state.exchanges,
     ledger: withJwsHeaderCustody(
-      roundFactExchanges(core, state),
+      withDerivedJwsArm(roundFactExchanges(core, state), arms.probe),
       arms,
       custody.probeJwsHeader,
       core.bindWireValue,
