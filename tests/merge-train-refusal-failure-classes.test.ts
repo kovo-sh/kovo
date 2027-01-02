@@ -49,7 +49,9 @@ function sweep(t: TestContext, failures: readonly PreEnqueueFailure[], dropRows 
   const entries = failures.map((failure, i) => {
     const head = { branch: `agents/app-${i}`, sha: `${i}`.repeat(40) }
     const stats = { elapsedMs: 1, selected: 1, deferredBuild: 0, selection: 'impacted', testedMain }
-    recordPreEnqueueVerdict(stateDir, { ...head, result: { ok: false, ...failure, ...stats } })
+    const askedAt = new Date(nowMs - 2000).toISOString()
+    const result = { ok: false as const, ...failure, ...stats }
+    recordPreEnqueueVerdict(stateDir, { ...head, result, askedAt })
     const standing = preEnqueueStanding(stateDir, head.branch, head.sha)
     assert.ok(standing.kind === 'refused')
     return {
