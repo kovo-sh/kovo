@@ -15,7 +15,7 @@ import { hasLostKey, lostKeys, lostKeysOfAll, orNotSaid, savedModels, switchToSa
 import { keyReceived, noteKeyWord, serverMayHaveKey } from './model-key-state.mjs'
 import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeArgs, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
-  recordedPlace, regionOf, untestedNote, wantedPlace, withoutMetWish,
+  recordedPlace, regionOf, samePlace, untestedNote, wantedPlace, withoutMetWish,
 } from './model-providers.mjs'
 import { knownProfile, lostRegion, modelAt, modelInUse, notedLimit, withUsedModel } from './model-region.mjs'
 import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
@@ -365,10 +365,22 @@ const askedKeyOf = ({ key, from, place }) => ({ provider: place.provider, from, 
 const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.mark === b.mark
 
 /**
+ * `state` after a `--found-key yes` that takes back the no to the kept key: that key counts again, and its provider, which the no had
+ * noted, is no wish any more: a key in the environment still comes first. A yes to the key of a later question is about that one only.
+ * @param {import('./setup-state.mjs').SetupState} state
+ */
+function withKeptKeyBack(state) {
+  const { declinedKey: keptKey, declinedKeyPlace: _, modelProvider: wish, ...rest } = state
+  if (keptKey === undefined || state.askedKey !== undefined) return state
+  const isMet = wish === undefined || (!wish.isAsked && samePlace(wish, recordedPlace(keptKey)))
+  return { ...rest, keptKey, ...(isMet ? {} : { modelProvider: wish }) }
+}
+
+/**
  * The key step: the key Kovo was given, one that is there already (`found-model-key.mjs`), else the browser sign-in, which runs in the
  * background (never blocks, opens nothing), or for another provider the line with which the user types a key. A key that the provider
  * refuses is named, and the next one has its turn. Once a key is saved, only the provider the user chose is used.
- * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} before
  * @param {Record<string, unknown>} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @param {{ sink: import('./openrouter-signin.mjs').SignInSink, command: string, inChat: boolean,
  *   ask: ((question: string, onLeft: () => void) => Promise<string>) | null,
@@ -381,7 +393,9 @@ const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ma
  *   code of the sign-in; `note`: what the
  *   final message says besides, and nothing before it
  */
-export async function modelKeyStep(ctx, home, state, flags, deps, how) {
+export async function modelKeyStep(ctx, home, before, flags, deps, how) {
+  const state = flags['found-key'] === 'yes' ? withKeptKeyBack(before) : before
+  if (state !== before) saveSetupState(home, state)
   // Only a server with data of before can have lost a key, and one that waits to be saved is newer.
   const asks = how.sink === 'save' && state.steps.model_key.status === 'done' && !keyReceived(home)
   const keys = asks ? await keyStanding(ctx, localConnection(ctx, home), state, deps) : { kind: /** @type {const} */ ('fine') }
@@ -396,8 +410,8 @@ export async function modelKeyStep(ctx, home, state, flags, deps, how) {
   const { details } = taken.outcome
   if (details.source === 'kept') return { ...taken, note: null }
   // A new key in the environment shows that the user has changed it. Else an older one can still be there, and is not taken again.
-  const before = ENVIRONMENT.includes(details.source) ? [] : savedKeys(state)
-  const marks = [...before, ...(taken.mark === undefined ? [] : [taken.mark])]
+  const older = ENVIRONMENT.includes(details.source) ? [] : savedKeys(state)
+  const marks = [...older, ...(taken.mark === undefined ? [] : [taken.mark])]
   const note = details.source === 'saved_before' ? null : untestedNote(recordedPlace(details), placeInUse(state))
   await useOnly(ctx, home, state, details, taken.isAsked === true, deps, how.say)
   return { kind: taken.kind, outcome: completed({ ...details, ...(marks.length === 0 ? {} : { savedKeys: marks }) }), note }
@@ -447,13 +461,14 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
     // Without the kept key nothing else would say that the user has chosen its provider.
     const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: wantedPlace(state) }
+    const refusedKept = keptKey === undefined ? {} : { declinedKey: keptKey }
     // The server still has that key, and uses it until there is another.
     const refused = keptKey ?? rest.steps.model_key.details
     const declinedKeyPlace = refused === undefined ? undefined : recordedPlace(refused)
     const declined = declinedKeyPlace === undefined
       ? rest
       : withUsedModel({ ...rest, declinedKeyPlace }, declinedKeyPlace.provider, String(refused?.profileId))
-    if (declines) saveSetupState(home, { ...choice, ...declined, ...(passedKeys === undefined ? {} : { passedKeys }) })
+    if (declines) saveSetupState(home, { ...choice, ...declined, ...refusedKept, ...(passedKeys === undefined ? {} : { passedKeys }) })
     else {
       const stillPassed = passedAfterYes({ passedKeys, askedKey: agreed })
       saveSetupState(home, { ...rest, passedKeys: stillPassed, ...(keptKey === undefined ? {} : { keptKey }) })
