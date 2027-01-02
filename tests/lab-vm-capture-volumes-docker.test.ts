@@ -74,13 +74,17 @@ test('reads a 0600 file of root, which the fork user then owns', { skip }, async
   const name = `kovo-volread-${randomBytes(4).toString('hex')}`
   const [from, to] = [`${name}-from`, `${name}-to`]
   t.after(() => exec('docker', ['volume', 'rm', '--force', from, to]))
-  for (const volume of [from, to]) await exec('docker', ['volume', 'create', ...strangerOwned, volume])
+  for (const volume of [from, to])
+    await exec('docker', ['volume', 'create', ...strangerOwned, volume])
   const image = LAB_PROXY_IMAGE_DEFAULT
   const hardened = ['--network=none', '--cap-drop=ALL', '--security-opt=no-new-privileges']
   const own = ['run', '--rm', '--pull', 'never', ...strangerOwned, ...hardened]
   const at = (volume: string) => ['--mount', `type=volume,source=${volume},target=/v`]
   const sh = (volume: string, user: string, script: string) =>
-    exec('docker', [...own, '--user', user, ...at(volume), '--entrypoint', 'sh', image, '-c', script])
+    exec('docker', [
+      ...[...own, '--user', user, ...at(volume)],
+      ...['--entrypoint', 'sh', image, '-c', script],
+    ])
   await sh(from, '0:0', 'umask 077; mkdir /v/d; echo benign > /v/d/key')
   await sh(to, '0:0', 'chmod 777 /v')
   await assert.rejects(sh(from, '1000:1000', 'cat /v/d/key'), /Permission denied/)
