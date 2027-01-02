@@ -163,12 +163,19 @@ describe('FP-22: a re-login cited as loginRepeat only observes', () => {
     const restore = { method: 'POST', path: '/admin/sessions/restore', who: 'admin', body: '{}' }
     assert.equal(settle(g1(restore)), 'sibling_grant_unserved')
   })
-  test('FP: a read that mints a session is no observer', () => {
+  test('TP: that read rotates the new session, or sets an anti-forgery cookie', () => {
+    assert.equal(settle(g1({ setCookie: 'sid=alice-again-sid2; Path=/; HttpOnly' })), 'confirmed')
+    assert.equal(settle(g1({ setCookie: 'XSRF-TOKEN=f0e1d2c3; Path=/' })), 'confirmed')
+  })
+  test('FP: that read answers with a cookie nobody can read', () => {
+    assert.equal(settle(g1({ setCookie: 'sid=[REDACTED]; Path=/' })), 'sibling_grant_unserved')
+  })
+  test('FP: a read that hands the revoked session out again is no observer', () => {
     assert.equal(settle(g1({ setCookie: 'sid=alice-sid; Path=/' })), 'sibling_grant_unserved')
   })
-  test('citing it opens no quiet window: one that sets any cookie still poisons it', () => {
-    const rolling = g1({ setCookie: 'sid=alice-again-sid; Path=/' })
-    assert.equal(settle(rolling), 'control_state_stale')
+  test('TP: a rolling session re-sends its own unchanged cookie on that read', () => {
+    const rolling = g1({ setCookie: 'sid=alice-again-sid; Path=/; HttpOnly; Max-Age=3600' })
+    assert.equal(settle(rolling), 'confirmed')
   })
 })
 
@@ -212,11 +219,20 @@ describe('FP-22: the write a part of the session made', () => {
   test('FP: the owner wrote the value between the baseline and the refusal', () => {
     assert.equal(settle([base, ownerWrite, denied, anon]), UNABLATED)
   })
-  test('FP: a baseline read before the refusal is refused even with no such write', () => {
-    assert.equal(settle([base, denied, anon]), UNABLATED)
+  test('TP: the baseline read before the refusal, with no other write of the value', () => {
+    assert.equal(settle([base, denied, anon]), 'confirmed')
   })
-  test('FP: an uncited write between the whole login round and the baseline', () => {
+  test('FP: an uncited write of the value between the whole login round and the baseline', () => {
     assert.equal(settle([ownerWrite, denied, anon, base]), UNABLATED)
+  })
+  const job = write('job', 200, ['sid'], {
+    ...{ who: 'owner', method: 'POST', path: '/api/jobs', body: '{}', res: { ok: true } },
+  })
+  test('TP: a write that never sent the value, before the refusal', () => {
+    assert.equal(settle([job, denied, anon, base]), 'confirmed')
+  })
+  test('FP: any other write between the refusal and the readback', () => {
+    assert.equal(settle([denied, anon, job, base]), UNABLATED)
   })
 })
 
@@ -311,6 +327,16 @@ describe('FP-22: an uncited write beside an anonymous update or delete', () => {
   test('TP update: a cleanly refused write changed nothing', () => {
     const refused = exchange('other', 'POST', '/api/jobs', 'owner', [403, DENIED], {})
     assert.equal(update([refused]), 'confirmed')
+  })
+  const rolling = (setCookie: string): Hop => ({
+    ...exchange('me', 'GET', '/api/me', 'owner', [200, { id: 'u-1' }]),
+    responseHeaders: { 'content-type': 'application/json', 'set-cookie': setCookie },
+  })
+  test('TP update: an uncited read re-sends the session cookie it was sent', () => {
+    assert.equal(update([rolling('sid=owner; Path=/; HttpOnly; Max-Age=3600')]), 'confirmed')
+  })
+  test('FP update: an uncited read that sets a new cookie is no mere observer', () => {
+    assert.equal(update([rolling('sid=other; Path=/')]), 'control_state_stale')
   })
   for (const [name, settled] of Object.entries({ update, delete: remove })) {
     test(`TP ${name}: no other write rode the window`, () => {

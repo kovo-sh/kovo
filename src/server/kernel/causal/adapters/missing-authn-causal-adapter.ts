@@ -88,7 +88,7 @@ export interface MissingAuthnCitation {
   readonly delta: (
     d: CitedAnonDelta,
   ) => Extract<CausalEffect, { readonly kind: 'typed_state_delta' }>
-  /** The cited write group plus every ledger write no arm resolved so far names (call it once all arms are resolved). */
+  /** The cited write group plus every ledger write no resolved arm names (call it once all arms are resolved). */
   readonly floor: (cited: readonly string[]) => readonly string[]
 }
 

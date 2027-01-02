@@ -478,6 +478,39 @@ function mintsNoCredential(p: FactEvidenceProjection, arm: CustodyArm): boolean 
   })
 }
 
+/** A served read that mints no credential changed nothing: a rolling session's unchanged `Set-Cookie` is no write. */
+export const observesOnly = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  servedOk(p, arm) && decodedRead(p, arm) && mintsNoCredential(p, arm)
+
+/**
+ * Whether the answer to the read `arm` may hand out a credential `g0` sent: a `Set-Cookie` with its very value, or one
+ * nobody can read or compare. A session rotated to a new value, or a fresh anti-forgery cookie, revives no other session.
+ */
+function mayReissue(p: FactEvidenceProjection, arm: CustodyArm, g0: CustodyArm): boolean {
+  if (mintsNoCredential(p, arm)) return false
+  const wire = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  if ('kind' in wire) return true
+  const lines = wire.flatMap(l => setCookieLines(p.view.read(l)))
+  const minted = arm.fact.wireAuthCustody?.setCookieTransitions ?? []
+  if (minted.length > 0) {
+    const held = new Set(g0.fact.wireAuthCustody?.wireCredentialAtoms.map(a => a.valueHmac))
+    return (
+      held.size === 0 ||
+      minted.length < lines.length ||
+      minted.some(t => t.kind === 'minted' && held.has(t.valueHmac))
+    )
+  }
+  const cookies = p.view.wireHeaders(g0.ref, 'request', 'cookie')
+  if ('kind' in cookies || cookies.length === 0 || lines.length === 0) return true
+  const pairs = cookies.flatMap(c => p.view.read(c).split(';')).map(pair => pair.trim())
+  const sent = new Set(pairs.map(pair => pair.slice(pair.indexOf('=') + 1)))
+  if ([...sent].some(isMaskedWireValue)) return true
+  return lines.some(line => {
+    const value = setCookieAttributes(line)?.value ?? null
+    return value === null || isMaskedWireValue(value) || sent.has(value)
+  })
+}
+
 /** Two writes of different host values: their equal text, values apart, binds the object no axis can read. */
 const VALUED_AXES = ['origin', 'operation', 'requestPlane'] as const
 
@@ -616,9 +649,9 @@ const standingKindOf = (e: TemporalRevocationEvidence) =>
  * write it never makes. The evaluator judges the whole login's write; this one is that write but for its host value,
  * between two reads that are the evaluator's own readback again (so of the same entity, by the same other principal):
  *  - its 128-bit value is absent before it and stored after it, in every later such read too;
- *  - both reads follow the subset's own refusal, and no other write of the ledger, the whole login's included, falls
- *    between that refusal and the readback (nor, the whole login's apart, between the entity's create and the first read),
+ *  - no other write of the ledger, the whole login's included, falls between the subset's own refusal and the readback,
  *    and no request there adds another credential to one of G0's: it may have signed the ended session in again;
+ *  - no other write outside that window sent the value (one the app stored late); one that did not cannot have stored it;
  *  - the same write without any credential was cleanly refused after the subset's own refusal and before it.
  */
 function subsetWriteShown(
@@ -671,9 +704,16 @@ function subsetWriteShown(
     sameAtoms(atomSetOf(arm), observer) &&
     sameRequest(p, arm, replayed.readback) &&
     decodedRead(p, arm)
-  const outside = (id: string, from: CustodyArm, to: CustodyArm): boolean => {
+  const value = effect.hostMints.find(m => m.mintId === round.mintId)?.value
+  const unrelated = (id: string): boolean => {
     const arm = p.facts.flatMap(f => (f.exchangeId === id ? [p.arm(f)] : []))[0] ?? null
-    return arm !== null && outsideWindow(p, arm, from, to)
+    const line = arm === null ? null : requestLine(p, arm)
+    return (
+      arm !== null &&
+      outsideWindow(p, arm, denied, readback) &&
+      line !== null &&
+      !line.includes(String(value))
+    )
   }
   const [subset, g0] = [atomSetOf(write), atomSetOf(e.postRevokeReplay)]
   const mayRevive = (arm: CustodyArm | null): boolean => {
@@ -688,12 +728,9 @@ function subsetWriteShown(
   const bracketed =
     [baseline, readback].every(a => observes(a) && wholeOkRead(p, a)) &&
     strictlyBefore(p, effect.create, baseline) &&
-    strictlyBefore(p, denied, baseline) &&
     strictlyBefore(p, baseline, write) &&
     strictlyBefore(p, write, readback) &&
-    others.every(id => outside(id, denied, readback)) &&
-    // The evaluator keeps the entity quiet from its create to the whole login's readback; this is the rest of that window.
-    effect.otherWrites.every(id => outside(id, replayed.readback, baseline)) &&
+    others.every(unrelated) &&
     !p.facts.some(f => mayRevive(p.arm(f)))
   if (!bracketed) return false
 
@@ -919,8 +956,8 @@ function scopeGate(
         return revocationMiss(
           deniedOnWire(p, login) ? 'fresh_login_denied' : 'sibling_grant_unserved',
         )
-      // FP-22: G1's request only observes; one that writes or mints may itself have restored G0.
-      if (!decodedRead(p, login) || !mintsNoCredential(p, login))
+      // FP-22: G1's request only observes; one that writes, or hands G0 out again, may itself have restored G0.
+      if (!decodedRead(p, login) || mayReissue(p, login, e.postRevokeReplay))
         return revocationMiss('sibling_grant_unserved')
       return obligationGate(
         p,

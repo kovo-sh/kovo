@@ -42,6 +42,7 @@ import {
 } from './auth-lifecycle-causal-adapter.ts'
 import {
   mapCredentialAblation,
+  observesOnly,
   type TemporalCredentialAblation,
 } from './temporal-revocation-adapter.ts'
 import { mapRestartBoundary, type TemporalRestartBoundary } from './temporal-revocation-restart.ts'
@@ -422,11 +423,7 @@ function settleSealed(
         revoke: c.arm(req.revoke),
         effectWitness,
         postRevokeReplay: c.arm(req.postRevokeReplay),
-        // FP-22: the re-login's request goes unnamed: one that writes still poisons the quiet window it is cited in.
-        revocationScope: mapRevocationScope(
-          req.revocationScope,
-          'loginRepeat' in req.revocationScope ? cite.arm : c.arm,
-        ),
+        revocationScope: mapRevocationScope(req.revocationScope, c.arm),
         control: { kind: req.control.kind, ctrl: c.arm(req.control.ctrl) },
         effect:
           req.effect.kind === 'read_replay_post_revoke'
@@ -512,7 +509,10 @@ function settleSealed(
       const resolve = {
         ...c,
         delta: (d: CitedTypedStateDelta) => typedStateDelta(d, c),
-        floor: (cited: readonly string[]) => ledgerWriteFloor(p, ledger, named)(cited, []),
+        floor: (cited: readonly string[]) => {
+          const reads = ledger.filter(a => observesOnly(p, a)).map(a => a.fact.exchangeId)
+          return ledgerWriteFloor(p, ledger, named)(cited, reads)
+        },
       }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
