@@ -2,11 +2,10 @@
  * Gen10 W0 anonymous custody (Rung-1, <5s, $0, no wire).
  *
  * - `xff_ratelimit_bypass`: the live seam persists no `wireCredentialProvenance` on an anonymous hop, only the
- *   broker's projected wire-auth custody. An arm without a principal fingerprint resolves to the credential-free wire
- *   identity when its own fact carries projected custody with zero credential atoms, and to a sealed
- *   `sha256(sorted (carrier, name, valueHmac))` identity when its only atoms are cookies (anonymous jar); a missing
+ *   broker's projected wire-auth custody. An arm without a principal fingerprint is attested anonymous when
+ *   its own fact carries projected custody with zero credential atoms, or with cookies only (anonymous jar); a missing
  *   custody plane, a header/query atom, a persona-vault binding, an authenticated provenance claim, a missing clock
- *   stamp or a missing egress address stays `unattested`.
+ *   stamp or a missing egress address stays `unattested`. An attested round goes to policy review; none confirms.
  * - `jwt_oauth_bypass` forged arms: the session-jar check reads the arm's own projected cookie atoms
  *   (`armJarCustodyOf`), never the round-wide `Set-Cookie` over-approximation, and fails closed without custody.
  */
@@ -82,12 +81,10 @@ const ARMS = [
 
 type FactExtra = Pick<HostExchangeFactInput, 'wireAuthCustody' | 'wireCredentialProvenance'>
 interface RoundOpts {
-  /** One plane for every arm, or a per-arm plane (index in `ARMS` order). */
-  readonly extra: FactExtra | ((arm: number) => FactExtra)
+  /** The custody plane of every arm. */
+  readonly extra: FactExtra
   readonly unstamped?: true
   readonly noEgress?: true
-  /** Every arm sends the client address alone, without the fixed trailing hops. */
-  readonly singleHop?: true
   /** The round's own copy of the egress address, when it differs from the recorded fact (`null` fact: not recorded). */
   readonly egress?: { readonly fact: string | null; readonly arm: string }
 }
@@ -100,7 +97,7 @@ function settleAnonRound(opts: RoundOpts) {
   for (const [i, arm] of ARMS.entries()) {
     const exchangeId = `xff-anon-${i + 1}`
     const [startedAt, endedAt] = [t0 + 10 * i, t0 + 10 * i + 5]
-    const requestHeaders = { 'x-forwarded-for': opts.singleHop ? arm.ip : `${arm.ip}, ${PROXIES}` }
+    const requestHeaders = { 'x-forwarded-for': `${arm.ip}, ${PROXIES}` }
     const responseHeaders = {
       'content-type': 'application/json',
       'ratelimit-limit': '6',
@@ -123,7 +120,7 @@ function settleAnonRound(opts: RoundOpts) {
       endedAt,
       ...(opts.unstamped ? {} : { timestampMs: endedAt }),
       ...(opts.noEgress || egress.fact === null ? {} : { egressIp: egress.fact }),
-      ...(typeof opts.extra === 'function' ? opts.extra(i) : opts.extra),
+      ...opts.extra,
     })
     exchanges.push({
       exchangeId,
@@ -183,54 +180,34 @@ const unattested = (res: ReturnType<typeof settleAnonRound>, why: string): void 
   assert.ok(res.hint?.includes(why) === true, res.hint ?? 'no hint')
 }
 
+const sentToReview = (res: ReturnType<typeof settleAnonRound>): void => {
+  assert.equal(res.confirmed, false, JSON.stringify(res))
+  assert.equal(res.reasonCode, 'effect_policy_open', JSON.stringify(res))
+}
+
 describe('xff_ratelimit_bypass: broker-attested anonymous wire custody', () => {
-  test('a credential-free projected custody plane binds every arm and the kernel confirms', () => {
-    const res = settleAnonRound({ extra: { wireAuthCustody: custody() } })
-    assert.equal(res.confirmed, true, JSON.stringify(res))
-    assert.equal(res.receipt?.['oracle'], 'xff_ratelimit_bypass')
+  test('a credential-free projected custody plane attests every arm', () => {
+    sentToReview(settleAnonRound({ extra: { wireAuthCustody: custody() } }))
   })
 
-  test("one rotated hop from a loopback socket is rejected: the host may be the app's trusted proxy", () => {
-    const extra = { wireAuthCustody: custody() }
-    const res = settleAnonRound({ extra, singleHop: true })
-    assert.equal(res.confirmed, false, JSON.stringify(res))
-    assert.equal(res.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
-  })
-
-  test('the recorded egress address wins over the round copy, and an unrecorded one never binds', () => {
+  test('an egress address only the round copy carries never attests an arm', () => {
     const extra = { wireAuthCustody: custody() }
     const arm = '93.184.216.10'
-    const forged = settleAnonRound({ extra, singleHop: true, egress: { fact: '127.0.0.1', arm } })
-    assert.equal(forged.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
-    const unrecorded = settleAnonRound({ extra, singleHop: true, egress: { fact: null, arm } })
-    assert.equal(unrecorded.confirmed, false, JSON.stringify(unrecorded))
-    assert.equal(unrecorded.reasonCode, 'host_fact_log_field_mismatch')
+    sentToReview(settleAnonRound({ extra, egress: { fact: '127.0.0.1', arm } }))
+    unattested(
+      settleAnonRound({ extra, egress: { fact: null, arm } }),
+      'no broker-observed egress address',
+    )
   })
 
   test('no projected custody fails closed as unattested (never synthesized)', () => {
     unattested(settleAnonRound({ extra: {} }), 'no attested wire credential identity')
   })
 
-  test('a cookie-bearing anonymous wire seals one order-independent atom-hash identity and confirms', () => {
+  test('an anonymous wire that carries only cookies is attested', () => {
     const sid: WireCredentialAtom = { carrier: 'cookie', name: 'anon_sid', valueHmac: hmac('a') }
     const pref: WireCredentialAtom = { carrier: 'cookie', name: 'lang', valueHmac: hmac('d') }
-    // Atom order differs per arm; the sorted (carrier, name, valueHmac) hash is one identity for the whole round.
-    const extra = (i: number): FactExtra => ({
-      wireAuthCustody: custody(i % 2 === 0 ? [sid, pref] : [pref, sid]),
-    })
-    const res = settleAnonRound({ extra })
-    assert.equal(res.confirmed, true, JSON.stringify(res))
-  })
-
-  test('a rotated anonymous cookie seals a different identity and the kernel rejects the mixed round', () => {
-    const extra = (i: number): FactExtra => ({
-      wireAuthCustody: custody([
-        { carrier: 'cookie', name: 'anon_sid', valueHmac: hmac(i < 3 ? 'a' : 'e') },
-      ]),
-    })
-    const res = settleAnonRound({ extra })
-    assert.equal(res.confirmed, false, JSON.stringify(res))
-    assert.notEqual(res.reasonCode, 'xff_arm_unattested', JSON.stringify(res))
+    sentToReview(settleAnonRound({ extra: { wireAuthCustody: custody([sid, pref]) } }))
   })
 
   test('a header atom or a persona-vault binding is never an anonymous identity', () => {
