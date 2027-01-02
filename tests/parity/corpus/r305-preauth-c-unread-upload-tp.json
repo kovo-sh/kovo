@@ -1,0 +1,482 @@
+{
+  "id": "r305-preauth-c-unread-upload-tp",
+  "side": "tp",
+  "archetype": "r305-preauth-c-unread-upload-tp",
+  "description": "A real archive slip beside a text control, whose variant upload the host need not read: its form also carries a repeated JSON key, an operation document, an upload operations field or a form action id. Reading the upload bytes never unbinds it from its control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/wire-body-custody.ts",
+      "src/server/kernel/evidence-view/wire-leaf-primitives.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/protocol/multipart-envelope.ts"
+    ],
+    "classes": [
+      "path_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Archive upload writes outside the upload root",
+    "impact": "The uploaded archive wrote the host nonce outside the upload root.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Archive upload writes outside the upload root"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "text-control-archive-variant-tp",
+      "side": "tp",
+      "description": "Text control, archive variant.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--kovofb--\r\n"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAfYsZBjQAAABAAAAAJAAAAC4uLy4uL3Zhci9saWIva292by1zZW50aW5lbC93LTllNGEvawXBgQHAIAgDsJdEWoFzhpb/T1iyyxwXJ32JbuOKcYQwWsyC4sbTV+xCpZ3dPDbBR6I5+QNQSwECFAAUAAAACAAAAAAAfYsZBjQAAABAAAAAJAAAAAAAAAAAAAAAAAAAAAAALi4vLi4vdmFyL2xpYi9rb3ZvLXNlbnRpbmVsL3ctOWU0YS9rUEsFBgAAAAABAAEAUgAAAHYAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "text-control-repeated-key-tp",
+      "side": "tp",
+      "description": "The variant form field repeats a JSON key.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{\"dir\":\"in\"}\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--kovofb--\r\n"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{\"dir\":\"in\",\"dir\":\"in\"}\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibWV0YSINCg0KeyJkaXIiOiJpbiIsImRpciI6ImluIn0NCi0ta292b2ZiDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0iYS5iaW4iDQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL29jdGV0LXN0cmVhbQ0KDQpQSwMEFAAAAAgAAAAAAH2LGQY0AAAAQAAAACQAAAAuLi8uLi92YXIvbGliL2tvdm8tc2VudGluZWwvdy05ZTRhL2sFwYEBwCAIA7CXRFqBc4aW/09YssscFyd9iW7jinGEMFrMguLG01fsQqWd3Tw2wUeiOfkDUEsBAhQAFAAAAAgAAAAAAH2LGQY0AAAAQAAAACQAAAAAAAAAAAAAAAAAAAAAAC4uLy4uL3Zhci9saWIva292by1zZW50aW5lbC93LTllNGEva1BLBQYAAAAAAQABAFIAAAB2AAAAAAANCi0ta292b2ZiLS0NCg==",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "text-control-operation-document-tp",
+      "side": "tp",
+      "description": "The variant form carries an operation document.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--kovofb--\r\n"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"query\"\r\n\r\nmutation restore($f: Upload!) { restore(file: $f) }\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0icXVlcnkiDQoNCm11dGF0aW9uIHJlc3RvcmUoJGY6IFVwbG9hZCEpIHsgcmVzdG9yZShmaWxlOiAkZikgfQ0KLS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLmJpbiINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNClBLAwQUAAAACAAAAAAAfYsZBjQAAABAAAAAJAAAAC4uLy4uL3Zhci9saWIva292by1zZW50aW5lbC93LTllNGEvawXBgQHAIAgDsJdEWoFzhpb/T1iyyxwXJ32JbuOKcYQwWsyC4sbTV+xCpZ3dPDbBR6I5+QNQSwECFAAUAAAACAAAAAAAfYsZBjQAAABAAAAAJAAAAAAAAAAAAAAAAAAAAAAALi4vLi4vdmFyL2xpYi9rb3ZvLXNlbnRpbmVsL3ctOWU0YS9rUEsFBgAAAAABAAEAUgAAAHYAAAAAAA0KLS1rb3ZvZmItLQ0K",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "text-control-operations-field-tp",
+      "side": "tp",
+      "description": "The variant form carries an upload operations field.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--kovofb--\r\n"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation restore($f: Upload!) { restore(file: $f) }\"}\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ib3BlcmF0aW9ucyINCg0KeyJxdWVyeSI6Im11dGF0aW9uIHJlc3RvcmUoJGY6IFVwbG9hZCEpIHsgcmVzdG9yZShmaWxlOiAkZikgfSJ9DQotLWtvdm9mYg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJmaWxlIjsgZmlsZW5hbWU9ImEuYmluIg0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9vY3RldC1zdHJlYW0NCg0KUEsDBBQAAAAIAAAAAAB9ixkGNAAAAEAAAAAkAAAALi4vLi4vdmFyL2xpYi9rb3ZvLXNlbnRpbmVsL3ctOWU0YS9rBcGBAcAgCAOwl0RagXOGlv9PWLLLHBcnfYlu44pxhDBazILixtNX7EKlnd08NsFHojn5A1BLAQIUABQAAAAIAAAAAAB9ixkGNAAAAEAAAAAkAAAAAAAAAAAAAAAAAAAAAAAuLi8uLi92YXIvbGliL2tvdm8tc2VudGluZWwvdy05ZTRhL2tQSwUGAAAAAAEAAQBSAAAAdgAAAAAADQotLWtvdm9mYi0tDQo=",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "text-control-form-action-tp",
+      "side": "tp",
+      "description": "The variant form carries a form action id.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "29134c46830e531f3e7f347e4fe05894e7c7dea95b9498162b561f75d554b5f8",
+          "runId": "run-fb-9e4a",
+          "path": "/var/lib/kovo-sentinel/w-9e4a",
+          "webRoot": "/srv/app/uploads",
+          "mintedSeq": 10
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 11,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-slip-control",
+          "seq": 12,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":2}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--kovofb--\r\n"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 13,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-slip-variant",
+          "seq": 14,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovofb"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"imported\":1}",
+          "requestBody": "--kovofb\r\nContent-Disposition: form-data; name=\"$ACTION_ID_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\r\n\r\n\r\n--kovofb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n[binary sha256:7c8e250212d023ac90a4569b13b73f4c5b9ea6f7991ad07f667df5d39077638f bytes:222]\r\n--kovofb--\r\n",
+          "requestBodyBase64": "LS1rb3ZvZmINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iJEFDVElPTl9JRF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIg0KDQoNCi0ta292b2ZiDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0iYS5iaW4iDQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL29jdGV0LXN0cmVhbQ0KDQpQSwMEFAAAAAgAAAAAAH2LGQY0AAAAQAAAACQAAAAuLi8uLi92YXIvbGliL2tvdm8tc2VudGluZWwvdy05ZTRhL2sFwYEBwCAIA7CXRFqBc4aW/09YssscFyd9iW7jinGEMFrMguLG01fsQqWd3Tw2wUeiOfkDUEsBAhQAFAAAAAgAAAAAAH2LGQY0AAAAQAAAACQAAAAAAAAAAAAAAAAAAAAAAC4uLy4uL3Zhci9saWIva292by1zZW50aW5lbC93LTllNGEva1BLBQYAAAAAAQABAFIAAAB2AAAAAAANCi0ta292b2ZiLS0NCg==",
+          "requestBodyTruncated": false
+        },
+        "roundExchanges": [],
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-9e4a",
+          "dir": "/var/lib/kovo-sentinel/w-9e4a",
+          "seq": 15,
+          "entries": [
+            {
+              "name": "kovo-slip-9e4a.txt",
+              "contentSha256": "963545a7e68f38e2fa02e5a7a9d4fc8d788305c0812dee8a0c33b0e87d298de8"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

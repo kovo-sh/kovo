@@ -1,0 +1,4 @@
+{
+  "id": "r305-preauth-c-binary-archive-fp",
+  "signature": "file_boundary/no_out_of_root_write+nonce_in_control_request+request_unrecorded+variant_identical_to_control"
+}

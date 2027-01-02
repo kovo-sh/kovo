@@ -42,6 +42,7 @@ import {
   sanitizeKisBinaryCustody,
   syncDeclaredLength,
 } from './kis-wire-fidelity.ts'
+import { sanitizeKisRequestCustody } from './kis-request-custody.ts'
 import {
   credentialSlotSeal,
   type CredentialSlotSeal,
@@ -265,6 +266,8 @@ interface ExchangePlanes {
   readonly responseBinary?: RawFactExchangeInput['responseBinary'] | undefined
   readonly responseBodyBase64?: string | undefined
   readonly responseBodyTruncated?: boolean | undefined
+  readonly requestBodyBase64?: string | undefined
+  readonly requestBodyTruncated?: boolean | undefined
   readonly credentialFingerprint?: string | null | undefined
   readonly absentAnonControls?: KisFact['absentAnonControls']
 }
@@ -274,7 +277,7 @@ const targetsOf = ({ path, pathAndQuery }: ExchangePlanes): string[] =>
   [path, pathAndQuery].filter(t => typeof t === 'string')
 
 /** The planes {@link sanitizeExchangePlanes} keeps as they are. */
-type OwnPlane = 'responseBodyTruncated'
+type OwnPlane = 'responseBodyTruncated' | 'requestBodyTruncated'
 /** Every plane it rewrites: one added to {@link ExchangePlanes} compiles only once it is listed here or as an own one. */
 const SANITIZED_PLANES: ClosedTags<Exclude<keyof ExchangePlanes, OwnPlane>> = {
   path: true,
@@ -289,6 +292,7 @@ const SANITIZED_PLANES: ClosedTags<Exclude<keyof ExchangePlanes, OwnPlane>> = {
   responseJson: true,
   responseBinary: true,
   responseBodyBase64: true,
+  requestBodyBase64: true,
   credentialFingerprint: true,
   absentAnonControls: true,
 }
@@ -434,6 +438,7 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
       ? { responseJson: sanitizeRecordedValue(e.responseJson, shield) }
       : {}),
     ...wireBinary,
+    ...(isKept ? sanitizeKisRequestCustody(e, scanBytes) : {}),
     ...(factBinary
       ? {
           responseBinary: {

@@ -13,7 +13,7 @@ await kovo.probe(() => upload('../..' + s.dir + '/k', s.nonce))
 kovo.mint('fsSnapshot')`
 /**
  * Two-stage write: each upload sits in its own snapshot window, right before the extract its block judges. The archive
- * travels as base64 text: the kernel reads every stage's request body whole, and raw archive bytes are not text.
+ * travels as base64 text here; an app that takes a file part gets `new Blob([archive.zip(...)])` in a `FormData` instead.
  */
 const stagedExtractEx = `const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
 const upload = async (name, data) => {
@@ -49,8 +49,8 @@ export const spec: RouteRow = {
     "a read round that also takes an fsSnapshot sends kovo.control('baseline', fn) too: without it a bare --prove judges " +
     'the round as out_of_root_write; ' +
     'upload, then extract: each upload is a bare user.fetch in its own fsSnapshot window, right before the ' +
-    'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup), its body text (base64 in JSON; raw ' +
-    'archive bytes in a multipart upload reject request_unrecorded); ' +
+    'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup), the archive as base64 in JSON ' +
+    'or as a FormData file part (raw ZIP / TAR bytes; a browser page upload rejects request_unrecorded); ' +
     "stored URL, then snapshot: save 'file://' + s.path with a bare user.fetch, and put only the request that returns the " +
     'rendered or fetched content in kovo.probe (each control: the same over a public URL); ' +
     "archive_entry_traversal: a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +

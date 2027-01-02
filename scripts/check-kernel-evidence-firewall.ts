@@ -113,6 +113,8 @@ const RAW_EXCHANGE_FIELDS: ReadonlySet<string> = new Set([
   SEQ_FIELD,
   'requestJson',
   'requestBody',
+  'requestBodyBase64',
+  'requestBodyTruncated',
   'responseBody',
   'responseBodyBase64',
   'responseBodyTruncated',

@@ -17,7 +17,12 @@ import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { setCookieAttributes, setCookieEntries } from '../core/http/html-wire-codec.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isHttp2xxStatus, isHttpAuthDeniedStatus } from '../core/http/next-flight.ts'
-import { sealLiveEvidenceView, witnessedExchangeError } from './evidence-view/seal.ts'
+import {
+  sealLiveEvidenceView,
+  witnessedExchangeError,
+  witnessedRequestCustody,
+} from './evidence-view/seal.ts'
+import { readBinaryUpload, type BinaryUploadReading } from './evidence-view/wire-body-custody.ts'
 import type { AttestedExchangeRef } from '../../shared/brands.ts'
 import type { EvidenceView, WirePlane } from './evidence-view/types.ts'
 import {
@@ -367,6 +372,16 @@ const responseBodyText = (ex: WitnessedWireExchange): string | null =>
     'response',
   )
 
+/** The broker-sealed binary archive upload `ex` sent (`none`: it sealed no request bytes). */
+export const binaryUploadOf = (ex: WitnessedWireExchange): BinaryUploadReading =>
+  readBinaryUpload(witnessedRequestCustody(ex), wireHeaderValues(ex.requestHeaders))
+
+/** Digest of a request body the sealed view cannot show as text: a whole archive upload's parts, else the sentinel. */
+function unshownBodyDigest(ex: WitnessedWireExchange): string {
+  const upload = binaryUploadOf(ex)
+  return upload.kind === 'archives' ? `binary_upload:${upload.partsDigest}` : 'body_unobservable'
+}
+
 /** Validates labelled exchanges; rejects reuse of one host record across roles. */
 export function witnessedExchangesError(
   items: readonly (readonly [unknown, string])[],
@@ -399,7 +414,7 @@ export function exchangeSurface(ex: WitnessedWireExchange): string {
   })
   const digest =
     sealedBody === null
-      ? 'body_unobservable'
+      ? unshownBodyDigest(ex)
       : !isReadMethod(ex.method) || op.transport !== 'rest'
         ? createHash('sha256').update(body, 'utf8').digest('hex')
         : ''

@@ -281,10 +281,17 @@ function withholdBinaries(
     raw: held,
     enrollment: e => e,
     queryDiff: e => e,
-    wire: e =>
-      typeof e.responseBodyBase64 === 'string' && !keep(Buffer.from(e.responseBodyBase64, 'base64'))
-        ? { ...e, responseBodyBase64: '', responseBodyTruncated: true }
-        : e,
+    wire: e => ({
+      ...e,
+      ...(typeof e.responseBodyBase64 === 'string' &&
+      !keep(Buffer.from(e.responseBodyBase64, 'base64'))
+        ? { responseBodyBase64: '', responseBodyTruncated: true }
+        : {}),
+      ...(typeof e.requestBodyBase64 === 'string' &&
+      !keep(Buffer.from(e.requestBodyBase64, 'base64'))
+        ? { requestBodyBase64: '', requestBodyTruncated: true }
+        : {}),
+    }),
   })
 }
 
