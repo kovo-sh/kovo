@@ -47,7 +47,7 @@ const shown = ({ leads, drops, wireVetoes }: ReturnType<typeof select>) => ({
   vetoes: wireVetoes.map(v => [v.vulnClass, v.operationKey]),
 })
 
-test('a script in the address that the page left out keeps the stored-script lead open', async () => {
+test('TP twin: a script in the address that the page left out keeps the stored-script lead open', async () => {
   const [stored, address] = [await storedRan(), await addressLeftOut()]
   const open = [['browser_exec', 'GET /posts/:id', PRIVILEGED]]
   assert.deepEqual(shown(select(stored)), { leads: open, drops: {}, vetoes: [] })
