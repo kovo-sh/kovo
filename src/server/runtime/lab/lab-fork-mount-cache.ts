@@ -1,7 +1,7 @@
 /**
  * What the container engine never changes about a container while its id exists (`layer: runtime`, read by
  * `lab-fork-pg-mounts.ts`): its labels, mounts and network mode, fixed when it is
- * created, plus whether the engine runs on this host. Every fork admission asks for them again, so one
+ * created, plus whether the engine runs on this host and how many CPUs it has. Every fork admission asks for them again, so one
  * {@link LabForkMountCache} per coordinator answers all but the first.
  *
  *   - Kept: `containerId -> { name, labels, rawMounts, networkMode }`, the last two as the engine spelled them. A name can change
@@ -14,6 +14,8 @@
  *     engine holds.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
+import { engineCpusOf, readEngineCpus } from './lab-engine-cpus.ts'
+import type { EngineCpus } from './lab-engine-cpus.ts'
 import { attestEngineLocality } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
 
@@ -32,6 +34,7 @@ export interface ImmutableContainerFacts {
 export class LabForkMountCache {
   readonly #containers = new Map<string, ImmutableContainerFacts>()
   #locality: Exclude<EngineLocality, { readonly kind: 'unsettled' }> | null = null
+  #cpus: EngineCpus | null = null
 
   /** The facts of container `id` (full engine id), or undefined when it was never inspected. */
   get(id: string): ImmutableContainerFacts | undefined {
@@ -52,8 +55,19 @@ export class LabForkMountCache {
   /** {@link attestEngineLocality}, asked until it settles once. */
   async locality(exec: DbPlantExecutor, signal: AbortSignal): Promise<EngineLocality> {
     if (this.#locality !== null) return this.#locality
-    const answered = await attestEngineLocality(exec, signal)
-    if (answered.kind !== 'unsettled') this.#locality = answered
+    let info: string | null = null
+    const run: DbPlantExecutor['run'] = async (argv, s) => (info = await exec.run(argv, s))
+    const answered = await attestEngineLocality({ run }, signal)
+    if (answered.kind === 'unsettled') return answered
+    this.#locality = answered
+    // The same `info` names its CPUs (none was read of a sibling daemon).
+    if (info !== null) this.#cpus = engineCpusOf(info)
     return answered
+  }
+
+  /** The engine's CPU count, from the `info` its locality was settled by, else asked once. */
+  async engineCpus(exec: DbPlantExecutor, signal: AbortSignal): Promise<EngineCpus> {
+    this.#cpus ??= await readEngineCpus((argv, s) => exec.run(argv, s ?? signal), signal)
+    return this.#cpus
   }
 }

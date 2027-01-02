@@ -100,7 +100,8 @@ export interface BootedLabForkDeps extends LabForkCoordinatorDeps {
 export function buildLabForkRunArgs(
   { runArgs }: Pick<LabForkTemplate, 'runArgs'>,
   // A booted lab runs every service as one unprivileged user, so the fork's is the launch's own.
-  input: Omit<ForkRunInput, 'runId' | 'owner' | 'forkUser'>,
+  // Its `--cpus` is the live launch's too, which an engine has admitted.
+  input: Omit<ForkRunInput, 'runId' | 'owner' | 'forkUser' | 'engineCpus'>,
 ): string[] {
   const { rootfs, isolation, ownMounts, addedMounts, droppedMounts } = input
   const mounts = bootedForkMountArgs(runArgs.mountArgs, {
