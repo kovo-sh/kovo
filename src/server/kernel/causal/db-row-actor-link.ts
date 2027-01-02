@@ -17,10 +17,10 @@
  * SQLite foreign-key check failed, every cell is `open`.
  *
  * `evaluateActorLink` walks the grant frontier from the judged row over every such meeting (a row naming a reached row's
- * key, or named by a reached row) and over every bracket row a reached row names. It links when the judged row, a
- * reached row, or a bracket row naming a reached key:
+ * key, or named by a reached row) and over every bracket row a reached row refers to (`refersToKey`). It links when the
+ * judged row, a reached row, or a bracket row naming a reached key:
  *  - is held by the actor, or names it (`identifies`, or a mailbox domain the owner does not share);
- *  - names the key of a row the actor holds;
+ *  - names the key of a frontier row the actor holds, or refers to a bracket row it holds;
  *  - shares any whole cell with a frontier row the actor holds (a group both an owner's grant and the actor's membership
  *    carry, with no row keyed by it).
  */
@@ -234,6 +234,30 @@ export const mayNameKey = (text: string, key: string): boolean =>
 const names = (cell: LinkCell, key: LinkCell): boolean =>
   cell.folded.includes(key.folded) && speakTogether(cell, key) && mayNameKey(cell.value, key.value)
 
+/** The whole entries of `text` when it spells one list (a JSON array, a PostgreSQL array literal), else none. */
+function listEntries(text: string): readonly string[] {
+  const t = text.trim()
+  const isList = (t.startsWith('[') && t.endsWith(']')) || (t.startsWith('{') && t.endsWith('}'))
+  if (!isList) return []
+  return t
+    .slice(1, -1)
+    .split(',')
+    .map(e => e.trim())
+    .map(e => (e.length > 1 && e.startsWith('"') && e.endsWith('"') ? e.slice(1, -1) : e))
+}
+/**
+ * Whether `text` refers to the bracket row keyed `key`: an object id in any spelling (`mayNameKey`), a short key only as
+ * the whole cell or one whole list entry. A bracket row met by a number inside a sentence, a date or a JSON setting
+ * (`Call at 9` beside the actor's own row 9) is a coincidence, and would hide a real cross-tenant proof.
+ */
+export const refersToKey = (text: string, key: string): boolean =>
+  isValidBaselineObjectId(key)
+    ? mayNameKey(text, key)
+    : foldedId(key) !== '' &&
+      (foldedId(text) === foldedId(key) || listEntries(text).some(e => norm(e) === norm(key)))
+const refersTo = (cell: LinkCell, key: LinkCell): boolean =>
+  speakTogether(cell, key) && refersToKey(cell.value, key.value)
+
 /** A read row's cells that can refer to a row, beside the cells another row names it by. */
 interface LinkNode {
   readonly row: FrameRow
@@ -312,15 +336,16 @@ function declaredEdge(
   return null
 }
 
-/** `from` names the row `to`: by a cell spelling its key, or by a declared foreign key into it. */
+/** `from` names the row `to`: by a cell that `meets` its key, or by a declared foreign key into it. */
 function namingEdge(
   schema: LinkSchema,
   from: LinkNode,
   to: LinkNode,
+  meets: (cell: LinkCell, key: LinkCell) => boolean = names,
 ): { readonly namer: ActorLinkCell; readonly named: ActorLinkCell; kind: LinkEdge['kind'] } | null {
   for (const key of to.keys)
     for (const cell of from.cells)
-      if (names(cell, key)) return { namer: cell, named: key, kind: kindOf(cell, key) }
+      if (meets(cell, key)) return { namer: cell, named: key, kind: kindOf(cell, key) }
   const fk = declaredEdge(schema, from, to)
   if (fk === null) return null
   return { namer: fk.child, named: fk.parent, kind: fk.composite ? 'composite_fk' : 'declared_fk' }
@@ -424,7 +449,7 @@ function actorHitJudge(
       if (identifies(who.actorIds, c.value) || domainHit(c.value))
         return { kind: 'shared_value', cells: [c] }
       const met =
-        bracketKeys.find(k => names(c, k)) ??
+        bracketKeys.find(k => refersTo(c, k)) ??
         frontierKeys.find(k => names(c, k)) ??
         (c.joins ? joins.get(c.folded)?.find(j => speakTogether(c, j)) : undefined)
       if (met !== undefined) return { kind: kindOf(c, met), cells: [c, met] }
@@ -489,9 +514,9 @@ export function evaluateActorLink(
       pending.delete(far)
       reached.push({ node: far, trail: [...trail, edge] })
     }
-    // A bracket row a reached row names is a container of it (a parent folder in the judged table): its shares count.
+    // A bracket row a reached row refers to is a container of it (a parent folder in the judged table): its shares count.
     for (const far of unnamed) {
-      const at = namingEdge(schema, node, far)
+      const at = namingEdge(schema, node, far, refersTo)
       if (at === null) continue
       unnamed.delete(far)
       const edge: LinkEdge = { kind: at.kind, near: at.namer, far: at.named }

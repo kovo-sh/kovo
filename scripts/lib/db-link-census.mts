@@ -31,7 +31,11 @@ import {
   mergeRunLedger,
   sealLedger,
 } from '../../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { evaluateActorLink, mayNameKey } from '../../src/server/kernel/causal/db-row-actor-link.ts'
+import {
+  evaluateActorLink,
+  mayNameKey,
+  refersToKey,
+} from '../../src/server/kernel/causal/db-row-actor-link.ts'
 import {
   foldedId,
   holds,
@@ -210,6 +214,11 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
   }
   const carries = (c: TypedCell, key: RowId): boolean =>
     speaksFor(c, key.table) && mayNameKey(c.value, key.pk)
+  /** `c` names the row `key`; a bracket row only by a cell that refers to it, as the kernel reads one. */
+  const meets = (c: TypedCell, key: RowId): boolean =>
+    s0.rows.has(rowKey(key.table, key.pk))
+      ? speaksFor(c, key.table) && refersToKey(c.value, key.pk)
+      : carries(c, key)
   const pointers = (r: IndexedRow): TypedCell[] =>
     read(r).filter(c => rules.selfPk === 'off' || !enginePk(c))
 
@@ -235,7 +244,7 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     for (const r of [...pending, ...unnamed]) {
       const outbound = [...pre, ...reached].flatMap(x =>
         read(x)
-          .filter(c => carries(c, r.row))
+          .filter(c => meets(c, r.row))
           .map(c => ({
             from: pre.includes(x) ? targetKey : keyOf(x),
             hit: { via: 'outbound', at: nameCell(c), names: nameRow(r.row) } as const,
@@ -289,7 +298,7 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
       if (identifies(actorIds, c.value)) hits.push({ via: 'actor_identity', at, names: 'actor' })
       if (domainHit(c.value)) hits.push({ via: 'actor_mail_domain', at, names: 'actor' })
       for (const key of actorKeys)
-        if (carries(c, key)) hits.push({ via: 'actor_key', at, names: nameRow(key) })
+        if (meets(c, key)) hits.push({ via: 'actor_key', at, names: nameRow(key) })
     }
     for (const c of joins(r))
       for (const j of actorJoins)

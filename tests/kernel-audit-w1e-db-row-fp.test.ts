@@ -40,6 +40,7 @@ import {
   KEY,
   owned,
   OWNER,
+  PEER,
   reasonOf,
   row,
   settle,
@@ -373,6 +374,30 @@ const listed = (mode: 'read' | 'write', groups: string) =>
     row('groups', '42', owned(ACTOR), { id: int('42') }),
   ])
 const LINKED = 'db_row_diff_actor_linked'
+/** The record holds `cells`; the actor holds record 9, and record 12 (the peer's tenant) is shared with the actor. */
+const mentions = (mode: 'read' | 'write', cells: Cells) =>
+  linkScenario(
+    mode,
+    cells,
+    [
+      row('records', '9', owned(ACTOR), { id: int('9'), owner_id: int('77') }),
+      row('records', '12', owned(PEER), { id: int('12') }),
+    ],
+    [share('12', '77')],
+  )
+const arrayLiteral = (mode: 'read' | 'write') =>
+  linkScenario(mode, { group_ids: ['other', '{42,99}'] }, [
+    row('groups', '42', owned(ACTOR), { id: int('42') }),
+  ])
+/** Ordinary record text that holds a short bracket key only as a number of its own. */
+const COINCIDENCES: readonly Cells[] = [
+  { title: ['text', 'Call the vendor at 9 tomorrow'] },
+  { title: ['text', 'Order 12 chairs'] },
+  { title: ['text', 'Order 5 chairs'] },
+  { title: ['text', '2026-10-12'] },
+  { meta: ['json', '{"rooms":9,"floor":12}'] },
+  { sizes: ['json', '[91, 1.2, "9 m"]'] },
+]
 
 describe('evaluateActorLink: a container read in the bracket carries its shares (FP-21)', () => {
   for (const mode of ['read', 'write'] as const) {
@@ -391,6 +416,14 @@ describe('evaluateActorLink: a container read in the bracket carries its shares 
       assert.equal(reasonOf(settle(listed(mode, '[42, 99]'))), LINKED)
       // Paired TP: no whole entry of the list is the actor's group.
       assertConfirmed(listed(mode, '[142, 99]'))
+      assert.equal(reasonOf(settle(arrayLiteral(mode))), LINKED)
+    })
+
+    test(`${mode}: TP: a number inside the record's own text is no bracket row's key`, () => {
+      for (const cells of COINCIDENCES) assertConfirmed(mentions(mode, cells))
+      // Paired FPs: the whole cell is the key of the actor's row, or of the one shared with it.
+      assert.equal(reasonOf(settle(mentions(mode, { linked_id: int('9') }))), LINKED)
+      assert.equal(reasonOf(settle(mentions(mode, { linked_id: int('12') }))), LINKED)
     })
   }
 
@@ -418,6 +451,9 @@ test('the DB link census restates the same walk: it agrees with the kernel witho
     folder: untyped(shared('read', '12', '77')),
     nested: untyped(nested('read', '77')),
     list: untyped(listed('read', '[42, 99]')),
+    array: untyped(arrayLiteral('read')),
+    prose: untyped(mentions('read', COINCIDENCES[0]!)),
+    setting: untyped(mentions('read', COINCIDENCES[4]!)),
     other: untyped(shared('read', '12', '78')),
   }
   const root = mkdtempSync(join(tmpdir(), 'w1e-link-census-'))
@@ -438,8 +474,8 @@ test('the DB link census restates the same walk: it agrees with the kernel witho
     readonly brackets: readonly { readonly source: string; readonly state: string }[]
   }
   const stateOf = (id: string) => brackets.find(b => b.source.endsWith(`cases.json#${id}`))?.state
-  for (const id of ['folder', 'nested', 'list']) assert.equal(stateOf(id), 'linked', id)
-  assert.equal(stateOf('other'), 'not_linked')
+  for (const id of ['folder', 'nested', 'list', 'array']) assert.equal(stateOf(id), 'linked', id)
+  for (const id of ['other', 'prose', 'setting']) assert.equal(stateOf(id), 'not_linked', id)
 })
 
 // ---- the parity corpus holds these exact requests ----
@@ -483,6 +519,21 @@ const PINS: Readonly<Record<string, Readonly<Record<string, readonly Pin[]>>>> =
       fp('fp-parent-folder-share', bracketScenario(shared('read', '12', '77')).req, LINKED),
       fp('fp-json-group-list', bracketScenario(listed('read', '[42, 99]')).req, LINKED),
     ],
+  },
+  'actor-link-group-array-literal-fp': {
+    causalSealerPins: [
+      fp('fp-group-array-literal', bracketScenario(arrayLiteral('read')).req, LINKED),
+      fp(
+        'fp-undeclared-reference-to-shared-row',
+        bracketScenario(mentions('read', { linked_id: int('12') })).req,
+        LINKED,
+      ),
+    ],
+  },
+  'actor-link-short-key-in-text-tp': {
+    dbRowActorLinkPins: COINCIDENCES.slice(0, 2).map((cells, i) =>
+      tp(`tp-short-key-in-text-${i}`, bracketScenario(mentions('read', cells)).req),
+    ),
   },
   'actor-link-unshared-folder-tp': {
     dbRowActorLinkPins: [
