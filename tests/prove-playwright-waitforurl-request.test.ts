@@ -60,9 +60,9 @@ function strictDiagnostics(scripts: readonly string[]): string[] {
 
 describe('07-browser-playwright.md: standard Playwright response.request() / json() / waitForURL(predicate) / waitForRequest', () => {
   it('shows request(), json(), a waitForURL predicate and a page phase in its examples', () => {
-    assert.equal(FENCES.length, 5, DOC)
-    const [page, diff, replay, crossSite, minimal] = FENCES as [
-      ...[string, string, string, string],
+    assert.equal(FENCES.length, 6, DOC)
+    const [page, diff, replay, crossSiteForm, crossSite, minimal] = FENCES as [
+      ...[string, string, string, string, string],
       string,
     ]
     for (const member of [
@@ -80,7 +80,13 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
       'outsider.fetch(req)',
     ])
       assert.ok(replay.includes(member), `the replay example shows ${member}`)
-    for (const member of ['await kovo.crossSite({', 'xs.newPage(user)', 'page.goto(xs.origin)'])
+    for (const member of [
+      'kovo.crossSite.submitForm(user, {',
+      'await kovo.control(submit(anon), { observe })',
+      'await kovo.probe(submit(owner), { observe })',
+    ])
+      assert.ok(crossSiteForm.includes(member), `the cross-site form example shows ${member}`)
+    for (const member of ['await kovo.crossSite({', 'xs.newPage(owner)', 'page.goto(xs.origin)'])
       assert.ok(crossSite.includes(member), `the cross-site example shows ${member}`)
     for (const member of ['await viewer.newPage()', 'await kovo.control(', 'await kovo.probe('])
       assert.ok(minimal.includes(member), `the minimal proof script shows ${member}`)
