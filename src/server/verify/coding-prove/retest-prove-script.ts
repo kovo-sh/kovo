@@ -16,7 +16,8 @@
  * judged by its response windows alone: its refutation is `retest_statement_journal_unavailable` unless those same windows
  * confirmed the finding (`queryEvidence`) or the unpatched baseline reproduced under them (a blind sink confirmed by its
  * journal refutes them while unpatched). Likewise a finding confirmed on the lab DB's row snapshots
- * (`confirmingLabPlanes`): its refutation is `retest_db_evidence_unavailable` unless that baseline reproduced.
+ * (`confirmingLabPlanes`): its refutation is `retest_db_evidence_unavailable` unless that baseline reproduced. A retest
+ * that had no anti-forgery token where the scan sent one is `retest_anti_forgery_token_missing` (`antiForgeryGapOf`).
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
@@ -24,10 +25,14 @@
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isProbeRefusalCode } from '../../core/coverage/prove-outcome-classifier.ts'
-import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptOutcome,
+  RuntimeWireRequestAttestation,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -50,10 +55,12 @@ import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
 import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { antiForgeryGapOf, type RetestHop } from '../replay/retest-broker-request.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
@@ -206,6 +213,7 @@ function personaLivenessOf(hops: readonly RetestHopAnswer[]): RetestPersonaLiven
 function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
   const open: CutExtent[] = []
   const hops: RetestHopAnswer[] = []
+  const wires: { readonly exchangeId: string; readonly wire: RuntimeWireRequestAttestation }[] = []
   const answered = (
     persona: string | null,
     req: WireRequest,
@@ -225,6 +233,11 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
     if (carriesBrokerCutMark(res.headers)) open.push(cutBy('broker_cut_mark'))
+    if (res.wireRequest)
+      wires.push({
+        exchangeId: headerCI(res.headers, EXCHANGE_ID_HEADER),
+        wire: res.wireRequest,
+      })
     const { origin, pathname, search } = new URL(req.url)
     const { method, headers = {} } = req
     const { status } = res
@@ -274,6 +287,13 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     websocket,
     openHorizons: (): readonly CutExtent[] => open,
     liveness: (): RetestPersonaLiveness => personaLivenessOf(hops),
+    /** The requests of the round that rejected the proof, each with what the broker put on the wire. */
+    roundHops: ({ timeline = [] }: ProofScriptOutcome): readonly RetestHop[] =>
+      timeline.flatMap(({ exchangeId, persona, method, status }) =>
+        wires
+          .filter(w => w.exchangeId === exchangeId)
+          .map(({ wire }) => ({ persona, method, status, wire })),
+      ),
   }
 }
 
@@ -373,6 +393,25 @@ function admitRequiredLabPlanes(
     default:
       return assertNever(control, 'RetestPositiveControl')
   }
+}
+
+/**
+ * A rejection made without the anti-forgery token the scan sent refutes nothing, whatever the kernel said, unless the
+ * unpatched baseline reproduced without it too. Where the proof does not say what the scan sent, only `fixed` is in doubt.
+ */
+function admitAntiForgery(
+  judged: RetestClassification,
+  { antiForgeryWrites }: PersistedProveArtifact,
+  hops: readonly RetestHop[],
+  control: RetestPositiveControl,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): RetestClassification {
+  if (judged.verdict === 'reproduced' || control.kind === 'unpatched_reproduced') return judged
+  const gap = antiForgeryGapOf(antiForgeryWrites, hops)
+  if (gap === null) return judged
+  if (gap === 'retest_anti_forgery_token_unrecorded' && judged.verdict !== 'fixed') return judged
+  onCounter?.(`retest.prove_script.${gap}`)
+  return { verdict: 'inconclusive', reasonCode: gap }
 }
 
 /**
@@ -719,9 +758,16 @@ export async function retestProveScript(
     horizon.liveness(),
     deps.onCounter,
   )
-  const verdict = admitRequiredLabPlanes(
+  const admitted = admitRequiredLabPlanes(
     admitRefutation(live, horizon.openHorizons(), deps.positiveControl, deps.onCounter),
     missingLabPlanes(artifact, statementProbeUnjournaled),
+    deps.positiveControl,
+    deps.onCounter,
+  )
+  const verdict = admitAntiForgery(
+    admitted,
+    artifact,
+    horizon.roundHops(outcome),
     deps.positiveControl,
     deps.onCounter,
   )
