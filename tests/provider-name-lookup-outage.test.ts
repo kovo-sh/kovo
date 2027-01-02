@@ -4,8 +4,6 @@
  * system's lookup is answered by the test. What our own policy refuses is still no failure of the provider.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer } from 'node:net'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import {
@@ -30,6 +28,7 @@ import { connectionErrorOf } from '../src/server/runtime/llm/provider-core-pool.
 import { classifyProviderFailure } from '../src/server/runtime/llm/provider-failure-classifier.ts'
 import { providerPool, testProvider } from '../src/server/runtime/llm/provider.ts'
 import { DUST_USD, profile, runWith } from './helpers/billing-provider.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { modelServer } from './helpers/post-loop-close.ts'
 import { servedBy } from './helpers/served-turn.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
@@ -43,19 +42,16 @@ const REPLY = [{ text: 'the turn was served', calls: [] }]
 const OUTAGES = ['lookup_failed', 'refused'] as const
 type Outage = (typeof OUTAGES)[number]
 
-async function closedPort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as { port: number }
-  server.close()
-  await once(server, 'close')
-  return port
+async function closedPort(t: TestContext): Promise<number> {
+  const listener = await listenDisposable(t, () => undefined)
+  await listener.close()
+  return listener.port
 }
 
 /** One provider at `HOST` that cannot be reached until `end`, and a healthy one beside it, on one loopback server. */
 async function unreachable(t: TestContext, outage: Outage) {
   const { bodies, profile: healthy } = await modelServer(t, REPLY)
-  const port = await closedPort()
+  const port = await closedPort(t)
   let isDown = true
   let sends = 0
   systemDns(t, outage === 'lookup_failed' ? dnsError('EAI_AGAIN') : '127.0.0.1')
@@ -172,7 +168,8 @@ for (const outage of OUTAGES) {
     })
     // An untyped failure is thrown by the driver, a typed one is an arm of its result.
     const failure: unknown = await turn.then(
-      ended => (isErr(ended) && ended.error.kind === 'provider_failed' ? ended.error.failure : ended),
+      ended =>
+        isErr(ended) && ended.error.kind === 'provider_failed' ? ended.error.failure : ended,
       (thrown: unknown) => thrown,
     )
     assert.deepEqual(classifySwarmRunFailure([failure], { provesRun: 0, confirmed: 0 }), {
