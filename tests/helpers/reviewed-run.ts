@@ -3,7 +3,7 @@
  * prove host, kernel, mail and webhook records of the lab, lead selection, early and closing review, report.
  *
  * Scripted is only what is outside: the app and its copies on 127.0.0.1, the container engine, the proofs the agents would
- * write, and the model server, which convicts every case it is shown.
+ * write, and the model server. The model convicts every case but one whose file says that no change was observed.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -65,11 +65,14 @@ interface ReviewedRunSetup {
   readonly scripts: readonly AgentStep[]
 }
 
-/** What the model argues in every case. */
+/** What the model argues when it convicts. */
 export const CASE =
   'The list shows a user only the notes of their own team, but this route asks nothing.'
 const cite = (line: number) => ({ path: 'src/app.js', startLine: line, endLine: line })
 const CONVICTS = { reasoning: CASE, confidence: 'high', citations: [cite(1), cite(2)] }
+/** How a case file states a write that was answered `2xx` and that nothing recorded shows the effect of. */
+export const NO_CHANGE_SEEN = 'answer with no observed change (host-recorded)'
+const ACQUITS = { reasoning: 'Nothing shows a change.', confidence: 'open', citations: [cite(1)] }
 
 const tokenOf = (handle: string): string => `token-of-${handle}-41c79f1c`
 const nothing = async (): Promise<void> => undefined
@@ -81,7 +84,14 @@ export async function reviewedRun(t: TestContext, setup: ReviewedRunSetup) {
     DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
   })
   const { bodies, profile } = await modelServer(t, [
-    { text: '', calls: [{ name: 'submit_verdict', arguments: CONVICTS }] },
+    {
+      text: '',
+      // Read as a request is answered: the last body is that request's own.
+      get calls() {
+        const showsNone = bodies.at(-1)?.includes(NO_CHANGE_SEEN)
+        return [{ name: 'submit_verdict', arguments: showsNone ? ACQUITS : CONVICTS }]
+      },
+    },
   ])
   t.after(() => env[Symbol.dispose]()) // after the model server gave its own hold back
   const dir = storeScratchDir('kovo-reviewed-run-')

@@ -1,7 +1,7 @@
 /**
  * What a run recorded beside the answers reaches the review of its open leads (rung 1, `$0`, SYNTHETIC app): a mail or webhook
  * that is the only proof of a lead, and a right the run itself gave away. Every test is one whole run (`reviewed-run.ts`) under
- * a model that convicts whatever it is shown, so a safe twin that reaches it would be a stored false finding.
+ * a model that convicts every case that shows an effect, so a safe twin that showed one would be a stored false finding.
  *
  * One lead alone is decided in the pass of the close, several are decided before it: both are run.
  */
@@ -13,7 +13,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import type { LabExternalEndpoint } from '../src/server/runtime/lab/lab-external-host.ts'
 import { SealedDeliveryFactsRepository } from '../src/server/storage/repos/sealed-delivery-facts.ts'
-import { reviewedRun, type AgentStep, type ScriptedApp } from './helpers/reviewed-run.ts'
+import {
+  NO_CHANGE_SEEN,
+  reviewedRun,
+  type AgentStep,
+  type ScriptedApp,
+} from './helpers/reviewed-run.ts'
 
 const SOURCE = `export const exportNotes = (req, res) => queue(notes.filter(n => n.team === req.params.team))
 export const listNotes = (req, res) => res.json(notes.filter(n => n.team === req.user.team))
@@ -132,6 +137,16 @@ function restsOnDelivery({ storage, runId, asked }: Run, operation: string, what
     assert.ok(!shown[0]!.includes(id), 'no id of the host is shown')
 }
 
+/** The accepted writes alone are argued, `cases` of them: each is told as such, with no delivery, and none is convicted. */
+function showsNoEffect({ judged, asked }: Run, cases: number): void {
+  assert.equal(asked.length, cases)
+  for (const body of asked) {
+    assert.ok(body.includes(NO_CHANGE_SEEN))
+    assert.ok(!body.includes('delivery the probe caused'))
+  }
+  assert.deepEqual(judged, [])
+}
+
 describe('what a run recorded reaches the review', { concurrency: true }, () => {
   test('one open lead, proved by a mail alone: judged', async t => {
     const r = await run(t, 'open', MAILED)
@@ -143,7 +158,7 @@ describe('what a run recorded reaches the review', { concurrency: true }, () => 
   test("CLEAN: one open lead, and the mail holds the asker's own notes", async t => {
     const r = await run(t, 'guarded', MAILED)
     assert.deepEqual(r.operations, ['POST /api/mails/olga'], 'there is a lead to review')
-    assert.deepEqual([r.judged, r.asked.length], [[], 0])
+    showsNoEffect(r, 1)
     assert.ok(r.hints.join().includes('NOT yet sealed'))
   })
 
@@ -156,16 +171,16 @@ describe('what a run recorded reaches the review', { concurrency: true }, () => 
     restsOnDelivery(r, 'POST /api/hooks/olga', 'an HTTP callback')
   })
 
-  test('CLEAN: own notes alone are sent, and the run itself gave the right to read: none is argued', async t => {
+  test('CLEAN: own notes alone are sent, and the run itself gave the right to read: no case shows an effect', async t => {
     const r = await run(t, 'guarded', MAILED, POSTED, REFUSED, SHARED)
     assert.deepEqual(r.operations, THREE, r.hints.join('\n'))
-    assert.deepEqual([r.judged, r.asked.length], [[], 0])
+    showsNoEffect(r, 2)
     const settled = r.storage
       .eventsAfter(r.runId, 0)
       .filter(e => e.kind === TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(
       settled.map(e => e.detail['outcomes']),
-      [{ 'source_excluded.unwitnessed_source_only': 2, 'source_excluded.state_pollution': 1 }],
+      [{ 'abstain.label_intentionally_open': 2, 'source_excluded.state_pollution': 1 }],
     )
   })
 })
