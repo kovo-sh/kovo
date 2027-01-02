@@ -30,6 +30,7 @@ import {
   provePersonasOfGrant,
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { antiForgeryGapOf } from '../src/server/verify/replay/retest-broker-request.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -67,7 +68,13 @@ interface Note {
   text: string
 }
 
-async function startApp(t: TestContext, state: { bug: Bug }) {
+interface AppState {
+  bug: Bug
+  /** The app has no anti-forgery check and gives no token. */
+  readonly isTokenless?: boolean
+}
+
+async function startApp(t: TestContext, state: AppState) {
   const notes = new Map<string, Note>()
   const writes: Write[] = []
   const limited: number[] = []
@@ -85,7 +92,7 @@ async function startApp(t: TestContext, state: { bug: Bug }) {
         ? line('cookie')?.includes(`sid=${secretOf(w)}`)
         : line('authorization') === `Bearer ${secretOf(w)}`,
     )
-    const token = line('x-csrftoken')
+    const token = line('x-csrftoken') ?? line('x-csrf-token')
     const origin = line('origin')
     const reply = (status: number, value: unknown, headers: Record<string, string> = {}): void => {
       if (method !== 'GET')
@@ -109,11 +116,17 @@ async function startApp(t: TestContext, state: { bug: Bug }) {
     }
     if (path === '/api/me')
       return reply(200, { name: who }, { 'set-cookie': `csrftoken=${tokenOf(who)}; Path=/` })
+    if (path === '/api/profile') return reply(200, { name: who })
+    if (path === '/notes') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      return res.end(`<head><meta name="csrf-token" content="${tokenOf(who)}"></head>`)
+    }
     if (path === '/api/limited') {
       limited.push(Date.now())
       return reply(429, { error: 'too many requests' }, { 'retry-after': '30' })
     }
-    const isOwnPage = token === tokenOf(who) && origin === `http://${req.headers.host}`
+    const isOwnPage =
+      state.isTokenless || (token === tokenOf(who) && origin === `http://${req.headers.host}`)
     if (method !== 'GET' && isBrowser(who) && !isOwnPage)
       return reply(403, { error: 'anti-forgery check failed' })
     if (path === '/api/template') {
@@ -211,13 +224,13 @@ function grantOf(origin: string): Grant {
 }
 
 /** Every proof round runs on a fresh copy of the app, as in a lab. */
-function labCopies(t: TestContext, bug: Bug): ProveForkUniversePort {
+function labCopies(t: TestContext, state: AppState): ProveForkUniversePort {
   let copies = 0
   const fork = async () => {
     const forkId = `kovo_fork_${String(++copies).padStart(16, '0')}`
     const pod = { fsSentinel: { kind: 'not_armed' }, ...FRESH_FORK_POD, ...FORK_IDLE } as const
     const dbSnapshots = { kind: 'unavailable', reason: 'no_lab_db' } as const
-    const { origin } = await startApp(t, { bug })
+    const { origin } = await startApp(t, state)
     const copy = { ...{ forkId, origin, dbSnapshots }, dispose: async () => undefined }
     return { kind: 'forked' as const, fork: { ...pod, ...copy } }
   }
@@ -231,8 +244,28 @@ const artifactOf = (origin: string, proof: Proof, receipt?: ProofScriptOutcome['
     personas: provePersonasOfGrant(grantOf(origin)),
   })
 
-/** The proof as the live seam confirms it, saved with its own receipt. */
-async function confirmedArtifact(t: TestContext, origin: string, proof: Proof, bug: Bug) {
+/** The same proof, reading a page that gives no token: the scan got the token from `/notes` before the proof. */
+const withoutTokenRead = (proof: Proof): Proof => {
+  const script = proof.script.replace('/api/me', '/api/profile')
+  assert.notEqual(script, proof.script)
+  return { ...proof, script }
+}
+
+/** The artifact as Kovo saved it before it recorded which writes carried a token. */
+function savedBefore(artifact: PersistedProveArtifact): PersistedProveArtifact {
+  const { antiForgeryWrites, ...old } = artifact
+  assert.notEqual(antiForgeryWrites, 'unrecorded')
+  return old as PersistedProveArtifact
+}
+
+/** The proof as the live seam confirms it, saved with its own receipt. `reads`: who reads the page before the proof. */
+async function confirmedArtifact(
+  t: TestContext,
+  origin: string,
+  proof: Proof,
+  bug: Bug,
+  { reads = [], isTokenless = false }: { reads?: readonly Who[]; isTokenless?: boolean } = {},
+) {
   const personaOf = (who: Who) => ({
     ...(isBrowser(who)
       ? { cookies: { sid: secretOf(who) } }
@@ -242,9 +275,14 @@ async function confirmedArtifact(t: TestContext, origin: string, proof: Proof, b
   const rt = await createSeamScanRuntime({
     target: origin,
     personas: Object.fromEntries(WHO.map(w => [w, personaOf(w)])),
-    ...(proof === FOREIGN_EDIT ? { forkUniverse: labCopies(t, bug) } : {}),
+    ...(proof.mode === 'write' ? { forkUniverse: labCopies(t, { bug, isTokenless }) } : {}),
   })
   t.after(() => rt.dispose())
+  for (const who of reads) {
+    const url = `${origin}/notes`
+    const round = { kind: 'no_round', reason: 'test' } as const
+    assert.equal((await rt.broker.send(who, { method: 'GET', url, round })).status, 200)
+  }
   const out = await rt.kernel.runProofScript(proof)
   assert.equal(out.confirmed, true, JSON.stringify([out.reasonCode, out.timeline]))
   return artifactOf(origin, proof, out.receipt)
@@ -345,6 +383,52 @@ for (const [path, retest] of [
       for (const edit of csrfOf(edits())) assert.deepEqual(edit, boundAs('bob', app.origin))
     })
 
+    for (const [name, proof, bug, who] of [
+      ['sets the proof up', PUBLIC_READ, 'public_read', 'alice'],
+      ['is the probe', FOREIGN_EDIT, 'edit_by_alias', 'bob'],
+    ] as const)
+      test(`the scan read the token before the proof, and the write ${name}: never fixed`, async t => {
+        const app = await startApp(t, { bug })
+        const artifact = await confirmedArtifact(t, app.origin, withoutTokenRead(proof), bug, {
+          reads: [who],
+        })
+        assert.ok(!JSON.stringify(artifact).includes(tokenOf(who)), 'the token is never saved')
+        app.writes.length = 0
+        const open = await retest(t, grantOf(app.origin), artifact)
+        const seen = JSON.stringify([open, app.writes])
+        assert.ok(
+          app.writes.some(w => w.who === who && w.token === null && w.status === 403),
+          seen,
+        )
+        assert.equal(open.verdict, 'inconclusive', seen)
+        assert.equal(open.reasonCode, 'retest_anti_forgery_token_missing', seen)
+        const old = await retest(t, grantOf(app.origin), savedBefore(artifact))
+        assert.equal(old.verdict, 'inconclusive', JSON.stringify(old))
+        if (proof === FOREIGN_EDIT)
+          assert.equal(old.reasonCode, 'retest_anti_forgery_token_unrecorded', JSON.stringify(old))
+      })
+
+    test('an old proof that reads the token itself still tells a repaired app', async t => {
+      const state: AppState = { bug: 'edit_by_alias' }
+      const app = await startApp(t, state)
+      const artifact = await confirmedArtifact(t, app.origin, FOREIGN_EDIT, state.bug)
+      state.bug = 'none'
+      const closed = await retest(t, grantOf(app.origin), savedBefore(artifact))
+      assert.equal(closed.verdict, 'fixed', JSON.stringify(closed))
+    })
+
+    test('an app that gives no token: its repair is fixed, and an old proof cannot tell', async t => {
+      const state: AppState = { bug: 'edit_by_alias', isTokenless: true }
+      const app = await startApp(t, state)
+      const proof = withoutTokenRead(FOREIGN_EDIT)
+      const artifact = await confirmedArtifact(t, app.origin, proof, state.bug, state)
+      state.bug = 'none'
+      const closed = await retest(t, grantOf(app.origin), artifact)
+      assert.equal(closed.verdict, 'fixed', JSON.stringify(closed))
+      const old = await retest(t, grantOf(app.origin), savedBefore(artifact))
+      assert.equal(old.reasonCode, 'retest_anti_forgery_token_unrecorded', JSON.stringify(old))
+    })
+
     test("a write sent with csrf: 'omit' gets no token, no Origin and no Referer", async t => {
       const app = await startApp(t, { bug: 'none' })
       const script = `
@@ -382,6 +466,18 @@ for (const [path, retest] of [
       assert.ok(app.limited.length >= 3, `probes that reached the app: ${app.limited.length}`)
     })
   })
+
+test('an old proof is in doubt only over a 403 to a write with a cookie and no token', () => {
+  const gapOf = (status: number, added: string, csrf: 'bind_no_token' | 'host_bound') => {
+    const wire = { hostAddedHeaders: [added], csrf }
+    return antiForgeryGapOf('unrecorded', [{ persona: 'bob', method: 'PATCH', status, wire }])
+  }
+  const unsure = 'retest_anti_forgery_token_unrecorded'
+  assert.equal(gapOf(403, 'cookie', 'bind_no_token'), unsure)
+  assert.equal(gapOf(403, 'persona-vault', 'bind_no_token'), null)
+  assert.equal(gapOf(403, 'cookie', 'host_bound'), null)
+  assert.equal(gapOf(404, 'cookie', 'bind_no_token'), null)
+})
 
 test('a hop the retest cannot send as asked is refused before it leaves', async t => {
   const app = await startApp(t, { bug: 'none' })

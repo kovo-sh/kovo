@@ -7,7 +7,10 @@
 import { isCrudMutationMethod } from '../../core/http/crud-methods.ts'
 import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeCsrfMode,
+  RuntimeWireRequestAttestation,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 export function brokerAntiForgeryFields(hop: {
@@ -25,4 +28,26 @@ export function brokerAntiForgeryFields(hop: {
   if (!names.has('origin')) headers['Origin'] = hop.origin
   if (!names.has('referer')) headers['Referer'] = `${hop.origin}/`
   return { headers, csrfBind: true }
+}
+
+/** One write the broker was asked to add the app's anti-forgery token to, and whether it did. Never the token. */
+export interface AntiForgeryWrite {
+  readonly persona: string
+  readonly method: string
+  readonly isBound: boolean
+}
+
+/** The writes of one proof round that asked for a token, in the order the host recorded them. */
+export function antiForgeryWritesOf(
+  exchanges: readonly {
+    readonly actorPersona: string
+    readonly method: string
+    readonly wireRequest?: Pick<RuntimeWireRequestAttestation, 'csrf'>
+  }[],
+): readonly AntiForgeryWrite[] {
+  return exchanges.flatMap(({ actorPersona: persona, method, wireRequest }) => {
+    const csrf = wireRequest?.csrf ?? 'not_bound'
+    // A write nobody attested may have carried a token, so it counts as one that did.
+    return csrf === 'not_bound' ? [] : [{ persona, method, isBound: csrf !== 'bind_no_token' }]
+  })
 }
