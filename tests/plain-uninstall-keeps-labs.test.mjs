@@ -3,8 +3,9 @@
 // with lab files stay on the list until a purge has named them.
 // Hermetic: the real CLI over a temp home and an in-memory Docker that, like the real one, removes whatever it is told to.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import test from 'node:test'
 import { publishJob, JOB_SCHEMA } from '../packages/cli/src/background-job.mjs'
@@ -355,6 +356,87 @@ test('a lab that does not stop fails the uninstall by name, keeps the command, a
   pc.engine.stuck.clear()
   assert.equal((await pc.kovo('uninstall')).envelope.status, 'ok')
   assertKept(pc, before)
+})
+
+/** Jobs of Kovo on record whose process number a program of the user has now, and a system that does not say whose process it is. */
+function unsureJobs(t, pc, ...names) {
+  const program = spawn('sleep', ['300'], { detached: true, stdio: 'ignore' })
+  const { readFileSync: read } = fs
+  const silent = t.mock.method(fs, 'readFileSync', (path, ...more) => {
+    if (path !== '/proc/sys/kernel/random/boot_id') return read(path, ...more)
+    throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    program.kill('SIGKILL')
+    silent.mock.restore()
+    syncBuiltinESMExports()
+  })
+  for (const name of names)
+    publishJob(pc.home, name, {
+      ...{ schema: JOB_SCHEMA, pid: program.pid, identity: 'of the job', startedAt: Date.now() },
+      task: name === 'labs' ? { kind: 'labs' } : { kind: 'lab_boot', repo: pc.repo },
+      ...{ kind: 'running', progress: { label: 'building web', step: 1, total: 3 } },
+    })
+  const told = name =>
+    `he background job "${name}" of Kovo (process ${program.pid}, last at: building web) may still run; Kovo did not end it, ` +
+    'because the system does not say whose process that is, and a restart of the computer ends it.'
+  const assertTold = message => {
+    for (const name of names) assert.equal(message.split(told(name)).length, 2, message)
+    assert.doesNotMatch(message, /\bkill\b/)
+    assert.deepEqual([program.exitCode, program.signalCode], [null, null], 'the program still runs')
+  }
+  return { assertTold }
+}
+const LINUX_ONLY = { skip: process.platform !== 'linux' && 'the silent system here is a Linux one' }
+
+test('commands that stop a lab say once which job may still run, and do not say that it stopped', LINUX_ONLY, async t => {
+  const pc = computer(t)
+  const lab = labJobName(pc.repo)
+  const { assertTold } = unsureJobs(t, pc, lab)
+  for (const args of [
+    ['lab', 'stop', '--app-folder', pc.repo],
+    ['lab', 'down', '--repo', pc.repo],
+  ]) {
+    const { envelope, data } = await pc.kovo(...args)
+    assert.equal(envelope.status, 'error', data.message)
+    assertTold(data.message)
+    assert.ok(labContainers(pc.engine).some(c => c.running), 'its job could start it again')
+  }
+})
+
+test('kovo down says once which jobs may still run, and fails', LINUX_ONLY, async t => {
+  const pc = computer(t)
+  const { assertTold } = unsureJobs(t, pc, 'labs', labJobName(pc.repo))
+  const { envelope, data } = await pc.kovo('down')
+  assert.equal(envelope.status, 'error', data.message)
+  assertTold(data.message)
+  assert.ok(
+    data.message.startsWith(
+      `The stack was stopped, but Kovo could not stop the background job that starts the labs; the lab of ${pc.repo}.`,
+    ),
+    data.message,
+  )
+})
+
+test('kovo uninstall goes on, stops the labs, and says once which jobs may still run', LINUX_ONLY, async t => {
+  const pc = computer(t)
+  const before = made(pc.engine)
+  const { assertTold } = unsureJobs(t, pc, 'labs', labJobName(pc.repo))
+  const { envelope, data } = await pc.kovo('uninstall')
+  assert.equal(envelope.status, 'ok', data.message)
+  assertTold(data.message)
+  assertKept(pc, before)
+  assert.ok(!existsSync(join(pc.home, 'bin')))
+})
+
+test('an uninstall that is blocked says it too', LINUX_ONLY, async t => {
+  const pc = computer(t)
+  const { assertTold } = unsureJobs(t, pc, 'labs')
+  pc.engine.closed = true
+  const { status, data } = await pc.failing('uninstall')
+  assert.equal(status, 'error')
+  assertTold(data.message)
 })
 
 /** A new install and its setup. Kovo's restore starts the lab's containers, a boot is not expected. */

@@ -362,7 +362,7 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
     })
     if (result.kind === 'failed') {
       const retry = [remediation('Retry stopping the lab', kovoCommand(['lab', 'stop', '--app-folder', repo, '--json'], ctx))]
-      const message = `Kovo could not stop the lab: ${redactText(result.reason)}${offAgain}`
+      const message = `Kovo could not stop the lab: ${redactText(result.reason).replace(/\.$/, '')}.${offAgain}`
       return emit('error', message, { lab: { kind: 'failed' } }, retry, warnings)
     }
     dropQuestion(ctx, home, repo)

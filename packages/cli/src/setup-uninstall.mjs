@@ -15,7 +15,7 @@ import { cliRemoved, uninstallLocal } from './uninstall.mjs'
 import { steadyProgress } from './uninstall-progress.mjs'
 import { dataThatStays, staysText } from './uninstall-stays.mjs'
 import { printedCommand } from './user-command.mjs'
-import { assertNever } from './util.mjs'
+import { assertNever, capital } from './util.mjs'
 
 /**
  * @typedef {{ kind: 'folder', path: string, holds: string } | import('./uninstall-docker.mjs').KeptInDocker} Kept where data of
@@ -156,7 +156,7 @@ export async function cmdUninstall(host, flags, overrides = {}) {
     const wish = terminal && stays !== null ? await askForData(ctx, overrides.ask ?? ask, stays) : 'no'
     if (wish === 'left') return emit('interrupted', 'Nothing was removed: Kovo is still installed.')
     const purge = Boolean(flags.purge) || wish === 'yes'
-    const { result, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, docker, ...more } =
+    const { result, unsureJobs, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, docker, ...more } =
       await uninstallLocal(ctx, home, purge)
     // A blocked uninstall removed nothing, so there only what it could not see in Docker is worth a word.
     const folder = result.kind !== 'blocked' && !purge && existsSync(home) ? [keptFolder(home, docker.kept)] : []
@@ -169,7 +169,8 @@ export async function cmdUninstall(host, flags, overrides = {}) {
     const takes = purge || stays === null || !cliRemoved(result.steps, ctx.platform) ? '' : ` ${staysText(stays)}`
     const stillHere = `${stillHereNote(more, kept, await keptData(ctx))}${takes}${inDocker}`
     const byHand = result.steps.flatMap(({ result: step }) => (step.kind === 'left_to_user' ? [` ${step.detail}`] : [])).join('')
-    const note = `${byHand}${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
+    const jobs = unsureJobs.map(text => ` ${capital(redactText(text))}.`).join('')
+    const note = `${jobs}${byHand}${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     // This answer names them. A purge has deleted the list with the rest.
     if (result.kind === 'uninstalled' || result.kind === 'needs_root') {
       forgetLabFolders(home)
@@ -187,11 +188,12 @@ export async function cmdUninstall(host, flags, overrides = {}) {
       return emit('needs_human', `${message}${note}`, data, normalizeRemediation(result.remediation))
     }
     const unlimited = { max: Number.POSITIVE_INFINITY }
+    const also = `${jobs}${inDocker}`
     const failures = result.kind === 'blocked' ? '' : result.failed.map(({ result: { detail } }) => ` ${detail}`).join('')
     return emit(
       'error',
       result.kind === 'blocked'
-        ? `${redactText(result.reason, unlimited)}${inDocker === '' || /[.!?]$/.test(result.reason) ? '' : '.'}${inDocker}`
+        ? `${redactText(result.reason, unlimited)}${also === '' || /[.!?]$/.test(result.reason) ? '' : '.'}${also}`
         : `Kovo is not completely uninstalled.${redactText(failures, unlimited)}${note}`,
       data,
       normalizeRemediation(result.remediation),

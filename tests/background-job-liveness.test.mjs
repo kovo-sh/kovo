@@ -159,7 +159,7 @@ test('a recycled pid reads crashed: the pid answers but names a process with ano
     { kill: p => signalled.push(p), isAlive: () => true },
     'by the test',
   )
-  assert.deepEqual([stopped, signalled], [[], []], 'the unrelated process is never signalled')
+  assert.deepEqual([stopped, signalled], [{ stopped: [], unsure: [] }, []], 'the unrelated process is never signalled')
 })
 
 test('the end of a job of another version gives way to a new job, and its told mark hides no end of this one', async t => {
@@ -215,7 +215,7 @@ test('the end of a job of another version gives way to a new job, and its told m
     now: () => now,
     sleep: async () => {},
   }
-  assert.equal(await jobs.discardJob(home, JOB, port, 'by the test'), 'idle')
+  assert.deepEqual(await jobs.discardJob(home, JOB, port, 'by the test'), { kind: 'idle' })
   assert.equal(existsSync(file), false)
 })
 
@@ -312,7 +312,8 @@ test('a crash that was read stays one, also when its pid now names a program tha
   assert.deepEqual(jobs.peekJob(home, JOB, now), crash)
   const signalled = []
   const port = { kill: pid => signalled.push(pid), isAlive: () => true }
-  assert.deepEqual([jobs.stopAllJobs(home, port, 'by the test'), signalled], [[], []])
+  const none = { stopped: [], unsure: [] }
+  assert.deepEqual([jobs.stopAllJobs(home, port, 'by the test'), signalled], [none, []])
 })
 
 test('a started job is recorded with the identity of its process', async t => {

@@ -28,7 +28,7 @@ import { fullDiskNow } from './full-disk.mjs'
 import { unreadError } from './lab-own-files.mjs'
 import { runDir } from './openrouter-signin.mjs'
 import { firstUnreadable, MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
-import { HOST_PROCESSES, identityOf, isSameProcess } from './process-identity.mjs'
+import { HOST_PROCESSES, identityOf, isSameProcess, isSurelySameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockHolder, lockRecord } from './setup-lock.mjs'
 import { aboutNow } from './setup-state.mjs'
 import { nameEnd } from './told.mjs'
@@ -593,14 +593,25 @@ function stoppedRecord({ schema, pid, identity, task, startedAt }, reason, said)
   }
 }
 
+/** Whether job `name` may be signalled. @param {string} home @param {string} name @param {JobRecord} record @param {StopPort} port */
+const isSurelyJob = (home, name, record, port) =>
+  isSurelySameProcess(record, () => recordedAt(home, name), { ...HOST_PROCESSES, answers: port.isAlive })
+
+/** What the user is told of a job that Kovo did not end, as a clause. @param {string} name @param {RunningRecord} record */
+const unsureText = (name, { pid, progress }) =>
+  `the background job "${name}" of Kovo (process ${pid}, last at: ${progress.label}) may still run; Kovo did not end it, because the ` +
+  'system does not say whose process that is, and a restart of the computer ends it'
+
 /**
  * Ask a running job to stop, wait (on the budget of a job poll) until its process is gone, and write down that it was ended on purpose.
  * The claim is held meanwhile, so nobody takes the job for crashed, or starts the next one, before that is written.
- * @param {string} home @param {string} name
- * @param {WaitClock & { kill: (pid: number) => void, isAlive: (pid: number) => boolean }} port a command that ends a job itself does not
+ * A process that is not surely the job's gets no signal.
+ * @typedef {{ kill: (pid: number) => void, isAlive: (pid: number) => boolean }} StopPort
+ * @param {string} home @param {string} name @param {WaitClock & StopPort} port a command that ends a job itself does not
  *   wait for it any more, and may start the next one
  * @param {(record: RunningRecord) => string} reasonOf what every call is told that waits for it @param {'told' | 'untold'} said
- * @returns {Promise<{ kind: 'idle' } | { kind: 'ended' | 'outlived', record: RunningRecord }>}
+ * @returns {Promise<{ kind: 'idle' } | { kind: 'ended', record: RunningRecord }
+ *   | { kind: 'outlived', record: RunningRecord, unsure: string | null }>} `unsure`: why it got no signal ({@link unsureText})
  */
 export async function endJob(home, name, port, reasonOf, said) {
   const until = port.now() + JOB_WAIT_MS
@@ -616,15 +627,20 @@ export async function endJob(home, name, port, reasonOf, said) {
     const release = claim(home, name, port.now(), ENDING)
     if (release === null) {
       // Somebody is starting it, or ends it too.
-      if (port.now() >= until) return { kind: 'outlived', record }
+      if (port.now() >= until) return { kind: 'outlived', record, unsure: null }
       await port.sleep(END_POLL_MS)
       continue
     }
     try {
       if (!isSameRecord(storedJob(home, name), record)) continue
+      if (!isSurelyJob(home, name, record, port)) {
+        // It may have ended by itself meanwhile.
+        if (!port.isAlive(record.pid)) continue
+        return { kind: 'outlived', record, unsure: unsureText(name, record) }
+      }
       signalJob(record.pid, port.kill)
       while (port.isAlive(record.pid)) {
-        if (port.now() >= until) return { kind: 'outlived', record }
+        if (port.now() >= until) return { kind: 'outlived', record, unsure: null }
         await port.sleep(END_POLL_MS)
       }
       publishJob(home, name, stoppedRecord(record, reasonOf(record), said))
@@ -640,25 +656,26 @@ export async function endJob(home, name, port, reasonOf, said) {
  * End job `name`, whose work Kovo no longer wants: that is no failure, and how it ended by itself before counts for nothing.
  * @param {string} home @param {string} name @param {Parameters<typeof endJob>[2]} port
  * @param {string} reason for the calls that wait for it
- * @returns {Promise<'idle' | 'ended' | 'outlived'>} `idle`: it was not running; an end nobody had read is forgotten too
+ * @returns {ReturnType<typeof endJob>} `idle`: it was not running; an end nobody had read is forgotten too
  */
 export async function discardJob(home, name, port, reason) {
-  const { kind } = await endJob(home, name, port, () => reason, 'told')
-  if (kind === 'outlived') return kind
+  const ended = await endJob(home, name, port, () => reason, 'told')
+  if (ended.kind === 'outlived') return ended
   // Read again: it may have ended by itself meanwhile.
   const view = viewJob(home, name)
   if (view.kind === 'finished' || view.kind === 'crashed' || view.kind === 'outdated') removeEnded(home, name, view.record, port.now())
-  return kind
+  return ended
 }
 
 /**
  * Stop every live Kovo background job (`kovo uninstall`): signal its process group, and leave `reason` for the calls that wait for it. The
  * records of all others go.
- * @param {string} home @param {{ kill: (pid: number) => void, isAlive: (pid: number) => boolean }} port @param {string} reason
- * @returns {string[]} names of the jobs that were stopped
+ * @param {string} home @param {StopPort} port @param {string} reason
+ * @returns {{ stopped: string[], unsure: string[] }} `stopped`: names of the jobs; `unsure`: of each one that got no signal, why
  */
 export function stopAllJobs(home, port, reason) {
-  const stopped = []
+  /** @type {ReturnType<typeof stopAllJobs>} */
+  const jobs = { stopped: [], unsure: [] }
   for (const name of jobNames(home)) {
     const view = viewJob(home, name, { ...HOST_PROCESSES, answers: port.isAlive })
     if (view.kind === 'absent' || view.kind === 'stopped') continue
@@ -669,14 +686,18 @@ export function stopAllJobs(home, port, reason) {
     // Somebody who has the claim right now does not hold up an uninstall.
     const release = claim(home, name, Date.now(), ENDING)
     try {
+      if (!isSurelyJob(home, name, view.record, port)) {
+        if (port.isAlive(view.record.pid)) jobs.unsure.push(unsureText(name, view.record))
+        continue
+      }
       signalJob(view.record.pid, port.kill)
       publishJob(home, name, stoppedRecord(view.record, reason, 'told'))
-      stopped.push(name)
+      jobs.stopped.push(name)
     } finally {
       release?.()
     }
   }
-  return stopped
+  return jobs
 }
 
 /**

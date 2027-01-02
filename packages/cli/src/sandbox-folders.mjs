@@ -47,6 +47,7 @@ export const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs')
 export async function stopLabs(ctx, config) {
   const labs = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, true)
   if (labs.kind === 'failed') return `Docker in it did not list the labs (${redactText(labs.reason)})`
+  if (labs.unsure !== null) return redactText(labs.unsure)
   const failed = labs.labs.flatMap(({ name, stop }) => (stop.kind === 'failed' ? [`${name} (${redactText(stop.reason)})`] : []))
   return failed.length > 0 ? `Kovo could not stop the lab of ${failed.join(', ')}` : null
 }
