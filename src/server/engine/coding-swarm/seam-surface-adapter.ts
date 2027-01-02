@@ -74,6 +74,7 @@ import {
   routeLedgerLineOf,
   sentOperationsOf,
   signedInPersonaOf,
+  type UnboundAnomaly,
 } from './seam-surface-helpers.ts'
 import {
   servedDocumentKey,
@@ -472,10 +473,7 @@ export class RunSurfaceAdapter {
    * (`wire_lead.unbound`, retried by a later bound sighting), an operation a settled verdict already
    * answered for this kind is never handed off.
    */
-  private open(
-    { origin, operation }: OperationIdentity,
-    a: Omit<WireAnomaly, 'servedBy' | 'route'>,
-  ): void {
+  private open({ origin, operation }: OperationIdentity, a: UnboundAnomaly): void {
     if (a.exchangeIds.length === 0 || a.exchangeIds.some(id => id.trim() === '')) {
       this.counter('wire_lead.unbound')
       return
@@ -577,9 +575,7 @@ export class RunSurfaceAdapter {
       const redirectTarget = exploredRedirectOf(ex, hop)
       const locationTemplate = locationTemplateOf(redirectTarget)
       const attestedOwners = canaryOwnersOf(this.personas, ex.foreignCanaryHits)
-      lines.push(
-        routeLedgerLineOf(fold, ex, hop, { url, redirectTarget, attestedOwners }),
-      )
+      lines.push(routeLedgerLineOf(fold, ex, hop, { url, redirectTarget, attestedOwners }))
       const { identity } = identified
       for (const anomaly of exchangeAnomaliesOf(ex, fold, this.authenticated))
         this.open(identity, anomaly)

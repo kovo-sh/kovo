@@ -32,23 +32,11 @@ describe('parseSpawnFocus null optional args', () => {
 
   it('still rejects genuinely invalid values', () => {
     const b = board()
-    assert.equal(
-      typeof parseSpawnFocus({ duty: 'prover', lead: 'x' }, b, () => null),
-      'string',
-    )
-    assert.equal(
-      typeof parseSpawnFocus({ duty: 'prover', lead: 1.5 }, b, () => null),
-      'string',
-    )
-    assert.equal(
-      typeof parseSpawnFocus({ duty: 'prover', lead: 1 }, b, () => null),
-      'string',
-    )
+    assert.equal(typeof parseSpawnFocus({ duty: 'prover', lead: 'x' }, b, () => null), 'string')
+    assert.equal(typeof parseSpawnFocus({ duty: 'prover', lead: 1.5 }, b, () => null), 'string')
+    assert.equal(typeof parseSpawnFocus({ duty: 'prover', lead: 1 }, b, () => null), 'string')
     for (const mode of ['audit', '', 1])
-      assert.equal(
-        typeof parseSpawnFocus({ duty: 'prover', mode }, b, () => null),
-        'string',
-      )
+      assert.equal(typeof parseSpawnFocus({ duty: 'prover', mode }, b, () => null), 'string')
   })
 
   it('treats an empty or single-attempt value as a plain spawn', () => {
