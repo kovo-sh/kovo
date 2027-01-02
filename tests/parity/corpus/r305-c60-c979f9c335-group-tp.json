@@ -1,0 +1,105 @@
+{
+  "id": "r305-c60-c979f9c335-group-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "own-organization-answer-repeats-a-key",
+  "description": "Confirming twin of c60-c979f9c335, built on the chain of tenant-slug-alias-dual-pivot-tp: the same two steps, but the export clearly names another organization.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "freeTextLabel": {
+    "title": "A member reads the export of another organization"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/full",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/prime",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"name\":\"Public directory entry\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/full",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"id\":\"exp-1\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "C60-C979F9C335",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "A member of org_b uses the handle from the public directory to read the full export."
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "A member reads the export of another organization",
+    "impact": "A member of org_b reads the records of org_a."
+  }
+}
