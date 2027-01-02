@@ -234,9 +234,11 @@ export class LabEbpfSensorCollector {
   readonly #hookedEntries = new Set<string>()
   #sqliteScan: Promise<void> | null = null
   readonly #readSqliteDbs: LabSqliteDbPresenceRead
-  /** Whether lab DB discovery found a SQLite database in the targets. */
-  #sqliteDb: LabSqliteDbPresence = { kind: 'unsettled', detail: 'not read yet' }
-  #sqliteDbRead: Promise<void> | null = null
+  /** Whether lab DB discovery found a SQLite database in the targets; `reading` keeps what the last reading left open. */
+  #sqliteDb: LabSqliteDbPresence | { readonly kind: 'reading'; readonly detail: string } = {
+    kind: 'unsettled',
+    detail: 'not read yet',
+  }
   /** Ends a discovery still running when the sensor stream is over. */
   readonly #over = new AbortController()
   #state: { kind: 'streaming' } | { kind: 'closed' } | { kind: 'disconnected'; detail: string } = {
@@ -431,23 +433,19 @@ export class LabEbpfSensorCollector {
   /** Ask lab DB discovery in the background, one reading at a time, until it says `present` or `none`. */
   #settleSqliteDb(): void {
     if (this.#state.kind !== 'streaming' || this.#sqliteUprobe.kind !== 'attached') return
-    if (this.#sqliteDb.kind !== 'unsettled' || this.#sqliteDbRead !== null) return
-    this.#sqliteDbRead = this.#readSqliteDbs(this.#over.signal)
+    if (this.#sqliteDb.kind !== 'unsettled') return
+    const { detail } = this.#sqliteDb
+    this.#sqliteDb = { kind: 'reading', detail }
+    void this.#readSqliteDbs(this.#over.signal)
       .catch((err: unknown) => ({ kind: 'unsettled', detail: errText(err) }) as const)
       .then(read => {
-        this.#sqliteDbRead = null
-        if (read.kind === 'unsettled' && !this.#over.signal.aborted)
-          this.#reportUnsettledSqliteDb(read.detail)
         this.#sqliteDb = read
+        // Said once per cause: an unsettled reading is asked again at every use of the log.
+        if (read.kind !== 'unsettled' || read.detail === detail || this.#over.signal.aborted) return
+        console.warn(
+          `[lab] sqlite sensor: whether the target holds a SQLite database is open: ${read.detail}`,
+        )
       })
-  }
-
-  /** Said once per cause: an unsettled reading is asked again at every use of the log. */
-  #reportUnsettledSqliteDb(detail: string): void {
-    if (this.#sqliteDb.kind === 'unsettled' && this.#sqliteDb.detail === detail) return
-    console.warn(
-      `[lab] sqlite sensor: whether the target holds a SQLite database is open: ${detail}`,
-    )
   }
 
   #request(request: EbpfRequest): Promise<ControlOutcome> {
