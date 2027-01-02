@@ -78,13 +78,6 @@ const unbound = (gap: DenialPremiseGap): VisibilityVerdict =>
 const uncorroborated = (gap: RowWithheldGap): VisibilityVerdict =>
   Object.freeze({ kind: 'row_uncorroborated', gap })
 
-/** The one sealed response `content-type` value, compared verbatim (`null`: unobserved or repeated; `''`: absent). */
-export function responseContentType(p: FactEvidenceProjection, arm: CustodyArm): string | null {
-  const values = p.view.wireHeaders(arm.ref, 'response', 'content-type')
-  if ('kind' in values || values.length > 1) return null
-  return values.length === 0 ? '' : p.view.read(values[0]!)
-}
-
 /**
  * The probe's entity handle at `path` of its served JSON document. R3-05: the decode folds a repeated key last-wins, so
  * the bound handle must also walk present on the raw-wire plane (a repeated-key body never walks: fail closed).

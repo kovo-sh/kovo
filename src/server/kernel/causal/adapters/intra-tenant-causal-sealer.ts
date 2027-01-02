@@ -2,7 +2,7 @@
  * C108 W0: the intra-tenant role half of the id-addressed causal proof request sealer (`layer: kernel` k2; pure, sync,
  * zero-I/O, zero-LLM, zero-regex, zero-wordlist), split out of `causal-request-sealer.ts` unchanged. It owns the cited
  * boundary forms (claim, dimension-matched control, actor custody), the ledger-cited request base and its premises,
- * their resolution through the sealer's `Citation`, the async poll's intra-tenant bridge veto (`pollAuthzVeto`) and
+ * their resolution through the sealer's `Citation`, and
  * K6's `small_domain_transition` settlement. Every arm still resolves only through the one ledger seal
  * `settleCausalProofRequest` mints.
  */
@@ -12,7 +12,6 @@ import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-out
 import {
   evaluateCausalProof,
   type ActorEntitlement,
-  type CausalEffect,
   type PersonaRoleOrder,
   type SmallDomainTransitionEffect,
 } from '../evaluator.ts'
@@ -27,7 +26,6 @@ import {
 } from '../calibrated-submitter-custody.ts'
 import type { BoundaryDimension, NegControl, PersonaTenancy } from '../neg-control.ts'
 import { crossTenantControlArms, type ThirdTenantControl } from '../cross-tenant-control.ts'
-import type { EpochRestoreReading } from '../policy-toggle.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import type { RoleWithheldEntitlement, SameRequestWithheldControl } from '../role-entitlement.ts'
 import type { VisibilityDenial } from '../visibility-denial.ts'
@@ -36,7 +34,6 @@ import {
   mergeRunLedger,
   poisons,
   roundWindowIds,
-  settleCausalAuthz,
   type EntityTenantBinding,
   type IntraTenantBridgeControl,
   type IntraTenantBridgeEntitlement,
@@ -64,16 +61,6 @@ export type ArmId = string
 
 // ---- cited boundary (claim, dimension-matched control, actor custody) ----
 
-/** The policy toggle round's arms, cited (host restore-ledger reading and declared write group verbatim). */
-export interface CitedPolicyToggle {
-  readonly enforcedBefore: ArmId
-  readonly toggleOff: ArmId
-  readonly relaxed: ArmId
-  readonly toggleOn: ArmId
-  readonly enforcedAfter: ArmId
-  readonly otherWrites: readonly string[]
-  readonly restore: EpochRestoreReading
-}
 interface CitedNegControlsByDimension {
   readonly authn: { readonly kind: 'anon_denied'; readonly ctrl: ArmId }
   /** CC-R3 K3: a same-request third-tenant denial, `peer_denied` or its capability-witnessed `canonical_op_denied`. */
@@ -90,7 +77,6 @@ interface CitedNegControlsByDimension {
           readonly tenancy: PersonaTenancy
         }
       }
-    | { readonly kind: 'policy_toggle_diff'; readonly toggle: CitedPolicyToggle }
     | SameRequestWithheldControl<ArmId>
 }
 /** A dimension's negative control with every arm cited by id. */
@@ -285,19 +271,6 @@ export function bridgeControl(c: CitedBridgeControl, cite: Citation): IntraTenan
       const dominance = { ...d, served: cite.safeRead(d.served), denied: cite.arm(d.denied) }
       return { kind: 'capability_dominance', dominance }
     }
-    case 'policy_toggle_diff': {
-      const t = c.toggle
-      const toggle = {
-        enforcedBefore: cite.arm(t.enforcedBefore),
-        toggleOff: cite.arm(t.toggleOff),
-        relaxed: cite.arm(t.relaxed),
-        toggleOn: cite.arm(t.toggleOn),
-        enforcedAfter: cite.arm(t.enforcedAfter),
-        otherWrites: cite.ids(t.otherWrites),
-        restore: t.restore,
-      }
-      return { kind: 'policy_toggle_diff', toggle }
-    }
     default:
       return assertNever(c)
   }
@@ -403,63 +376,6 @@ export function premises(ps: readonly CitedPremise[], cite: Citation): readonly 
     cite.ids([h.aOut, h.aTerminal, h.bIn, h.bProbe, ...h.restorativeWrites])
     return h
   })
-}
-
-/**
- * R3-05: an async poll's typed-state or dose effect across an authz boundary IS the authz bridge's claim (the poll only
- * carries its readback), so it never settles below the bridge. Across `intra_tenant_role` it must also discharge
- * `settleCausalAuthz` (the ledger-derived poisoning / stale-control vetoes); across `cross_tenant` it fails closed (a
- * poll cites neither the bridge's anonymous denial nor its principal_b anchor: that claim is a `CrossTenantDeltaRequest`).
- */
-export function pollAuthzVeto(
-  b: CitedBoundary,
-  caused: CausalEffect,
-  handoffs: readonly PremiseHandoff[],
-  p: FactEvidenceProjection,
-  cite: Citation,
-  ledger: readonly CustodyArm[],
-): CausalAdapterFail | null {
-  if (caused.kind === 'read_disclosure') return null
-  switch (b.dimension) {
-    case 'authn':
-      return null
-    case 'cross_tenant':
-      return adapterMiss(
-        'causal_spec_malformed',
-        'stream_wire_event',
-        'authz_effect_unbridged',
-        'cite_projected_arms',
-      )
-    case 'intra_tenant_role': {
-      const [c, e] = [b.control, b.entitlement]
-      // C101 M2: the projection custody judges a read disclosure only; under a polled write it has no bridge.
-      if (c.kind === 'same_request_withheld' || e.kind !== 'outranked_peer_denied')
-        return adapterMiss(
-          'causal_spec_malformed',
-          'stream_wire_event',
-          'withheld_custody_unbridged',
-          'cite_projected_arms',
-        )
-      const s = settleCausalAuthz(
-        {
-          dimension: 'intra_tenant_role',
-          family: 'intra_tenant_rbac',
-          probe: cite.arm(b.probe),
-          control: bridgeControl(c, cite),
-          entitlement: peerEntitlement(e, cite),
-          effect: caused,
-          premises: handoffs,
-          ledger,
-        },
-        p,
-      )
-      return s.ok
-        ? null
-        : Object.freeze({ ok: false, confirmed: false, rejectCode: s.rejectCode, unsat: s.unsat })
-    }
-    default:
-      return assertNever(b)
-  }
 }
 
 /** CE-05 (QA-36471066E n2, every intra-tenant settlement): the outranking denied peer is never the owner itself. */

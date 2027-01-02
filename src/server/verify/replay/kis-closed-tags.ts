@@ -40,7 +40,6 @@ export const CAUSAL_FAMILIES: ClosedTags<CausalProofRequest['family']> = {
   repeated_transition: true,
   small_domain_transition: true,
   sensitive_disclosure: true,
-  stream_wire_event: true,
   browser_exec: true,
   oob_custody: true,
   blind_exec: true,
@@ -71,7 +70,6 @@ export const INTRA_CONTROLS: ClosedTags<
   role_denied: true,
   sibling_op_denied: true,
   capability_dominance: true,
-  policy_toggle_diff: true,
   same_request_withheld: true,
 }
 
@@ -94,7 +92,7 @@ export const DISCLOSURES: ClosedTags<Family<'sensitive_disclosure'>['disclosure'
 export const AUTHZ_EFFECTS: ClosedTags<
   Extract<
     CausalProofRequest,
-    { readonly boundary: unknown; readonly effect: unknown }
+    { readonly family: 'intra_tenant_rbac' | 'repeated_transition' }
   >['effect']['kind']
 > = {
   typed_state_delta: true,
