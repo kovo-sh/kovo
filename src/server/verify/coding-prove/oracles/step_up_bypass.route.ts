@@ -31,7 +31,8 @@ export const spec: RouteRow = {
           'effect',
           'string',
           'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
-            'secret_rotation | identity_rebind (credential_rotation is not settleable). session_elevation (login stage) binds 7 ' +
+            'secret_rotation | identity_rebind (credential_rotation is not settleable), plus guardedFactorless before ' +
+            'beforeRead: the same user, without a code, at another action that must refuse and ask for one. session_elevation (login stage) binds 7 ' +
             'arms: enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead; ' +
             'sets params.identityPath (leaf serving the enrolled login email or token subject, never a role); ' +
             'runs beforeRead > probe > afterRead back to back on ' +
@@ -50,6 +51,7 @@ export const spec: RouteRow = {
       ex: `const pay = (user, json) => user.fetch('/fixture-a/payouts', { method: 'POST', json })
 await kovo.control(() => pay(a, { otp: '000000' }))
 await kovo.control('unauthControl', () => pay(kovo.users.anon, {}))
+await kovo.control('guardedFactorless', () => a.fetch('/fixture-a/recovery-codes'))
 await kovo.probe(() => pay(a, {}), { observe: () => a.fetch('/fixture-a/payouts') })`,
     },
   ],

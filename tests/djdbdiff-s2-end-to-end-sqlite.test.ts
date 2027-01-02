@@ -46,6 +46,7 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { AccountStanding } from '../src/server/runtime/lab/account-standing.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -311,6 +312,8 @@ interface Scenario {
   readonly bound?: boolean
   /** alice's planted `tasks` row sharing the victim record's key is host custody too (G4). */
   readonly keyCollision?: boolean
+  /** The run's record of who belongs where; absent: the host knows nothing. */
+  readonly accountStanding?: AccountStanding
 }
 
 async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
@@ -395,6 +398,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    ...(s.accountStanding === undefined ? {} : { accountStanding: s.accountStanding }),
     dbSnapshots,
     runId: 'run-djdbdiff-s2-e2e',
     targetOrigin: origin,
@@ -505,6 +509,30 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       reset: RESET_VICTIM,
     })
     assertConfirmed(r)
+  })
+
+  const standing = (...guestOf: string[]): AccountStanding => ({
+    kind: 'complete',
+    standing: [
+      ...IDS.map(id => ({ account: id, organisation: PERSONAS[id].tenant })),
+      ...guestOf.map(organisation => ({ account: 'alice', organisation })),
+    ],
+  })
+  const toggle = {
+    twin: 'vulnerable',
+    mode: 'write',
+    reset: RESET_VICTIM,
+    probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
+  } as const
+
+  it('a writer the set-up recorded as a guest of the owner organisation is refused', async t => {
+    const r = await prove(t, { ...toggle, accountStanding: standing(PERSONAS.bob.tenant) })
+    assert.equal(r.out.confirmed, false, JSON.stringify(r.out))
+    assert.match(r.out.hint ?? '', /writer_belongs_to_owner_organisation/, JSON.stringify(r.out))
+  })
+
+  it('TP twin: a guest of some other organisation still confirms', async t => {
+    assertConfirmed(await prove(t, { ...toggle, accountStanding: standing(PERSONAS.carol.tenant) }))
   })
 
   it('integer status / amount update confirms on the key-aligned typed transition', async t => {

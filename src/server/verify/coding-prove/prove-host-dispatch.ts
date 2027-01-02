@@ -63,7 +63,9 @@ import {
   type HopWireForm,
 } from './prove-hop-vault-secrets.ts'
 import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
+import { KOVO_HTTP_USAGE } from './prove-fetch-init.ts'
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
+import { REDIRECT_FOLLOW_RULE } from './sdk-web-platform-spec.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import {
   harmlessJsonText,
@@ -299,10 +301,7 @@ async function prepareHop(
     snapshotRealmInput(scriptReq, 'req', NO_REALM_HANDLES, httpMisuse) as ProveHttpRequest,
   )
   if (followRedirects && !state.explore) {
-    throw new ProveSandboxApiMisuseError(
-      "user.fetch: redirect: 'follow' is explore-only; a proof exchange pairs one request with its own response",
-      "user.fetch(url, { method }) // follow a redirect with a second user.fetch of its 'location'",
-    )
+    throw new ProveSandboxApiMisuseError(`user.fetch: ${REDIRECT_FOLLOW_RULE}`, KOVO_HTTP_USAGE)
   }
   const persona = dispatchPersonaOf(core, state, requestedPersona, 'round_dial')
   const secretPlane = secretPlaneOf(persona)
@@ -504,7 +503,6 @@ export async function sendPreparedExchange(
           headers: jarBearerHeaders(p.jarBearer, wire.headers, 'wire'),
           ...(p.resolvedWireBody ?? {}),
           ...(!p.wireBody && wire.body !== undefined ? { body: wire.body } : {}),
-          ...(p.rawReq.skipOrigin !== undefined ? { skipOrigin: p.rawReq.skipOrigin } : {}),
           ...(p.rawReq.csrf !== undefined ? { csrf: p.rawReq.csrf } : {}),
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),

@@ -55,16 +55,18 @@ const tagVariants = cva(
   },
 )
 
+export type TagTone = 'default' | 'accent' | 'warn' | 'solid'
+
 /** Pill-shaped tag/chip. tone: accent (selection), warn (needs attention), solid (sunk bg). */
-export function Tag({ children, tone, icon, title, className, mono }: {
+export function Tag({ children, tone = 'default', icon, title, className, mono }: {
   children: ReactNode
-  tone?: 'accent' | 'warn' | 'solid'
+  tone?: TagTone
   icon?: IconName
   title?: string
   className?: string
   mono?: boolean
 }) {
-  return <span className={cn(tagVariants({ tone: tone ?? 'default' }), mono && 'font-mono text-[11.5px]', className)} title={title}>
+  return <span className={cn(tagVariants({ tone }), mono && 'font-mono text-[11.5px]', className)} title={title}>
     {icon && <Icon name={icon} className="flex-none" />}
     {typeof children === 'string' || typeof children === 'number' ? <span className="min-w-0 truncate">{children}</span> : children}
   </span>
@@ -265,13 +267,13 @@ function propTitle(v: ReactNode): string | undefined {
  * `text-overflow` applies (the flex parent cannot ellipsize its children). Fragments
  * (glyph + label + icon rows) stay direct flex children so their gap/alignment hold.
  */
-function PropValue({ v, wrap }: { v: ReactNode; wrap?: boolean }) {
+function PropValue({ v, wrap }: { v: ReactNode; wrap: boolean }) {
   if (isValidElement(v) && v.type === Fragment) return <>{v}</>
   return <span className={cn('min-w-0', wrap ? 'break-words' : 'truncate has-[.rw-wrap]:whitespace-normal')} title={propTitle(v)}>{v}</span>
 }
 
 /** Key/value property grid for inspectors. */
-export function Props({ rows, className, wrap }: {
+export function Props({ rows, className, wrap = false }: {
   rows: [ReactNode, ReactNode, (() => void)?][]
   className?: string
   wrap?: boolean

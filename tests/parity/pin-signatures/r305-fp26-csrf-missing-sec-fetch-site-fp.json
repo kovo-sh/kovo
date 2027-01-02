@@ -1,0 +1,4 @@
+{
+  "id": "r305-fp26-csrf-missing-sec-fetch-site-fp",
+  "signature": "protocol_state/csrf_bypass_probe_not_cross_origin"
+}

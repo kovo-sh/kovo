@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { COPYABLE, gitScript } from './helpers/git-script.ts'
 import { mergeBatchMain } from './helpers/merge-batch-cli.ts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+import { PRIVATE_SOURCES } from './helpers/private-sources.ts'
 import { exactEnv, runCliInProcess, type CliMain } from './helpers/run-cli-in-process.ts'
 
 const SCRIPTS = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'scripts')
@@ -53,6 +54,7 @@ function rig(t: TestContext) {
     KOVO_MERGE_BATCH_GATE_CMD: 'true',
     KOVO_MERGE_AUTO_PUSH: '1',
     KOVO_NO_OPUS_REVIEW: '1',
+    KOVO_PRIVATE_SOURCES: PRIVATE_SOURCES,
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 't',
@@ -84,7 +86,8 @@ git checkout -q main; git clone -q --bare . "$2"; git remote add origin "$2"; gi
   }
   return {
     ...{ repo: repo!, env, sha, base, queue, run, spawn },
-    enqueue: () => enqueueBranch({ branch: BRANCH, sha, nonKernel: true }, { file: queue, env }),
+    enqueue: () =>
+      enqueueBranch({ branch: BRANCH, sha, nonKernel: true }, { file: queue, env, repo }),
     main: () => git('rev-parse', 'main'),
     originMain: () => git('ls-remote', origin!, 'refs/heads/main').split('\t')[0],
   }

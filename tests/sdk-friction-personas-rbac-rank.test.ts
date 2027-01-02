@@ -136,7 +136,7 @@ describe('kovo.d.ts documents the friction fixes', () => {
   it('renders persona rank and the kovo.ws signature + recipe', () => {
     const dts = renderKovoSdkDts()
     assert.match(dts, /readonly rank: number \| null/)
-    assert.match(dts, /Signature: kovo\.ws\(persona, url/)
+    assert.match(dts, /Signature: kovo\.ws\(user, \{ url, /)
     assert.match(dts, /Recipe: `const out = await kovo\.ws\(/)
   })
 })

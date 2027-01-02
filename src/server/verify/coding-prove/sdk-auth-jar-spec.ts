@@ -20,10 +20,6 @@ export const KOVO_AUTH_JAR_DECLARATIONS = [
   '  readonly id: string',
   "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
   '}',
-  '/** The `kovo.jar({ bearer, from, header, scheme })` overload of `kovo.jar`: a jar that acts as a token this round already minted, or sends its token in another header. */',
-  'interface KovoMintedTokenJar {',
-  '  readonly jar: (opts: KovoAuthJarOptions) => KovoAuthJar',
-  '}',
   '',
 ].join('\n')
 

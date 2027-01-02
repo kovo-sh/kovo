@@ -385,12 +385,12 @@ describe('prove realm membrane snapshot: host dispatch entries (prepareExchange,
 
   it('kovo.ws: an own toString never runs on the host; a throwing getter stays a script error', async () => {
     const spun = await runScript(
-      `await kovo.ws('alice', '/ws', { headers: { 'x-a': { toString() { for (;;) {} } } } })`,
+      `await kovo.ws('alice', { url: '/ws', headers: { 'x-a': { toString() { for (;;) {} } } } })`,
       500,
     )
     assert.equal(spun.out.reasonCode, 'sandbox_api_misuse')
     assert.ok(
-      (spun.out.hint ?? '').includes('args[2].headers.x-a.toString is a function'),
+      (spun.out.hint ?? '').includes('args[1].headers.x-a.toString is a function'),
       String(spun.out.hint),
     )
     checkPerfBudget({
@@ -400,7 +400,7 @@ describe('prove realm membrane snapshot: host dispatch entries (prepareExchange,
       budgetMs: 5_000,
     })
     const thrown = await runScript(`
-      try { await kovo.ws('alice', '/ws', { get headers() { throw new Error('boom') } }) } catch (e) {
+      try { await kovo.ws('alice', { url: '/ws', get headers() { throw new Error('boom') } }) } catch (e) {
         console.log('msg', e.message)
       }
     `)

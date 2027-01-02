@@ -86,6 +86,11 @@ async function answer(
       if (!member) return [401, {}]
       state.factor = true
       return [200, { ok: true }]
+    // Another action that never misses the factor (the control against a grace time after the sign-in).
+    case 'POST /sessions/revoke-others':
+      if (!member) return [401, { message: 'login required' }]
+      res.setHeader('totp', 'required; app')
+      return [403, { message: 'factor required' }]
     case 'POST /2fa/remove': {
       if (!member) return [401, { message: 'login required' }]
       const { totp } = fields()
@@ -204,6 +209,7 @@ const CASES: readonly Case[] = [
     script: `
       afterEach(() => kovo.user('member').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
       const remove = json => kovo.user('member').fetch(at('/2fa/remove'), { method: 'POST', json })
+      await kovo.control('guardedFactorless', () => kovo.user('member').fetch(at('/sessions/revoke-others'), { method: 'POST', json: {} }))
       await kovo.control(() => remove({ totp: '000000' }))
       await kovo.probe(() => remove({}), { observe: () => kovo.user('member').fetch(at('/me')),
     params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
@@ -218,7 +224,9 @@ const CASES: readonly Case[] = [
       const token = (await (await kovo.user('victim').fetch(at('/form'))).json()).token
       const write = init => kovo.user('victim').fetch(at('/profile'), { method: 'POST', ...init })
       await kovo.control(() => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }))
-      await kovo.probe(() => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+      await kovo.probe(() => write({ headers: {
+        origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+      }, form: { displayName: c }, csrf: 'omit' }), {
         observe: () => kovo.user('victim').fetch(at('/profile')) })`,
   },
 ]

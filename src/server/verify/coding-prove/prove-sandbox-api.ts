@@ -54,7 +54,6 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly headers?: NonNullable<HeaderBag> | undefined
   readonly body?: string | undefined
   readonly json?: unknown
-  readonly skipOrigin?: boolean | undefined
   /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
   readonly csrf?: RuntimeCsrfMode | undefined
   /** Return a 429 as-is and never wait out a Retry-After before this request (`prove-rate-limit-probe.ts`). */
@@ -145,7 +144,7 @@ function normalizeBody(
 
 /** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */
 function urlStringRequest(url: string, options: Record<string, unknown>): Record<string, unknown> {
-  if ('url' in options)
+  if (options['url'] !== undefined)
     throw misuse('pass the url once: as the 2nd argument, not also as options.url')
   const { method, url: target } = parseMethodAndUrl(url) ?? { method: null, url }
   if (method === null) return { ...options, url }
@@ -165,35 +164,26 @@ function requestShapeOf(args: readonly unknown[]): {
   readonly persona: unknown
   readonly raw: Record<string, unknown>
 } {
-  const [first, second, third] = args
-  const persona = args.length > 1 ? personaIdOf(first) : first
-  if (typeof persona === 'string') {
-    if (typeof second === 'string' && typeof third === 'string')
-      throw misuse(
-        "the method goes in the url string ('POST /path') or in the init ({ method: 'POST' })",
-      )
-    if (args.length > 3) throw misuse(`expected at most 3 arguments, got ${args.length}`)
-    if (args.length === 3) {
-      if (typeof second !== 'string') throw misuse('a 3rd options argument needs a url string 2nd')
-      if (!isPlainObject(third)) throw misuse('the 3rd argument must be an options object')
-      return { persona, raw: urlStringRequest(second, third) }
+  const [user, second, third, ...extra] = args
+  const persona = personaIdOf(user)
+  if (typeof second === 'string' && typeof third === 'string')
+    throw misuse(
+      "the method goes in the url string ('POST /path') or in the init ({ method: 'POST' })",
+    )
+  if (typeof persona === 'string' && extra.length === 0) {
+    if (typeof second === 'string') {
+      if (args.length === 3 && !isPlainObject(third))
+        throw misuse('the 3rd argument must be an options object')
+      return { persona, raw: urlStringRequest(second, isPlainObject(third) ? third : {}) }
     }
-    if (typeof second === 'string') return { persona, raw: urlStringRequest(second, {}) }
-    if (isPlainObject(second)) return { persona, raw: second }
-    throw misuse('second argument must be a url string or a request object')
+    if (isPlainObject(second) && args.length === 2) return { persona, raw: second }
   }
-  if (isPlainObject(first) && args.length <= 1) {
-    const { persona: ref, ...raw } = first
-    return { persona: personaIdOf(ref), raw }
-  }
-  throw misuse(
-    'expected (persona, url, options?), (persona, req), or a single request object with persona',
-  )
+  throw misuse('expected (persona, url, options?) or (persona, req)')
 }
 
-/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`
+/** The one `user.fetch` normalizer: `(persona, url | 'METHOD /path', init?)` or `(persona, req)`
  *  (the senders resolve a `URL` to its href at the call, `urlArgumentOf`);
- *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. A caller that sends exactly
+ *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, any other call shape: misuse. A caller that sends exactly
  *  one request (a `kovo.sync` arm) cannot read a token first, so a declared `csrf` binding is refused. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
   const { csrf, ...call } = normalizeUserFetchCall(...args)
@@ -252,9 +242,6 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   applyCookies(headers, raw['cookies'])
   const { body, wire } = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')
-  const skipOrigin = raw['skipOrigin']
-  if (isSet(raw, 'skipOrigin') && typeof skipOrigin !== 'boolean')
-    throw misuse('"skipOrigin" must be a boolean')
   const csrf = csrfOptionOf(raw['csrf'])
   const raw429 = raw['raw429']
   if (isSet(raw, 'raw429') && typeof raw429 !== 'boolean')
@@ -278,7 +265,6 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
       ...(body !== undefined ? { body } : {}),
       ...wire,
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
-      ...(typeof skipOrigin === 'boolean' ? { skipOrigin } : {}),
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
       ...(typeof raw429 === 'boolean' ? { raw429 } : {}),
     },

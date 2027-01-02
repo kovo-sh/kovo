@@ -9,12 +9,17 @@
  *   - a file whose path a test puts together from a constant or a template runs that test;
  *   - a file the kernel imports runs the kernel tests, though the manifest does not list it;
  *   - an edit to the fast test runner runs everything;
+ *   - a folder added to `tsconfig.strict.json` runs the tests near that list, and the strict type check of the whole list;
  *   - the retired no-LLM slice options (`--app` and friends) are refused as unknown.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { symlinkSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { gateLaneFixture, type GatePlan } from './helpers/gate-lane-fixture.ts'
 
+const ROOT = resolve(import.meta.dirname, '..')
 const UNRELATED = 'tests/unrelated.test.ts'
 
 /** The plan takes the graph lane, runs every test of `runs`, and leaves out `skips` and the unrelated test. */
@@ -278,6 +283,57 @@ describe('gate lane plan routing', { concurrency: true }, () => {
 
     put('scripts/lib/test-impact-session.ts', 'export const session = 2\n')
     assertRuns(await plan(), ['tests/session-reader.test.ts'])
+  })
+
+  test('a folder added to the strict list is refused for an old type error in it, with no whole-suite run', async t => {
+    const strictList = (...include: string[]): string =>
+      `${JSON.stringify({
+        compilerOptions: {
+          noUncheckedIndexedAccess: true,
+          strict: true,
+          noEmit: true,
+          types: [],
+          incremental: true,
+          tsBuildInfoFile: '.kovo/tsc-strict.tsbuildinfo',
+        },
+        include,
+      })}\n`
+    const { repo, put, plan } = gateLaneFixture(t, {
+      'tsconfig.strict.json': strictList('src/clean/**/*.ts'),
+      'tsconfig.scripts.json': strictList('src/clean/**/*.ts'),
+      'src/clean/a.ts': 'export const a = 1\n',
+      'src/old/b.ts': 'export const first = (xs: number[]): number => xs[0]\n',
+      'scripts/check-no-new-mjs.mts': 'process.exit(0)\n',
+      'tests/reads-list.test.ts': "export const list = 'tsconfig.strict.json'\n",
+    })
+    // The gate's own strict phase and checker; the checker runs the compiler of this checkout.
+    for (const file of [
+      'scripts/check-strict-scope.ts',
+      'scripts/lib/gate-strict-scope.sh',
+      'scripts/lib/tsc-seed.mts',
+    ])
+      symlinkSync(join(ROOT, file), join(repo, file))
+    const strictPhase = () =>
+      spawnSync('bash', ['scripts/lib/gate-strict-scope.sh'], {
+        cwd: repo,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          KOVO_STRICT_CACHE_FILE: join(repo, '.kovo/cache/strict.tsbuildinfo'),
+          KOVO_STRICT_SCRIPTS_CACHE_FILE: join(repo, '.kovo/cache/scripts.tsbuildinfo'),
+        },
+      })
+    // The pass leaves a warm build record of the old list behind, as on a merge host.
+    const before = strictPhase()
+    assert.equal(before.status, 0, before.stdout + before.stderr)
+
+    put('tsconfig.strict.json', strictList('src/clean/**/*.ts', 'src/old/**/*.ts'))
+    const widened = await plan()
+    assertRuns(widened, ['tests/reads-list.test.ts'])
+    assert.equal(widened.runStrictScope, true)
+    const refused = strictPhase()
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+    assert.match(refused.stdout, /src\/old\/b\.ts\(1,\d+\): error TS2322/)
   })
 
   test('the retired no-LLM slice options are refused, never accepted to fail a green gate later', async t => {

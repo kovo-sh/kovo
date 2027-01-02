@@ -32,6 +32,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -100,7 +101,7 @@ async function heldResetTarget(t: TestContext) {
 /** The production live egress (`createV9BrokerTransport`) of one run, and the fact log it records into. */
 function liveTransport(t: TestContext, origin: string) {
   const egress = realEgressContext(realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 }))
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const { factLog } = egress
   const send = (method: string, path: string): Promise<EngineHttpResponse> =>
     transport({

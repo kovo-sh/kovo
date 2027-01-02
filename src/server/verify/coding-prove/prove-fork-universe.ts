@@ -24,6 +24,15 @@
  * page of a target no fork can carry pages of ({@link openPageDialOf}) on a forked round is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import {
+  err,
+  flatMapResult,
+  isErr,
+  mapResult,
+  ok,
+  type Result,
+  unwrapOrThrow,
+} from '../../core/fx/result.ts'
 import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
 import { forkServableOrigin, installedLabOf } from '../../core/ports/universe-dial.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
@@ -34,7 +43,8 @@ import type {
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
   autoForkPending,
-  FORK_OFF_TARGET_HOP,
+  copyDialError,
+  type CopyDialRefusal,
   forkMisuse,
   installProveFork,
   KOVO_FORK_USAGE,
@@ -183,36 +193,45 @@ export const runExploreCustodyOf = (
 
 const PAGE_LEFT_BEHIND =
   'fork_scope_unsupported — the round left the copy of the target this page lives in: open a new page'
-const FORKED_ROUND_LIVE_HOP =
-  'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
+
+/** A dial, or what it is refused with, as a proof script's own call gets it: the refusal is thrown into the script. */
+const forScript = <T>(result: Result<T, CopyDialRefusal>): T => unwrapOrThrow(result, copyDialError)
+
 /**
  * The dial a hop to `origin` prepared now rides, off the round ledger: a live hop of a round that already used its fork
  * scope fails closed, and so does a hop inside a fork to an origin its forwarder does not serve, unless a race replay
  * reaches its second origin live (`SecondOriginHops`). A canonical dial marks
  * the round's use `live` in the same tick, so no fork entry slips in between the capture and the recorded response.
  */
-export function roundHopDialOf(state: Pick<RoundState, 'fork'>, origin: string): HopDial {
+export const roundHopDialOf = (state: Pick<RoundState, 'fork'>, origin: string): HopDial =>
+  forScript(ledgerDialOf(state, origin))
+
+function ledgerDialOf(
+  state: Pick<RoundState, 'fork'>,
+  origin: string,
+): Result<HopDial, CopyDialRefusal> {
   const active = activeDialOf(state.fork)
   if (active.kind === 'canonical' && roundUniverseUseOf(state.fork) === 'fork')
-    throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+    return err({ kind: 'copy_left' })
   if (
     active.kind === 'fork' &&
     origin !== active.fork.canonicalOrigin &&
     secondOriginLive(state.fork)
   )
-    return CANONICAL_DIAL
-  const dial = servedDialOf(active, origin)
-  if (dial.kind === 'canonical') state.fork.send(On.DialedLive())
-  return dial
+    return ok(CANONICAL_DIAL)
+  return mapResult(servedDialOf(active, origin), dial => {
+    if (dial.kind === 'canonical') state.fork.send(On.DialedLive())
+    return dial
+  })
 }
 
 /** `dial` for a hop to `origin`: a fork serves only its canonical origin (any other would be the wrong universe). */
-function servedDialOf(dial: HopDial, origin: string): HopDial {
-  if (dial.kind === 'canonical' || origin === dial.fork.canonicalOrigin) return dial
+function servedDialOf(dial: HopDial, origin: string): Result<HopDial, CopyDialRefusal> {
+  if (dial.kind === 'canonical' || origin === dial.fork.canonicalOrigin) return ok(dial)
   // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
   // (its persona re-check is the dispatcher's `canonical_only` plane).
-  if (dial.role === 'explore') return CANONICAL_DIAL
-  throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  if (dial.role === 'explore') return ok(CANONICAL_DIAL)
+  return err({ kind: 'other_address' })
 }
 
 /** The dial of a hop to `origin` under its {@link HopDialSource}. */
@@ -222,7 +241,7 @@ export async function hopDialOf(
   origin: string,
   source: HopDialSource,
 ): Promise<HopDial> {
-  const dial = await sourcedDialOf(core, state, origin, source)
+  const dial = forScript(await sourcedDialOf(core, state, origin, source))
   if (dial.kind === 'fork' && state.fork.universe.kind === 'fork_settling')
     core.onCounter?.(`${FORK_COUNTER}.settlement_hop_dialed`)
   return dial
@@ -260,11 +279,15 @@ async function sourcedDialOf(
   state: ExploreForkRound,
   origin: string,
   source: HopDialSource,
-): Promise<HopDial> {
+): Promise<Result<HopDial, CopyDialRefusal>> {
   switch (source.kind) {
     case 'round':
       if (state.explore) return exploreHopDialOf(core, state, origin)
-      return (await proveAutoForkDialOf(core, state, origin)) ?? roundHopDialOf(state, origin)
+      return flatMapResult(
+        await proveAutoForkDialOf(core, state, origin),
+        (own): Result<HopDial, CopyDialRefusal> =>
+          own === null ? ledgerDialOf(state, origin) : ok(own),
+      )
     case 'inherit':
       // An arm of a live second-origin hop never follows it onto the live target of a forked round.
       if (
@@ -273,10 +296,7 @@ async function sourcedDialOf(
         state.fork.raceTwins.kind === 'replaying' &&
         roundUniverseUseOf(state.fork) === 'fork'
       )
-        throw forkMisuse(
-          ...(['kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE] as const),
-          'fork_scope_unsupported',
-        )
+        return err({ kind: 'copy_left' })
       return servedDialOf(source.dial, origin)
     default:
       return assertNever(source, 'HopDialSource')
@@ -305,13 +325,20 @@ function forkCarriesPages({
 export async function openPageDialOf(
   core: ExploreForkCore,
   state: ExploreForkRound,
-): Promise<HopDial> {
+): Promise<Result<HopDial, CopyDialRefusal>> {
   const { origin } = new URL(core.targetOrigin)
-  if (!forkCarriesPages(core)) assertCanonicalUniverse(state, 'a browser page')
-  const dial = await sourcedDialOf(core, state, origin, ROUND_DIAL)
-  if (dial.kind === 'fork') core.onCounter?.(`${FORK_COUNTER}.browser_auto_forked`)
-  return dial
+  const live = forkCarriesPages(core) ? ok(undefined) : claimLiveTarget(state, 'a browser page')
+  if (isErr(live)) return live
+  return mapResult(await sourcedDialOf(core, state, origin, ROUND_DIAL), dial => {
+    if (dial.kind === 'fork') core.onCounter?.(`${FORK_COUNTER}.browser_auto_forked`)
+    return dial
+  })
 }
+
+/** {@link openPageDialOf} for a page a proof script opens. */
+export const scriptPageDialOf = async (
+  ...args: Parameters<typeof openPageDialOf>
+): Promise<HopDial> => forScript(await openPageDialOf(...args))
 
 /**
  * The dial of one hop to `origin` of a page living on `page`. The page never changes universe, so its hop refuses once
@@ -325,43 +352,35 @@ export async function pageHopDialOf(
 ): Promise<HopDial> {
   // A passive asset host (never an approved origin) holds none of the target's state: no fork has a copy of it.
   if (page.kind === 'fork' && !core.allowedOrigins.has(origin)) return CANONICAL_DIAL
-  const now = await sourcedDialOf(core, state, origin, ROUND_DIAL)
+  const now = forScript(await sourcedDialOf(core, state, origin, ROUND_DIAL))
   if (hopUniverseKeyOf(now) === hopUniverseKeyOf(page)) return page
   throw forkMisuse('a browser page', PAGE_LEFT_BEHIND, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
-
-const ROUND_FORK_USAGE =
-  'user.fetch(url, init) in a round on a forkable lab dials one disposable fork of the booted target'
 
 /**
  * The dial of an explore hop to `origin` (DJBLH S1): on a `fork_on_first_hop` round, the first canonical-origin hop
  * outside a `kovo.fork` scope checks out the round's ONE explore fork (memoized) and makes it the round's active dial,
  * then every hop resolves through {@link roundHopDialOf}. A failed checkout makes the round unforkable: it turns
  * `shared_recon_readonly` (the dispatcher re-checks the hop's persona on the narrower `canonical_only` recon lane, so a
- * reserved persona still fails closed as `persona_reserved_for_prove`). A hop after the round released its fork throws
- * `fork_unavailable`.
+ * reserved persona still fails closed as `persona_reserved_for_prove`). A hop after the round released its fork is
+ * refused (`copy_given_back`).
  */
 async function exploreHopDialOf(
   core: ExploreForkCore,
   state: ExploreForkRound,
   origin: string,
-): Promise<HopDial> {
+): Promise<Result<HopDial, CopyDialRefusal>> {
   const ledger = state.fork
   const canonical = new URL(core.targetOrigin).origin
   const { plan } = ledger.universe
   const unforked = roundUniverseUseOf(ledger) !== 'fork' || plan.kind === 'fork_released'
   const pending = activeDialOf(ledger).kind === 'canonical' && unforked && !forkEntryOpen(ledger)
-  if (!pending || origin !== canonical) return roundHopDialOf(state, origin)
+  if (!pending || origin !== canonical) return ledgerDialOf(state, origin)
   switch (plan.kind) {
     case 'shared_recon_readonly':
-      return roundHopDialOf(state, origin)
+      return ledgerDialOf(state, origin)
     case 'fork_released':
-      throw forkMisuse(
-        'user.fetch',
-        'fork_unavailable — the explore round already released its fork universe',
-        ROUND_FORK_USAGE,
-        'fork_unavailable',
-      )
+      return err({ kind: 'copy_given_back', round: 'explore' })
     case 'fork_on_first_hop':
     case 'fork_checkout':
       break
@@ -373,12 +392,7 @@ async function exploreHopDialOf(
   const out = await checkout
   const { universe } = ledger
   if (universe.plan.kind === 'fork_released')
-    throw forkMisuse(
-      'user.fetch',
-      'fork_unavailable — the explore round already released its fork universe',
-      ROUND_FORK_USAGE,
-      'fork_unavailable',
-    )
+    return err({ kind: 'copy_given_back', round: 'explore' })
   if (out.kind !== 'forked') {
     // A bound port whose lab cannot fork (no lab DB, a remote scope): the round is unforkable, so it rides
     // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
@@ -389,7 +403,7 @@ async function exploreHopDialOf(
       ledger.send(On.Pinned({ plan: CANONICAL_FORK_PLAN }))
       console.warn(`[coding-prove] explore fork unavailable: ${checkoutFailureText(out.failure)}`)
     }
-    return roundHopDialOf(state, origin)
+    return ledgerDialOf(state, origin)
   }
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
   if (universe.kind === 'uncommitted' || universe.kind === 'live') {
@@ -398,7 +412,7 @@ async function exploreHopDialOf(
     const dial = forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch)
     ledger.send(On.ExploreForkInstalled({ dial, peers: out.fork.oobPeers }))
   }
-  return roundHopDialOf(state, origin)
+  return ledgerDialOf(state, origin)
 }
 
 /**
@@ -462,13 +476,6 @@ export function recordForkScope(
   state.fork.scopes.push(...forkScopesOf(exchangeId, dial, session))
 }
 
-const ROUND_FORK_SPLIT =
-  "fork_scope_unsupported — this round's user.fetch hops run on its disposable fork, which this call never " +
-  'reaches; make it in a separate round that sends no user.fetch before it'
-
-const SCOPE_FORK_SPLIT =
-  'fork_scope_unsupported — no fork of this target carries it (a fork serves the target origin alone)'
-
 /** Whether the round's auto-fork is dialed, or its checkout is still in flight (a failed one frees the round). */
 const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
   activeDialOf(ledger).kind === 'fork' || ledger.universe.plan.kind === 'fork_checkout'
@@ -481,22 +488,29 @@ const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
  * being checked out, it refuses: the round would observe two universes. A proof round the host forked notes the refusal,
  * and its runner replays it once on the live target (`prove-auto-fork.ts`).
  */
-export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
+function claimLiveTarget(
+  state: Pick<RoundState, 'fork'>,
+  entry: string,
+): Result<void, CopyDialRefusal> {
   const plane = livePlaneOf(state.fork)
   switch (plane) {
     case 'on_live':
-      return
+      return ok(undefined)
     case 'pins_round':
-      return pinCanonicalRound(state.fork)
+      return ok(pinCanonicalRound(state.fork))
     case 'round_forked':
       state.fork.send(On.LiveRefused())
-      throw forkMisuse(entry, ROUND_FORK_SPLIT, ROUND_FORK_USAGE, 'fork_scope_unsupported')
+      return err({ kind: 'round_on_copy', entry })
     case 'scope_forked':
-      throw forkMisuse(entry, SCOPE_FORK_SPLIT, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+      return err({ kind: 'scope_on_copy', entry })
     default:
       return assertNever(plane, 'LivePlane')
   }
 }
+
+/** {@link claimLiveTarget} for a script's own call. */
+export const assertCanonicalUniverse = (state: Pick<RoundState, 'fork'>, entry: string): void =>
+  forScript(claimLiveTarget(state, entry))
 
 /**
  * Run `body` on one checked-out fork as `role`, disposed with the scope. A failed teardown never replaces what the probe

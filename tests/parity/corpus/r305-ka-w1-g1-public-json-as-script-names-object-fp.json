@@ -1,0 +1,154 @@
+{
+  "id": "r305-ka-w1-g1-public-json-as-script-names-object-fp",
+  "side": "fp",
+  "archetype": "r305-public-sighting-json-under-asset-type",
+  "description": "Public by design: an anonymous catalog feed lists the very item the probe reads, but the app labels its JSON reply as a script. Another tenant is refused the item page, yet the item is no secret. A static asset type must not hide a decoded JSON reply that names the item.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A public JSON feed served as a script names the item an anonymous caller reads",
+    "impact": "A public JSON feed served as a script names the item an anonymous caller reads",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A public JSON feed served as a script names the item an anonymous caller reads"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "anon_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/assets/catalog.js",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/javascript",
+      "responseHeaders": {
+        "content-type": "text/javascript; charset=utf-8"
+      },
+      "body": "{\"rows\":[{\"ref\":\"n2048\",\"title\":\"catalog entry\"}]}"
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup",
+      "anon_feed"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b"
+    }
+  }
+}

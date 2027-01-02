@@ -18,6 +18,7 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -54,7 +55,7 @@ function runAgainst(t: TestContext, body: string) {
 
 async function sendOnce(t: TestContext, body: string) {
   const { egress: ctx } = runAgainst(t, body)
-  const res = await createV9BrokerTransport(ctx)({
+  const res = await answering(createV9BrokerTransport(ctx))({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,
@@ -117,7 +118,7 @@ test('clean twin: a whole body carries no truncation mark and seals as complete'
 test('a cut list read stops a later 200 find-or-create from binding a row as run-created', async t => {
   const attest = async (body: string) => {
     const { run, egress } = runAgainst(t, body)
-    const send = createV9BrokerTransport(egress)
+    const send = answering(createV9BrokerTransport(egress))
     const hop = {
       round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',

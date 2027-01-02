@@ -59,7 +59,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { RealmEventSourceSpec } from './prove-realm-event-source.ts'
-import { normalizeFetchInit, refuseRedirectResponse } from './prove-fetch-init.ts'
+import { KOVO_HTTP_USAGE, normalizeFetchInit, refuseRedirectResponse } from './prove-fetch-init.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
@@ -190,13 +190,8 @@ export function userSlotsOf<P extends SandboxPersonaView>(
   }
 }
 
-const USER_FETCH_USAGE =
-  "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...] | Headers, body?, redirect?: 'manual' | " +
-  "'error' | 'follow', " +
-  'json? | form? | multipart?, query?, cookies?, csrf?, raw429? }); mark control / probe arms with kovo.control / kovo.probe'
-
 const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
+  new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, KOVO_HTTP_USAGE)
 
 /**
  * `user.fetch` as `persona`: one brokered send. The init is normalized at the call (a misuse throws synchronously,
@@ -334,6 +329,12 @@ const USER_SLOTS = {
 } as const satisfies Record<UserSlot, true>
 const isUserSlot = (id: unknown): id is UserSlot =>
   typeof id === 'string' && Object.hasOwn(USER_SLOTS, id)
+
+/** A `KovoUserSlot` reference as its persona id, an id of the same spelling first; anything else passes unchanged. */
+export function slotPersonaIdOf(users: KovoUsers, ref: unknown): unknown {
+  if (!isUserSlot(ref) || users.all.some(u => u.id === ref)) return ref
+  return users[ref]?.id ?? ref
+}
 
 const USER_USAGE =
   "const user = kovo.user(kovo.personas[i].id) | kovo.user('owner' | 'outsider' | 'peer' | 'admin' | 'anon')"

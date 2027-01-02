@@ -24,6 +24,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { realSeamSend } from './helpers/real-seam-send.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -99,7 +100,7 @@ async function proveOnFork(
   const { egress, transport, recording } = realSeamSend(run)
   const { ledger } = egress.liveRoleDenial
   for (const [who, path] of liveReads)
-    await transport({
+    await answering(transport)({
       origin,
       method: 'GET',
       path,

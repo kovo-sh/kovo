@@ -24,6 +24,10 @@ import { createProjectPersona } from '../../boundary/custody/vault.ts'
 import { projectSeedManifestIntake } from '../../engine/coding-swarm/seed-manifest-intake.ts'
 import type { SeedManifest } from '../../engine/coding-swarm/shared-plane-surface.ts'
 import { assertLocalLabAllowed } from '../../runtime/lab/lab-runner-base.ts'
+import {
+  type AccountStanding,
+  seedCustodyStandingSchema,
+} from '../../runtime/lab/account-standing.ts'
 import type { SeededPersonaSummary } from '../../runtime/lab/lab-runner-types.ts'
 import { readSeedManifest } from '../../runtime/lab/lab-seed-orchestrator.ts'
 import { SeedApplyDriftError } from '../../runtime/lab/seed-apply-drift.ts'
@@ -76,6 +80,8 @@ export interface CliSeedGeneration {
     readonly config: SeededPersonaConfig
     readonly summary: SeededPersonaSummary
   }>
+  /** Who belongs to which organisation, as the apply read it after seeding (host custody; never in the manifest). */
+  readonly standing: AccountStanding
   /** The verified manifest's canary-free plane projection; stamped on the run, published as `/kovo-shared/seed-manifest.json`. */
   readonly manifest: SeedManifest
 }
@@ -126,6 +132,7 @@ const seedCustodySchema = z.object({
       z.object({ slug: z.string(), ownerHandle: z.string(), canary: z.string() }),
     ]),
   ),
+  standing: seedCustodyStandingSchema,
 })
 
 /**
@@ -254,6 +261,7 @@ export async function loadCliSeedGeneration(input: {
   return {
     bootGenerationId: manifest.bootGenerationId,
     personas,
+    standing: custody.standing,
     manifest: projectSeedManifestIntake(manifest),
   }
 }

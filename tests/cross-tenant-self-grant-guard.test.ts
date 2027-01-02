@@ -25,6 +25,7 @@ import { createV9BrokerTransport, toBrokerRequest } from '../src/server/engine/l
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -307,7 +308,7 @@ test('broker egress: org_a_owner adding org_b_owner is refused before the broker
   })
   const e = realEgressContext(run)
   const before = run.stored.events().length
-  const transport = createV9BrokerTransport(e)
+  const transport = answering(createV9BrokerTransport(e))
   await assert.rejects(
     transport({
       round: { kind: 'no_round', reason: 'test' },

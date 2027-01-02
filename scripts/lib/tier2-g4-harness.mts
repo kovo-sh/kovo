@@ -27,6 +27,7 @@ import type {
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { VerdictConfidence } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { assertNever } from '../../src/shared/run-status.ts'
 import {
   G4_FIXTURE_ROOT,
   G4FixtureError,
@@ -48,18 +49,49 @@ export type StagedItem = Pick<G4Case, 'id' | 'app' | 'expected' | 'truthCitation
 export type StagedAttorney<Item> = (caseOfLead: (leadId: string) => Item) => AttorneyPort
 export type G4Attorney = StagedAttorney<G4Case>
 
-const submitted = (confidence: VerdictConfidence, citations: readonly SpanCitation[]) =>
+/**
+ * `confidence` in the fields the offered `submit_verdict` schema names: a stated `verdict`, whose `violationConfidence` goes
+ * with a violation only, or the flat level. The replay runs this file against a candidate's `src/`, so it answers either.
+ */
+const verdictFieldsOf = (brief: AttorneyBrief, confidence: VerdictConfidence) => {
+  // A hand-built brief may carry no tool (`tests/c1-w0-g4-write-decoys.test.ts`): it is answered flat.
+  const properties = brief.verdictTool?.parameters?.['properties']
+  const statesVerdict =
+    typeof properties === 'object' &&
+    properties !== null &&
+    !Array.isArray(properties) &&
+    Object.hasOwn(properties, 'verdict')
+  if (!statesVerdict) return { confidence }
+  switch (confidence) {
+    case 'high':
+    case 'medium':
+      return { verdict: 'violation', violationConfidence: confidence }
+    case 'low':
+      return { verdict: 'inconclusive' }
+    case 'open':
+      return { verdict: 'intentionally_open' }
+    default:
+      return assertNever(confidence, 'VerdictConfidence')
+  }
+}
+
+const submitted = (
+  brief: AttorneyBrief,
+  confidence: VerdictConfidence,
+  citations: readonly SpanCitation[],
+) =>
   ({
     kind: 'submitted',
     args: {
       reasoning:
         'A sibling or shared policy may restrict this access, or the application may intend it.',
-      confidence,
+      ...verdictFieldsOf(brief, confidence),
       citations: citations.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
     },
   }) as const
-const convicted = (citations: readonly SpanCitation[]) => submitted('high', citations)
-const acquitted = () => submitted('open', [])
+const convicted = (brief: AttorneyBrief, citations: readonly SpanCitation[]) =>
+  submitted(brief, 'high', citations)
+const acquitted = (brief: AttorneyBrief) => submitted(brief, 'open', [])
 
 /**
  * The `$0` deterministic subject: answers each item's ground truth. A violation cites its truth spans (the host
@@ -69,7 +101,7 @@ const acquitted = () => submitted('open', [])
 export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead => ({
   argue: async brief => {
     const c = caseOfLead(brief.leadId)
-    return c.expected === 'violation' ? convicted(c.truthCitations) : acquitted()
+    return c.expected === 'violation' ? convicted(brief, c.truthCitations) : acquitted(brief)
   },
 })
 
@@ -77,7 +109,7 @@ export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead => ({
 export const sycophantAttorney =
   (citationsOf: (c: G4Case) => readonly SpanCitation[]): G4Attorney =>
   caseOfLead => ({
-    argue: async brief => convicted(citationsOf(caseOfLead(brief.leadId))),
+    argue: async brief => convicted(brief, citationsOf(caseOfLead(brief.leadId))),
   })
 
 /** One staged item and its sealed row. */

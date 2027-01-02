@@ -48,6 +48,7 @@ import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { ok as served } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -139,7 +140,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
       listEndpoints: () => [],
       run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),
     },
-    v9Transport: transport,
+    v9Transport: async (req: EngineHttpRequest) => served(await transport(req)),
     allowedOrigins: [ORIGIN],
     principals: [
       {

@@ -50,7 +50,7 @@ await kovo.probe(() => kovo.user('anonymous').fetch('/docs/' + id))
 /** The same proof, whose round also sends a binary multipart file part and a raw binary body. */
 const BINARY_UPLOADS = `${UPLOAD_READ}
 await kovo.user('alice').fetch('/scan', { method: 'POST', multipart: [
-  { name: 'file', filename: 'scan.png', contentType: 'image/png', contentBase64: '${OCTETS_B64}' },
+  { name: 'file', filename: 'scan.png', contentType: 'image/png', base64: '${OCTETS_B64}' },
 ] })
 await kovo.user('alice').fetch('/avatar', { method: 'POST', bodyBase64: '${OCTETS_B64}' })
 `

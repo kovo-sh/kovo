@@ -5,21 +5,27 @@
  * merge train: the landing stays unlanded (local <base> untouched, it never moves ahead of origin), no further
  * landing is attempted in the run, `LANDING_PUSH_BLOCKED reason=<class>` is printed once, and the incident is
  * ledgered in `<stateDir>/landing-push-blocked.json` so `merge-queue-daemon.mjs --status` shows it. The next
- * landing that does reach origin resolves it (`LANDING_PUSH_UNBLOCKED`) and clears the ledger.
+ * push that reaches origin clears the ledger, whoever made it (public-push.mts; a landing says `LANDING_PUSH_UNBLOCKED`).
  *
- * Classes come from git's fixed per-ref status tokens, never from the remote's free text:
+ * Classes of a push that ran come from git's fixed per-ref status tokens, never from the remote's free text:
  *   - `push_protection`  ` ! [remote rejected] … (…)` — the remote refused the update (secret scanning push
  *                        protection, rulesets, pre-receive hooks); the remote's reason rides in `detail`.
  *   - `non_fast_forward` ` ! [rejected] … (…)` — git refused locally and origin's tip does not explain it.
+ *   - `private_content`  our own guard refused before git ran: a commit of the landing holds private content
+ *                        (public-push.mts); like push protection a verdict on the landing's members.
+ *   - `push_guard_fault` that guard gave no verdict on the landing (private sources missing or broken, or the local base
+ *                        itself holds private content): nothing is pushed unchecked, and no landing is to blame.
  *   - `transport`        no ref status at all — auth, offline, or the bounded push timed out.
  */
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { PushRefusal } from './public-push.mts'
 
 export const LANDING_PUSH_INCIDENT_FILE = 'landing-push-blocked.json'
 const SCHEMA = 'kovo.landing-push-incident/v1'
 
-export type PushBlockReason = 'push_protection' | 'non_fast_forward' | 'transport'
+type PushFailure = 'push_protection' | 'non_fast_forward' | 'transport'
+export type PushBlockReason = PushFailure | PushRefusal
 /** `ledger_unreadable`: the incident file exists but does not parse; still an open incident (fail closed). */
 export type IncidentReason = PushBlockReason | 'ledger_unreadable'
 
@@ -34,7 +40,7 @@ export interface LandingPushIncident {
 }
 
 /** Class of a failed `git push` from its output (git prints per-ref status lines to stderr). */
-export function classifyPushFailure(output: string): PushBlockReason {
+export function classifyPushFailure(output: string): PushFailure {
   if (/^\s*!\s+\[remote rejected\]/m.test(output)) return 'push_protection'
   if (/^\s*!\s+\[rejected\]/m.test(output)) return 'non_fast_forward'
   return 'transport'
@@ -53,6 +59,16 @@ export function recordLandingPushIncident(stateDir: string, i: LandingPushIncide
   const tmp = `${file}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify({ schema: SCHEMA, ...i })}\n`)
   renameSync(tmp, file)
+}
+
+/** Ledger a push our own guard refused outside a merge batch (the CI healer, `merge-stream.sh --push`). */
+export function recordPushRefusal(
+  stateDir: string,
+  i: { readonly reason: PushRefusal; readonly base: string; readonly sha: string },
+  detail: string,
+) {
+  const at = new Date().toISOString()
+  recordLandingPushIncident(stateDir, { ...i, branches: [], detail, at })
 }
 
 export function clearLandingPushIncident(stateDir: string) {

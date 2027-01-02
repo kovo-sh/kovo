@@ -4,6 +4,7 @@
  * outside push nor pushes behind origin, and the red lock is proven on what landed.
  * Real runMergeBatch, git repo and bare origin; the gate and the base re-run are injected.
  */
+import './helpers/private-sources.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

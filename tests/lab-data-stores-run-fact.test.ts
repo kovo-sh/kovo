@@ -106,7 +106,7 @@ async function promptsOf(
           ),
         )
       seam.onComplete?.({
-        ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
+        ...{ turnsExecuted: 0, assets: [], stopReason: 'finished' },
       } as never)
     },
   })

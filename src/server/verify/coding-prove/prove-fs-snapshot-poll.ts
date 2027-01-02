@@ -7,18 +7,22 @@
  *   - `control_hold` (exit of `kovo.control(...)`): for a fixed time, so a worker the benign control queued is given at
  *     least as long to write as the probe's own worker took. Any entry ends it: the control window is contaminated.
  *
- * Every listing is an ordinary recorded `fsSnapshot`; the kernel judges them exactly as it judges the script's.
+ * Every listing is an ordinary recorded `fsSnapshot`; the kernel judges them exactly as it judges the script's. A listing
+ * that fails ends the wait; a control whose hold ended so is no control (`unlistedControlHolds`).
  */
 import { pollUntil, type PollClock, SYSTEM_POLL_CLOCK } from '../../core/async/poll-until.ts'
+import { isErr, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import { PROVE_OOB_DRAIN_MS, PROVE_OOB_DRAIN_WINDOW } from './oob/round-drain.ts'
 import {
   type FsDirEntry,
   type FsDropListing,
+  type FsNotListed,
+  fsNotListedMisuse,
   type FsSentinelRecord,
+  listFsSentinel,
   nonAuthzMintLedgerOf,
-  snapshotFsSentinel,
 } from './prove-host-mints-nonauthz.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -90,34 +94,39 @@ export function fsPollWindowMsOf(mode: FsSnapshotPollMode): number {
   }
 }
 
-/** Lists `rec`'s drop dir now, then every poll interval until `mode` is served, its window ends or `signal` aborts. */
+/**
+ * Lists `rec`'s drop dir now, then every poll interval until `mode` is served, its window ends, `signal` aborts or a
+ * listing fails.
+ */
 export async function pollFsSentinel(
   state: RoundState,
   rec: FsSentinelRecord,
   mode: FsSnapshotPollMode,
   signal: AbortSignal,
   clock: PollClock = SYSTEM_POLL_CLOCK,
-): Promise<FsSnapshotPollOutcome> {
+): Promise<Result<FsSnapshotPollOutcome, FsNotListed>> {
   const startedMs = clock.now()
   const ends = (reading: FsDropReading): boolean =>
     mode.kind === 'control_hold'
       ? reading !== 'empty'
       : reading === 'sentinel' || reading === 'unexpected'
   const { kind, value } = await pollUntil({
-    read: () => {
-      snapshotFsSentinel(state, rec)
-      const listing = rec.snapshots.at(-1)!
-      return { listing, reading: readFsDrop(listing, rec.nonce) }
-    },
-    done: ({ reading }) => ends(reading),
+    read: () =>
+      mapResult(listFsSentinel(state, rec), listing => ({
+        listing,
+        reading: readFsDrop(listing, rec.nonce),
+      })),
+    done: read => isErr(read) || ends(read.value.reading),
     intervalMs: PROVE_SETTLE_POLL_INTERVAL_MS,
     deadlineMs: startedMs + fsPollWindowMsOf(mode),
     ...{ signal, clock },
   })
+  if (isErr(value)) return value
+  const { listing, reading } = value.value
   const stopOf = (): FsSnapshotPollStop => {
     switch (kind) {
       case 'satisfied':
-        return value.reading === 'sentinel' ? 'sentinel_landed' : 'unexpected_entry'
+        return reading === 'sentinel' ? 'sentinel_landed' : 'unexpected_entry'
       case 'expired':
         return 'window_elapsed'
       case 'aborted':
@@ -126,7 +135,7 @@ export async function pollFsSentinel(
         return assertNever(kind, 'PollOutcome.kind')
     }
   }
-  return { stop: stopOf(), listing: value.listing, waitedMs: clock.now() - startedMs }
+  return ok({ stop: stopOf(), listing, waitedMs: clock.now() - startedMs })
 }
 
 /**
@@ -138,7 +147,8 @@ export const fsControlHoldFor = (dwellMs: number): number =>
 
 /**
  * `control` with the round's hold at its exit (`asyncFsControlHoldMs`; `0`: none). `kovo.control('variant', fn)` fills the
- * probe's own slot, so it is never held.
+ * probe's own slot, so it is never held. A hold that could not list the drop dir throws at the script, and the ledger keeps
+ * why: a script that catches it still has no control.
  */
 export function withFsControlHold(
   state: RoundState,
@@ -147,10 +157,15 @@ export function withFsControlHold(
 ): (...args: readonly unknown[]) => Promise<unknown> {
   return async (...args) => {
     const view = await control(...args)
-    const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
+    const { fsSentinels, unlistedControlHolds } = nonAuthzMintLedgerOf(state)
+    const rec = fsSentinels.at(-1)
     const holdMs = state.asyncFsControlHoldMs
-    if (holdMs > 0 && rec !== undefined && args[0] !== 'variant')
-      await gate(signal => pollFsSentinel(state, rec, { kind: 'control_hold', holdMs }, signal))
+    if (holdMs > 0 && rec !== undefined && args[0] !== 'variant') {
+      const mode = { kind: 'control_hold', holdMs } as const
+      const held = await gate(signal => pollFsSentinel(state, rec, mode, signal))
+      if (isErr(held)) unlistedControlHolds.push(held.error)
+      unwrapOrThrow(held, fsNotListedMisuse)
+    }
     return view
   }
 }

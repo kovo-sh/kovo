@@ -35,6 +35,7 @@ import { fastTestsReachedVerdict } from '../scripts/lib/ci-heal-sweep-settle.mts
 import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
 import { formatTimingsSeed, TIMINGS_SEED_REL } from '../scripts/lib/fast-test-timings-refresh.mts'
 import { fakeGh } from './helpers/fake-gh.ts'
+import { PRIVATE_SOURCES } from './helpers/private-sources.ts'
 import { COPYABLE, copyPrepared, gitScript } from './helpers/git-script.ts'
 
 type Write = (text: string) => void
@@ -176,6 +177,7 @@ function sandbox(
     KOVO_GH_BIN: gh.bin,
     KOVO_CI_HEAL_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
+    KOVO_PRIVATE_SOURCES: PRIVATE_SOURCES, // a heal that pushes checks for private content first
     KOVO_DATA_DIR: join(dir, 'data'),
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
     // No operator git identity, and none guessed from the hostname: every commit must bring its own.

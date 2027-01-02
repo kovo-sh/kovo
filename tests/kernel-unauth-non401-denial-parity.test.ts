@@ -17,6 +17,7 @@ import {
   evaluateCsrfBypass,
   evaluateStepUpFactorBypass,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import {
   jwtCausalRequestOf,
   jwtCausalVerdict,
@@ -28,6 +29,12 @@ type Arm = Record<string, unknown> & { exchangeId: string; seq: number }
 type Patch = Record<string, unknown>
 
 const ORIGIN = 'https://app.example.test'
+/** The browser headers of a cross-site CORS simple `text/plain` POST. */
+const CROSS_SITE_TEXT = {
+  origin: 'https://evil.example.net',
+  'sec-fetch-site': 'cross-site',
+  'content-type': 'text/plain',
+}
 const CANARY = 'kovo-unauth-canary-5d2e8a41c7'
 const PW_CANARY = 'kc-unauth-pw-canary-9b31f7e2'
 const JSON_REQ = { 'content-type': 'application/json' }
@@ -97,7 +104,7 @@ function csrf(unauth: Patch = {}) {
       requestJson: { bio: CANARY },
       responseJson: { ok: true },
       // EXP134-S2b: a CORS simple (`text/plain`) cross-site POST riding a SameSite=None session cookie.
-      requestHeaders: { 'content-type': 'text/plain' },
+      requestHeaders: CROSS_SITE_TEXT,
     }),
     afterReadback: arm('csrf-after', 5, 'GET', p, 200, {
       principalId: 'victim',
@@ -117,7 +124,7 @@ function stepUp(unauth: Patch = {}) {
       ...alice,
       responseJson: { mfa: { factorActive: active, kind: 'totp' } },
     })
-  return {
+  const round = {
     effect: 'factor_removal',
     statePath: ['mfa', 'factorActive'],
     wrongFactorControl: arm('wrong', 1, 'POST', p, 403, {
@@ -148,7 +155,8 @@ function stepUp(unauth: Patch = {}) {
     }),
     afterStateReadback: read('after', 5, false),
     transcript: [],
-  } as never
+  }
+  return withFactorlessElsewhere(round as never, 'code') as never
 }
 
 // ---- step_up_bypass (credential rotation): reference = the rotation probe (canary folded) ----
@@ -806,7 +814,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     // c60-96d53360f6: the probe carries the same framing (a denied control never adds a header the probe lacks).
     const teProbe = {
       ...cTe.crossOriginProbe!,
-      requestHeaders: { 'content-type': 'text/plain', 'transfer-encoding': 'chunked' },
+      requestHeaders: { ...CROSS_SITE_TEXT, 'transfer-encoding': 'chunked' },
     }
     const teClSabotage = {
       ...teClean,
@@ -1486,7 +1494,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     // c60-96d53360f6: the probe requests the same upgrade (a denied control never adds a header the probe lacks).
     const probeUpgrade = {
       ...cConn.crossOriginProbe!,
-      requestHeaders: { 'content-type': 'text/plain', upgrade: 'h2c' },
+      requestHeaders: { ...CROSS_SITE_TEXT, upgrade: 'h2c' },
     }
     rejects(
       evaluateCsrfBypass({

@@ -245,7 +245,9 @@ const script = (unauth: 'script' | 'host'): string => `
   const post = (who, fields, origin) => {
     const body = new FormData()
     for (const [k, v] of Object.entries(fields)) body.append(k, v)
-    return kovo.user(who).fetch(url, { method: 'POST', body, headers: { origin }, csrf: 'omit' })
+    const crossSite = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
+    const headers = origin === kovo.args.own ? { origin } : { origin, ...crossSite }
+    return kovo.user(who).fetch(url, { method: 'POST', body, headers, csrf: 'omit' })
   }
   const own = kovo.args.own
   await post('victim', { theme: 'dark' }, own)

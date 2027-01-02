@@ -4,6 +4,7 @@
  */
 import type { ProveStatementJournalPort } from './prove-statement-probe.ts'
 import type { PersonaPlantedRow } from '../../../domain.ts'
+import type { AccountStanding } from '../../runtime/lab/account-standing.ts'
 import type { PersonaCustodyPolicy, PersonaPrivilege } from '../../../domain/persona.ts'
 import type {
   ProofScriptOutcome,
@@ -169,6 +170,7 @@ export interface CodingProveHostOptions {
   ) => Promise<RuntimeHttpResponse>
   /** Configured run personas; any other persona (except unauthenticated aliases) is refused. */
   readonly personas: readonly CodingProvePersonaInfo[]
+  readonly accountStanding: AccountStanding
   /** Fact-log custody terminal settlement reads (`unbound` => terminal rounds settle `fact_log_unbound`). */
   readonly evidence: ProveEvidenceBinding
   /** The run's live role-denial ledger (`unavailable` => RBAC rounds settle on declared premises only). */
@@ -269,6 +271,8 @@ export interface ProveHostCore {
   readonly declaredRoutes: ProveDeclaredRoutesPort
   readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
+  /** Who belongs to which organisation since the set-up. It may only refuse a claim; `incomplete` changes nothing. */
+  readonly accountStanding: AccountStanding
   /**
    * Host-signed-in personas (`user.loginAs`) and their broker jars: `sendFn` routes them on every host path
    * (script sends and settlement replays alike). Entries are dropped at round end, so bounded by live rounds.
@@ -364,6 +368,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
       redeemedTokens: opts.redeemedTokens,
     },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),
+    accountStanding: opts.accountStanding,
     hostPersonaSessions,
     evidence: opts.evidence,
     roleWitnesses: opts.getRoleDenialWitnesses,

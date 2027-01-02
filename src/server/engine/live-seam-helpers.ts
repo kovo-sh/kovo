@@ -287,12 +287,13 @@ export function seedV9BreakerFromTransportDeadOrigins(breaker: OriginBudgetBreak
   const approved = new Set(approvedOrigins.map(normalizeBreakerOrigin))
   for (const d of dead) {
     const key = normalizeBreakerOrigin(d.origin)
-    if (!transportDeadInheritsTimeouts(d.cause) || !approved.has(key) || breaker.check(key).quarantined) continue
-    let rec: ReturnType<OriginBudgetBreaker['recordTimeout']> | undefined
-    for (let i = 0; i < breaker.maxConsecutiveTimeouts; i += 1) rec = breaker.recordTimeout(key, `inherited from ${d.source}: ${d.reason}`)
-    if (rec?.newlyQuarantined) emit(`Quarantined ${key} before the v9 sweep (${d.source}: ${d.reason.slice(0, 120)}); further probes fail fast.`,
-      { origin: key, consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts', source: d.source,
-        requestTimeoutMs: breaker.requestTimeoutMs })
+    if (!transportDeadInheritsTimeouts(d.cause) || !approved.has(key)) continue
+    // Phase-0's own timeouts count in this breaker: what is still missing to the limit is added, often nothing.
+    for (let i = 0; i < breaker.maxConsecutiveTimeouts && !breaker.check(key).quarantined; i += 1)
+      breaker.recordTimeout(key, `inherited from ${d.source}: ${d.reason}`)
+    const unsaid = breaker.takeUnsaid(key)
+    if (unsaid) emit(`Quarantined ${key} before the v9 sweep (${d.source}: ${d.reason.slice(0, 120)}); further probes fail fast.`,
+      { ...unsaid.detail, source: d.source })
   }
 }
 
@@ -412,14 +413,21 @@ export function createV9CoverageLedger(
   }
 }
 
-/** Persist one threat-model entry per approved origin (the Report's Threat Model section). */
+/**
+ * Persist one threat-model entry per approved origin (the Report's Threat Model section). A host is critical when the run
+ * stored a confirmed finding on it, in this session or an earlier one.
+ */
 export function persistV9ThreatModel(
-  storage: Store, run: Run, approvedOrigins: readonly string[], confirmedOrigins: ReadonlySet<string>,
+  storage: Store, run: Run, approvedOrigins: readonly string[],
 ): number {
+  const proved = storage.queryFindings(run.id, { verificationClass: 'runtime_confirmed', limit: Number.MAX_SAFE_INTEGER })
+  const confirmedOrigins = new Set(proved.filter(f => f.status === 'confirmed').map(f => f.origin.toLowerCase()))
   const canonical = new Map(approvedOrigins.map(o => [o.toLowerCase(), o] as const))
   const entries = [...canonical].map(([key, origin]) => ({
     origin, riskTier: confirmedOrigins.has(key) ? 'critical' as const : 'low' as const, surfaceTags: [],
-    rationale: 'Approved origin; no crown-jewel asset was triaged here by Option 7 v9.',
+    rationale: confirmedOrigins.has(key)
+      ? 'The scan confirmed a finding on this host.'
+      : 'Approved origin; no crown-jewel asset was triaged here by Option 7 v9.',
   })).sort((a, b) => a.origin.localeCompare(b.origin))
   if (entries.length === 0) return 0
   storage.saveThreatModel(storage.run(run.id), entries, `Option 7 v9 recorded ${entries.length} approved origin(s).`)

@@ -55,7 +55,7 @@ export function ActivityView() {
     seenRunRef.current = detail.run.id
     seenMax.current = null
   }
-  if (seenMax.current == null && eventsReady) seenMax.current = events.length ? events[events.length - 1].id : 0
+  if (seenMax.current == null && eventsReady) seenMax.current = events.at(-1)?.id ?? 0
   const fresh = seenMax.current ?? Infinity
 
   const counts = useMemo(() => {
@@ -69,12 +69,9 @@ export function ActivityView() {
       ? [k, l, counts[k] ?? 0, runCounts.events]
       : [k, l, counts[k] ?? 0]) as [Fam, string, number, number?]), [counts, tab, hasOlderEvents, runCounts.events])
   const items = useMemo(() => {
-    const out: RunEvent[] = []
-    for (let i = events.length - 1; i >= 0; i--) {
-      const e = events[i]
-      if ((tab === 'all' || actFam(e.kind) === tab) && matchQ(q, e.kind + ' ' + fmtEventKind(e.kind) + ' ' + e.message)) out.push(e)
-    }
-    return out
+    return events
+      .filter(e => (tab === 'all' || actFam(e.kind) === tab) && matchQ(q, e.kind + ' ' + fmtEventKind(e.kind) + ' ' + e.message))
+      .reverse()
   }, [events, tab, q])
   const ids = useMemo(() => items.map(e => String(e.id)), [items])
   const { index } = useListNav({ ids, kind: 'event' })

@@ -29,6 +29,7 @@ import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
+import { answering } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -197,7 +198,7 @@ async function phase0Then(t: TestContext, phase0Path: '/api/me' | '/api/export')
   const afterBackfill = ledger.sameOriginExchanges(origin).kind
   const pairsRecorded = ledger.pairsRecorded
 
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const create = async (persona: string, path: string): Promise<RecordedProveExchange> => {
     const res = await transport({
       round: { kind: 'no_round', reason: 'test' },

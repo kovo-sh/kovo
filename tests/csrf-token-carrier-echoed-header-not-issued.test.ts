@@ -138,7 +138,10 @@ const script = (token: string, probeFields: string): string => `
   await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, {
     method: 'POST', json: { name: 'anon-name-1', locale: 'locale-fr-52', ...(${probeFields}) }, csrf: 'omit',
   }))
-  const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
+  const headers = {
+    origin: 'https://fixture-e.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    'content-type': 'text/plain',
+  }
   await kovo.probe(
     () => kovo.user('victim').fetch(url, {
       method: 'POST', headers, body: JSON.stringify({ name: c, locale: 'locale-fr-52', ...(${probeFields}) }), csrf: 'omit',

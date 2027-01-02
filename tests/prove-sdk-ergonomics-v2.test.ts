@@ -80,14 +80,17 @@ const misuse =
     err.message.includes(needle)
 
 describe('uniform HTTP verb call forms', () => {
-  test('(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
+  test('(persona, url, opts) / (persona, { url, ... }) normalize identically; the one-object shape is refused', () => {
     const calls: unknown[][] = [
       ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
       ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
-      [{ method: 'POST', persona: 'alice', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
     ]
     const normalized = calls.map(a => normalizeProveHttpCall(...a))
-    assert.equal(normalized.length, 3)
+    assert.equal(normalized.length, 2)
+    assert.throws(
+      () => normalizeProveHttpCall({ persona: 'alice', url: '/api/x' }),
+      misuse('expected (persona, url, options?) or (persona, req)'),
+    )
     for (const n of normalized) assert.deepEqual(n, normalized[0])
     assert.equal(normalized[0]!.req.method, 'POST')
     assert.equal(normalized[0]!.req.csrf, 'omit')
@@ -97,7 +100,6 @@ describe('uniform HTTP verb call forms', () => {
     for (const call of [
       ['alice', '/api/x', { role: 'probe' }],
       ['alice', { url: '/api/x', role: 'control' }],
-      [{ persona: 'alice', url: '/api/x', role: 'afterRead' }],
     ] as unknown[][])
       assert.throws(
         () => normalizeProveHttpCall(...call),
@@ -110,29 +112,24 @@ describe('uniform HTTP verb call forms', () => {
   })
 })
 
-describe('kovo.ws call forms', () => {
-  test('(persona, url, opts) normalizes like (persona, { url, ...opts }) and ({ persona, url, ...opts })', () => {
-    const opts = { protocol: 'graphql-transport-ws', timeoutMs: 500 }
-    const a = normalizeProveWsCall('alice', '/ws', opts)
-    assert.deepEqual(a, normalizeProveWsCall('alice', { url: '/ws', ...opts }))
-    assert.deepEqual(a, normalizeProveWsCall({ persona: 'alice', url: '/ws', ...opts }))
-    assert.equal(a.url, '/ws')
-    assert.equal(a.persona, 'alice')
-  })
-
-  test('the 3-arg form fails closed on conflicts, a non-object 3rd argument and a 4th argument', () => {
+describe('kovo.ws call form', () => {
+  test('(user, req) is the one shape: every retired or malformed shape fails closed', () => {
+    const req = { url: '/ws', protocol: 'graphql-transport-ws', timeoutMs: 500 }
+    assert.deepEqual(normalizeProveWsCall('alice', req), { ...req, persona: 'alice' })
+    const { url, ...opts } = req
+    for (const call of [
+      ['alice', url],
+      ['alice', url, opts],
+      [{ persona: 'alice', ...req }],
+      ['alice', req, {}],
+    ] as unknown[][])
+      assert.throws(() => normalizeProveWsCall(...call), misuse('expected (user, { url, ... })'))
     assert.throws(
-      () => normalizeProveWsCall('alice', '/ws', { url: '/other' }),
-      misuse('url given twice'),
+      () => normalizeProveWsCall('alice', { ...req, persona: 'bob' }),
+      misuse('the user is the 1st argument'),
     )
     assert.throws(
-      () => normalizeProveWsCall('alice', '/ws', { persona: 'bob' }),
-      misuse('persona given twice'),
-    )
-    assert.throws(() => normalizeProveWsCall('alice', '/ws', 'x'), misuse('3 arguments must be'))
-    assert.throws(() => normalizeProveWsCall('alice', '/ws', {}, {}), misuse('at most 3 arguments'))
-    assert.throws(
-      () => normalizeProveWsCall('alice', '/ws', { bogus: 1 }),
+      () => normalizeProveWsCall('alice', { ...req, bogus: 1 }),
       misuse('unknown option key(s): bogus'),
     )
   })

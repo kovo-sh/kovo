@@ -228,6 +228,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest, s
     const ports = proveHostTestPorts()
     const host = createCodingProveHost({
       runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
+      accountStanding: { kind: 'incomplete', why: 'no_set_up_record' },
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
       runtime: liveHostRuntime,
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },

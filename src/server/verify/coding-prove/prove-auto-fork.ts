@@ -36,6 +36,7 @@
  * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
+import { err, ok, type Err, type Result } from '../../core/fx/result.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -47,7 +48,7 @@ import {
   topologyUnattested,
   unforkableWitnessOf,
 } from './prove-fork-checkout.ts'
-import type { ForkCheckout } from './prove-fork-checkout.ts'
+import type { CheckoutFailure, ForkCheckout } from './prove-fork-checkout.ts'
 import { peerAttestationAdmits } from './oob/custody-snapshot.ts'
 import { creditsForkCallbacks, roundTargetScopeOf } from './oob/fork-target-scope.ts'
 import { carriedMints } from './oob/trigger-lineage.ts'
@@ -71,13 +72,25 @@ export const KOVO_FORK_USAGE =
 const PROVE_FORK_USAGE =
   'user.fetch(...) in a proof round on a forkable lab dials one disposable fork of the booted target'
 
-export const FORK_OFF_TARGET_HOP =
+const ROUND_FORK_USAGE =
+  'user.fetch(url, init) in a round on a forkable lab dials one disposable fork of the booted target'
+
+const FORK_OFF_TARGET_HOP =
   'fork_scope_unsupported — a fork universe serves only the canonical target origin: no hop to another origin inside it'
 const LIVE_SENSOR_HOP =
   'fork_scope_unsupported — only the live target feeds the sensor that witnesses this round'
 const FORK_AFTER_FIRST_HOP =
   'fork_scope_unsupported — enter the fork before the round sends its first request'
 const FORK_RELEASED = 'fork_unavailable — the round already released its fork universe'
+const EXPLORE_FORK_RELEASED =
+  'fork_unavailable — the explore round already released its fork universe'
+const FORKED_ROUND_LIVE_HOP =
+  'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
+const ROUND_FORK_SPLIT =
+  "fork_scope_unsupported — this round's user.fetch hops run on its disposable fork, which this call never " +
+  'reaches; make it in a separate round that sends no user.fetch before it'
+const SCOPE_FORK_SPLIT =
+  'fork_scope_unsupported — no fork of this target carries it (a fork serves the target origin alone)'
 
 const RACE_ON_LIVE =
   'fork_unavailable — this round runs on the live target, but the target can be forked: race twins run only on ' +
@@ -89,6 +102,53 @@ export const forkMisuse = (
   usage: string,
   code: ProveSandboxMisuseCode = 'sandbox_api_misuse',
 ): ProveSandboxApiMisuseError => new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
+
+/** Why a hop or page has no dial. It never means "use the original target": that is a dial of its own. */
+export type CopyDialRefusal =
+  /** No copy could be started: the lab refused, its launch broke, or the run was stopped first. */
+  | { readonly kind: 'no_copy'; readonly failure: CheckoutFailure }
+  /** The round is over and gave its copy back: a call it left running came too late. */
+  | { readonly kind: 'copy_given_back'; readonly round: 'proof' | 'explore' }
+  /** The script minted, on a copy, what only a sensor of the original target can see. */
+  | { readonly kind: 'live_sensor' }
+  /** A race on the original target, which can be copied: each of its twins needs a copy of its own. */
+  | { readonly kind: 'race_needs_copies' }
+  /** A copy serves the target's own address alone. */
+  | { readonly kind: 'other_address' }
+  /** The round ran on a copy it has left: nothing of it may reach the original target now. */
+  | { readonly kind: 'copy_left' }
+  /** `entry` needs the original target, and the round, or a fork scope of it, is on a copy. */
+  | { readonly kind: 'round_on_copy' | 'scope_on_copy'; readonly entry: string }
+
+/** A {@link CopyDialRefusal} as a proof script's own call rejects with it. */
+export function copyDialError(refusal: CopyDialRefusal): ProveSandboxApiMisuseError {
+  const unsupported = (entry: string, problem: string, usage: string) =>
+    forkMisuse(entry, problem, usage, 'fork_scope_unsupported')
+  switch (refusal.kind) {
+    case 'no_copy': {
+      const why = checkoutFailureText(refusal.failure)
+      return unavailable('user.fetch', `fork_unavailable — ${why}`, PROVE_FORK_USAGE)
+    }
+    case 'copy_given_back':
+      return refusal.round === 'proof'
+        ? unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
+        : unavailable('user.fetch', EXPLORE_FORK_RELEASED, ROUND_FORK_USAGE)
+    case 'live_sensor':
+      return unsupported('user.fetch', LIVE_SENSOR_HOP, PROVE_FORK_USAGE)
+    case 'race_needs_copies':
+      return unavailable('kovo.probe', RACE_ON_LIVE, KOVO_FORK_USAGE)
+    case 'other_address':
+      return unsupported('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE)
+    case 'copy_left':
+      return unsupported('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE)
+    case 'round_on_copy':
+      return unsupported(refusal.entry, ROUND_FORK_SPLIT, ROUND_FORK_USAGE)
+    case 'scope_on_copy':
+      return unsupported(refusal.entry, SCOPE_FORK_SPLIT, KOVO_FORK_USAGE)
+    default:
+      return assertNever(refusal, 'CopyDialRefusal')
+  }
+}
 
 type AutoForkCore = Pick<
   ProveHostCore,
@@ -195,9 +255,9 @@ function hostForked(ledger: RoundForkLedger): boolean {
   )
 }
 
-function refuseOffTarget(ledger: RoundForkLedger): never {
+function refuseOffTarget(ledger: RoundForkLedger): Err<CopyDialRefusal> {
   ledger.send(On.LiveRefused())
-  throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  return err({ kind: 'other_address' })
 }
 
 /** Refuse a hop whose witness an auto-forked round cannot read; the runner replays the round on the live target. */
@@ -205,10 +265,10 @@ function refuseLiveSensor(
   core: Pick<ProveHostCore, 'onCounter'>,
   ledger: RoundForkLedger,
   sensor: LiveSensor,
-): never {
+): Err<CopyDialRefusal> {
   ledger.send(On.LiveRefused())
   core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_sensor_refused.${sensor}`)
-  throw forkMisuse('user.fetch', LIVE_SENSOR_HOP, PROVE_FORK_USAGE, 'fork_scope_unsupported')
+  return err({ kind: 'live_sensor' })
 }
 
 /**
@@ -284,19 +344,22 @@ export function installProveFork(
 }
 
 /** The fork dial the round is already committed to, if any (`null`: `roundHopDialOf` decides). */
-function committedDialOf(ledger: RoundForkLedger, onTarget: boolean): ForkHopDial | null {
+function committedDialOf(
+  ledger: RoundForkLedger,
+  onTarget: boolean,
+): Result<ForkHopDial | null, CopyDialRefusal> {
   const { universe } = ledger
   switch (universe.kind) {
     case 'prove_auto_fork':
     case 'fork_settling':
-      return onTarget ? universe.dial : refuseOffTarget(ledger)
+      return onTarget ? ok(universe.dial) : refuseOffTarget(ledger)
     case 'uncommitted':
     case 'live':
     case 'fork_scope':
     case 'twins_live':
     case 'explore_fork':
     case 'fork_spent':
-      return null
+      return ok(null)
     default:
       return assertNever(universe, 'RoundUniverseState')
   }
@@ -305,33 +368,34 @@ function committedDialOf(ledger: RoundForkLedger, onTarget: boolean): ForkHopDia
 /**
  * The fork dial of a proof-round hop to `origin`, checking the round's fork out on its first canonical-origin hop
  * (module doc). `null`: the round has no auto-fork for this hop, so `roundHopDialOf` resolves it off the ledger.
+ * A round that should have a copy and gets none is a {@link CopyDialRefusal}, never `null`.
  */
 export async function proveAutoForkDialOf(
   core: AutoForkCore & LiveSensorCore & Pick<ProveHostCore, 'allowedOrigins'>,
   state: AutoForkRound & LiveSensorRound & Pick<RoundState, 'exchanges' | 'earlierRounds'>,
   origin: string,
-): Promise<ForkHopDial | null> {
+): Promise<Result<ForkHopDial | null, CopyDialRefusal>> {
   const ledger = state.fork
   const onTarget = origin === new URL(core.targetOrigin).origin
   if (hostForked(ledger)) {
     const sensor = await forkedSensorOf(core, state)
-    if (sensor !== null) refuseLiveSensor(core, ledger, sensor)
+    if (sensor !== null) return refuseLiveSensor(core, ledger, sensor)
   }
   if (onTarget && ledger.raceTwins.kind === 'off_target') {
     core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
     // Only the second origin kept this round live: twins on forks can race the target, unless a live sensor must see it.
     if (liveSensorOf(core, state) === null && reachedSecondOrigin(core, state))
       ledger.raceTwins.replayable = true
-    throw forkMisuse('kovo.probe', RACE_ON_LIVE, KOVO_FORK_USAGE, 'fork_unavailable')
+    return err({ kind: 'race_needs_copies' })
   }
   if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)
   const { plan } = ledger.universe
   switch (plan.kind) {
     case 'shared_recon_readonly':
       await attestUnforkable(core, state)
-      return null
+      return ok(null)
     case 'fork_released':
-      throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
+      return err({ kind: 'copy_given_back', round: 'proof' })
     case 'fork_on_first_hop':
     case 'fork_checkout':
       break
@@ -345,9 +409,9 @@ export async function proveAutoForkDialOf(
     if (sensor !== null) core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_sensor.${sensor}`)
     if (!onTarget || listedLive || sensor !== null) {
       pinCanonicalRound(ledger)
-      return null
+      return ok(null)
     }
-  } else if (!onTarget) refuseOffTarget(ledger)
+  } else if (!onTarget) return refuseOffTarget(ledger)
   const out = await roundCheckout(core, state)
   const failsClosed =
     out.kind !== 'forked' &&
@@ -359,20 +423,21 @@ export async function proveAutoForkDialOf(
   // Re-read: a concurrent hop or `kovo.fork` entry may have committed the round, or its end released it, meanwhile.
   const now: RoundForkLedger = state.fork
   if (now.universe.plan.kind === 'fork_released')
-    throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
+    return err({ kind: 'copy_given_back', round: 'proof' })
   if (now.universe.kind !== 'uncommitted') return committedDialOf(now, onTarget)
-  if (out.kind === 'forked') return installProveFork(core, state, out, 'auto')
+  if (out.kind === 'forked') return ok(installProveFork(core, state, out, 'auto'))
   core.onCounter?.(`${FORK_COUNTER}.unavailable`)
-  const why = checkoutFailureText(out.failure)
-  if (failsClosed) throw unavailable('user.fetch', `fork_unavailable — ${why}`, PROVE_FORK_USAGE)
+  if (failsClosed) return err({ kind: 'no_copy', failure: out.failure })
   if (now.universe.plan.kind === 'fork_checkout') {
     // Concurrent first hops share one checkout: the hop that pins the round names the (redacted) cause once.
     core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_fallback`)
     if (out.kind === 'failed')
-      console.warn(`[coding-prove] proof round runs live, no fork was ever proven: ${why}`)
+      console.warn(
+        `[coding-prove] proof round runs live, no fork was ever proven: ${checkoutFailureText(out.failure)}`,
+      )
     pinCanonicalRound(now, out.kind === 'unforkable' ? out.witness : null)
   }
-  return null
+  return ok(null)
 }
 
 /**

@@ -35,6 +35,7 @@ import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { ok as served } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -117,7 +118,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
       event: () => {},
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
     },
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
+    v9Transport: async () => served({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
     allowedOrigins: [ORIGIN],
     v9RepoDir: SOURCE_REPO_DIR,
     browser: null,
@@ -157,7 +158,10 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
       const { brokerReq } = toBrokerRequest(egress, req, () => {})
       sentReqs.push(brokerReq)
       const res = await broker.executeHttp(brokerReq, grant, AbortSignal.timeout(4_000))
-      return { status: res.status, exchangeId: `ex-${sentReqs.length}`, headers: {}, bodyText: '' }
+      return served({
+        ...{ status: res.status, exchangeId: `ex-${sentReqs.length}` },
+        ...{ headers: {}, bodyText: '' },
+      })
     },
     v9ProveRoundBroker: { workerId: ASSIGNMENT, broker },
   })

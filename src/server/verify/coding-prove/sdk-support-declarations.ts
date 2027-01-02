@@ -40,12 +40,10 @@ interface KovoHttpOptions {
   /** Url-encoded (a FormData File entry throws: use \`body\`); a \`null\` / \`undefined\` field is omitted. */
   form?: Record<string, string | number | boolean | readonly (string | number | boolean)[] | null | undefined> | URLSearchParams | FormData | null
   bodyBase64?: string
-  /** Each part: text (\`value\`, or \`content\`) or canonical base64 bytes (\`base64\`, or \`contentBase64\`). */
+  /** Each part: text (\`value\`) or canonical base64 bytes (\`base64\`). */
   multipart?: ReadonlyArray<{
-    name: string; value?: string; content?: string; base64?: string; contentBase64?: string; filename?: string; contentType?: string
+    name: string; value?: string; base64?: string; filename?: string; contentType?: string
   }>
-  /** Do not send the target Origin header. */
-  skipOrigin?: boolean
   /**
    * Host anti-forgery binding. Default \`'auto'\`: on a mutation the host binds the persona jar's CSRF token (header
    * and/or form / JSON / multipart field) plus same-origin Origin / Referer, so a script that writes no token may still
@@ -128,7 +126,7 @@ type KovoPasskeyAssertion = KovoPasskeyCredential<{
 /** The closed \`kovo.users\` slot names \`kovo.user\` also takes. */
 type KovoUserSlot = 'owner' | 'outsider' | 'peer' | 'admin' | 'anon'
 interface KovoPersona {
-  readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
+  readonly id: KovoPersonaId; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
   /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
   readonly rank: number | null
   /** Operator role label / notes (host-redacted, informational, never a rank); \`null\` when undeclared. */
@@ -150,7 +148,10 @@ interface KovoFetchPageBundlesResult {
   readonly bundles: ReadonlyArray<{ url: string; status: number; bytes: number; bodyTruncated: boolean }>
   readonly matches: ReadonlyArray<{ url: string; index: number; snippet: string; bodyTruncated: boolean }>
   readonly omittedMatches: number
-  readonly [key: string]: unknown
+  /** Fetched assets cut at the broker's response-size cap: a match past the cut is not seen. */
+  readonly truncatedBundles: readonly string[]
+  /** Archived page / asset bodies under \`/kovo-shared/bundles/\`; empty in a proof round. */
+  readonly bundleFiles: ReadonlyArray<{ url: string; path: string; bytes: number; bodyTruncated: boolean }>
 }
 
 /** Exactly \`{ binaryBase64 }\` = one binary (opcode 0x2) frame of the decoded bytes; any other value is a text frame. */
@@ -161,7 +162,7 @@ interface KovoWsRequest {
   /** Cross-site upgrade \`Origin\`: only a \`kovo.mint('corsCanaryOrigin')\` value (else refused). Default: target origin. */
   origin?: string
   /** Connect query params, URL-encoded onto the same-origin upgrade URL (mint handles resolved). */
-  query?: Record<string, string>
+  query?: Record<string, string | number | boolean>
   initMessage?: KovoWsMessage; subscribeMessage?: KovoWsMessage; messages?: KovoWsMessage[]
   /** Stop a GraphQL-over-WS subscription after its first \`next\`. */
   untilFirstNext?: boolean
@@ -184,11 +185,7 @@ interface KovoWsOutcome {
   readonly exchangeId: string
 }
 
-interface KovoWs {
-  (persona: KovoPersonaId, urlOrReq: string | KovoWsRequest): Promise<KovoWsOutcome>
-  (persona: KovoPersonaId, url: string, opts: Omit<KovoWsRequest, 'url'>): Promise<KovoWsOutcome>
-  (req: KovoWsRequest & { persona?: KovoPersonaId }): Promise<KovoWsOutcome>
-}
+type KovoWs = (user: KovoUser | KovoPersonaId | KovoUserSlot, req: KovoWsRequest) => Promise<KovoWsOutcome>
 
 /** Explore: persistent across explore rounds; --prove: a round-local view of the frozen explore snapshot. */
 interface KovoState {

@@ -10,6 +10,7 @@
  *   - the Fetch fields in {@link BENIGN_INIT_FIELDS} are accepted at the values a brokered send already honors (the
  *     jar always sends its cookies, no HTTP cache, no CORS mode, one `Referer` framing) and dropped; any other value fails closed
  *     (`credentials: 'omit'` would not be honored: send as `kovo.users.anon`), as does every other key (`signal`);
+ *   - a key set to `undefined` is absent, as in any Web IDL dictionary;
  *   - `role` fails closed: slot attribution is `kovo.diff` / `kovo.bind`, never a silent settlement tag;
  *   - a `ReadableStream` body fails with the Fetch `TypeError` (proof requests do not stream).
  * Normalizing is idempotent, so `user.fetch` runs it at the call (a misuse throws synchronously) and `kovo.http` again
@@ -19,14 +20,15 @@ import { isRealmBodyStream } from './prove-realm-fetch-web.ts'
 import { isPrimitive, ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 
 const KOVO_HTTP_REQ_FIELDS =
-  'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
+  'method?, headers?: { name: value } | [[name, value], ...] | Headers, query?, cookies?, ' +
+  'body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "skipOrigin?, csrf?: 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
+  "csrf?: 'auto' | 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
 
 /** The one signature line every refused `user.fetch` init is answered with. */
 export const KOVO_HTTP_USAGE =
   `user.fetch(url: string | URL, { ${KOVO_HTTP_REQ_FIELDS} }); ` +
-  'user = kovo.user(id) or a kovo.users member'
+  'user = kovo.user(id) or a kovo.users member; mark control / probe arms with kovo.control / kovo.probe'
 
 const REDIRECT_MODES = { manual: true, error: true, follow: true } as const
 /** Fetch `RequestRedirect`. */
@@ -53,6 +55,26 @@ const REFERRER_POLICIES = [
   'unsafe-url',
 ] as const satisfies readonly ReferrerPolicy[]
 
+/** Fetch `RequestMode`, every value (a brokered send has no CORS filter). */
+const REQUEST_MODES = [
+  'cors',
+  'no-cors',
+  'same-origin',
+  'navigate',
+] as const satisfies readonly RequestMode[]
+
+/** Fetch `RequestCache`, every value (a brokered send has no HTTP cache). */
+const REQUEST_CACHES = [
+  'default',
+  'no-store',
+  'reload',
+  'no-cache',
+  'force-cache',
+  'only-if-cached',
+] as const satisfies readonly RequestCache[]
+
+const quoted = (values: readonly string[]): string => values.map(v => `'${v}'`).join(', ')
+
 interface BenignInitField {
   readonly accepts: (v: unknown) => boolean
   readonly problem: string
@@ -72,11 +94,13 @@ const BENIGN_INIT_FIELDS: Readonly<
       'for a request without this session use kovo.users.anon.fetch(url, init)',
   },
   cache: {
-    accepts: oneOf('default', 'no-store', 'reload', 'no-cache', 'force-cache'),
-    problem:
-      "cache must be 'default', 'no-store', 'reload', 'no-cache' or 'force-cache' (every send reaches the target)",
+    accepts: oneOf(...REQUEST_CACHES),
+    problem: `cache must be one of ${quoted(REQUEST_CACHES)} (every send reaches the target)`,
   },
-  mode: { accepts: oneOf('cors'), problem: "mode must be 'cors' (every response is readable)" },
+  mode: {
+    accepts: oneOf(...REQUEST_MODES),
+    problem: `mode must be one of ${quoted(REQUEST_MODES)} (every response is readable)`,
+  },
   keepalive: { accepts: v => typeof v === 'boolean', problem: 'keepalive must be a boolean' },
   priority: {
     accepts: oneOf('high', 'low', 'auto'),
@@ -85,7 +109,7 @@ const BENIGN_INIT_FIELDS: Readonly<
   referrerPolicy: {
     accepts: oneOf(...REFERRER_POLICIES),
     problem:
-      `referrerPolicy must be one of ${REFERRER_POLICIES.map(p => `'${p}'`).join(', ')} ` +
+      `referrerPolicy must be one of ${quoted(REFERRER_POLICIES)} ` +
       '(the host frames Referer the same way for every policy; set it in headers to send your own)',
   },
 }
@@ -102,7 +126,6 @@ const KOVO_HTTP_OPTIONS = {
   form: true,
   bodyBase64: true,
   multipart: true,
-  skipOrigin: true,
   csrf: true,
   raw429: true,
   redirect: true,
@@ -159,11 +182,11 @@ export function normalizeFetchInit(
   init: Readonly<Record<string, unknown>>,
   misuse: (why: string) => ProveSandboxApiMisuseError,
 ): NormalizedFetchInit {
-  const { redirect = 'manual', headers, ...others } = init
-  const rest: Record<string, unknown> = others
+  const given = Object.fromEntries(Object.entries(init).filter(([, v]) => v !== undefined))
+  const { redirect = 'manual', headers, ...rest } = given
   for (const [key, field] of Object.entries(BENIGN_INIT_FIELDS)) {
     if (!Object.hasOwn(rest, key)) continue
-    if (rest[key] !== undefined && !field.accepts(rest[key])) throw misuse(field.problem)
+    if (!field.accepts(rest[key])) throw misuse(field.problem)
     delete rest[key]
   }
   if (Object.hasOwn(rest, 'role'))

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { PollClock } from '../src/server/core/async/poll-until.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import {
@@ -24,7 +25,10 @@ import {
   type FsSnapshotPollMode,
   pollFsSentinel,
 } from '../src/server/verify/coding-prove/prove-fs-snapshot-poll.ts'
-import type { FsSentinelRecord } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
+import {
+  fsNotListedMisuse,
+  type FsSentinelRecord,
+} from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   newRoundExecLedgers,
@@ -67,7 +71,8 @@ describe('pollFsSentinel on a fake clock', () => {
       snapshots: [],
     }
     const state = { ...newRoundExecLedgers(), seq: 0, mints: new Map() } as unknown as RoundState
-    const out = await pollFsSentinel(state, rec, mode, new AbortController().signal, clock)
+    const polled = await pollFsSentinel(state, rec, mode, new AbortController().signal, clock)
+    const out = unwrapOrThrow(polled, fsNotListedMisuse)
     return { ...out, listings: rec.snapshots.length }
   }
   const WAIT = { kind: 'probe_wait', phaseRemainingMs: 2 * PROVE_OOB_DRAIN_MS } as const
@@ -141,12 +146,14 @@ describe(
       target: Target,
       hostWrite: string,
       isFork: boolean,
+      onUpload: () => void = () => {},
     ) {
       const timers = new Set<NodeJS.Timeout>()
       /** The worker's write; a job outliving the round finds its drop dir removed. */
       const later = (ms: number, path: string, data: string) =>
         timers.add(setTimeout(() => existsSync(dirname(path)) && writeFileSync(path, data), ms))
       const srv = createServer((req, res) => {
+        onUpload()
         let body = ''
         req.on('data', (c: Buffer) => (body += c.toString('utf8')))
         req.on('end', () => {
@@ -181,12 +188,29 @@ describe(
       return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
     }
 
-    async function prove(target: Target, lab: 'forkable' | 'live_only', controlPauseMs = 0) {
+    /** A second approved origin, which no copy of the target serves. */
+    async function serveElsewhere(): Promise<string> {
+      const srv = createServer((_req, res) => void res.end('{}'))
+      await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+      disposers.push(() => {
+        srv.closeAllConnections()
+        return new Promise<void>(r => srv.close(() => r()))
+      })
+      // A cell takes the first of its sorted origins for the target: this name sorts after `127.0.0.1`.
+      return `http://localhost:${(srv.address() as AddressInfo).port}`
+    }
+
+    /** `breaks`: a target attested forkable whose checkouts fail. */
+    type Lab = 'forkable' | 'breaks' | 'live_only'
+    async function prove(target: Target, lab: Lab, controlPauseMs = 0, usesSecondOrigin = false) {
       const mount = mintLabFsSentinel({ baseDir: tmpdir() })
       disposers.push(() => removeLabFsSentinel(mount))
       let forks = 0
+      let uploads = 0
+      const second = usesSecondOrigin ? await serveElsewhere() : null
       const rt = await createSeamScanRuntime({
-        target: await serve(mount, target, join(mount.hostDir, 'write'), false),
+        target: await serve(mount, target, join(mount.hostDir, 'write'), false, () => uploads++),
+        siblingOrigins: second === null ? [] : [second],
         fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') },
         ...(lab === 'live_only'
           ? {}
@@ -196,6 +220,7 @@ describe(
                 port: {
                   forkability: forkableAtS0,
                   fork: async () => {
+                    if (lab === 'breaks') return { kind: 'unavailable', reason: 'not_started' }
                     const hostDir = join(mount.hostDir, `fork-${++forks}`)
                     mkdirSync(hostDir)
                     return {
@@ -220,6 +245,7 @@ describe(
         oracle: 'file_boundary',
         mode: 'out_of_root_write',
         script: `
+        ${second === null ? '' : `await kovo.users.anon.fetch('${second}/')`}
         const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
         const send = (dest, content) =>
           kovo.users.anon.fetch('/upload', { method: 'POST', json: { dest, content } })
@@ -232,7 +258,7 @@ describe(
       `,
       })
       const count = (name: string) => rt.counters()[`coding_prove.file_boundary.async_${name}`] ?? 0
-      return { out, count, forks: () => forks }
+      return { out, count, forks: () => forks, uploads: () => uploads }
     }
 
     test('TP twin: a late write confirms on a fork replay whose control was held as long', async () => {
@@ -272,6 +298,28 @@ describe(
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'no_out_of_root_write')
       assert.equal(count('probe_wait.window_elapsed'), 1)
+    })
+
+    test('no copy for the held replay: refused before its script sends anything, and the cause is named', async () => {
+      const { out, count, uploads } = await prove({ ...QUIET, variantLateMs: 600 }, 'breaks')
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'fs_async_control_watch_short')
+      assert.match(
+        JSON.stringify(out),
+        /on a fresh fork: user\.fetch: fork_unavailable — not_started/,
+      )
+      assert.deepEqual([count('control_hold.replay'), count('control_hold.no_fork')], [1, 1])
+      assert.equal(uploads(), 2, 'the first attempt alone reached the original target')
+    })
+
+    test('a held round tied to the original target says so, not that the target serves no copy', async () => {
+      const target = { ...QUIET, variantLateMs: 600 }
+      const { out, count, forks } = await prove(target, 'forkable', 0, true)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'fs_async_control_watch_short')
+      assert.deepEqual([forks(), count('control_hold.no_fork')], [1, 1])
+      assert.doesNotMatch(JSON.stringify(out), /the target serves no fork/)
+      assert.match(JSON.stringify(out), /this round must stay on the original target/)
     })
 
     test('a target that cannot fork is refused on a short control and confirms on a long one', async () => {

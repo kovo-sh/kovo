@@ -370,15 +370,11 @@ describe('fetch-shaped user.fetch', () => {
     assert.equal(new URL(q2!.url).search, '?w=9')
   })
 
-  it('normalizer: host URLSearchParams / Uint8Array carriers and the single-object form', () => {
+  it('normalizer: host URLSearchParams / Uint8Array carriers', () => {
     const form = normalizeProveHttpCall('alice', '/x', { body: new URLSearchParams({ a: '1' }) })
     assert.equal(form.req.body, 'a=1')
     assert.equal(form.req.headers?.['content-type'], 'application/x-www-form-urlencoded')
-    const bytes = normalizeProveHttpCall({
-      persona: 'alice',
-      url: '/x',
-      body: new Uint8Array([104, 105]),
-    })
+    const bytes = normalizeProveHttpCall('alice', { url: '/x', body: new Uint8Array([104, 105]) })
     assert.equal(bytes.req.bodyBase64, Buffer.from('hi').toString('base64'))
     assert.equal(bytes.req.headers?.['content-type'], 'application/octet-stream')
     const twoArg = normalizeProveHttpCall('alice', { url: '/x', method: 'DELETE' }, undefined)

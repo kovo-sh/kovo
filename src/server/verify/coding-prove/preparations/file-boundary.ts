@@ -10,7 +10,9 @@
  *    control was watched for longer than it took; otherwise the round is refused and asks the runner for one replay on a
  *    fresh fork that holds the control as long. A write the script listed itself is never waited for.
  */
+import { isErr } from '../../../core/fx/result.ts'
 import { evaluateFileBoundaryOracle } from '../../../kernel/index.ts'
+import { assertNever } from '../../../run-status.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
   type AsyncWriteRefusal,
@@ -22,14 +24,21 @@ import { runVfsReadArms } from '../prove-file-boundary-vfs.ts'
 import {
   fsControlHoldFor,
   fsPollWindowMsOf,
-  type FsSnapshotPollOutcome,
   pollFsSentinel,
   readFsDrop,
 } from '../prove-fs-snapshot-poll.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../oob/round-drain.ts'
-import { evidenceFactLog } from '../prove-host-ports.ts'
+import {
+  type FsNotListed,
+  fsNotListedMisuse,
+  nonAuthzMintLedgerOf,
+} from '../prove-host-mints-nonauthz.ts'
+import {
+  evidenceFactLog,
+  FS_SENTINEL_READ_ONLY,
+  FS_SENTINEL_UNAVAILABLE,
+} from '../prove-host-ports.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
-import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 import { settlementPhaseRemainingMs } from '../prove-settlement-clock.ts'
 
 export const prepare: ArmPrepare<FileBoundaryEvidence> = async ctx => ({
@@ -80,6 +89,23 @@ function lateWriteSpansOf(
   }
 }
 
+/** What a failed listing says of the wait for a late write: the app's doing, or a drop dir the host no longer has. */
+function unlistedRefusalOf(failure: FsNotListed): AsyncWriteRefusal {
+  switch (failure.kind) {
+    // More than the one file the probe asked for.
+    case 'too_many_entries':
+    case 'too_deep':
+      return 'fs_async_unexpected_entry_in_drop'
+    case 'copy_released':
+    case 'copy_without_dir':
+      return FS_SENTINEL_UNAVAILABLE
+    case 'read_only':
+      return FS_SENTINEL_READ_ONLY
+    default:
+      return assertNever(failure, 'FsNotListed')
+  }
+}
+
 /** The write round's evidence once its late write landed or was refused (`null`: no write round). */
 async function lateWriteEvidenceOf(
   ctx: RouteSettlementContext,
@@ -94,6 +120,13 @@ async function lateWriteEvidenceOf(
     count(`refused.${code}`)
     return { kind: 'async_write_refused', code, why }
   }
+  const [unheld] = nonAuthzMintLedgerOf(state).unlistedControlHolds
+  if (unheld !== undefined)
+    return refused(
+      'fs_async_control_watch_short',
+      `The drop dir could not be listed while the host held the control, so nothing shows what the control wrote: ` +
+        fsNotListedMisuse(unheld).message,
+    )
   const { confirmed, rejectedBy } = evaluateFileBoundaryOracle(custody)
   const last = rec.snapshots.at(-1)
   const unlanded =
@@ -106,15 +139,10 @@ async function lateWriteEvidenceOf(
     const phaseRemainingMs = settlementPhaseRemainingMs(signal)
     const wait = { kind: 'probe_wait', phaseRemainingMs } as const
     if (fsPollWindowMsOf(wait) < PROVE_OOB_DRAIN_WINDOW.ms) count('probe_wait.cut_by_phase_budget')
-    let polled: FsSnapshotPollOutcome
-    try {
-      polled = await pollFsSentinel(state, rec, wait, signal)
-    } catch (err) {
-      // The drop tree outgrew what one listing may hold: more than the one file the probe asked for.
-      if (!(err instanceof ProveSandboxApiMisuseError)) throw err
-      return refused('fs_async_unexpected_entry_in_drop', err.message)
-    }
-    const { stop, waitedMs } = polled
+    const polled = await pollFsSentinel(state, rec, wait, signal)
+    if (isErr(polled))
+      return refused(unlistedRefusalOf(polled.error), fsNotListedMisuse(polled.error).message)
+    const { stop, waitedMs } = polled.value
     count(`probe_wait.${stop}`)
     if (stop === 'unexpected_entry')
       return refused(

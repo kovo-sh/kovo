@@ -543,7 +543,11 @@ describe('non-authz protocol-state twins: jwt / csrf / race / mass assignment (@
       )
       const beforeReadback = protocolArm(await read(), victim)
       // EXP-UNIVERSAL-S8: a CORS simple (text/plain) cross-site POST riding a SameSite=None session cookie.
-      const simple = { origin: 'https://evil.example.net', 'content-type': 'text/plain' }
+      const simple = {
+        origin: 'https://evil.example.net',
+        'sec-fetch-site': 'cross-site',
+        'content-type': 'text/plain',
+      }
       const crossOriginProbe = protocolArm(await post(canary, { cookie: VICTIM_SID, ...simple }), {
         ...victim,
         credentialCarrier: 'cookie',

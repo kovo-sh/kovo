@@ -18,6 +18,7 @@ import {
   pageStandIn,
 } from './helpers/sign-in-browser-stand-in.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const [APP, OTHER] = ['https://app-a.example', 'https://app-b.example']
@@ -65,7 +66,7 @@ test('a request through the egress context is sent as the account and recorded b
     personas: [{ handle: 'viewer', authKind: 'login', signedIn: { cookies } }],
   })
   const egress = realEgressContext(run)
-  const { exchangeId, status } = await createV9BrokerTransport(egress)({
+  const { exchangeId, status } = await answering(createV9BrokerTransport(egress))({
     ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },
     ...{ origin, method: 'GET', path: '/items', headers: {}, principalId: 'viewer' },
   })
@@ -89,7 +90,7 @@ test('the run stamps each request, and keeps what one account is served and anot
     ],
   })
   const egress = realEgressContext(run)
-  const send = createV9BrokerTransport(egress)
+  const send = answering(createV9BrokerTransport(egress))
   const ask = async (principalId?: string, method = 'GET', path = '/invoices/7') => {
     const { exchangeId } = await send({
       ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },

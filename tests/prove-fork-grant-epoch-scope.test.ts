@@ -34,6 +34,7 @@ import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-ho
 import { realGrant } from './helpers/real-grant.ts'
 import { realSeamSend } from './helpers/real-seam-send.ts'
 import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -155,7 +156,7 @@ async function forkedHost(t: TestContext, twin: Twin) {
   const { egress, transport, recording } = realSeamSend(run)
   const { ledger } = egress.liveRoleDenial
   for (const [who, path] of liveReads)
-    await transport({
+    await answering(transport)({
       origin,
       method: 'GET',
       path,

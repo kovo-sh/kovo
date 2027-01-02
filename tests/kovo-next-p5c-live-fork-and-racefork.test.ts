@@ -292,7 +292,9 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
         act === 'blind' ||
         (act === 'state_gated' && universe.issued.length > 0) ||
         (token !== null && universe.issued.includes(token))
-      ;[status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      ;[status, body] = ok
+        ? [200, '{"done":true,"tenant_id":"t-b"}']
+        : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `p5c:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()

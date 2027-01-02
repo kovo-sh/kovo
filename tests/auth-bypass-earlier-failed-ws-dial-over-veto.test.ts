@@ -242,7 +242,7 @@ describe('a dropped dial of an earlier round on the real prove host', () => {
       })
       const prove = (script: string) =>
         host.runProofScript({ oracle: 'auth_bypass', mode: 'client_supplied_identity', script })
-      await prove(`await kovo.ws({ url: '/live', messages: [] }).catch(() => null)`)
+      await prove(`await kovo.ws('anonymous', { url: '/live', messages: [] }).catch(() => null)`)
       assert.ok(
         factLog.orderedExchanges().some(f => f.status === null),
         JSON.stringify(factLog.orderedExchanges()),

@@ -23,6 +23,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 const HOP_HEADER = 'x-client-hop'
 const PATH = '/api/reports/q3'
@@ -102,7 +103,7 @@ async function sandwich(
     const run = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200, personas })
     const egress = realEgressContext(run)
     const { factLog } = egress
-    const transport = createV9BrokerTransport(egress)
+    const transport = answering(createV9BrokerTransport(egress))
     const exchanges: RecordedProveExchange[] = []
     const canaries: { handle: string; kind: 'mutationCanary'; plaintext: string }[] = []
     const send = async (step: Step) => {

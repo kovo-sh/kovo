@@ -12,7 +12,7 @@
  * (`writeFile(join(dir, p.name), p.text)`). No exempt files.
  */
 import ts from 'typescript-v6'
-import type { RepoInvariant } from '../check-repo-invariants.mts'
+import type { FileScan, RepoInvariant } from '../check-repo-invariants.mts'
 
 const ROOT = 'scripts'
 const SOURCE_RE = /\.(?:ts|mts|cts|js|mjs|cjs)$/
@@ -79,40 +79,43 @@ const briefElementBindings = (node: ts.Node): Set<string> => {
   return names
 }
 
+const directWrites: FileScan<string[]> = (file, _text, sourceFile) => {
+  const out: string[] = []
+  const sf = sourceFile()
+  const visit = (node: ts.Node, briefBound: ReadonlySet<string>): void => {
+    if (ts.isCallExpression(node)) {
+      const name = calleeName(node.expression)
+      const target = node.arguments[0]
+      if (
+        name !== null &&
+        WRITERS.has(name) &&
+        target !== undefined &&
+        isBriefTarget(target, briefBound)
+      ) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        out.push(
+          `${file}:${line}: ${name}(${target.getText(sf)}, ..) writes a generated brief unredacted; ` +
+            'use writeGeneratedBrief from scripts/lib/log-redact.mts',
+        )
+      }
+    }
+    const added = briefElementBindings(node)
+    const inner = added.size === 0 ? briefBound : new Set([...briefBound, ...added])
+    ts.forEachChild(node, n => visit(n, inner))
+  }
+  visit(sf, new Set())
+  return out
+}
+
 export const invariant: RepoInvariant = {
   id: 'generated-brief-writer',
   description:
     'scripts/** write generated prompt / brief / rework files only through writeGeneratedBrief (log-redact.mts)',
-  check(ctx) {
-    const out: string[] = []
-    for (const file of ctx.files(ROOT)) {
-      if (!SOURCE_RE.test(file)) continue
-      const sf = ctx.sourceFile(file)
-      const visit = (node: ts.Node, briefBound: ReadonlySet<string>): void => {
-        if (ts.isCallExpression(node)) {
-          const name = calleeName(node.expression)
-          const target = node.arguments[0]
-          if (
-            name !== null &&
-            WRITERS.has(name) &&
-            target !== undefined &&
-            isBriefTarget(target, briefBound)
-          ) {
-            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-            out.push(
-              `${file}:${line}: ${name}(${target.getText(sf)}, ..) writes a generated brief unredacted; ` +
-                'use writeGeneratedBrief from scripts/lib/log-redact.mts',
-            )
-          }
-        }
-        const added = briefElementBindings(node)
-        const inner = added.size === 0 ? briefBound : new Set([...briefBound, ...added])
-        ts.forEachChild(node, n => visit(n, inner))
-      }
-      visit(sf, new Set())
-    }
-    return out
-  },
+  check: ctx =>
+    ctx
+      .files(ROOT)
+      .filter(file => SOURCE_RE.test(file))
+      .flatMap(file => ctx.scan(import.meta.url, 'direct-writes', file, directWrites)),
   fixtures: {
     clean: {
       'scripts/lib/brief-writer-a.mts': [

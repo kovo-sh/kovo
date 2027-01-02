@@ -8,8 +8,8 @@
  * operands in the recorded expression and closes the watch again over that replay.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { isErr, ok } from '../../../core/fx/result.ts'
 import { abortableDelay, pollUntil, SYSTEM_POLL_CLOCK } from '../../../core/async/poll-until.ts'
+import { isErr, mapResult, ok } from '../../../core/fx/result.ts'
 import type { HostExecSensor } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import { authDenialOf, foldOutcome } from '../../../protocol/wire-outcome.ts'
 import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../../run-safety-budgets.ts'
@@ -38,54 +38,52 @@ import {
 import { lowerTierReplay, resendAs } from '../prove-compute-expr-actor-boundary.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import {
-  mintHandle,
-  snapshotFsSentinel,
+  type FsNotListed,
+  fsNotListedMisuse,
   type FsSentinelRecord,
+  listFsSentinel,
+  mintHandle,
 } from '../prove-host-mints-nonauthz.ts'
 import { personaPrivilegeLookup } from '../prove-persona-privilege.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 
 /** No listing can change what the watch waits for: every product landed, or an untimed probe already bars the round. */
 const productsSettled = (dues: readonly WatchDue[]): boolean =>
   dues.some(d => d.kind === 'untimed') || dues.every(d => d.kind === 'due_at')
 
+/** Whatever kept a listing from being taken, the watch has no closing listing and the round is refused. */
+const unlisted = (failure: FsNotListed): DropWatch => ({
+  kind: 'unlisted',
+  why: fsNotListedMisuse(failure).message,
+})
+
 /**
  * Closes the host watch over one registered drain window: lists the drop tree until every pair's product landed (an
  * async worker may write it after the probe was answered) or the window's await expires, then waits until the latest
  * landed pair's due instant and takes the closing listing. Both waits also end on the round's signal; a watch a bound
- * cuts short stays short (the kernel then rejects the missing product or the control window).
+ * cuts short stays short (the kernel then rejects the missing product or the control window). A listing that fails leaves
+ * the watch unlisted, whatever the earlier ones showed.
  */
 async function closeHostWatch(
   state: RoundState,
   rec: FsSentinelRecord,
   duesOf: () => readonly WatchDue[],
 ): Promise<DropWatch> {
-  try {
-    const { bound, controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
-    const { value: dues } = await pollUntil({
-      read: () => {
-        snapshotFsSentinel(state, rec)
-        return duesOf()
-      },
-      done: productsSettled,
-      intervalMs: PROVE_SETTLE_POLL_INTERVAL_MS,
-      ...bound,
-      clock: SYSTEM_POLL_CLOCK,
-    })
-    const due = Math.max(...dues.map(d => (d.kind === 'due_at' ? d.dueMs : 0)))
-    if (Date.now() >= due) return { kind: 'closed' }
-    await abortableDelay(
-      Math.min(due - Date.now(), controlWatch.remainingMs()),
-      controlWatch.signal,
-    )
-    snapshotFsSentinel(state, rec)
-    return { kind: 'closed' }
-  } catch (err) {
-    if (err instanceof ProveSandboxApiMisuseError) return { kind: 'unlisted', why: err.message }
-    throw err
-  }
+  const { bound, controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
+  const { value: dues } = await pollUntil({
+    read: () => mapResult(listFsSentinel(state, rec), duesOf),
+    done: read => isErr(read) || productsSettled(read.value),
+    intervalMs: PROVE_SETTLE_POLL_INTERVAL_MS,
+    ...bound,
+    clock: SYSTEM_POLL_CLOCK,
+  })
+  if (isErr(dues)) return unlisted(dues.error)
+  const due = Math.max(...dues.value.map(d => (d.kind === 'due_at' ? d.dueMs : 0)))
+  if (Date.now() >= due) return { kind: 'closed' }
+  await abortableDelay(Math.min(due - Date.now(), controlWatch.remainingMs()), controlWatch.signal)
+  const closing = listFsSentinel(state, rec)
+  return isErr(closing) ? unlisted(closing.error) : { kind: 'closed' }
 }
 
 const unattested = (
@@ -140,6 +138,8 @@ async function closedWatchOf(
 
 /** Whether the closed watch shows every pair's product: a round without them misses anyway, so nothing is replayed. */
 function productsShown({ ledger, pairs, custody }: BoundRound, watch: DropWatch): boolean {
+  // A replay would close the watch again, over the listing that failed.
+  if (watch.kind === 'unlisted') return false
   if (custody.kind === 'fs_sentinel_drop')
     return pairs.every(p => blindExecWatchDue(ledger, p, custody.rec.snapshots).kind === 'due_at')
   if (watch.kind !== 'exec_closed' || watch.close.kind !== 'fenced') return false

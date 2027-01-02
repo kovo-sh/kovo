@@ -2,6 +2,7 @@
  * Credential placeholder refusal of one raw `kovo.http` hop (`layer: verify`): the fail-closed refusal (zero hops
  * sent) before `prove-host-dispatch.ts` reaches the wire.
  */
+import { KOVO_HTTP_USAGE } from './prove-fetch-init.ts'
 import type { HopSecretPlane } from './prove-hop-vault-secrets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -31,7 +32,4 @@ export function refuseCredentialPlaceholders(
 
 /** Membrane snapshot refusals of a hop's script-supplied input: catchable `sandbox_api_misuse` script errors. */
 export const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(
-    `user.fetch: ${problem}`,
-    'user.fetch(url, { method?, headers?, json? })',
-  )
+  new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, KOVO_HTTP_USAGE)

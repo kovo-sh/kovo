@@ -34,7 +34,7 @@ import type { PageBundleArchive, PageBundleFile } from '../../core/ports/kovo-sc
 import { decodeHtmlAndNumericEntities } from '../../kernel/support/wire-carrier-primitives.ts'
 import { htmlAttributeOf, htmlTokens, type HtmlToken } from '../../core/http/html-wire-codec.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { personaIdOf, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { isProveResponseView, type ProveResponseView } from './prove-web-response.ts'
 
 /** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
@@ -104,7 +104,7 @@ interface KovoPageBundleFile extends PageBundleFile {
 }
 
 export type KovoFetchPageBundles = (
-  persona: string,
+  user: string | { readonly id: string },
   pagePath: string,
   opts?: KovoFetchPageBundlesOptions,
 ) => Promise<KovoFetchPageBundlesResult>
@@ -365,7 +365,14 @@ export function kovoFetchPageBundles(
   get: GetVerb,
   archive: PageBundleArchive | null,
 ): KovoFetchPageBundles {
-  return async (persona, pagePath, opts) => {
+  return async (user, pagePath, opts) => {
+    const persona = personaIdOf(user)
+    if (typeof persona !== 'string' || persona.trim().length === 0) {
+      throw new ProveSandboxApiMisuseError(
+        'kovo.fetchPageBundles: the 1st argument must be a KovoUser or a persona id',
+        KOVO_FETCH_PAGE_BUNDLES_USAGE,
+      )
+    }
     if (typeof pagePath !== 'string' || pagePath.trim().length === 0) {
       throw new ProveSandboxApiMisuseError(
         'kovo.fetchPageBundles: pagePath must be a non-empty path or same-scope URL',

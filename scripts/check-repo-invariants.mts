@@ -9,7 +9,9 @@
  * shared `RepoInvariantContext`: each top-level root is walked once, each file read once and parsed at most once
  * (`typescript-v6`, which `scripts/run-static-checks.ts` memoizes across every static check of its run), and the
  * resolver config, layer map and move ledger are loaded once. A rule about what a change ADDS compares with
- * `ctx.base()`, the gate's base tree (`scripts/lib/gate-base-tree.mts`), read once for all rules.
+ * `ctx.base()`, the gate's base tree (`scripts/lib/gate-base-tree.mts`), read once for all rules. The part of a rule
+ * that reads one file only goes through `ctx.scan()`: a file unchanged since the last run on this machine is not
+ * scanned (nor parsed) again.
  *
  * A rule returns violation messages; a throw is a violation too (fail closed), as is a discovery that finds no
  * rule or a module without a well-formed `invariant` export. Every rule carries its own negative control
@@ -35,16 +37,24 @@ import {
   resolveCanonicalPath,
   type PathMoveLedger,
 } from './lib/path-aliases.ts'
+import {
+  type FileCacheMode,
+  fileCacheMode,
+  type PerFileFindingsCache,
+  perFileFindingsCache,
+} from './lib/static-check-file-cache.mts'
 import { parseStaticCheckShard, type StaticCheckShard } from './lib/static-check-lanes.mts'
 import {
-  extractResolvedSourceFileImports,
+  extractSourceFileImports,
   loadResolverConfig,
+  resolveImportEdges,
   type ResolvedImportEdge,
   type ResolverConfig,
 } from './lib/ts-imports.ts'
 
 const TAG = 'check-repo-invariants'
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const TS_IMPORTS_URL = new URL('./lib/ts-imports.ts', import.meta.url).href
 /** The auto-discovered rule directory (one `<rule>.mts` per invariant). */
 export const INVARIANTS_DIR = fileURLToPath(new URL('./static-invariants/', import.meta.url))
 /** Directory names no walk descends into (dependency trees and VCS metadata are never repo source). */
@@ -60,6 +70,12 @@ export interface LayerView {
   layerOf(rel: string): string | null
 }
 
+/**
+ * The part of a rule that reads one file. Its JSON-safe result MUST depend only on `rel`, `text` and the code of the
+ * rule module; `sourceFile()` is the shared AST of `text`, parsed on the first call.
+ */
+export type FileScan<T> = (rel: string, text: string, sourceFile: () => ts.SourceFile) => T
+
 /** The one shared, memoized view of a checkout every rule reads through. */
 export interface RepoInvariantContext {
   readonly root: string
@@ -71,6 +87,12 @@ export interface RepoInvariantContext {
   /** Every regular file under `dirRel` (repo-relative posix, sorted; throws when absent); one walk per top-level root. */
   files(dirRel: string): readonly string[]
   sourceFile(rel: string): ts.SourceFile
+  /**
+   * `scan` of one file, served from the per-file store (`scripts/lib/static-check-file-cache.mts`) while the file and the
+   * rule's code are unchanged. `ruleModuleUrl` is the `import.meta.url` of the module that holds `scan`; `scanId` names
+   * the scan and spells out every fact of another file it reads.
+   */
+  scan<T>(ruleModuleUrl: string, scanId: string, rel: string, scan: FileScan<T>): T
   /** Move-ledger canonical path of `rel` (`scripts/path-moves.json`; identity for a foreign tree without one). */
   canonical(rel: string): string
   /** Import edges of `rel` resolved against the tree's tsconfig paths. */
@@ -124,11 +146,20 @@ function once<T>(make: () => T): () => T {
   return () => (value ??= { v: make() }).v
 }
 
+/** The one parse of a repo file. Its source text is part of every scan's key, so an edit here drops the stored scans. */
+function parseRepoFile(path: string, text: string): ts.SourceFile {
+  const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind)
+}
+
+/** `scans`: this checkout's files go through the per-file store; those of another (fixture) tree are simply scanned. */
 export function createRepoContext(
   rootDir: string,
   baseSource: BaseSource = { kind: 'git' },
+  scans: FileCacheMode = resolve(rootDir) === REPO_ROOT ? fileCacheMode() : { kind: 'off' },
 ): RepoInvariantContext {
   const root = resolve(rootDir)
+  const stores = new Map<string, PerFileFindingsCache>()
   const texts = new Map<string, string>()
   const parsed = new Map<string, ts.SourceFile>()
   const edges = new Map<string, readonly ResolvedImportEdge[]>()
@@ -167,12 +198,16 @@ export function createRepoContext(
 
   const sourceFile = (rel: string): ts.SourceFile => {
     let sf = parsed.get(rel)
-    if (sf === undefined) {
-      const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-      sf = ts.createSourceFile(join(root, rel), read(rel), ts.ScriptTarget.Latest, true, kind)
-      parsed.set(rel, sf)
-    }
+    if (sf === undefined) parsed.set(rel, (sf = parseRepoFile(join(root, rel), read(rel))))
     return sf
+  }
+
+  const scan = <T,>(url: string, scanId: string, rel: string, run: FileScan<T>): T => {
+    let store = stores.get(url)
+    if (store === undefined) stores.set(url, (store = perFileFindingsCache(url, scans)))
+    return store.findings(`${scanId}\0${parseRepoFile}`, rel, read(rel), (file, text) =>
+      run(file, text, () => sourceFile(file)),
+    )
   }
 
   const now = (rel: string): string | null =>
@@ -201,11 +236,17 @@ export function createRepoContext(
       return top === dirRel ? all : all.filter(rel => rel.startsWith(`${dirRel}/`))
     },
     sourceFile,
+    scan,
     canonical: rel => resolveCanonicalPath(rel, ledger()),
     imports: rel => {
       let out = edges.get(rel)
-      if (out === undefined)
-        edges.set(rel, (out = extractResolvedSourceFileImports(sourceFile(rel), rel, resolver())))
+      if (out === undefined) {
+        // Only the specifiers as written are stored: what they resolve to depends on the other files.
+        const raw = scan(TS_IMPORTS_URL, 'imports', rel, (_rel, _text, sf) =>
+          extractSourceFileImports(sf()),
+        )
+        edges.set(rel, (out = resolveImportEdges(raw, rel, resolver())))
+      }
       return out
     },
     layers,

@@ -22,6 +22,7 @@ import { attachAssistantOutput } from '../src/server/engine/live-transcript-writ
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { ok } from '../src/server/core/fx/result.ts'
+import { ok as served } from '../src/server/core/fx/result.ts'
 
 const APP = 'http://app.scope.test:8080'
 const API = 'http://api.scope.test:8080'
@@ -62,7 +63,7 @@ function scopedSeam(): { seam: V9Option7ExecutionSeam; wire: EngineHttpRequest[]
       assertV9BrokerAdmissible(GRANT, req.origin, req.principalId, req.headers ?? {})
       wire.push(req)
       n += 1
-      return { status: 200, exchangeId: `ex-${n}`, headers: {}, bodyText: '{}' }
+      return served({ status: 200, exchangeId: `ex-${n}`, headers: {}, bodyText: '{}' })
     },
     allowedOrigins: [APP, API],
     principals: [],

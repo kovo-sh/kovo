@@ -37,6 +37,7 @@ import {
   independentForks,
   testForkSql,
 } from './helpers/fork-db-ports.ts'
+import { failureOf } from './helpers/result-arms.ts'
 import {
   activeDialOf,
   roundUniverseUseOf,
@@ -180,7 +181,10 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     await releaseRoundFork(h.state, h.core)
     assert.deepEqual(activeDialOf(h.state.fork), { kind: 'canonical' })
     assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
-    await assert.rejects(openPageDialOf(h.core, h.state), /fork_scope_unsupported/)
+    assert.deepEqual(failureOf(await openPageDialOf(h.core, h.state)), {
+      kind: 'scope_on_copy',
+      entry: 'a browser page',
+    })
     for (const [url, refusal] of [
       ['/late', /fork_unavailable — the explore round already released/],
       [`${SECOND}/late`, /fork_scope_unsupported/],

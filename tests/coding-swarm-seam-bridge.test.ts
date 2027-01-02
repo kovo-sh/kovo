@@ -29,8 +29,12 @@ import {
   type EngineHttpRequest,
   type EngineHttpResponse,
 } from '../src/server/engine/engine-contracts.ts'
-import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import type { V9Option7ExecutionSeam, V9SeamLlm } from '../src/server/engine/index.ts'
+import type { HostNotAsked } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import type {
+  V9BrokerHttpTransport,
+  V9Option7ExecutionSeam,
+  V9SeamLlm,
+} from '../src/server/engine/index.ts'
 import { attachAssistantOutput } from '../src/server/engine/live-transcript-writer.ts'
 import { attachTurnUsage } from '../src/server/engine/swarm-worker.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -100,6 +104,8 @@ interface Harness {
 interface HarnessOptions {
   readonly transport?: (req: EngineHttpRequest, n: number) => Promise<EngineHttpResponse>
   readonly quarantined?: ReadonlySet<string>
+  /** Why the transport does not ask the address of `req` (`null`: it does). */
+  readonly notAsked?: (req: EngineHttpRequest) => HostNotAsked | null
   readonly pool?: WorkerShellPool
   readonly ws?: (
     persona: string | null,
@@ -194,9 +200,11 @@ function harness(opts: HarnessOptions = {}): Harness {
     },
     v9Transport: async (req: V9EngineHttpRequest) => {
       h.sent.push(req)
+      const notAsked = opts.notAsked?.(req) ?? null
+      if (notAsked !== null) return err(notAsked)
       const res = await transport(req, ++n)
       recordSeamExchange(h.log, req, res)
-      return withBrokerAttestation(req, res)
+      return served(withBrokerAttestation(req, res))
     },
     ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
@@ -405,9 +413,14 @@ describe('coding swarm seam bridge: broker port', () => {
   it('propagates BROKER_CIRCUIT_OPEN from the shared origin breaker without a bridge-side breaker', async () => {
     const h = harness({
       quarantined: new Set([ORIGIN]),
+      notAsked: ({ origin }) =>
+        origin === ORIGIN
+          ? {
+              ...{ kind: 'quarantined', origin, reason: 'consecutive request timeouts' },
+              hasAnswered: false,
+            }
+          : null,
       transport: async (req, n) => {
-        if (req.origin === ORIGIN)
-          throw new HostQuarantinedError(ORIGIN, 'consecutive request timeouts', false)
         if (req.path === '/route-cooling')
           throw new BrokerCircuitOpen(
             SECOND_ORIGIN,
@@ -996,7 +1009,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
   const sunk: ConfirmedOutcome[] = []
   const app = opts.app ?? evaluatingApp(echo)
   let n = 0
-  const v9Transport = async (req: V9EngineHttpRequest): Promise<EngineHttpResponse> => {
+  const v9Transport: V9BrokerHttpTransport = async req => {
     const exchangeId = `${runId}-ex-${++n}`
     const res = app(req)
     const headers = { 'content-type': 'application/json' }
@@ -1035,12 +1048,14 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
       responseHeaders: headers,
       responseBody: res.body,
     })
-    return withBrokerAttestation(req, {
-      status: res.status,
-      exchangeId,
-      headers,
-      bodyText: res.body,
-    })
+    return served(
+      withBrokerAttestation(req, {
+        status: res.status,
+        exchangeId,
+        headers,
+        bodyText: res.body,
+      }),
+    )
   }
   const sink = {
     confirmedPersisted: 0,
@@ -1136,9 +1151,7 @@ describe('coding swarm seam bridge: host custody into the run FindingSink', () =
 
   it('a transport that drops host custody stamps never changes the host verdict: the echo twin stays 0 FP', async () => {
     const unstamped = (live: ReturnType<typeof custodyHarness>) => {
-      const stamped = live.seam.v9Transport as (
-        req: V9EngineHttpRequest,
-      ) => Promise<EngineHttpResponse>
+      const stamped = live.seam.v9Transport!
       return cast<V9Option7ExecutionSeam>({
         ...live.seam,
         v9Transport: ({ hostCustody: _dropped, ...req }: V9EngineHttpRequest) => stamped(req),
@@ -1347,7 +1360,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-ws' })
     const script = `
       await kovo.user('victim').fetch('/api/me') // the broker attests victim's credential; a WS upgrade attests none
-      const r = await kovo.ws({ persona: 'victim', url: '/ws/events', subscribeMessage: 'ping' })
+      const r = await kovo.ws('victim', { url: '/ws/events', subscribeMessage: 'ping' })
       return { connected: r.connected, frames: r.frames.map(f => f.data) }
     `
     const out = await bridge.runtime.kernel.runExploreScript({

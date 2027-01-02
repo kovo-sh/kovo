@@ -1,6 +1,6 @@
 /**
  * C40-W0-A1: structured binary `multipartParts` / canonical `bodyBase64` on the
- * brokered byte transport, and `kovo.ws(persona, urlOrReq)` / `kovo.ws({ ... })` call-shape symmetry with `messages[]`.
+ * brokered byte transport, and the one `kovo.ws(user, req)` call shape with `messages[]`.
  * Hermetic and pure: no sockets; the byte path is checked through the broker's own body staging.
  */
 import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
@@ -34,12 +34,12 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0
 test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byte staging', () => {
   const parts = buildMultipartParts([
     { name: 'title', value: 'avatar' },
-    { name: 'note', content: 'alias text' },
+    { name: 'note', value: 'plain text' },
     { name: 'file', filename: 'a.png', contentType: 'image/png', base64: PNG.toString('base64') },
-    { name: 'blob', contentBase64: PNG.toString('base64') },
+    { name: 'blob', base64: PNG.toString('base64') },
   ])
   assert.deepEqual(parts[0], { name: 'title', value: 'avatar' })
-  assert.deepEqual(parts[1], { name: 'note', value: 'alias text' })
+  assert.deepEqual(parts[1], { name: 'note', value: 'plain text' })
   assert.equal(parts[2]!.contentType, 'image/png')
   assert.equal(parts[3]!.contentType, 'application/octet-stream')
   const headers = stageOutboundHeaders({})
@@ -70,7 +70,7 @@ test('multipart filePath keys and ambiguous parts fail closed; an @/path text va
     assert.deepEqual(buildMultipartParts([{ name: 'f', value: text }]), [
       { name: 'f', value: text },
     ])
-    const { bytes } = multipartWireOf([{ name: 'f', content: text }])
+    const { bytes } = multipartWireOf([{ name: 'f', value: text }])
     assert.ok(bytes.includes(Buffer.from(`\r\n\r\n${text}\r\n`)), text)
   }
   assert.equal(
@@ -86,7 +86,7 @@ test('multipart filePath keys and ambiguous parts fail closed; an @/path text va
     'invalid_multipart',
   )
   assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', contentBase64: '%%%' }])),
+    code(() => buildMultipartParts([{ name: 'f', base64: '%%%' }])),
     'invalid_base64',
   )
   assert.equal(
@@ -106,8 +106,9 @@ const scope = {
   uncoveredOrigins: new Set<string>(),
 }
 
-test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with messages[]', () => {
-  assert.deepEqual(normalizeProveWsCall('alice', '/ws'), { url: '/ws', persona: 'alice' })
+test('kovo.ws takes (user, req) with messages[]; a KovoUser names its persona by id', () => {
+  const bare = { url: '/ws', persona: 'alice' }
+  assert.deepEqual(normalizeProveWsCall('alice', { url: '/ws' }), bare)
   const two = normalizeProveWsCall('alice', {
     url: 'ws://127.0.0.1:9/socket.io/?EIO=4&transport=websocket',
     initMessage: '40',
@@ -120,8 +121,8 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
     () => normalizeProveWsCall('alice', { url: '/ws', role: 'probe' }),
     /kovo\.ws: no role option: open the conversation inside kovo\.probe\(fn\) or kovo\.control\('<slot>', fn\)/,
   )
-  const one = normalizeProveWsCall({ ...two })
-  assert.deepEqual(one, two)
+  const { persona: id, ...req } = two
+  assert.deepEqual(normalizeProveWsCall({ id }, req), two)
   const plan = valueOf(
     planProveWebsocket(
       two,
@@ -148,15 +149,17 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
   bad(() => normalizeProveWsCall('alice', 42))
   bad(() => normalizeProveWsCall('alice', { url: '' }))
   bad(() => normalizeProveWsCall('alice', { url: '/ws', persona: 'bob' }))
-  bad(() => normalizeProveWsCall({ url: '/ws', messages: 'nope' }))
-  bad(() => normalizeProveWsCall({ url: '/ws', headers: ['x'] }))
+  bad(() => normalizeProveWsCall('alice', { url: '/ws', messages: 'nope' }))
+  bad(() => normalizeProveWsCall('alice', { url: '/ws', headers: ['x'] }))
   bad(() => normalizeProveWsCall(7))
   bad(() => normalizeProveWsCall('alice', { url: '/ws', send: 'x' }))
-  // The 3-arg form is (persona, url, opts): a url given twice with another value is misuse.
+  // The retired shapes: (persona, url), (persona, url, opts) and a single request object.
+  bad(() => normalizeProveWsCall('alice', '/ws'))
   bad(() => normalizeProveWsCall('alice', '/ws', { url: '/other' }))
+  bad(() => normalizeProveWsCall({ persona: 'alice', url: '/ws' }))
   // untilFirstNext is a strict boolean option (never coerced).
-  bad(() => normalizeProveWsCall({ url: '/ws', untilFirstNext: 'yes' }))
-  bad(() => normalizeProveWsCall({ url: '/ws', timeoutMs: Number.POSITIVE_INFINITY }))
+  bad(() => normalizeProveWsCall('alice', { url: '/ws', untilFirstNext: 'yes' }))
+  bad(() => normalizeProveWsCall('alice', { url: '/ws', timeoutMs: Number.POSITIVE_INFINITY }))
 })
 
 const ORIGIN = 'http://127.0.0.1:9'

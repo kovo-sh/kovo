@@ -5,6 +5,7 @@ import type { ReportExportContext, ReportFindingsView } from './report-export-co
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
 import { appendFindingMarkdown } from './report-export-finding.ts'
 import { buildReviewedLeadsAppendix, loadRunReviewedLeads } from './leads-export.ts'
+import { runBrowserStarts } from './run-browser-starts.ts'
 import { inline } from './report-export-markdown.ts'
 
 /** Title block, executive summary, Fix first, approved scope, and threat-model prioritization. */
@@ -16,6 +17,7 @@ export function buildReportHeaderLines(
   const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
   const { confirmedFindings, staticVerifiedFindings, severityCounts, staticSeverityCounts } = view
   const lost = unfinishedNote(run)
+  const browser = runBrowserStarts(ctx.storage, run.id)
   const lines = [
     `# Kovo v3 ${report.partial ? 'partial' : 'complete'} report`,
     '',
@@ -24,6 +26,7 @@ export function buildReportHeaderLines(
       `${staticVerified ? ` · **${staticVerified} static-verified ${staticVerified === 1 ? 'finding' : 'findings'}**` : ''}`,
     '',
     ...(coverage ? [inline(coverage, policy), ''] : []),
+    ...(browser.kind === 'failed' ? [browser.note, ''] : []),
     ...(lost === null ? [] : [lost, '']),
     `- **Run** ${run.id}`,
     `- **Report version** ${report.version}`,

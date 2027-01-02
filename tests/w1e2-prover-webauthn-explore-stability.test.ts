@@ -42,6 +42,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { realRoundLedger, realScanRuntime } from './helpers/real-scan-seam.ts'
+import { ok as served } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -426,7 +427,7 @@ describe('5. settlement hold, timeout headroom and explore resets', () => {
     const counters = new Map<string, number>()
     const transport = async (wire: { method: string; origin: string; path: string }) => {
       const res = await fetch(`${wire.origin}${wire.path}`, { method: wire.method })
-      return { status: res.status, headers: {}, bodyText: await res.text() }
+      return served({ status: res.status, headers: {}, bodyText: await res.text() })
     }
     const st = createTestSeamBridgeState(
       'run-w1e2',

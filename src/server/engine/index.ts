@@ -22,10 +22,10 @@ import type { OpenapiRouteRow } from './coding-swarm/seam-surface.ts'
 import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { EngineHttpResponse, Option7RunResult, Option7TurnDriver } from './engine-contracts.ts'
+import type { Option7RunResult, Option7TurnDriver } from './engine-contracts.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
-import type { V9EngineHttpRequest } from './live-egress.ts'
+import type { V9BrokerHttpTransport } from './live-egress.ts'
 import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WorkerShellPool } from './worker-shell-pool.ts'
@@ -99,8 +99,7 @@ export interface V9ProveRoundBroker {
   >
 }
 
-/** The run broker's HTTP egress: every hop carries its seam-stamped `hopCustody` (`createSeamSend`). */
-export type V9BrokerHttpTransport = (req: V9EngineHttpRequest) => Promise<EngineHttpResponse>
+export type { V9BrokerHttpTransport }
 
 /** Where the seam's surface checkpoint is read and written. */
 export type FrontierStoreBinding =

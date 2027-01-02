@@ -190,8 +190,8 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
       const { owner } = kovo.users
       const inits = {
         omit: { credentials: 'omit' }, badCredentials: { credentials: 'bogus' }, signal: { signal: {} },
-        role: { role: 'probe' }, unknown: { bogus: 1 }, onlyIfCached: { cache: 'only-if-cached' },
-        noCors: { mode: 'no-cors' }, referrer: { referrer: '' }, integrity: { integrity: 'sha256-x' },
+        role: { role: 'probe' }, unknown: { bogus: 1 }, badCache: { cache: 'bogus' },
+        badMode: { mode: 'websocket' }, referrer: { referrer: '' }, integrity: { integrity: 'sha256-x' },
       }
       const senders = {
         user: init => owner.fetch('/x', init),

@@ -1,5 +1,6 @@
 /** The two arms of a `Result` a test reads. */
 import assert from 'node:assert/strict'
+import type { HostNotAsked } from '../../src/server/boundary/transport/origin-budget-breaker.ts'
 import { isErr, type Result, unwrapOrThrow } from '../../src/server/core/fx/result.ts'
 
 interface Failure {
@@ -27,3 +28,9 @@ export function assertFailure(
   assert.equal(failure.kind, kind)
   assert.match(failure.message, message)
 }
+
+/** `send` for a test whose every address must be asked: it resolves to the answer itself. */
+export const answering =
+  <A extends unknown[], T>(send: (...args: A) => Promise<Result<T, HostNotAsked>>) =>
+  async (...args: A): Promise<T> =>
+    unwrapOrThrow(await send(...args), why => new Error(`${why.origin} not asked: ${why.reason}`))

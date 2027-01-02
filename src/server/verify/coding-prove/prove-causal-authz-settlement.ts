@@ -12,6 +12,7 @@
  *    `planted_row` anchor, and the entity's own tenant handle in the create response (`entityTenant`);
  *  - K6 on a host-planted row (no seed create): the owner's planted-row read as the create and its `db_plant_custody`
  *    row as the request's `plantedRow` (`plantedSmallDomainRowOf`), judged by the kernel's `host_planted` custody.
+ * A writer the run's set-up record places in the owner's organisation arms nothing: that write may be allowed.
  * Every producer miss is an explicit `unarmed` reason (counted by the caller); only the kernel settles a verdict.
  */
 import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
@@ -26,6 +27,7 @@ import {
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
+import { type KnownMemberRefusal, knownMemberRefusal } from './prove-known-member.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { decodeAddressPlanes } from '../../kernel/support/object-address-planes.ts'
 import { addressRequestOf, handleReadings } from './prove-addressed-handles.ts'
@@ -114,6 +116,7 @@ export type CausalTenancyUnarmedReason =
   | 'planted_row_ambiguous'
   | 'run_ledger_round_unstamped'
   | 'victim_missing_tenant'
+  | KnownMemberRefusal
 
 /**
  * The causal arming of one write claim: not a typed-state delta, a named producer miss, or the kernel request (a
@@ -567,6 +570,8 @@ export async function armCausalTenancyDelta(
   claim: CausalDeltaClaim,
   canaryCustody: CrossTenantDeltaRequest['canaryCustody'],
 ): Promise<CausalTenancyDelta> {
+  const member = knownMemberRefusal(core, claim.probe.actorPersona, claim.create.actorPersona)
+  if (member !== null) return unarmed(member)
   const mint = probeDeltaMint(state.deltaMints.values(), claim.probe)
   // K6: a write with no 128-bit mint may still be a small-domain (boolean / enum / small-integer) transition.
   if (mint === null) return armSmallDomainTransition(core, state, claim)

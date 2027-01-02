@@ -11,7 +11,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { roundDbUniverseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
   assertCanonicalUniverse,
-  openPageDialOf,
+  scriptPageDialOf,
   releaseRoundFork,
   runInFork,
   runTwinForks,
@@ -347,7 +347,7 @@ describe('one proof round', () => {
 
   it('a page on the live target refuses a later kovo.fork, and nothing is left to release', async t => {
     const r = await roundOf(t)
-    assert.equal((await openPageDialOf(r.core, r.state)).kind, 'canonical')
+    assert.equal((await scriptPageDialOf(r.core, r.state)).kind, 'canonical')
     await assert.rejects(
       r.fork(() => r.hop('/notes/1')),
       REFUSED,

@@ -15,6 +15,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -42,7 +43,7 @@ test('a 200 from a fork never enters the catalog; the same request to the live t
   const wireCatalog = new WireTemplateCatalog()
   t.after(() => wireCatalog.dispose())
   const egress = { ...realEgressContext(run), wireCatalog }
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const get: V9EngineHttpRequest = {
     ...{ origin: live.origin, method: 'GET', path: '/api/items', headers: {}, principalId: 'ada' },
     hopCustody: 'isolated_prove',
@@ -102,7 +103,7 @@ test('the scan still reports a planted marker it cannot use, and catalogs its li
   )
 
   assert.ok(seam.v9Transport)
-  const answer = await seam.v9Transport({
+  const answer = await answering(seam.v9Transport)({
     ...{ origin: live.origin, method: 'GET', path: '/api/items', headers: {}, principalId: 'ada' },
     hopCustody: 'isolated_prove',
     round: { kind: 'no_round', reason: 'test' },

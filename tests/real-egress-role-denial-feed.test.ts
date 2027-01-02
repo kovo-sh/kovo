@@ -8,6 +8,7 @@ import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -27,7 +28,7 @@ test('an account refused what another of its tenant may read is a denial pair, i
       ],
     }),
   )
-  const send = createV9BrokerTransport(egress)
+  const send = answering(createV9BrokerTransport(egress))
   for (const principalId of ['owner', 'member'])
     await send({
       ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },

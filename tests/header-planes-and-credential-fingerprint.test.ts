@@ -35,6 +35,7 @@ import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -232,7 +233,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
       custody.push(ex)
       recordExchange(ex)
     }
-    const transport = createV9BrokerTransport(egress)
+    const transport = answering(createV9BrokerTransport(egress))
     const send = async (secret: string) => {
       writeFileSync(secretPath, secret) // the run reads the credential file again before each send
       const res = await transport({

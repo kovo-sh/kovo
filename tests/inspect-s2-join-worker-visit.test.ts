@@ -30,6 +30,7 @@ import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { brokerExchanges } from '../src/server/storage/schema.ts'
 import type { RealGrant } from './helpers/real-grant.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -72,7 +73,7 @@ describe('live egress: per-worker worker_id attribution', () => {
   test('concurrent distinct workers each record their own worker_id; the run session keeps its own', async t => {
     const { run, egress } = watchedRun(t, { origins: [origin] })
     const SESSION = run.assignmentId
-    const send = createV9BrokerTransport(egress)
+    const send = answering(createV9BrokerTransport(egress))
     const results = await Promise.all([
       send({
         round: { kind: 'no_round', reason: 'test' },
@@ -131,7 +132,7 @@ describe('live egress: per-worker worker_id attribution', () => {
       null,
     )
     try {
-      await createV9BrokerTransport(ctx)({
+      await answering(createV9BrokerTransport(ctx))({
         round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,

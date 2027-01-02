@@ -137,7 +137,7 @@ import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-g
 import { renderKovoSdkDts, renderRunKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
-import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { differentialOf, newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import { NO_READBACKS, runProbePhase, type PhaseRun } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
@@ -382,7 +382,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
   assert.match(probeOptions, /readonly observe\?: /)
   assert.doesNotMatch(probeOptions, /\bcontrol\??: /)
   // Runtime: a probe without a control runs on the one differential engine; the control slot is never bound and is recorded `null`.
-  const calls: DiffCallRecord[] = []
+  const ledger = newRoundPhaseLedger()
   const bound: ProveSlotMap[] = []
   const deps: Parameters<typeof runDiffArms>[0] = {
     gate: op => op(),
@@ -398,11 +398,10 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: call => void calls.push(call),
     crossSite: { kind: 'none' },
   }
   const probeEx = { exchangeId: 'p1', method: 'DELETE', usedHandles: [] }
-  const out = await runDiffArms(deps, newRoundPhaseLedger(), {
+  const out = await runDiffArms(deps, ledger, {
     setup: null,
     control: null,
     readbacks: NO_READBACKS,
@@ -411,7 +410,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
   })
   assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
   assert.deepEqual(bound, [{ single: { probe: 'p1' }, controls: [] }])
-  assert.equal(calls[0]?.control, null)
+  assert.equal(differentialOf(ledger.records)?.control, null)
 })
 
 /** The argv the host's own parser hands `kovo-run` for `args`. */
@@ -1823,7 +1822,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes('interface KovoAuthJar'), 'kovo.d.ts declares KovoAuthJar')
   assert.ok(
-    dts.includes('readonly jar: (opts?: { readonly bearer?: string }) => KovoAuthJar'),
+    dts.includes('readonly jar: (opts?: KovoAuthJarOptions) => KovoAuthJar'),
     'kovo.d.ts declares kovo.jar()',
   )
 

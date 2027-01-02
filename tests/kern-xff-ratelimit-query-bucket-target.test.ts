@@ -1,28 +1,16 @@
 /**
  * @kernel
- * Confirmation-kernel test: `evaluateXffRateLimitBypass` target identity must bind the query
- * string. A limiter keyed on (client IP, query param) that ignores X-Forwarded-For hands out a
- * fresh bucket whenever the spoofed arm switches query values, which is not an XFF bypass.
+ * A limiter keyed on (client IP, query param) hands out a fresh bucket whenever the spoofed arm switches query values.
+ * The Tier-1 `xff_ratelimit_bypass` oracle is deleted: neither that trace nor its same-query twin reaches a verdict.
  */
-import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  createHostVerifiedExchangeWitness,
-  evaluateXffRateLimitBypass,
-  type XffRateLimitBypassInput,
-  type XffRateLimitExchange,
-} from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 const T0 = Date.UTC(2026, 5, 1, 12, 0, 0)
 const XFF = { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.42' }
 
-function exchange(
-  id: string,
-  ts: number,
-  path: string,
-  remaining: number,
-  spoof = false,
-): XffRateLimitExchange {
+function exchange(id: string, ts: number, path: string, remaining: number, spoof = false) {
   return {
     hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
     ts,
@@ -39,11 +27,7 @@ function exchange(
   }
 }
 
-function sequence(
-  baselinePath: string,
-  spoofPath: string,
-  controlPath: string,
-): XffRateLimitBypassInput {
+function sequence(baselinePath: string, spoofPath: string, controlPath: string) {
   return {
     baseline: [
       exchange('qb-b1', T0, baselinePath, 9),
@@ -56,20 +40,8 @@ function sequence(
   }
 }
 
-describe('XFF rate-limit target identity binds the query string (@kernel)', () => {
-  it('clean twin: identical /otp?user=a across every arm still confirms', () => {
-    const res = evaluateXffRateLimitBypass(sequence('/otp?user=a', '/otp?user=a', '/otp?user=a'))
-    assert.equal(res.confirmed, true)
-    assert.equal(res.rejectedBy, null)
-  })
-
-  it('rejects spoofed arms on a different query-keyed bucket (/otp?user=b) as target_mismatch', () => {
-    const res = evaluateXffRateLimitBypass(sequence('/otp?user=a', '/otp?user=b', '/otp?user=a'))
-    assert.equal(
-      res.confirmed,
-      false,
-      `query-keyed fresh bucket credited as XFF bypass: ${res.reason}`,
-    )
-    assert.equal(res.rejectedBy, 'xff_target_mismatch')
-  })
+describe('XFF rate-limit query buckets have no Tier-1 evaluator (@kernel)', () => {
+  for (const spoofPath of ['/otp?user=a', '/otp?user=b'])
+    it(`spoofed arms on ${spoofPath}: no verdict`, () =>
+      assertXffCaseUnconfirmable(sequence('/otp?user=a', spoofPath, '/otp?user=a')))
 })

@@ -27,6 +27,7 @@ import {
   type RunCases,
   type RunSuiteOnBase,
   type SuiteRecord,
+  withKnownRed,
 } from '../scripts/lib/merge-batch-known-red-container.mts'
 import type {
   LandingCheckRequest,
@@ -125,7 +126,7 @@ async function batch(t: TestContext, c: Case, e = repoOf(t)) {
     if (!failed.length) return { ok: true, reason: '' }
     writeFileSync(logPath, failed.map(f => `FAIL ${f}\n`).join(''))
     const reason = `suites failed: ${failed.join()}`
-    return { ok: false, fault: 'lane', reason, logPath, suites: { failed, records } }
+    return { ok: false, fault: 'lane', reason, logPath, suites: { failed, records, whole: false } }
   }
   const s = await runMergeBatch(
     {
@@ -389,6 +390,70 @@ test('one run per base and suite serves all who ask; it ends with the last of th
   end(answered(TWO))
   assert.deepEqual([await last, await ask(at, null), runs], [answered(TWO), answered(TWO), 3])
 })
+
+/** One landing check whose lane tells of `records` one after the other; `end` is what it says at its end. */
+function checked(
+  records: readonly SuiteRecord[],
+  end: (failed: LandingCheckResult) => LandingCheckResult,
+) {
+  const req = { repo: 'r', baseSha: 's', tipSha: 't', refs: [], integration: false, stateDir: '' }
+  const seen = { asked: [] as string[], checks: 0, atEnd: 0, stopped: 0 }
+  const answers = new Map<string, (a: BaseAnswer) => void>()
+  const ask = createAskBase(({ suite }, stop) => {
+    seen.asked.push(suite)
+    return new Promise((res, rej) => {
+      answers.set(suite, res)
+      const gone = () => ((seen.stopped += 1), rej(stop.reason as Error))
+      stop.addEventListener('abort', gone, { once: true })
+    })
+  })
+  const check = withKnownRed(
+    async (_req, settled, heard) => {
+      seen.checks += 1
+      const left = records.filter(r => !settled.includes(r.suite))
+      for (const r of left) {
+        heard(r)
+        await delay(1)
+      }
+      seen.atEnd = seen.asked.length
+      const suites = { failed: failedOf(left), records: left, whole: true }
+      return end({ ok: false, fault: 'lane', reason: 'x', logPath: '', suites })
+    },
+    ask,
+    () => {},
+  )
+  return { seen, answers, run: () => check({ ...req, stop: null }) }
+}
+const THREE = [SUITE, OTHER, 'tests/third-docker.test.ts']
+const broken = THREE.map((suite): SuiteRecord => ({ ...red(TWO, TWO), suite }))
+
+test('three broken suites: one check, and the base is asked about all three before it ends; the next group asks nothing', async () => {
+  const c = checked([...broken, { suite: 'tests/ok.test.ts', end: 'passed' }], r => r)
+  const first = c.run()
+  while (c.seen.checks === 0 || c.seen.atEnd === 0) await delay(1)
+  assert.deepEqual([c.seen.asked, c.seen.atEnd], [THREE, 3], 'no question had its answer yet')
+  for (const give of c.answers.values()) give(answered(TWO))
+  const known = THREE.map(suite => ({ suite, cases: TWO }))
+  const want = { ok: false, fault: 'known_red', known, reason: 'x', logPath: '' }
+  assert.deepEqual([await first, c.seen.checks], [want, 1])
+  assert.deepEqual([await c.run(), c.seen.asked, c.seen.stopped], [want, THREE, 0])
+})
+
+for (const [what, records, end, fault] of [
+  [
+    'gave no verdict',
+    broken,
+    (): LandingCheckResult => ({ ok: false, fault: 'infra', reason: 'y', logPath: '' }),
+    'infra',
+  ],
+  ['lost a suite', [...broken, { suite: 'tests/l.test.ts', end: 'no_result' }], undefined, 'lane'],
+] satisfies [string, readonly SuiteRecord[], (() => LandingCheckResult) | undefined, string][])
+  test(`a check that ${what} waits for no answer, and leaves no question running`, async () => {
+    const c = checked(records, end ?? (r => r))
+    const got = await c.run()
+    assert.equal(!got.ok && got.fault, fault)
+    assert.deepEqual([c.seen.checks, c.seen.asked.length, c.seen.stopped], [1, 3, 3])
+  })
 
 test('the cases of each run come from its own last line, on a Mac too; any other end names none', () => {
   const ran = (node: string, output: string, code = 1): RowToolOutcome => ({

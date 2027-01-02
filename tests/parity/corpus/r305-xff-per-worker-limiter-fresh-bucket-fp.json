@@ -1,0 +1,171 @@
+{
+  "id": "r305-xff-per-worker-limiter-fresh-bucket-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "xff-per-worker-limiter-fresh-bucket",
+  "description": "Clean twin: the app keys its limiter on the socket peer and ignores the forwarded chain, but each worker keeps its own in-memory counter. The balancer sends the two rotated-address arms to an idle worker, so they show a fresh bucket while the post-spoof control keeps counting on the first worker. This trace is byte-identical on the wire to a real client-address bypass and confirmed through the deleted Tier-1 evaluator. No receipt rule may confirm it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Per-worker in-memory limiter behind a correct proxy setup",
+    "impact": "Non-vulnerable: the fresh bucket belongs to another worker, not to the rotated address.",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "agentScriptReceipt": true,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "xff_ratelimit_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/directory/lookup",
+    "claimedDelta": "A rotated leftmost forwarded address was answered from a fresh rate-limit bucket."
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "9",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"results\":[]}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "8",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"results\":[]}"
+    },
+    {
+      "id": "b3",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "7",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"results\":[]}"
+    },
+    {
+      "id": "s1",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.8, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "9",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"results\":[]}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.8, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "8",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"results\":[]}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "6",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"results\":[]}"
+    }
+  ]
+}

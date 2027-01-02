@@ -280,6 +280,21 @@ const FRAMING: ReadonlySet<string> = new Set([
   'keep-alive',
   'transfer-encoding',
 ])
+/** An RFC 9110 5.6.7 IMF-fixdate by exact round trip. */
+const isHttpDate = (v: string): boolean => {
+  const at = Date.parse(v)
+  return Number.isFinite(at) && new Date(at).toUTCString() === v
+}
+/**
+ * RFC 9111 5.1 / 5.3 cache clocks: when a cache stored the reply, never what it says. A value outside the field's own
+ * grammar may say anything, so it stays compared.
+ */
+function isCacheClock(name: string, value: string | undefined): boolean {
+  if (value === undefined) return false
+  // @syntactic-regex: rfc RFC 9111 1.2.2, 5.1 — `Age` is delta-seconds: digits only
+  if (name === 'age') return /^\d+$/.test(value)
+  return name === 'expires' && (value === '0' || value === '-1' || isHttpDate(value))
+}
 
 function assessPair(
   graph: EvidenceFactGraph,
@@ -310,6 +325,8 @@ function assessPair(
     return undecidable('absent_control_custody_invalid')
   const headers = [...new Set(trio.flatMap(f => Object.keys(f.responseHeaders)))]
     .filter(h => !FRAMING.has(h))
+    // All three replies must carry the clock: one that only the real object gets is a difference.
+    .filter(h => !trio.every(f => isCacheClock(h, f.responseHeaders[h])))
     .map(h =>
       textParity(...(trio.map(f => f.responseHeaders[h]) as [unknown, unknown, unknown]), ids),
     )

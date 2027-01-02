@@ -39,6 +39,15 @@ const docComment = (lines: readonly string[], indent = ''): string =>
 const lineDoc = (text: string, indent = ''): string =>
   `${indent}/** ${text.replaceAll('*/', '*\\/')} */`
 
+/** The calls a proof is written with, first in both `kovo.d.ts` files: a `head -25` of either shows them. */
+const START_HERE: readonly string[] = [
+  'Start here (`owner`, `outsider`, `anon` are `kovo.users` members; every type is declared in the full file):',
+  '  await kovo.control(() => owner.fetch(url, init)); const { probe } = await kovo.probe(() => outsider.fetch(url, init))',
+  '  await kovo.crossSite.submitForm(owner, { action, fields }); await kovo.crossSite.ws(owner, { url, messages })',
+  "  const jar = kovo.jar({ bearer: '/access_token', from?, header?, scheme? }) // KovoAuthJarOptions; await jar.fetch(url, init)",
+  '  const out = await kovo.ws(owner, { url, messages }); const page = await owner.newPage()',
+]
+
 /** Every role tag an `ORACLE_SPEC_REGISTRY` mode reads (documented in that oracle's `oracles/<canonical>.md`). */
 const REGISTRY_ROLES: ReadonlySet<string> = new Set(
   ORACLE_SPEC_REGISTRY.flatMap(s => s.modes.flatMap(m => modeRoles(m))),
@@ -100,6 +109,7 @@ function sdkDts(personaIds: string): string {
   return [
     docComment([
       'Kovo proof-script SDK (generated from the host catalogs at run start; read-only).',
+      ...START_HERE,
       '',
       'Proof / explore scripts run as async script bodies in a sandbox with exactly one global API, `kovo`, plus',
       '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa`, `atob`, `Buffer`, `Blob`, `File`,',
@@ -117,6 +127,20 @@ function sdkDts(personaIds: string): string {
     'export {}',
     '',
     'declare global {',
+    '/** The proof-script sandbox API (no fetch, no require, no process; `setTimeout` / `clearTimeout` are standard). */',
+    'interface KovoSandbox {',
+    members.join('\n'),
+    '}',
+    '',
+    'const kovo: KovoSandbox',
+    '/**',
+    ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
+    ' * the settled transcript; a non-2xx response, a throw or a timeout is listed in `cleanup_warnings`. Undo',
+    ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`). `mutatedUsers`:',
+    ' * every user that sent a state-changing request in the settled round (a host-synthesized twin included).',
+    ' */',
+    'function afterEach(fn: (ctx: { readonly mutatedUsers: readonly KovoUser[] }) => unknown): void',
+    '',
     lineDoc(
       `Canonical \`kovo-run --oracle <o>\` routes; contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
     ),
@@ -163,19 +187,6 @@ function sdkDts(personaIds: string): string {
     KOVO_TARGET_LOGS_DECLARATIONS,
     KOVO_AUTH_JAR_DECLARATIONS,
     KOVO_CSRF_BINDING_DECLARATIONS,
-    '/** The proof-script sandbox API (no fetch, no require, no process; `setTimeout` / `clearTimeout` are standard). */',
-    'interface KovoSandbox {',
-    members.join('\n'),
-    '}',
-    '',
-    'const kovo: KovoSandbox & KovoMintedTokenJar',
-    '/**',
-    ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
-    ' * the settled transcript; a non-2xx response, a throw or a timeout is listed in `cleanup_warnings`. Undo',
-    ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`). `mutatedUsers`:',
-    ' * every user that sent a state-changing request in the settled round (a host-synthesized twin included).',
-    ' */',
-    'function afterEach(fn: (ctx: { readonly mutatedUsers: readonly KovoUser[] }) => unknown): void',
     '}',
     '',
   ].join('\n')
@@ -211,6 +222,7 @@ export function renderSlimKovoSdkDts(): string {
     `/// <reference path="${FULL_DTS_FROM_SHARED}" />`,
     docComment([
       'Kovo proof-script SDK index (generated at run start; read-only): the `kovo.*` members with their exact types.',
+      ...START_HERE,
       `Core (with \`user.fetch\` / \`user.newPage()\`): ${KOVO_CORE_MEMBERS.join(', ')}; the rest serve the oracles that name them.`,
       'Full declarations (every `Kovo*` type, `KovoMintCatalog`, member docs): /kovo-sdk/kovo.d.ts.',
       `Topic docs (/kovo-shared/${PROVE_SDK_DOCS_DIRNAME}/): ${docs.join(', ')}.`,

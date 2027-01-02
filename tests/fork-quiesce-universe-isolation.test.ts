@@ -45,6 +45,7 @@ import {
   shapeSerialTwinRaceRun,
   type Hop,
 } from './helpers/serial-twin-race-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -101,7 +102,7 @@ async function harness(t: TestContext) {
   const egress = realEgressContext(run)
   const { factLog } = egress
   const { ledger } = egress.liveRoleDenial
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   /** One `user.fetch` hop; resolves to the exchange id its fact is logged under. */
   const http = async (method: 'GET' | 'POST', forkDial?: RuntimeForkDial): Promise<string> => {
     const before = new Set(factLog.orderedExchanges().map(f => f.exchangeId))

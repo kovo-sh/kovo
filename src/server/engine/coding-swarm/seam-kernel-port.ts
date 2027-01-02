@@ -43,6 +43,7 @@ import type {
   ProveHopRequest,
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { readAccountStanding } from '../../runtime/lab/lab-persona-provisioner.ts'
 import {
   createCodingProveHost,
   type CodingProvePersonaInfo,
@@ -303,6 +304,7 @@ export function createSeamKernelPort(
         : { kind: 'bounded', deadlineMs: () => runBounds.deadlineMs ?? Number.NEGATIVE_INFINITY },
     send: recording.send,
     personas,
+    accountStanding: readAccountStanding(st.runId),
     evidence: recording.evidence,
     kernel,
     endSession: rounds.endSession,

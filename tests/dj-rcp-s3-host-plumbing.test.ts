@@ -46,6 +46,7 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
 import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { ok as served } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const WIRE_FP = 'c3'.repeat(32)
@@ -296,7 +297,7 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
 
 describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-Cookie cut', () => {
   const sendThrough = async (t: TestContext, engine: EngineHttpResponse) => {
-    const transport = async (): Promise<EngineHttpResponse> => engine
+    const transport = async () => served(engine)
     const { seam, run } = realScanSeam(t, { origins: [ORIGIN] })
     const st = createTestSeamBridgeState(run.id, { ...seam, v9Transport: transport })
     const { send } = createSeamSend(st, new Set(), () => {}, transport)

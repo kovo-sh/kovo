@@ -666,9 +666,8 @@ function useGlobalShortcuts(hideBoardBeforeApproval: boolean) {
   const switchBy = (d: number) => {
     const ids = runs.map(r => r.id)
     if (ids.length < 2) return
-    let i = ids.indexOf(detail.run.id) + d
-    i = (i + ids.length) % ids.length
-    nav.switchRun(ids[i])
+    const id = ids[(ids.indexOf(detail.run.id) + d + ids.length) % ids.length]
+    if (id !== undefined) nav.switchRun(id)
   }
   useShortcuts([
     { key: 'mod+k', allowInInput: true, run: () => (pal.isOpen ? pal.close() : pal.open()) },

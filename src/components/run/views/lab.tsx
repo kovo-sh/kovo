@@ -37,7 +37,7 @@ export function LabPanel({ className }: { className?: string }) {
   return <section className={cn('pt-4', className)} aria-label="Local lab runner">
     <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">Local lab runner</h4>
     <div className="mb-2 mt-0.5 flex flex-wrap gap-1.5">
-      <Tag tone={target ? 'accent' : undefined} icon="node">{state}</Tag>
+      <Tag tone={target ? 'accent' : 'default'} icon="node">{state}</Tag>
       {!detail.localLabEnvEnabled && <Tag tone="warn" icon="alert" title="Local lab containers are disabled in this environment">Local lab disabled in environment</Tag>}
     </div>
     <Props

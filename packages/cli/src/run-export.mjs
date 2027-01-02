@@ -8,7 +8,7 @@
 //   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag), and those seen
 //                   live and judged; `level` tells them apart (null: Kovo stands for neither), `levels` counts each level
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
-//   run.json        id, app, start/end, budget, spend, status, what of the app the lab leaves out (`notCovered`), and which addresses
+//   run.json        id, app, start/end, budget, spend, status, whether the browser could start (`browserStarts`), what of the app the lab leaves out (`notCovered`), and which addresses
 //                   of the project the scan covers (`addresses`, null: not recorded), and how many proof attempts a complete run
 //                   could not finish, by cause (`unfinishedChecks`, null: the run is not complete; `atEnd`: those in a row at its end)
 //
@@ -25,6 +25,7 @@ import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
+import { browserStartsNote, browserStartsOf } from './browser-starts.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
 import {
@@ -271,6 +272,7 @@ function buildFiles(input, repo) {
   const gaps = leftOut(input, repo, String(run.projectId ?? ''), copies)
   const coverage = scanCoverage(input.home, data)
   const unfinished = unfinishedChecks(data)
+  const browserStarts = browserStartsOf(data)
   const runInfo = redactDeep({
     schema: EXPORT_SCHEMA,
     id: run.id,
@@ -287,6 +289,7 @@ function buildFiles(input, repo) {
     dashboardUrl: input.dashboardUrl,
     notCovered: gaps.kind === 'listed' ? gaps.services : null,
     unfinishedChecks: unfinished.account,
+    browserStarts,
     addresses: coverage.kind === 'recorded' ? { covers: coverage.covers, notCovered: coverage.notCovered } : null,
   })
   const verified = findings.filter(f => f.reportable)
@@ -300,7 +303,7 @@ function buildFiles(input, repo) {
   return {
     'report.md': redactText(
       reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
-        unfinished: unfinished.lines,
+        notices: [browserStartsNote(browserStarts), ...unfinished.lines].filter(Boolean),
         copies: copyLines(copies, gaps).map(line => `${line}${standstillText(data.labStandstill)}`),
         reproductions: input.reproductions,
         live,
@@ -432,10 +435,10 @@ function emptyLines(verified, live, runUrl) {
 
 /**
  * @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps
- * @param {{ unfinished: string[], copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead,
+ * @param {{ notices: string[], copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead,
  *   live: import('./live-verified.mjs').LiveVerifiedRead }} given
  */
-function reportMarkdown(runInfo, findings, surface, gaps, { unfinished, copies, reproductions, live }) {
+function reportMarkdown(runInfo, findings, surface, gaps, { notices, copies, reproductions, live }) {
   const { addresses } = runInfo
   const reportable = findings.filter(f => f.reportable)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
@@ -453,7 +456,7 @@ function reportMarkdown(runInfo, findings, surface, gaps, { unfinished, copies, 
     ...(addresses === null ? [] : [`- **Addresses covered:** ${addresses.covers.join(', ')}`]),
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',
-    ...unfinished.flatMap(line => [line, '']),
+    ...notices.flatMap(line => [line, '']),
     ...routeLines(surface),
     ...copies.flatMap(line => ['', line]),
     '',

@@ -53,13 +53,12 @@ export function retestBrokerRequest(
   const { session, round, csrf, hopCustody, hostCookieCustody, ...flags } = host
   const { disableAutoReauth, rawRateLimitProbe, discardResponseCookies, ...facts } = flags
   const { roundMints, hostVaultSecrets, execMints, ...unsendable } = facts
-  const { skipOrigin, forkDial, ...leftOut } = unsendable
+  const { forkDial, ...leftOut } = unsendable
   // Every other field must be listed in `LeftOut`: a new one is a compile error on this line.
   void (leftOut satisfies {
     readonly [K in keyof typeof leftOut]: K extends LeftOut ? unknown : never
   })
-  // The scan refuses `skipOrigin` too, and a retest has no lab copy: such a hop must not reach the real target instead.
-  if (skipOrigin === true) throw new Error('prove retest: skipOrigin is not supported')
+  // A retest has no lab copy: such a hop must not reach the real target instead.
   if (forkDial !== undefined) throw new Error('prove retest: a retest has no lab copy to send to')
   const url = new URL(rawUrl)
   const origin = requireCanonicalOrigin(url.origin)

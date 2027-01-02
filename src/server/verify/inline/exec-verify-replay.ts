@@ -125,7 +125,8 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     )
     const retestEvidence = retestRes.replay.evidencePayload
 
-    const current = this.storage.run(run.id)
+    // A check that was stopped, or whose approval was withdrawn, has no verdict to save.
+    const current = this.host.check(job)
     this.storage.transaction(
       () => {
         const secretsList = currentSecrets()

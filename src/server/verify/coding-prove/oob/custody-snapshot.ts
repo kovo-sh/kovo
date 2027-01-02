@@ -22,12 +22,14 @@ import { scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
 /**
  * Host topology of a run's OOB callback peers. `lab`: the run's target is a lab this host booted (`LabRunner`): its
  * host-loopback forwarder origins, the live ids of its app + worker sidecar containers (never the runner, browser or
- * lab proxy containers), and whether the lab egress sink relays container callbacks to the broker. `direct`: a remote
+ * lab proxy containers), and whether the lab egress sink relays container callbacks to the broker. `labRunId` is the id
+ * the lab was booted under, which its callbacks are signed with; absent: the run's own. `direct`: a remote
  * or host-local target with no host container attribution.
  */
 export type OobTargetScope =
   | {
       readonly kind: 'lab'
+      readonly labRunId?: string
       readonly origins: ReadonlySet<string>
       readonly targetContainers: () => ReadonlySet<string>
       readonly relay: 'bound' | 'absent'
@@ -39,8 +41,9 @@ export const OOB_DIRECT_TARGET: OobTargetScope = { kind: 'direct' }
 
 /**
  * Whether a live arm's callback stays HMAC-admitted under its lab egress preamble verdict and the run's target scope.
- * A `lab` target admits ONLY a preamble MAC-bound to THIS run from one of the lab's live target containers: a forged,
- * foreign-run, other-run, non-target-container (runner, browser, lab proxy) or missing preamble, or no verdict at all,
+ * A `lab` target admits ONLY a preamble MAC-bound to the run's lab (`labRunId`) from one of the lab's live target
+ * containers: a forged, foreign-run, other-lab, non-target-container (runner, browser, lab proxy) or missing
+ * preamble, or no verdict at all,
  * never admits (fail closed). A `direct` target (no host container attribution) keeps a preamble-less callback
  * admitted on the kernel token's own HMAC binding; a forged / foreign verdict never admits.
  */
@@ -53,7 +56,7 @@ export function peerAttestationAdmits(
     case 'lab':
       return (
         peer?.kind === 'attested' &&
-        peer.runId === runId &&
+        peer.runId === (scope.labRunId ?? runId) &&
         scope.targetContainers().has(peer.containerId)
       )
     case 'direct':

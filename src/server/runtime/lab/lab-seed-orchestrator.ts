@@ -292,8 +292,8 @@ const dbPlantedCustodySchema = z.looseObject({
  * `{ provenance: 'db_plant', ownerHandle, tenant, canary, ...row }` canaries, `row` the plant's lossless row handle
  * (`PlantedRowCustody`: `table`, `pkCol`, `markerCol`, `pk`, `fkParents`). The scan-time custody reader turns every
  * canary into its owner's `canaryMarkers` and every row handle into its owner's vaulted `plantedRows`. The file is
- * replaced atomically (`0600` sibling + `rename`); a generation from another boot fails closed. Returns the number of
- * markers appended.
+ * replaced atomically (`0600` sibling + `rename`); a generation from another boot fails closed. The plant's record of who
+ * belongs to which organisation is written with it, marker or not. Returns the number of markers appended.
  */
 export async function publishDbPlantedCanaries(
   generationDir: string,
@@ -317,12 +317,15 @@ export async function publishDbPlantedCanaries(
       ...row,
     }))
   })
-  if (planted.length === 0) return 0
   const staged = `${path}.db-plant-${randomBytes(6).toString('hex')}`
   try {
     await writeFile(
       staged,
-      JSON.stringify({ ...custody, canaries: [...custody.canaries, ...planted] }),
+      JSON.stringify({
+        ...custody,
+        canaries: [...custody.canaries, ...planted],
+        standing: outcome.standing,
+      }),
       {
         mode: 0o600,
         flag: 'wx',

@@ -12,14 +12,16 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
-import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import {
   attemptDispositionOf,
   circuitOutcomeOfProve,
   reachedNoProveRound,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import {
+  notAskedRefusal,
+  SeamBrokerRefusal,
+} from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import {
   noAnswerError,
   proveSendFailureOf,
@@ -142,15 +144,18 @@ describe('the outcome a failed send carries', () => {
 
   it('keeps scope and sent state through the seam refusal, on both channels and in settlement', () => {
     const route = new BrokerCircuitOpen(ORIGIN, 'route 5xx', 'sent', 'route', '/x')
+    const quarantine = {
+      ...({ kind: 'quarantined', origin: ORIGIN, reason: 'timeouts' } as const),
+      hasAnswered: true,
+    }
     const cases = [
-      [new BrokerCircuitOpen(ORIGIN, '502s', 'unsent'), 'origin', 'unsent'],
-      [new BrokerCircuitOpen(ORIGIN, '502s', 'sent'), 'origin', 'in_flight_or_sent'],
-      [route, 'route', 'in_flight_or_sent'],
-      [new HostQuarantinedError(ORIGIN, 'timeouts', true), 'origin', 'unsent'],
+      [refusalOf(new BrokerCircuitOpen(ORIGIN, '502s', 'unsent')), 'origin', 'unsent'],
+      [refusalOf(new BrokerCircuitOpen(ORIGIN, '502s', 'sent')), 'origin', 'in_flight_or_sent'],
+      [refusalOf(route), 'route', 'in_flight_or_sent'],
+      [notAskedRefusal(quarantine, ORIGIN), 'origin', 'unsent'],
     ] as const
-    for (const [cause, scope, sentState] of cases)
+    for (const [refusal, scope, sentState] of cases)
       for (const channel of ['http', 'ws'] as const) {
-        const refusal = refusalOf(cause)
         assert.deepEqual(refusal.circuit, { scope, sentState })
         assert.deepEqual(proveSendFailureOf(refusal, channel).circuit, { scope, sentState })
         assert.deepEqual(settled(refusal, channel).facts, {

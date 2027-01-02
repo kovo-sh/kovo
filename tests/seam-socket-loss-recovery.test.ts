@@ -57,6 +57,7 @@ async function resend(scope: ResendScope, errs: readonly Error[]) {
     AbortSignal.timeout(2_000),
     policy,
     err => void waited.push(err),
+    () => null,
   ).then(
     v => v,
     (e: unknown) => e,
@@ -150,6 +151,7 @@ describe('sendThroughOriginRecovery: socket loss within the resend scope', () =>
         AbortSignal.timeout(2_000),
         { ...policy, graceMs: 30 },
         () => {},
+        () => null,
       ),
       e => socketLossOf(e) === 'unconnected',
     )
@@ -218,6 +220,7 @@ describe('real broker against a loopback origin that resets mid-flight', () => {
           AbortSignal.timeout(2_000),
           policy,
           () => assert.fail('a mid-flight reset is never waited / re-sent'),
+          () => null,
         ),
         e => transportReasonCodeOf(e) === 'ECONNRESET',
       )

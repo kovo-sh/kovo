@@ -7,8 +7,8 @@
  * full file list on every invocation, so a cross-file violation can never hide behind a hit.
  *
  * Key: `sha256(rel \0 text \0 scanId \0 ruleDigest \0 runtime)`, where
- *   - `ruleDigest` hashes the rule module and every local module it transitively imports (static imports, re-exports
- *     and string-literal dynamic imports, resolved on disk). A non-literal dynamic import or a third-party package
+ *   - `ruleDigest` hashes the rule module and every local module it transitively loads (static imports, re-exports
+ *     and string-literal dynamic imports, resolved on disk; `import type` is erased, so its module runs no code). A non-literal dynamic import or a third-party package
  *     import anywhere in that closure throws: the digest could not see the code it would run (fail closed).
  *   - `runtime` pins the cache schema, the TypeScript version and the Node version.
  * Any edit to the file, to the rule or a helper it imports, or a TypeScript/Node bump is a different key: an entry is
@@ -99,7 +99,7 @@ function parseModuleImports(text: string): ModuleImport[] {
   const out: ModuleImport[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      // A type-only package import is erased at runtime; a local one is still hashed (over-invalidation only).
+      // Erased at runtime: the rule digest skips it, every other closure still follows a local one.
       const typeOnly = ts.isImportDeclaration(node)
         ? node.importClause?.isTypeOnly === true
         : node.isTypeOnly
@@ -120,8 +120,16 @@ function parseModuleImports(text: string): ModuleImport[] {
 /** Module text -> its imports (a pure function of the text): closures sharing helper modules parse each one once. */
 const importsByText = new Map<string, readonly ModuleImport[]>()
 
+/** Which local imports a closure follows: all of them, or only the ones that load a module at runtime. */
+type ClosureEdges = 'all' | 'runtime'
+
 /** Local specifiers of one module; a non-literal dynamic import throws, a package import goes to `onPackage`. */
-function localSpecifiers(abs: string, text: string, onPackage: OnPackageImport): string[] {
+function localSpecifiers(
+  abs: string,
+  text: string,
+  onPackage: OnPackageImport,
+  edges: ClosureEdges,
+): string[] {
   let imports = importsByText.get(text)
   if (imports === undefined) importsByText.set(text, (imports = parseModuleImports(text)))
   const out: string[] = []
@@ -130,8 +138,9 @@ function localSpecifiers(abs: string, text: string, onPackage: OnPackageImport):
       throw new Error(
         `static-check-file-cache: ${abs} has a non-literal dynamic import the rule digest cannot follow`,
       )
-    if (i.spec.startsWith('.')) out.push(i.spec)
-    else if (!i.typeOnly && !i.spec.startsWith('node:')) onPackage(i.spec, abs)
+    if (i.spec.startsWith('.')) {
+      if (edges === 'all' || !i.typeOnly) out.push(i.spec)
+    } else if (!i.typeOnly && !i.spec.startsWith('node:')) onPackage(i.spec, abs)
   }
   return out
 }
@@ -146,6 +155,7 @@ export function moduleClosure(
   entriesAbs: readonly string[],
   stopAt: ReadonlySet<string> = new Set(),
   onPackage: OnPackageImport = digestPackagePolicy,
+  edges: ClosureEdges = 'all',
 ): Map<string, string> {
   const texts = new Map<string, string>()
   const stack = entriesAbs.map(e => resolve(e))
@@ -154,14 +164,15 @@ export function moduleClosure(
     if (texts.has(abs) || stopAt.has(abs)) continue
     const text = readFileSync(abs, 'utf8')
     texts.set(abs, text)
-    for (const spec of localSpecifiers(abs, text, onPackage)) stack.push(resolveLocal(abs, spec))
+    for (const spec of localSpecifiers(abs, text, onPackage, edges))
+      stack.push(resolveLocal(abs, spec))
   }
   return texts
 }
 
-/** sha256 over the rule module's transitive local import closure (paths relative to the entry module). */
+/** sha256 over the rule module's transitive runtime import closure (paths relative to the entry module). */
 export function ruleModuleDigest(entryAbs: string): string {
-  const texts = moduleClosure([entryAbs])
+  const texts = moduleClosure([entryAbs], new Set(), digestPackagePolicy, 'runtime')
   const h = createHash('sha256')
   const root = dirname(resolve(entryAbs))
   for (const abs of [...texts.keys()].sort())

@@ -21,6 +21,7 @@ import { readRawCapture } from '../src/server/engine/engine-contracts.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -127,7 +128,7 @@ function harness(t: TestContext, credential: 'bearer' | 'renewed' = 'bearer') {
       },
     },
   }
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const call = (
     req: Partial<V9EngineHttpRequest> & { path: string },
   ): Promise<EngineHttpResponse> =>

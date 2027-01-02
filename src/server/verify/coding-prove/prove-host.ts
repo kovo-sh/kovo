@@ -62,6 +62,7 @@ import {
   type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { phaseAttributionFactsOf } from './prove-sandbox-misuse.ts'
 import {
   buildProveHostCore,
   isRoutableOracle,
@@ -115,7 +116,7 @@ import {
   ProveRoundCancelledError,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
-import { ExploreStateError } from './prove-explore-state.ts'
+import { scriptFaultCodeOf } from './prove-script-fault.ts'
 import { describeRejection, type VmRejectionScope } from './vm-rejection-scope.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import {
@@ -334,6 +335,7 @@ async function runRoundScriptPhase(
         reasonCode,
         errorClass: 'script_error',
         hint: err.reasonCode === 'sandbox_api_misuse' ? msg : `${err.reasonCode}: ${msg}`,
+        facts: phaseAttributionFactsOf(err),
         errorLine: scriptLineOf(err, filename),
       }
     }
@@ -349,7 +351,7 @@ async function runRoundScriptPhase(
         errorLine: scriptLineOf(err, filename),
       }
     }
-    const code = err instanceof ExploreStateError ? err.reasonCode : 'script_error'
+    const code = scriptFaultCodeOf(err)
     return {
       confirmed: false,
       pathTemplate,

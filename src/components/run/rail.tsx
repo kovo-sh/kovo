@@ -119,7 +119,7 @@ export function railProjectDisambiguators(runs: readonly { projectId: string; pr
 function RailProjectHeader({ projectId, projectName, disambiguator }: {
   projectId: string
   projectName: string
-  disambiguator?: string
+  disambiguator: string | null
 }) {
   return <Link
     to="/projects/$projectId"
@@ -315,7 +315,7 @@ export function Rail({ drawer = false, drawerOpen = false, onDrawerClose }: {
                   <RailProjectHeader
                     projectId={group.projectId}
                     projectName={group.projectName}
-                    disambiguator={projectNames.get(group.projectId)}
+                    disambiguator={projectNames.get(group.projectId) ?? null}
                   />
                   <div className="flex flex-col gap-px">
                     {group.runs.map(renderRunRow)}

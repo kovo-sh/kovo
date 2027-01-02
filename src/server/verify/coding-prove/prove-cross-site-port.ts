@@ -13,7 +13,7 @@ import type { LoopbackForwardHop } from '../../boundary/egress/gateway-types.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { roundCookieSourceOf } from './prove-cors-browser-witness.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
-import { hopLoginUniverseOf, openPageDialOf, pageHopDialOf } from './prove-fork-universe.ts'
+import { hopLoginUniverseOf, pageHopDialOf, scriptPageDialOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundCrossSitePort } from './prove-host-port-seams.ts'
 import { admitPageHop, assertNoWithheldPageHop } from './prove-live-page-write-seal.ts'
@@ -66,9 +66,9 @@ export function roundCrossSitePortOf(core: ProveHostCore, state: RoundState): Ro
   if (port.kind === 'unavailable') return port
   return {
     kind: 'bound',
-    dial: () => openPageDialOf(core, state),
+    dial: () => scriptPageDialOf(core, state),
     open: async req => {
-      const dial = await openPageDialOf(core, state)
+      const dial = await scriptPageDialOf(core, state)
       const admission =
         dial.kind === 'fork'
           ? (hop: LoopbackForwardHop) =>

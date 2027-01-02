@@ -43,6 +43,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -137,7 +138,7 @@ function openRun(t: TestContext, origin: string) {
       ...([run.run, 'investigation', run.run.candidates[0], 'Test', 'Test'] as const),
     )
     const host = signal === undefined ? graph : { ...graph, signal: brandPhase1AbortSignal(signal) }
-    const transport = createV9BrokerTransport({ ...context, host, assignmentId })
+    const transport = answering(createV9BrokerTransport({ ...context, host, assignmentId }))
     return {
       assignmentId,
       // Quiesce telemetry only: not the record every hop leaves (its row and its EP-W1 egress stamp, pinned elsewhere).

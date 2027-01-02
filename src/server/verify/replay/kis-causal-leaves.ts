@@ -36,7 +36,6 @@ type LedgerArm = Ledger[number]
 /** The capsule's one seal, per grain a leaf is spelled in. */
 interface CausalLeafSeal {
   readonly text: (v: string) => string
-  readonly url: (v: string) => string
   /** A body with no recorded `Content-Type`. */
   readonly body: (v: string) => string
   readonly value: (v: unknown) => unknown

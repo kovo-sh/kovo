@@ -23,6 +23,8 @@ import {
   type ArmsPolicy,
   type ArmsView as ArmsViewOf,
 } from '../support/protocol-state-arms-view.ts'
+import { confirm } from '../causal/ruled-out.ts'
+import { ruleSignInGrace } from '../causal/sign-in-grace.ts'
 import { unauthControlDenied } from '../support/unauth-denial-parity.ts'
 import * as H from './protocol-state-helpers.ts'
 import type { FactorMintGap } from './protocol-state-helpers.ts'
@@ -42,7 +44,7 @@ import {
   evaluatePrerequisiteOmission,
   type PrerequisiteOmissionInput,
 } from '../support/protocol-state-prerequisite.ts'
-import { CSRF_REJECTS, csrfBrowserGate } from '../support/csrf-browser-delivery.ts'
+import { CSRF_REJECTS, csrfBrowserGate, isCrossSite } from '../support/csrf-browser-delivery.ts'
 import {
   evaluateMixedOpRace,
   evaluateSerialTwinRace,
@@ -109,7 +111,9 @@ export type ProtocolStateRejectCode =
   | 'control_not_same_origin'
   | 'control_token_not_valid'
   | 'credential_not_ambient'
+  | 'factorless_control_missing'
   | 'grace_window_open'
+  | 'inside_sign_in_grace'
   | 'probe_canary_unobserved'
   | 'probe_not_cross_origin'
   | 'probe_token_not_bypassed'
@@ -215,7 +219,7 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
     return fail('probe_token_not_bypassed')
   if (valid.csrfToken !== 'valid') return fail('control_token_not_valid')
   const probeOrigin = H.normalizeProtocolOrigin(probe.requestOrigin)
-  if (!probeOrigin || probeOrigin === t.origin) return fail('probe_not_cross_origin')
+  if (!probeOrigin || !isCrossSite(probeOrigin, t.origin)) return fail('probe_not_cross_origin')
   if (valid.requestOrigin != null && H.normalizeProtocolOrigin(valid.requestOrigin) !== t.origin) {
     return fail('control_not_same_origin')
   }
@@ -721,14 +725,17 @@ export function evaluateStepUpFactorBypass(
     return fail('factor_tags')
   const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
   const mint = chain?.factorMint?.mint
-  const all = [before, wrong, unauth, probe, after, ...extra, ...(mint ? [mint] : [])]
+  const guarded = 'guardedFactorless' in input ? input.guardedFactorless : null
+  const cited = [before, wrong, unauth, probe, after, ...extra, ...(mint ? [mint] : [])]
+  const all = [...cited, ...(guarded ? [guarded] : [])]
   const av = sealArms([...all, ...(Array.isArray(input.transcript) ? input.transcript : [])])
   // C60-S5: a denied control still in flight when `before` read could commit the effect the probe is credited with.
   if (!av || ![wrong, unauth].every(c => H.spanPrecedes(c, before)) || !av.precedes(before, probe))
     return fail('ordering')
   if (!av.precedes(probe, after)) return fail('ordering')
   const start = login ? login.enrollmentWitness! : before
-  const mid = H.windowMutation(input.transcript, all, start, after, all.some(H.isSpanned))
+  // R3-05: `guarded` is another action, so like any other write it may not run between the two reads, refused or not.
+  const mid = H.windowMutation(input.transcript, cited, start, after, cited.some(H.isSpanned))
   if (mid) return H.midFail(fail, mid)
   const ids = { probe: probe.exchangeId, before: before.exchangeId, after: after.exchangeId }
   const ev = { ...ids, effect: input.effect }
@@ -803,11 +810,16 @@ export function evaluateStepUpFactorBypass(
       ? protocolStateDeleteHeld({ ...effect, scope: TARGET_OBJECT, sameSession, endedBefore })
       : protocolStateWriteHeld(effect)
   if (!held) return fail('state_not_persisted', ev)
-  return H.confirmVerdict(
+  const readings = { isDenied: H.isExplicitDenial, operation: armOperation }
+  const grace = ruleSignInGrace(guarded, { wrong, probe, ...readings }, av)
+  if (grace.kind === 'explains') return fail('inside_sign_in_grace', ev)
+  if (grace.kind === 'undecided') return fail('factorless_control_missing', ev)
+  const verdict = H.confirmVerdict(
     'step_up_bypass',
-    'Factor-less call persisted a step-up-protected effect; wrong-factor and unauth controls prove enforcement.',
-    { ...ev, statePath: sp.join('.') },
+    'Factor-less call persisted a step-up-protected effect; another action asked the same session for the factor.',
+    { ...ev, statePath: sp.join('.'), guardedFactorless: guarded?.exchangeId },
   )
+  return Object.freeze(confirm({ inside_sign_in_grace: grace.proof }, verdict))
 }
 
 // ===== Single dispatch entry point (terminal-oracle kernel root) =====

@@ -546,12 +546,15 @@ describe('kovo.d.ts proof-script SDK contract', () => {
   describe('MINT_CONTRACT agreement', () => {
     const { oobCarriers, canaryFormats, formattedCanaryKinds, personaArity } = MINT_CONTRACT
 
-    it('kovo.d.ts declares exactly the contract carriers and formats (tsc exact-union check)', () => {
+    it('kovo.d.ts declares exactly the contract carriers and the formats each kind mints, no alias', () => {
+      // `url` is the undeclared alias of `httpsUrl`; a `mutationCanary` refuses `uuid` at mint.
+      const victimCanary = canaryFormats.filter(f => f !== 'url')
+      const declared = { victimCanary, mutationCanary: victimCanary.filter(f => f !== 'uuid') }
       const optsOf = (kind: string, key: string) =>
         `NonNullable<KovoMintCatalog['${kind}']['opts']['${key}']>`
       const sample = [
         exact('oobCarriers', optsOf('oobCanary', 'carrier'), oobCarriers),
-        ...formattedCanaryKinds.map(k => exact(`${k}Formats`, optsOf(k, 'format'), canaryFormats)),
+        ...formattedCanaryKinds.map(k => exact(`${k}Formats`, optsOf(k, 'format'), declared[k])),
         `void [oobCarriers, ${formattedCanaryKinds.map(k => `${k}Formats`).join(', ')}]`,
       ].join('\n')
       assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/contract.ts': sample }), [])

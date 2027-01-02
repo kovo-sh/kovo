@@ -47,6 +47,7 @@ import { tenancyInput } from './tenancy-kis-fixture.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 import { mountSourceRepo } from './source-repo.ts'
 import { placeRun } from './place-run.ts'
+import { answering } from './result-arms.ts'
 
 /** A page of a round of its own, which holds nothing. */
 const OF_A_ROUND: BrowserQuiesceOf = async () => ({
@@ -127,15 +128,17 @@ export async function startScanRun(
   t.after(manager.bindRunChangeTurns(runId, runSignInTurns({ broker, grant, runId })))
 
   const startedAt = graph.runtime.wallNow()
-  const transport = createV9BrokerTransport({
-    ...{ host: graph, run, assignmentId: worker.id, grant, secrets, disposableObjects, factLog },
-    metrics: {
-      ...{ probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt },
-      terminationReason: 'completed',
-    },
-    recordedExchanges: [],
-    ...{ deadlineMs: startedAt + graph.config.maxDurationMs, breaker: graph.originBudgetBreaker },
-  })
+  const transport = answering(
+    createV9BrokerTransport({
+      ...{ host: graph, run, assignmentId: worker.id, grant, secrets, disposableObjects, factLog },
+      metrics: {
+        ...{ probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt },
+        terminationReason: 'completed',
+      },
+      recordedExchanges: [],
+      ...{ deadlineMs: startedAt + graph.config.maxDurationMs, breaker: graph.originBudgetBreaker },
+    }),
+  )
   /** One request of the proof at the data address, by nobody. */
   const asks = async (method: 'GET' | 'PATCH', path: string): Promise<RecordedProveExchange> => {
     const body = method === 'GET' ? {} : { body: '{"fields":{"t":{"stringValue":"proof"}}}' }

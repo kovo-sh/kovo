@@ -84,7 +84,7 @@ export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
  * capability pair, `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
  * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`), the
  * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`), the
- * cross-op factorless guard that settlement refuses up front (`CROSS_OP_GUARD_ROLE`) and the other tenant's refused
+ * step-up request without a code at another action (`CROSS_OP_GUARD_ROLE`) and the other tenant's refused
  * send of an export (`prove-causal-exported-artifact-producer.ts`, which reads it off the ledger as that request).
  */
 const HOST_SINGLE_SLOTS = [

@@ -261,13 +261,17 @@ function defineSuite(): void {
 
     it('keeps in-place installation details when the loader refreshes the same account', async () => {
       const m = await import('../../src/components/github/github-inline-connect.ts')
-      const base = { configured: true, source: 'vault' as const, tokenKind: 'github_app' as const, login: 'kovo-qa' }
+      const app = {
+        expiresAt: null, githubDeviceFlowConfigured: true, clientIdSource: null, appSlug: null, installUrl: null, unreadableFiles: [],
+      }
+      const signedIn = { configured: true, source: 'vault' as const, tokenKind: 'github_app' as const, login: 'kovo-qa' }
+      const base = { ...app, ...signedIn, authKind: 'github_app_device' as const }
       const installations = [{ id: 7, accountLogin: 'kovo-qa', accountType: 'User', repositorySelection: 'all' as const }]
       const rich = { ...base, installations, privateRepoCount: 2, needsAppInstall: false }
       assert.deepEqual(m.adoptLoaderStatus(rich, base), rich, 'same account keeps listing fields')
       const other = { ...base, login: 'someone-else' }
       assert.deepEqual(m.adoptLoaderStatus(rich, other), other, 'account switch adopts the loader status')
-      const disconnected = { configured: false, source: null, tokenKind: null }
+      const disconnected = { ...app, configured: false, source: null, tokenKind: null, authKind: null, login: null }
       assert.deepEqual(m.adoptLoaderStatus(rich, disconnected), disconnected)
       const fresher = { ...base, installations: [] }
       assert.deepEqual(m.adoptLoaderStatus(rich, fresher), fresher, 'loader installations win when present')

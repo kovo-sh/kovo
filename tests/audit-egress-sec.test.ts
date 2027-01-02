@@ -50,7 +50,7 @@ import {
 } from '../src/server/boundary/custody/derived.ts'
 import { PrincipalCustodyStore } from '../src/server/boundary/custody/principal.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
-import { EgressDeniedError, createLoopbackProxy, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
+import { createLoopbackProxy, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import {
   checkModelConnection,
@@ -78,7 +78,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
-import { isErr, ok } from '../src/server/core/fx/result.ts'
+import { isErr, isOk, ok } from '../src/server/core/fx/result.ts'
 import type { ConnectionFailure } from '../src/server/runtime/llm/provider-core-pool.ts'
 
 // ---------------------------------------------------------------------------
@@ -435,24 +435,22 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
 describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompression & origin intersection', () => {
   test('H10-egress: resolveAndValidateHost intersects allowedOrigins AND allowOrigin (never OR)', async () => {
     // Origin is NOT in allowedOrigins, even though allowOrigin returns true -> MUST deny
-    await assert.rejects(
-      resolveAndValidateHost('https://evil.example/api', {
-        allowedOrigins: ['https://good.example'],
-        allowOrigin: () => true,
-        resolveHost: async () => ['93.184.216.34'],
-      }),
-      (err: unknown) => err instanceof EgressDeniedError && err.code === 'scope_denied',
-    )
+    const unlisted = await resolveAndValidateHost('https://evil.example/api', {
+      allowedOrigins: ['https://good.example'],
+      allowOrigin: () => true,
+      resolveHost: async () => ['93.184.216.34'],
+    })
+    assert.ok(isErr(unlisted))
+    assert.equal(unlisted.error.code, 'scope_denied')
 
     // Origin IS in allowedOrigins, but allowOrigin returns false -> MUST deny
-    await assert.rejects(
-      resolveAndValidateHost('https://good.example/api', {
-        allowedOrigins: ['https://good.example'],
-        allowOrigin: () => ({ allowed: false, reason: 'denied by dynamic predicate' }),
-        resolveHost: async () => ['93.184.216.34'],
-      }),
-      (err: unknown) => err instanceof EgressDeniedError && err.code === 'scope_denied',
-    )
+    const refused = await resolveAndValidateHost('https://good.example/api', {
+      allowedOrigins: ['https://good.example'],
+      allowOrigin: () => ({ allowed: false, reason: 'denied by dynamic predicate' }),
+      resolveHost: async () => ['93.184.216.34'],
+    })
+    assert.ok(isErr(refused))
+    assert.equal(refused.error.code, 'scope_denied')
 
     // Both allow -> succeeds
     const ok = await resolveAndValidateHost('https://good.example/api', {
@@ -460,7 +458,8 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
       allowOrigin: origin => origin === 'https://good.example',
       resolveHost: async () => ['93.184.216.34'],
     })
-    assert.equal(ok.url.origin, 'https://good.example')
+    assert.ok(isOk(ok))
+    assert.equal(ok.value.url.origin, 'https://good.example')
   })
 
   test('C5 & H9: createLoopbackProxy requires Proxy-Authorization (407), enforces allowConnectPort and scopePolicy, and streams bodies whole', async t => {

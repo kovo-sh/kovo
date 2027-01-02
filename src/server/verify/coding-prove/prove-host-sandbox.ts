@@ -8,6 +8,7 @@ import {
   assertNoSyncCapture,
   captureSyncArm,
   kovoUserApi,
+  slotPersonaIdOf,
   type KovoUsersDeps,
   kovoUsersApi,
   readBeforeFirstArm,
@@ -630,7 +631,6 @@ export function openRoundSandbox(
     onStagedSentinelRead: () => {
       state.usedStagedSentinelRead = true
     },
-    record: () => {}, // settlement reads the phase ledger (`state.phases`), never this per-call tap
     afterControl: (control, slot) =>
       protocolStateDiffAfterControl(sendCore, state, input, control, slot),
     observesBeforeProbe: () => observesBeforeProbe(state),
@@ -669,8 +669,8 @@ export function openRoundSandbox(
     },
   })
   /** One `kovo.ws` conversation: a recorded exchange of the round, so a phase block attributes it like any request. */
-  const ws = async (args: unknown[]) => {
-    const outcome = await runProveWebsocket(core, args, state)
+  const ws = async ([user, ...rest]: unknown[]) => {
+    const outcome = await runProveWebsocket(core, [slotPersonaIdOf(users, user), ...rest], state)
     const recorded = state.exchanges.find(e => e.exchangeId === outcome.exchangeId)
     if (recorded === undefined) throw new Error('kovo.ws: the conversation has no round exchange')
     recordScopedExchange(recorded)

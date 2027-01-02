@@ -77,7 +77,7 @@ describe('prove rejection trace: form field keys in sent:[…]', () => {
   it('a multipart wire body lists part names (file parts included)', () => {
     const built = multipartWireOf([
       { name: 'caption', value: TOKEN_VALUE },
-      { name: 'upload', filename: 'a.txt', content: 'abc', contentType: 'text/plain' },
+      { name: 'upload', filename: 'a.txt', value: 'abc', contentType: 'text/plain' },
     ])
     const text = built.bytes.toString('utf8')
     const ex: RecordedProveExchange = {
