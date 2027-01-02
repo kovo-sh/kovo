@@ -343,6 +343,19 @@ describe('the custody of a live page socket frame', () => {
       assert.deepEqual(page.frames(), [])
     })
 
+  test('a repeated heartbeat says no more than one; different frames add up until they could hold the nonce', () => {
+    const page = pageRound(true)
+    for (let i = 0; i < 40; i += 1) page.send(text('{"event":"heartbeat"}'))
+    assert.deepEqual(page.breaches(), [])
+    page.send(text('ok'))
+    assert.deepEqual(page.breaches(), ['recorded_frame_carried_nonce'])
+    const short = pageRound(true)
+    for (const t of ['12345678', 'abcdefgh', '1234567']) short.send(text(t))
+    assert.deepEqual(short.breaches(), [], '23 bytes cannot hold 24 random ones')
+    short.send(text('8'))
+    assert.deepEqual(short.breaches(), ['recorded_frame_carried_nonce'])
+  })
+
   test('a recorded frame that carries the nonce is still a breach', () => {
     const page = pageRound(true)
     page.send(text(JSON.stringify({ event: 'change', value: page.nonce })))
