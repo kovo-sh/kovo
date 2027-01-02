@@ -85,7 +85,7 @@
 ## Step 4: app and lab boot
 
 - Offer the current git repo first. «Should Kovo test this repo,»
-- Else a folder or a GitHub URL; no staging or production address. «Kovo clones it into `~/.kovo/apps/`» «it does not scan a staging or production address»
+- Else a folder or a GitHub URL; never an app that runs already. «Kovo clones it into `~/.kovo/apps/`» «it does not scan an app that runs already»
 - Confirm the choice before booting. «Never pick an app and boot it without that yes.»
 - Pass the choice with the app flags. «`--app-current`, `--app-folder <path>` or `--app-github <url>`»
 - Change the app with the same flags, at any time but during a scan. «run the same command with the new choice» «While a scan runs, Kovo refuses the change.»

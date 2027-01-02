@@ -85,7 +85,11 @@ async function harness(t: TestContext) {
     originQuiesce: {
       kind: 'bound',
       acquire: (o, signal) =>
-        broker.acquireQuiesceLease({ runId, assignmentId: WORKER, origin: o }, signal),
+        broker.acquireQuiesceHold(
+          { runId, assignmentId: WORKER, origin: o },
+          signal,
+          'exclusive_prove',
+        ),
       release: token => broker.releaseQuiesceLease(runId, token),
       snapshot: token => broker.snapshotQuiesceLease(runId, token),
       holdDeadline: token => broker.quiesceHoldDeadline(runId, token),

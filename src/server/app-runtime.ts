@@ -219,8 +219,8 @@ export class AppRuntime {
   constructor(options: AppRuntimeOptions = {}) {
     this.dataDir = resolve(options.dataDir ?? this.config.safety.dataDir)
     this.useSharedStoreRegistry = options.useSharedStoreRegistry ?? false
-    this.storeFactory = options.storeFactory
-    this.defaultDrainTimeoutMs = options.defaultDrainTimeoutMs
+    if (options.storeFactory !== undefined) this.storeFactory = options.storeFactory
+    if (options.defaultDrainTimeoutMs !== undefined) this.defaultDrainTimeoutMs = options.defaultDrainTimeoutMs
     this.maintenanceEnabled = options.maintenance !== false
     this.autoStartMaintenance = options.autoStartMaintenance ?? true
     this.autoRecoverStore = options.autoRecoverStore ?? true

@@ -27,6 +27,12 @@ export interface ValueGraph {
   /** From here on only properties with these names become nodes. */
   watch(names: ReadonlySet<string>): void
   isWatched(name: string): boolean
+  /** From here on {@link reachesAim} asks for these declarations. */
+  aim(declarations: ReadonlySet<ts.Declaration>): void
+  /** Whether one of the declarations aimed at can be reached from `type`. */
+  reachesAim(type: ts.Type): boolean
+  /** Every property that hands its value on to this one, or gets it from there. */
+  chain(property: ts.Declaration): readonly ts.Declaration[]
   isOurs(d: ts.Declaration): boolean
   isExternal(type: ts.Type): boolean
   resolved(type: ts.Type): ts.Type
@@ -125,35 +131,45 @@ export function openValueGraph(input: {
   const callsOf = (type: ts.Type) => type.getCallSignatures().map(asDeclared)
   const constructsOf = (type: ts.Type) => type.getConstructSignatures().map(asDeclared)
 
-  /** What a type can reach: `part` a property of ours with one of `names`, `edge` a place where our types end. */
+  /**
+   * What a type can reach: `part` a property of ours with one of `names`, or a type that may hide one; `edge` a place
+   * where our types end.
+   */
   type Reach = { readonly part: boolean; readonly edge: boolean }
   const NOWHERE: Reach = { part: false, edge: false }
-  const reaches = new Map<ts.Type, Reach>()
-  const membersOf = (
-    type: ts.Type,
-  ): { readonly here: Reach; readonly next: readonly ts.Type[] } => {
-    if (type.flags & OPEN || type.flags & TypeFlags.NonPrimitive)
-      return { here: { part: false, edge: true }, next: [] }
+  /** The members of a type do not depend on the names, so they outlast every {@link ValueGraph.watch}. */
+  type Shape = {
+    readonly properties: readonly ts.Symbol[]
+    readonly external: boolean
+    readonly edge: boolean
+    readonly next: readonly ts.Type[]
+  }
+  const shapes = new Map<ts.Type, Shape>()
+  const shapeOf = (type: ts.Type): Shape => {
+    const plain = (next: readonly ts.Type[], edge = false): Shape => ({
+      properties: [],
+      external: false,
+      edge,
+      next,
+    })
+    if (type.flags & OPEN || type.flags & TypeFlags.NonPrimitive) return plain([], true)
     if (type.flags & TypeFlags.Instantiable) {
       const constraint = checker.getBaseConstraintOfType(type)
-      return { here: NOWHERE, next: constraint && constraint !== type ? [constraint] : [] }
+      return plain(constraint && constraint !== type ? [constraint] : [])
     }
-    if (!(type.flags & STRUCTURED)) return { here: NOWHERE, next: [] }
-    if (type.isUnion()) return { here: NOWHERE, next: type.types }
+    if (!(type.flags & STRUCTURED)) return plain([])
+    if (type.isUnion()) return plain(type.types)
     const next: ts.Type[] = [...typeArgumentsOf(type)]
+    const external = isExternal(type)
     // A generic type is looked at once, as declared, and not again for every set of type arguments.
     const generic = next.length > 0 ? (type as ts.TypeReference).target : type
-    if (generic !== type && !isExternal(type)) return { here: NOWHERE, next: [generic, ...next] }
+    if (generic !== type && !external) return plain([generic, ...next])
+    // A library's own options may take a part of ours by name; a container only matters for what it carries.
+    if (external && next.length > 0) return plain(next)
     const properties = checker.getPropertiesOfType(type)
-    if (isExternal(type)) {
-      // A library's own options may take a part of ours by name; a container only matters for what it carries.
-      const part = next.length === 0 && properties.some(p => names.has(p.name))
-      const edge = next.length === 0 && checker.getIndexInfosOfType(type).length > 0
-      return { here: { part, edge }, next }
-    }
-    const part = properties.some(
-      p => names.has(p.name) && (p.declarations === undefined || p.declarations.some(isOurs)),
-    )
+    const indexes = checker.getIndexInfosOfType(type)
+    const edge = indexes.length > 0
+    if (external) return { properties, external, edge, next }
     for (const p of properties) next.push(checker.getTypeOfSymbol(p))
     for (const signature of [...callsOf(type), ...constructsOf(type)])
       next.push(
@@ -161,59 +177,82 @@ export function openValueGraph(input: {
         ...signature.parameters.map(q => checker.getTypeOfSymbol(q)),
       )
     next.push(...mappedMember(type))
-    const indexes = checker.getIndexInfosOfType(type)
     for (const index of indexes) next.push(index.type)
-    return { here: { part, edge: indexes.length > 0 }, next }
+    return { properties, external, edge, next }
   }
-  /** Each type is looked at once: types that reach each other share one answer (Tarjan, without recursion). */
-  const reachOf = (root: ts.Type): Reach => {
-    const known = reaches.get(root)
-    if (known) return known
+  const openReach = (isPart: (type: ts.Type, shape: Shape) => boolean) => {
+    const reaches = new Map<ts.Type, Reach>()
     const enter = (type: ts.Type, index: number) => {
-      const { here, next } = membersOf(type)
-      const wanted = next.filter(t => t.flags & CAN_REACH)
-      return { type, index, low: index, next: wanted, at: 0, part: here.part, edge: here.edge }
+      let shape = shapes.get(type)
+      if (!shape) {
+        const all = shapeOf(type)
+        shape = { ...all, next: [...new Set(all.next.filter(t => t.flags & CAN_REACH))] }
+        shapes.set(type, shape)
+      }
+      const { next, edge } = shape
+      return { type, index, low: index, next, at: 0, part: isPart(type, shape), edge }
     }
     type Frame = ReturnType<typeof enter>
-    const open = new Map<ts.Type, Frame>([[root, enter(root, 0)]])
-    const path: Frame[] = [...open.values()]
-    const component: Frame[] = [...path]
-    for (let top = path.at(-1); top; top = path.at(-1)) {
-      const type = top.next[top.at++]
-      if (type) {
-        const done = reaches.get(type)
-        const pending = open.get(type)
-        if (done) {
-          top.part ||= done.part
-          top.edge ||= done.edge
-        } else if (pending) top.low = Math.min(top.low, pending.index)
-        else {
-          const frame = enter(type, open.size)
-          open.set(type, frame)
-          path.push(frame)
-          component.push(frame)
+    /** Each type is looked at once: types that reach each other share one answer (Tarjan, without recursion). */
+    const of = (root: ts.Type): Reach => {
+      const known = reaches.get(root)
+      if (known) return known
+      const open = new Map<ts.Type, Frame>([[root, enter(root, 0)]])
+      const path: Frame[] = [...open.values()]
+      const component: Frame[] = [...path]
+      for (let top = path.at(-1); top; top = path.at(-1)) {
+        const type = top.next[top.at++]
+        if (type) {
+          const done = reaches.get(type)
+          const pending = open.get(type)
+          if (done) {
+            top.part ||= done.part
+            top.edge ||= done.edge
+          } else if (pending) top.low = Math.min(top.low, pending.index)
+          else {
+            const frame = enter(type, open.size)
+            open.set(type, frame)
+            path.push(frame)
+            component.push(frame)
+          }
+          continue
         }
-        continue
+        path.pop()
+        const below = path.at(-1)
+        if (below) {
+          below.low = Math.min(below.low, top.low)
+          below.part ||= top.part
+          below.edge ||= top.edge
+        }
+        if (top.low !== top.index) continue
+        const reach = { part: top.part, edge: top.edge }
+        for (let frame = component.pop(); frame; frame = component.pop()) {
+          reaches.set(frame.type, reach)
+          if (frame === top) break
+        }
       }
-      path.pop()
-      const below = path.at(-1)
-      if (below) {
-        below.low = Math.min(below.low, top.low)
-        below.part ||= top.part
-        below.edge ||= top.edge
-      }
-      if (top.low !== top.index) continue
-      const reach = { part: top.part, edge: top.edge }
-      for (let frame = component.pop(); frame; frame = component.pop()) {
-        reaches.set(frame.type, reach)
-        if (frame === top) break
-      }
+      return reaches.get(root) ?? NOWHERE
     }
-    return reaches.get(root) ?? NOWHERE
+    return { of, clear: () => reaches.clear() }
   }
+  const byName = openReach(
+    (type, { properties, external }) =>
+      widened.has(type) ||
+      properties.some(
+        p =>
+          names.has(p.name) &&
+          (external || p.declarations === undefined || p.declarations.some(isOurs)),
+      ),
+  )
+  const reachOf = byName.of
+  let aim: ReadonlySet<ts.Declaration> = new Set()
+  // A property without a declaration is no node: a value handed to one is marked where that happens.
+  const byDeclaration = openReach((_, { properties }) =>
+    properties.some(p => names.has(p.name) && (p.declarations?.some(d => aim.has(d)) ?? false)),
+  )
   const matters = (to: ts.Type): boolean => {
     const { part, edge } = reachOf(to)
-    return part || edge || widened.has(to)
+    return part || edge
   }
 
   const resolved = (type: ts.Type): ts.Type =>
@@ -384,6 +423,12 @@ export function openValueGraph(input: {
     }
     return null
   }
+  const chain = (start: ts.Declaration): readonly ts.Declaration[] =>
+    [upstream, downstream].flatMap(edges => {
+      const seen = new Set([start])
+      for (const d of seen) for (const next of edges.get(d) ?? []) seen.add(next)
+      return [...seen]
+    })
   const filledHere = (d: ts.Declaration): PropertyUse | null => {
     if (filledAt.has(d)) return { at: filledAt.get(d) ?? null }
     if (!isOurs(d)) return { at: null }
@@ -396,8 +441,14 @@ export function openValueGraph(input: {
     filledAt,
     watch: watched => {
       names = watched
-      reaches.clear()
+      byName.clear()
     },
+    aim: declarations => {
+      aim = declarations
+      byDeclaration.clear()
+    },
+    reachesAim: type => byDeclaration.of(type).part,
+    chain,
     isWatched: name => names.has(name),
     isOurs,
     isExternal,

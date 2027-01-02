@@ -46,6 +46,7 @@ import {
   published,
 } from './vm-host-artifacts.ts'
 import { readLabRunRecord } from './lab-run-record.ts'
+import { unwatchedForks } from './fork-sensor-watch.ts'
 
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const
@@ -167,7 +168,7 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
     dbFronts: () => () => [],
     discover: (id, s) => discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', runId: id }, s),
     ...{ forkResolverFor: () => ({ kind: 'engine_internal' }), fsSentinelFor: () => undefined },
-    watchForkSensors: async () => async () => {},
+    watchForkSensors: unwatchedForks,
   })
   t.after(() => forks.disposeRun(labRunIds.of(runId)))
   const port = forks.portFor(labRunIds.of(runId))

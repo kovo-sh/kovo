@@ -1,6 +1,6 @@
 /**
  * Which render settles as the clean twin of a stored `browser_exec` probe when the round holds both the script's `control`
- * visit and the host's own pre-write render (`cleanTwinOf`), driven through the real settlement and kernel:
+ * visit and the host's own pre-write render (`judgeCleanPages`), driven through the real settlement and kernel:
  *   - a control that hit a silent `404` (the page did not exist yet) yields to a served, silent host twin;
  *   - a twin that fired rejects the round, and two error pages never confirm (0 FP).
  * Only the Chromium page is a double (the external browser process edge).

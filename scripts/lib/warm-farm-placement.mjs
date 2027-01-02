@@ -74,10 +74,10 @@ import {
   runtimeSmokeRefusals,
   smokeWorkerImage,
 } from './runtime-smoke-gate.mts'
+import { baseApp } from './arena-pair-eligibility.mts'
 import {
   APP_NAME_RE,
   assertNoRemoteDockerHost,
-  baseApp,
   headlessNodes,
   loadWarmFarmTopology,
   standingContainerCaps,

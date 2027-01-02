@@ -104,7 +104,7 @@ case not listed here.
 - **OpenRouter sign-in.** As soon as an answer has `data.signInUrl`, also while Kovo still downloads or starts, relay
   `data.message` word for word: what goes on, what the link is for, the full link. Leave out a last paragraph that starts with
   "Agent:". Never open the link for the user unless they ask. Then wait. Write a fresh link out in full again.
-- **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY` or an earlier install without a
+- **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY`, or that its server has already, without a
   question: tell the user the sentence in `data.message` that says which one, with its command for another key. When Kovo
   asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
   that fits their answer; never answer for them. It asks the same way about a key of another provider in the environment.
@@ -193,7 +193,8 @@ When setup reaches the `app` step, it stops with `needs_human` and asks which ap
 1. If your working directory is inside a git repo, offer that repo first: "Should Kovo test this repo,
    `<repo name>`?"
 2. If there is no git repo, or the user says no, ask for a folder on this computer or a GitHub URL (Kovo clones it into
-   `~/.kovo/apps/`). Kovo needs the app's code and runs it in a lab: it does not scan a staging or production address.
+   `~/.kovo/apps/`). Kovo needs the app's code and runs it in a lab: it does not scan an app that runs already,
+   on this computer or anywhere else.
 3. Always confirm the final choice with the user before you boot it ("Kovo will test `<app>`. OK?"). Never pick an
    app and boot it without that yes.
 

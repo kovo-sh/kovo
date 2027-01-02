@@ -37,8 +37,8 @@ import {
 } from '../src/server/kernel/oracles/self-role-grant.ts'
 import { assessBusinessLogicImpact } from '../src/server/kernel/invariants/oracle-invariants-6.ts'
 import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
@@ -730,10 +730,8 @@ const DOC = (id: string, extra: object = {}) =>
   JSON.stringify({ id, type: 'BYTES_64', data: 'JVBERi0xLjcKJcfs', ...extra })
 /** Owner control + anonymous probe minting distinct ids; `prior` lands before the control. */
 function missingAuth(probe: { body?: string; requestBody?: string }, prior: Ex[] = []) {
-  const built = buildAgentScriptReceipt({
-    origin: MA_ORIGIN,
-    title: 'Unauthenticated document upload (CWE-306)',
-    exchanges: withRefusedVisitorReads([
+  return anonymousCreateVerdict(
+    withRefusedVisitorReads([
       ...guardPair(),
       ...prior,
       owner('ex-ctl', DOC('doc_1')),
@@ -741,19 +739,7 @@ function missingAuth(probe: { body?: string; requestBody?: string }, prior: Ex[]
         ...(probe.requestBody ? { requestBody: probe.requestBody } : {}),
       }),
     ]),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'the boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  )
 }
 const keysRead = (body: unknown): Ex =>
   owner('ex-keys', JSON.stringify(body), { method: 'GET', pathAndQuery: '/api/keys' })

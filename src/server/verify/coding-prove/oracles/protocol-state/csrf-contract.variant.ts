@@ -14,6 +14,7 @@ import {
 } from '../../prove-csrf-token-carrier.ts'
 import { selectCsrfControl } from '../../prove-csrf-control-selection.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
+import { leftOutHeadersGapOf } from '../../prove-cross-site-probe.ts'
 import { causalSlotRefusalMessage } from '../../prove-causal-slot-resolver.ts'
 import {
   contractOf,
@@ -105,13 +106,14 @@ export const variant: ProtocolVariant = {
       },
     })
     const cited = [before, control, unauth, probe, after]
+    const targetGap = picked.mismatch ?? leftOutHeadersGapOf(core, control, probe)
     return {
       request,
       cited,
       probe,
       vulnClass: 'csrf',
       tokenGap: CSRF_KEPT_VALUE_GAP,
-      ...(picked.mismatch && { targetGap: picked.mismatch }),
+      ...(targetGap !== null && { targetGap }),
     }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,

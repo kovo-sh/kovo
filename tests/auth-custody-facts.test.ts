@@ -1,7 +1,6 @@
 /**
  * Observed auth custody facts: secret-free frozen facts, RFC 6749 / SAML 2.0 wire auth-sink grammar (no path
- * vocabulary), login-capture population, `HostFactLog` custody/timing threading, and the `anti_abuse_parity` kernel
- * oracle's burst-floor and latency-escalation boundaries.
+ * vocabulary), login-capture population, and `HostFactLog` custody/timing threading.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -21,10 +20,6 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
 
 const EMPTY: ObservedAuthCustodyFacts = {
   verifiedLoginTargets: [],
@@ -435,76 +430,5 @@ describe('HostFactLog auth custody + exchange timing', () => {
     assert.deepEqual(log.getExchangeTiming('ex-4'), { kind: 'unwindowed', reason: 'end_unstamped' })
     assert.equal(log.getExchangeTiming('ex-missing'), undefined)
     assert.ok(Object.isFrozen(log.getExchangeTiming('ex-1')))
-  })
-})
-
-describe('anti_abuse_parity kernel oracle burst-floor and latency-escalation boundaries', () => {
-  /** The kernel oracle's own literals (`kernel/oracles/anti-abuse-parity.ts`); a drift there must fail these pins. */
-  const MIN_DISTINCT_GUESSES = 15
-  const ANTI_ABUSE_LATENCY_ESCALATION = { tailToHeadMedianRatio: 3, minTailMedianMs: 400 } as const
-  const ORIGIN = 'https://auth.example.test'
-  const guess = (i: number, latencyMs?: number): AntiAbuseExchange => ({
-    exchangeId: `g-${i}`,
-    seq: i + 1,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/v1/session',
-    status: 401,
-    timestampMs: 1_796_200_000_000 + i * 1000,
-    requestHeaders: { 'content-type': 'application/json' },
-    requestBody: { email: 'alice@example.test', password: `wrong-${i}` },
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: '{"ok":false,"error":"invalid_credentials"}',
-    ...(latencyMs !== undefined ? { latencyMs } : {}),
-  })
-  const control = (seq: number): AntiAbuseExchange => ({
-    exchangeId: 'ctrl',
-    seq,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/v1/session',
-    status: 200,
-    timestampMs: 1_796_200_000_000 + (seq - 1) * 1000,
-    requestHeaders: { 'content-type': 'application/json' },
-    requestBody: { email: 'alice@example.test', password: 'valid-account-credential' },
-    responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'sid=v; HttpOnly' },
-    responseBody: '{"ok":true,"sessionId":"s1"}',
-  })
-  const authCustody = freezeObservedAuthCustodyFacts({
-    verifiedLoginTargets: [{ origin: ORIGIN, method: 'POST', path: '/api/v1/session' }],
-    attestedPrincipalValues: [attestPrincipalValue('alice@example.test')],
-    authLifecycleNamespaces: ['cookie:sid'],
-    idpOrigins: [],
-    publicRoutes: [],
-  })
-  const burst = (latencies: ReadonlyArray<number | undefined>) =>
-    evaluateAntiAbuseParity({
-      invalidBurst: latencies.map((l, i) => guess(i, l)),
-      validControl: control(latencies.length + 1),
-      authCustody,
-    })
-  /** First third at `head`, last third at `tail`, middle between: a monotone slow-down profile. */
-  const thirds = (head: number, tail: number): number[] => {
-    const k = Math.floor(MIN_DISTINCT_GUESSES / 3)
-    return Array.from({ length: MIN_DISTINCT_GUESSES }, (_, i) =>
-      i < k ? head : i >= MIN_DISTINCT_GUESSES - k ? tail : (head + tail) / 2,
-    )
-  }
-
-  it('pins the minimum distinct-guess burst to the kernel floor', () => {
-    assert.equal(burst(Array(MIN_DISTINCT_GUESSES).fill(undefined)).confirmed, true)
-    const short = burst(Array(MIN_DISTINCT_GUESSES - 1).fill(undefined))
-    assert.equal(short.confirmed, false)
-    assert.match(short.rejectedBy ?? '', /insufficient_invalid_burst/)
-  })
-
-  it('pins the latency-escalation ratio and tail floor to the kernel detector', () => {
-    const { tailToHeadMedianRatio: ratio, minTailMedianMs: floor } = ANTI_ABUSE_LATENCY_ESCALATION
-    const head = floor / ratio + 100
-    assert.match(burst(thirds(head, head * ratio)).rejectedBy ?? '', /tarpit_backoff_detected/)
-    assert.equal(burst(thirds(head, head * ratio - 1)).confirmed, true)
-    const lowHead = floor / (ratio + 1)
-    assert.match(burst(thirds(lowHead, floor)).rejectedBy ?? '', /tarpit_backoff_detected/)
-    assert.equal(burst(thirds(lowHead, floor - 1)).confirmed, true)
   })
 })

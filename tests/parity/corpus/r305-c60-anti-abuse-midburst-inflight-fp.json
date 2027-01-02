@@ -1164,7 +1164,7 @@
         }
       },
       "expected": {
-        "confirmed": true,
+        "confirmed": false,
         "rejectedBy": null
       }
     }

@@ -31,13 +31,14 @@ import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import { jarCookieHeaderOf, madeUpTwinExchangeOf } from './broker-host-cookie-custody.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import { siblingMintEscrow } from './persona-sibling-escrow.ts'
-import type {
-  LeaseGone,
-  NoOriginTurn,
-  OriginQuiesceBarrier,
-  OriginQuiesceHoldDeadline,
-  OriginQuiesceLeaseSnapshot,
-  QuiesceHoldKind,
+import {
+  type LeaseGone,
+  type NoOriginTurn,
+  type OriginQuiesceBarrier,
+  OriginQuiesceError,
+  type OriginQuiesceHoldDeadline,
+  type OriginQuiesceLeaseSnapshot,
+  type QuiesceHoldKind,
 } from './origin-quiesce-barrier.ts'
 import { type PersonaAuthCounters, type QuiesceHopGrant, quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
@@ -130,8 +131,6 @@ export type Grant = {
   scopeRevision?: number
   /** Explicit operator-approved non-default target ports (e.g. 8080/8443) for authorized staging origins. */
   allowedPorts?: number[]
-  /** H-3: Host-confirmed GraphQL endpoints for read-only GraphQL exceptions. */
-  confirmedGraphqlEndpoints?: readonly string[]
   storage?: SecondOrderStore
   canaryBroker?: CanaryBroker
   mintCanary?: (purpose: string, origin?: string) => { httpUrl?: string; url?: string } | null
@@ -635,24 +634,25 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   /** {@link acquireQuiesceHold} of a standard `exclusive_prove` hold (foreign reads still pass). */
-  acquireQuiesceLease(
+  async acquireQuiesceLease(
     scope: { runId: string; assignmentId: string; origin: string },
     signal: AbortSignal | null,
   ): Promise<string> {
-    return this.acquireQuiesceHold(scope, signal, 'exclusive_prove')
+    const answer = await this.acquireQuiesceHold(scope, signal, 'exclusive_prove')
+    return unwrapOrThrow(answer, why => new OriginQuiesceError(why))
   }
 
   /**
    * C47: open an exclusive `hold` quiesce lease on `origin` for one worker (`assignmentId`), waiting (bounded by
    * `ORIGIN_QUIESCE_WAIT_MAX_MS` and `signal`) until foreign in-flight mutations drain. Requests carrying the returned
    * `leaseToken` re-enter the hold; every other worker's mutation on the origin waits until `releaseQuiesceLease` (and,
-   * under an `exclusive_burst` hold, every other worker's read too). Rejects with an `OriginQuiesceError`.
+   * under an `exclusive_burst` hold, every other worker's read too).
    */
   acquireQuiesceHold(
     scope: { runId: string; assignmentId: string; origin: string },
     signal: AbortSignal | null,
     hold: QuiesceHoldKind,
-  ): Promise<string> {
+  ): Promise<Result<string, NoOriginTurn>> {
     const runKey = normalizeRunKey(scope.runId)
     const workerId = scope.assignmentId
     const { origin } = scope

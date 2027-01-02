@@ -291,6 +291,7 @@ export function* prepareInSteps(
             identityReads: sealedCase.doc.actorIdentity.length,
             ownerReads: sealedCase.doc.ownerIdentity.length,
             suspectedGrants: sealedCase.doc.suspectedGrants.length,
+            omittedExchanges: brief.omittedExchanges.length,
           },
           brief,
           probe,

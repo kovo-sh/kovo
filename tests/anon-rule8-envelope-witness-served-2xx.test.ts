@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 
 type Ex = ScriptProofExchange
 const ORIGIN = 'https://app-a.example.invalid'
@@ -138,23 +138,7 @@ function verdict(prb: Ex, w: Ex, window: readonly Ex[] = []) {
     ...window,
     w,
   ].map((x, i) => ({ ...x, seq: i + 1 }))
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated note create (CWE-306)',
-    exchanges,
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(exchanges)
 }
 
 describe('missing_authentication Rule 8: an envelope reading of a served 2xx never credits the anon witness', () => {

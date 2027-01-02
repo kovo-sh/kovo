@@ -5,12 +5,12 @@
  * longer vetoes probe anonymity as an unseen credential carrier. A cut JSON-shaped body, or a cut whose lead is still
  * undecided, keeps vetoing. Rule 4 is untouched: a cut stream recorded BEFORE the probe may still list the probe's
  * minted id (only a `complete_eof` horizon attests absence), so it keeps rejecting as `no_persisted_resource`.
- * Real receipt path (`buildAgentScriptReceipt` -> `verifyReceipt`), no internal mocks, pure (<1s).
+ * The rule scans use (`assessMissingAuthenticationDifferential`) over a real fact log, no internal mocks, pure (<1s).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -82,23 +82,7 @@ const guard = (): Ex[] => [
 ]
 
 function verdict(exchanges: Ex[]) {
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated note create (CWE-306)',
-    exchanges: withRefusedVisitorReads(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(withRefusedVisitorReads(exchanges))
 }
 
 const SSE = 'event: note\ndata: {"id":"n_500","text":"first"}\n\ndata: {"id":"n_5'

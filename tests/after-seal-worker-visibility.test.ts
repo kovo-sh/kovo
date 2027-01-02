@@ -197,7 +197,8 @@ describe('a seal reaches the workers still on the operation', () => {
       eventsOf('w1')[0]!,
       /^#\d+ policy_sealed access control on GET http:\S+ by w2: mia:tenancy_canary\(w2:p1\)$/,
     )
-    assert.deepEqual(notices('w1'), [`#${held} [claimed by w1] ${SEALED}`], why)
+    const on = REPORT.replace(' ', ` ${out.probeOrigin}`)
+    assert.deepEqual(notices('w1'), [`#${held} [claimed by w1] ${on} ${SEALED}`], why)
     assert.match(
       shown.get('w1')!.join('\n'),
       /^held by you: .* sealed=mia:tenancy_canary\(w2:p1\) #/m,

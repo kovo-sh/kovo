@@ -1,10 +1,10 @@
 /**
- * Rung-1 (<5s) pins of the stored pre-write twin selection (`prewriteTwinForProbe` / `cleanTwinOf`) and its typed
+ * Rung-1 (<5s) pins of the stored pre-write twin selection (`prove-browser-exec-clean-pages.ts`) and its typed
  * `StoredTwinParityDrift` facts, settled by the untouched kernel:
  *   - the render of the probe's own document wins; else a same-template render at full parity stands in, and any fired
  *     one beats every silent sibling whatever the capture order (0 clean-twin FP);
  *   - a stand-in whose silence proves nothing (rejected calls, never settled) fails the round closed;
- *   - a fired render of the probe's exact document is never displaced by a silent control of its path under another query;
+ *   - a fired render of the probe's exact document rejects the round whatever a silent control of another page shows;
  *   - a silent manual `control` at parity drift yields to the host twin; a fired one always keeps the slot.
  * Only the Chromium page is a double (the external browser process edge).
  */
@@ -319,16 +319,21 @@ describe('manual control vs host twin', () => {
     }
   })
 
-  it("TP twin: a silent path sibling holds the slot over the probe's own fired document", async () => {
+  it("clean twin: a silent path sibling never displaces the probe's own document that fired before the write", async () => {
     for (const [probePath, path] of [
       [PROBE_PATH, '/items/1'],
       ['/items/9?v=2', '/items/1?v=1'],
     ] as const) {
       const prewrite = [{ path: probePath, fires: true }]
       const out = await round({ probePath, prewrite, control: { path } })
-      assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-      assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:nav:2', 'r1:1:nav:1'])
+      assertRejected(out, 'clean_twin_fired')
     }
+  })
+
+  it("TP twin: a silent path sibling beside the probe's own document that stayed silent confirms", async () => {
+    const prewrite = [{ path: PROBE_PATH }]
+    const out = await round({ prewrite, control: { path: '/items/1' } })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
   it('live probe: a fired control beats a silent stand-in, which otherwise holds the slot', async () => {

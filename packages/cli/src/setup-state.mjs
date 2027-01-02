@@ -1,12 +1,11 @@
 // `kovo setup` resumable step machine: Kovo (not the coding agent) owns progress in `<kovoHome>/setup-state.json`.
 // Pure transitions (`applyOutcome`, `nextStep`, `statusData`) plus atomic owner-only persistence (`load`, `advance`,
-// `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
+// `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { validChat } from './agent-chat.mjs'
 import { writeFileDurable } from './durable-write.mjs'
-import { isLabOrigin } from './lab-origin.mjs'
 import { isOpenRouter, isPlace, MODEL_PROVIDERS, placeInUse } from './model-providers.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
@@ -43,8 +42,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
 /**
  * @typedef {'preflight'|'runtime'|'start'|'model_key'|'app'|'lab_boot'|'ready'} SetupStep
  * @typedef {{text: string, command: string | null}} Remediation
- * @typedef {{kind:'repo', path:string} | {kind:'folder', path:string} | {kind:'github', url:string, path:string}
- *   | {kind:'url', url:string}} SetupApp
+ * @typedef {{kind:'repo', path:string} | {kind:'folder', path:string} | {kind:'github', url:string, path:string}} SetupApp
  * @typedef {({status:'pending'}
  *   | {status:'done', at:string, details:Record<string, unknown>}
  *   | {status:'skipped', at:string, reason:string, command:string}
@@ -64,7 +62,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `provider`: whose key it was, absent for OpenRouter
  * @typedef {{kind:'agent', since:string} | {kind:'human'}} SetupDriver who has driven setup so far: `agent` once any
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
- * @typedef {({kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | {kind:'running_url', url:string})
+ * @typedef {({kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string})
  *   & {cwd:string}} NamedApp the app an `--app-*` option named; `cwd`: the folder that call ran in
  * @typedef {'restore'|'boot'|'stopped'} LabReturn what brings the lab of the chosen app up: setup restores it, or `kovo lab boot`;
  *   `stopped`: the user stopped it, so that is for them to say
@@ -72,8 +70,9 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
- *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
+ *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, hadAddress?:true, modelProvider?:import('./model-providers.mjs').ModelPlace,
  *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
+ *   declinedKey?:Record<string, unknown>, isFirst?:true,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -81,6 +80,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
+ *   `declinedKey` is the `keptKey` of before that no, for a yes that takes it back, until a key is saved or Kovo is uninstalled;
  *   `usedModels` are the profile ids of the models that were in use at the providers Kovo has left, for the way back;
  *   `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
  *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
@@ -88,6 +88,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
  *   `namedApp` is the app an option named, until the app step has run;
+ *   `hadAddress`: an older Kovo took the address of a running app, until an app is chosen ({@link HAD_ADDRESS});
+ *   `isFirst`: the first setup in this home, which a reset ends and an uninstall does not (`serverMayHaveKey` in `model-key-state.mjs`);
  *   `setupId` names this setup together with the server it has ({@link withNewId}); absent for the first one
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
@@ -135,7 +137,7 @@ const isStr = v => typeof v === 'string' && v.length > 0
  */
 export function labProjectId(state, repo) {
   const rec = state.steps.lab_boot
-  if (rec.status !== 'done' || state.app === null || state.app.kind === 'url' || state.app.path !== repo) return null
+  if (rec.status !== 'done' || state.app?.path !== repo) return null
   const id = isObj(rec.details) ? rec.details.projectId : undefined
   return isStr(id) ? id : null
 }
@@ -155,8 +157,6 @@ function validApp(app) {
       return isStr(app.path)
     case 'github':
       return isStr(app.url) && isStr(app.path)
-    case 'url':
-      return isStr(app.url)
     default:
       return false
   }
@@ -198,7 +198,6 @@ function validNamedApp(app) {
     case 'folder':
       return isStr(app.path)
     case 'github':
-    case 'running_url':
       return isStr(app.url)
     default:
       return false
@@ -244,11 +243,14 @@ export function validateSetupState(value) {
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
+  if (value.isFirst !== undefined && value.isFirst !== true) return 'invalid isFirst'
+  if (value.declinedKey !== undefined && !isObj(value.declinedKey)) return 'invalid declinedKey'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
   if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
   if (value.askedKey !== undefined && !validAskedKey(value.askedKey)) return 'invalid askedKey'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
+  if (value.hadAddress !== undefined && value.hadAddress !== true) return 'invalid hadAddress'
   if (value.modelProvider !== undefined && !isPlace(value.modelProvider)) return 'invalid modelProvider'
   if (value.setupId !== undefined && !isStr(value.setupId)) return 'invalid setupId'
   if (!isObj(value.steps)) return 'missing steps'
@@ -343,27 +345,30 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   if (settled && record.status === 'done') delete base.askedKey
   // After a "later" it is still the one the user wants.
   if (settled && record.status === 'done') delete base.modelProvider
+  if (settled && record.status === 'done') delete base.declinedKey
   if (settled && record.status === 'done') delete base.declinedKeyPlace
   if (step === 'app' && record.status !== 'pending') delete base.namedApp
+  if (step === 'app' && isPassed(record)) delete base.hadAddress
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
 
-const isRemote = (/** @type {string} */ url) => !isLabOrigin(url)
+/** Why setup asks for the app again (`hadAddress`). */
+export const HAD_ADDRESS = 'Kovo tests only apps that it runs itself, and this setup had the address of a running app instead.'
 
 /**
- * Pure migration: an app that an older Kovo took by its remote URL is not one that Kovo can scan, so setup asks for the app again.
- * @param {SetupState} state @returns {SetupState} `state` itself when it names none
+ * Pure migration: an older Kovo took the address of a running app, which no scan accepts, so the app step is open again and says why.
+ * @param {any} raw a parsed state file, not yet validated @returns {any} `raw` itself when it holds no address
  */
-function withoutRemoteUrl(state) {
-  let next = state
-  if (next.namedApp?.kind === 'running_url' && isRemote(next.namedApp.url)) {
-    const { namedApp: _, ...rest } = next
-    next = rest
-  }
-  if (next.app?.kind !== 'url' || !isRemote(next.app.url)) return next
-  const steps = { ...next.steps }
-  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('app'))) steps[step] = { status: 'pending' }
-  return { ...next, app: null, steps }
+function withoutAddress(raw) {
+  if (!isObj(raw) || !isObj(raw.steps) || (raw.app?.kind !== 'url' && raw.namedApp?.kind !== 'running_url')) return raw
+  const { namedApp: _, ...chosen } = raw
+  // The user has changed to a folder since.
+  if (isObj(raw.app) && raw.app.kind !== 'url') return chosen
+  // When that app was registered says nothing of a lab.
+  const { labBootedAt: __, ...rest } = chosen
+  const app = { status: 'needs_human', at: raw.startedAt, reason: `${HAD_ADDRESS} Which app should Kovo test?`, action: 'Choose the app to test.' }
+  const open = { app, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
+  return { ...rest, app: null, hadAddress: true, steps: { ...raw.steps, ...open } }
 }
 
 /**
@@ -378,7 +383,7 @@ export function loadSetupState(kovoHome, nowMs) {
   try {
     raw = readPrivateFile(path)
   } catch (error) {
-    if (error && error.code === 'ENOENT') return initialSetupState(nowMs)
+    if (error && error.code === 'ENOENT') return { ...initialSetupState(nowMs), isFirst: true }
     throw new CliError(`Cannot read ${path}: ${error.message}`, {
       hint: 'kovo setup --reset --json',
     })
@@ -389,10 +394,10 @@ export function loadSetupState(kovoHome, nowMs) {
   } catch {
     throw new CliError(`${path} is not valid JSON.`, { hint: 'kovo setup --reset --json' })
   }
-  const invalid = validateSetupState(parsed)
+  const state = withoutAddress(parsed)
+  const invalid = validateSetupState(state)
   if (invalid)
     throw new CliError(`${path} is invalid (${invalid}).`, { hint: 'kovo setup --reset --json' })
-  const state = withoutRemoteUrl(parsed)
   if (state !== parsed) saveSetupState(kovoHome, state)
   return state
 }
@@ -439,46 +444,27 @@ export function advance(kovoHome, step, outcome, nowMs, workedMs = null) {
 }
 
 /**
- * Reset setup. With no `from`, deletes all progress. With `from`, that step and every later one return to pending
- * (the app selection is cleared when `app` is reset) so a step can be redone without repeating earlier ones.
- * @param {string} kovoHome @param {number} nowMs @param {SetupStep} [from] @returns {SetupState}
- */
-export function reset(kovoHome, nowMs, from) {
-  if (from === undefined) {
-    rmSync(setupStatePath(kovoHome), { force: true })
-    return initialSetupState(nowMs)
-  }
-  assertStep(from)
-  const state = loadSetupState(kovoHome, nowMs)
-  const idx = SETUP_STEPS.indexOf(from)
-  const steps = { ...state.steps }
-  for (const step of SETUP_STEPS.slice(idx)) steps[step] = { status: 'pending' }
-  const appReset = idx <= SETUP_STEPS.indexOf('app')
-  const { restart, ...rest } = state
-  const next = { ...rest, steps, restartPending: false, app: appReset ? null : state.app }
-  saveSetupState(kovoHome, next)
-  return next
-}
-
-/**
  * Forget setup's progress after an uninstall that kept Kovo's data, but not what a later install would ask for again: the saved
- * key, which is in that data, or the "later" the user answered, and with `sandboxKept` which Linux sandbox Kovo ran on, because
+ * key, which is in that data, or whose key the user has refused, or their "later", and with `sandboxKept` which Linux sandbox Kovo ran on, because
  * a later install must not choose the other one. The data decides then, so a fallback to native Docker is kept like a choice of it.
  * @param {string} kovoHome @param {number} nowMs @param {boolean} sandboxKept
  */
 export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const before = loadSetupState(kovoHome, nowMs)
-  const next = reset(kovoHome, nowMs)
   const key = before.steps.model_key
-  const keptKey = key.status === 'done' ? key.details : before.keptKey
+  const { declinedKeyPlace } = before
+  const keptKey = declinedKeyPlace !== undefined ? undefined : key.status === 'done' ? key.details : before.keptKey
   const engine = linuxEngine(before)
   const answers = {
     ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
     ...(keptKey === undefined ? {} : { keptKey }),
+    ...(declinedKeyPlace === undefined ? {} : { declinedKeyPlace }),
     ...(before.usedModels === undefined ? {} : { usedModels: before.usedModels }),
     ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
   }
-  if (Object.keys(answers).length > 0) saveSetupState(kovoHome, { ...next, ...answers })
+  // With nothing to keep the home is as before setup, also for `kovo up`. That it was not the first is then in `noteKeyWord` alone.
+  if (Object.keys(answers).length === 0) rmSync(setupStatePath(kovoHome), { force: true })
+  else saveSetupState(kovoHome, { ...initialSetupState(nowMs), isFirst: before.isFirst, ...answers })
 }
 
 /**
@@ -612,18 +598,22 @@ function reopenWithLab(state, first) {
  * Pure transition: setup tests `app` from now on. The sandbox, Kovo and the model key stay as they are; the lab and the end of
  * setup are open again, and the lab of the app before is left to stop. When each app's lab last booted is kept, so going back
  * to an app whose lab files are unchanged boots it without asking ({@link lastLabBoot}).
- * @param {SetupState} state with an app @param {SetupApp} app @param {number} nowMs @returns {SetupState}
+ * @param {SetupState} state @param {SetupApp} app @param {number} nowMs @returns {SetupState}
  */
 export function withOtherApp(state, app, nowMs) {
-  const { labBootedAt: _, leftLabs = [], labBoots: before = {}, ...rest } = state
+  const { labBootedAt: _, hadAddress: __, namedApp: ___, leftLabs = [], labBoots: before = {}, ...rest } = state
   const last = lastLabBoot(state).steps.lab_boot
-  const labBoots = state.app === null || state.app.kind === 'url' || last.status !== 'done' ? before : { ...before, [state.app.path]: last.at }
-  const labBootedAt = app.kind === 'url' ? undefined : labBoots[app.path]
-  const paths = [...leftLabs, ...(state.app === null || state.app.kind === 'url' ? [] : [state.app.path])]
-  const left = [...new Set(paths)].filter(path => app.kind === 'url' || path !== app.path)
+  const labBoots = state.app === null || last.status !== 'done' ? before : { ...before, [state.app.path]: last.at }
+  const labBootedAt = labBoots[app.path]
+  const paths = [...leftLabs, ...(state.app === null ? [] : [state.app.path])]
+  const left = [...new Set(paths)].filter(path => path !== app.path)
   /** @type {SetupState['steps']} */
   const steps = { ...state.steps, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
-  if (isPassed(steps.app)) steps.app = { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
+  const { tookMs } = steps.app
+  // A question about the app that is open until now has its answer.
+  steps.app = isPassed(steps.app)
+    ? { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
+    : { status: 'pending', ...(tookMs === undefined ? {} : { tookMs }) }
   return {
     ...rest,
     app,
@@ -694,8 +684,7 @@ export function lastLabBoot(state) {
  * @param {SetupState} state @param {string} repo @returns {string | null}
  */
 export function labBootedAt(state, repo) {
-  const chosen = state.app !== null && state.app.kind !== 'url' && state.app.path === repo
-  const last = chosen ? lastLabBoot(state).steps.lab_boot : null
+  const last = state.app?.path === repo ? lastLabBoot(state).steps.lab_boot : null
   return last?.status === 'done' ? last.at : (state.labBoots?.[repo] ?? null)
 }
 
@@ -719,11 +708,11 @@ export const stoppedData = (state, next) => ({ ...progressData(state), complete:
 
 /**
  * The command that performs `step` for the chosen app. Only a lab that has to boot is booted by a command of its own: setup itself
- * registers an app that runs already, and restores a lab that is kept (a boot would run its seeds again on its data).
+ * restores a lab that is kept (a boot would run its seeds again on its data).
  * @param {SetupState} state @param {SetupStep} step @param {LabReturn} lab @returns {string}
  */
 const stepCommand = (state, step, lab) =>
-  STEP_COMMANDS[step === 'lab_boot' && (state.app?.kind === 'url' || lab === 'restore') ? 'app' : step]
+  STEP_COMMANDS[step === 'lab_boot' && lab === 'restore' ? 'app' : step]
 
 /** Per-step status and what is done. @param {SetupState} state */
 function progressData(state) {

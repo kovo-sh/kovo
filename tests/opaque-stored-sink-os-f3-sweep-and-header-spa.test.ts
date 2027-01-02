@@ -22,9 +22,10 @@ import {
 } from '../src/server/verify/coding-prove/choreography/stored-sink.ts'
 import { mintBrowserExecNonce } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import {
-  prewriteTwinForProbe,
-  sweptRecordOf,
-} from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+  cleanPagesOf,
+  judgeCleanPages,
+} from '../src/server/verify/coding-prove/prove-browser-exec-clean-pages.ts'
+import { sweptRecordOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
 import {
   capturePrewriteTwins,
   type SweptRender,
@@ -232,7 +233,7 @@ describe('planStoredSinkArm: a view that carried no credential', () => {
   })
 })
 
-describe('prewriteTwinForProbe: which render of two stands for the clean page', () => {
+describe('judgeCleanPages: which render of two stands for the clean page', () => {
   const ORIGIN = 'http://app-a.example'
 
   /** Bob read `/items/1..n` before alice's write; `fires` names the pages whose clean render called the binding. */
@@ -289,10 +290,17 @@ describe('prewriteTwinForProbe: which render of two stands for the clean page', 
     hop('alice', 'POST', '/items', [mint.handle])
     const probe = sweptRecordOf(state, renderOf('bob', `${ORIGIN}/items/3`, 1), 'probe')
     const held = { nonce: mint.nonce, twins, harmlessSibling: null }
-    const twin = prewriteTwinForProbe(state, probe, mint, held, r =>
-      attested.includes(r.documentLoad?.hops.at(-1)?.exchangeId ?? ''),
+    const controls = { recorded: null, controlPages: [], prewrite: held }
+    // The kernel binds a silent render to the viewer only when the broker attested who sent it.
+    const { standing } = judgeCleanPages(
+      probe,
+      cleanPagesOf(state, probe, controls),
+      twin =>
+        twin?.callbackCount === 0 &&
+        attested.includes(twin.documentLoad?.hops.at(-1)?.exchangeId ?? ''),
+      confirmed => confirmed,
     )
-    return twin?.committedUrls[0].replace(ORIGIN, '')
+    return standing.twin?.committedUrls[0].replace(ORIGIN, '')
   }
 
   it("takes the probe's own page while its sender is attested, or when no render is", async () => {

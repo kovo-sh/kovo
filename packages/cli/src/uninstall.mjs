@@ -461,7 +461,7 @@ function labApps(ctx, home) {
   try {
     for (const { repo } of rememberedLabFolders(home)) apps.add(repo)
     const { app } = loadSetupState(home, ctx.now())
-    if (app !== null && app.kind !== 'url') apps.add(app.path)
+    if (app !== null) apps.add(app.path)
     for (const { restore } of bootedLabs(home)) if (restore !== null) apps.add(restore.root)
     for (const { unread } of unreadableLabs(home)) ctx.err(`[kovo] Kovo may not name every app that it tested: ${mayNotRead(unread)}.`)
   } catch (error) {

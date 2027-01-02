@@ -1,71 +1,17 @@
-// `kovo setup` app helpers beside the step machine: a running-URL app is checked from this computer and registered
-// as a project, and an app flag that names another app than the chosen one changes the app.
-import { randomUUID } from 'node:crypto'
+// `kovo setup` app helpers beside the step machine: an app flag that names another app than the chosen one changes the app.
 import { resolve } from 'node:path'
 import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
 import { appFolderHere } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
-import { httpRequest } from './http.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
-import { outsideRequest, proxyUse } from './outside-request.mjs'
-import { rpcCall } from './rpc.mjs'
-import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
-import { CliError, isLoopbackHostname } from './util.mjs'
-
-const PROBE_TIMEOUT_MS = 10_000
-
-/**
- * One GET to the running app from this computer. Any HTTP answer (even 401 or 500) proves something listens there. Over https a
- * proxy only passes on a connection, and the answer in it is the app's. An http request it would answer itself when the app is
- * down, and nothing in that answer says for certain whose it is: so an http app is asked directly.
- * @param {{ request?: typeof outsideRequest }} ctx @param {string} origin
- * @returns {Promise<{ kind: 'reachable', status: number } | { kind: 'unreachable', reason: string }>}
- */
-export async function probeRunningApp(ctx, origin) {
-  const { protocol, hostname } = new URL(origin)
-  const plain = protocol === 'http:'
-  const request = ctx.request ?? (plain ? httpRequest : outsideRequest)
-  try {
-    const res = await request(origin, { method: 'GET', headers: { accept: 'text/html,*/*' }, timeoutMs: PROBE_TIMEOUT_MS })
-    return { kind: 'reachable', status: res.status }
-  } catch (error) {
-    const reason = redactText(error?.message ?? error, { max: 300 })
-    const pastProxy = plain && !isLoopbackHostname(hostname) && proxyUse(process.env).kind === 'used'
-    const how = '; Kovo asked it directly, because a proxy can answer an http address in place of the app'
-    return { kind: 'unreachable', reason: pastProxy ? `${reason}${how}` : reason }
-  }
-}
-
-/**
- * Register the running app as a project seeded with its origin, so the dashboard opens on it instead of an empty workspace.
- * `resolveChoice` takes only an app on this computer, so the project is a lab.
- * @param {object} ctx @param {object} conn local stack connection @param {string} origin
- * @returns {Promise<{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }>}
- */
-export async function registerRunningApp(ctx, conn, origin) {
-  try {
-    const name = `App · ${new URL(origin).host}`.slice(0, 160)
-    const project = await rpcCall(ctx, conn, 'createProject', {
-      requestId: randomUUID(),
-      name,
-      seeds: [origin],
-      // For a server from before a project was a lab by its addresses; a newer one ignores it.
-      environment: 'local-lab',
-    })
-    if (typeof project?.id !== 'string' || project.id === '')
-      return { kind: 'failed', reason: 'The Kovo server returned no project id.' }
-    return { kind: 'registered', projectId: project.id }
-  } catch (error) {
-    return { kind: 'failed', reason: `The Kovo server refused the app project: ${redactText(error?.message ?? error, { max: 300 })}` }
-  }
-}
+import { isPassed, loadSetupState, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
+import { CliError } from './util.mjs'
 
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
 /**
- * @typedef {{ kind: 'current' } | { kind: 'folder', path: string } | { kind: 'github', url: string }
- *   | { kind: 'running_url', url: string }} AppChoice an explicit `--app-*` flag
+ * @typedef {{ kind: 'current' } | { kind: 'folder', path: string } | { kind: 'github', url: string }} AppChoice an explicit `--app-*` flag
  */
 
 /**
@@ -88,11 +34,12 @@ export async function appPlaceRefusal(ctx, choice, state, gitTopLevel) {
 }
 
 /** @param {SetupApp} app */
-const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github' ? app.url : app.path)
+const describeApp = app => (app.kind === 'github' ? app.url : app.path)
 
 /**
- * An `--app-*` flag while an app is chosen: when it names another one, setup tests that from now on. Nothing changes when the
- * new app cannot be used, or while a scan of the old one has not finished.
+ * An `--app-*` flag while an app is chosen, or while setup asks for one because an older Kovo had taken an address: when it names
+ * another one, setup tests that from now on. Nothing changes when the new app cannot be used, or while a scan of the old one has
+ * not finished.
  * @param {object} ctx with KOVO_HOME set @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {AppChoice} choice @param {object} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @returns {Promise<{ kind: 'same' } | { kind: 'changed', state: import('./setup-state.mjs').SetupState, app: SetupApp,
@@ -100,17 +47,19 @@ const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github'
  *   | Extract<Awaited<ReturnType<typeof import('./setup-deps.mjs').pickApp>>, { kind: 'needs_human' }>>}
  */
 export async function changeApp(ctx, home, state, choice, flags, deps) {
-  const old = /** @type {SetupApp} */ (state.app)
+  const old = state.app
   const known = path => (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(state), path)
-  if (await matches(ctx, choice, old, deps.gitTopLevel, known)) return { kind: 'same' }
-  if (isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
+  if (old !== null && (await matches(ctx, choice, old, deps.gitTopLevel, known))) return { kind: 'same' }
+  if (old !== null && isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
   const picked = await deps.pickApp(ctx, flags, deps, false)
   if (picked.kind === 'needs_human') return picked
   const { app, crlfScripts } = picked
-  if (describeApp(app) === describeApp(old)) return { kind: 'same' }
-  const next = withOtherApp(state, app, ctx.now())
+  if (old !== null && describeApp(app) === describeApp(old)) return { kind: 'same' }
+  // Read again: a clone can take long, and `kovo lab boot` in another terminal notes its boot meanwhile.
+  const next = withOtherApp(loadSetupState(home, ctx.now()), app, ctx.now())
   saveSetupState(home, next)
-  const note = `Kovo now tests ${describeApp(app)} instead of ${describeApp(old)}; the sandbox and the model key stay as they are.`
+  const instead = old === null ? '' : ` instead of ${describeApp(old)}`
+  const note = `Kovo now tests ${describeApp(app)}${instead}; the sandbox and the model key stay as they are.`
   return { kind: 'changed', state: next, app, crlfScripts, note }
 }
 
@@ -165,15 +114,13 @@ export async function stopLeftLabs(ctx, home, state, deps, say) {
  */
 async function matches(ctx, choice, app, gitTopLevel, known) {
   switch (choice.kind) {
-    case 'running_url':
-      return app.kind === 'url' && URL.canParse(choice.url) && new URL(choice.url).origin === app.url
     case 'github':
       return app.kind === 'github' && app.url === choice.url
     case 'folder':
-      return app.kind !== 'url' && app.path === known(resolve(/** @type {any} */ (ctx).cwd, choice.path))
+      return app.path === known(resolve(/** @type {any} */ (ctx).cwd, choice.path))
     case 'current': {
       const here = await appFolderHere(/** @type {any} */ (ctx), gitTopLevel)
-      return app.kind !== 'url' && here !== null && app.path === known(here)
+      return here !== null && app.path === known(here)
     }
     default:
       throw new CliError('Unexpected app option.')
@@ -184,14 +131,13 @@ async function matches(ctx, choice, app, gitTopLevel, known) {
  * The terminal app menu, numbered from 1 over the choices available here; one retry, then no choice.
  * @param {{ ask: (question: string) => Promise<string> }} deps
  * @param {{ pick: { name: string } } | undefined} current the current git repository, when there is one
- * @returns {Promise<{kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | {kind:'running_url', url:string} | undefined>}
+ * @returns {Promise<{kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | undefined>}
  */
 export async function askApp(deps, current) {
   const options = [
     ...(current ? [{ label: 'This repo', pick: async () => ({ kind: 'current' }) }] : []),
     { label: 'Folder', pick: async () => ({ kind: 'folder', path: await deps.ask('App folder: ') }) },
     { label: 'GitHub repository', pick: async () => ({ kind: 'github', url: await deps.ask('GitHub repository URL: ') }) },
-    { label: 'Running URL', pick: async () => ({ kind: 'running_url', url: await deps.ask('Running app URL: ') }) },
   ]
   const menu = options.map((option, index) => `${index + 1}. ${option.label}`).join('\n')
   const question = `Which app should Kovo test?${current ? ` Current repo: ${current.pick.name}.` : ''}\n${menu}\n> `

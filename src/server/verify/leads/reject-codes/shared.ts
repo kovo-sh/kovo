@@ -16,6 +16,8 @@ const HOST = {
   missing_authentication_rejected: 'inconclusive',
   // `same_tenant_refused_then_done`: the alternate write was sent under another credential, so the claim was not judged.
   credential_fingerprint_mismatch: 'inconclusive',
+  // `same_tenant_refused_then_done`: a refusal that says retry later is a throttle, so the role gate was not judged.
+  retry_after_present: 'inconclusive',
 } as const satisfies Record<string, NonRefutedRejectClass>
 
 /** Shared settlement reject codes (closed union): a settlement typing its fallback against it cannot emit an

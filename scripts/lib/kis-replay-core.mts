@@ -25,7 +25,13 @@ import {
 import { sqliteKisExchangeResolvers } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { runDirOf, runLabelOf } from '../bench-trajectory-digest.mts'
-import { classifyPairMember, PAIR_ROLES, type PairRole } from './arena-pair-eligibility.mts'
+import {
+  baseApp,
+  classifyPairMember,
+  isCleanTwin,
+  PAIR_ROLES,
+  type PairRole,
+} from './arena-pair-eligibility.mts'
 import {
   evaluateRow,
   type KernelVerdictSummary,
@@ -49,7 +55,6 @@ import {
 const KIS_REPLAY_ROW_SCHEMA = 'kovo.kis-replay-row/v1'
 const VERIFY_RESULT = 'v9.option7.verify_result'
 const VERIFY_RESULT_LINKAGE = 'v9.option7.verify_result_linkage'
-const TWIN_SUFFIX = /-(?:clean-twin|clean|twin)$/
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -161,14 +166,14 @@ function memberOf(label: string, markers: Record<string, unknown>): KisPairMembe
   const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
   const target = str(markers.target)?.trim() || label
   const role = classifyPairMember({
-    target: TWIN_SUFFIX.test(label) ? label : target,
+    target: isCleanTwin(label) ? label : target,
     cohort: str(markers.cohort),
     role: str(markers.role),
     kind: str(markers.kind),
     variant: str(markers.variant),
     cleanTwin: typeof markers.cleanTwin === 'boolean' ? markers.cleanTwin : null,
   })
-  return { cohort: target.replace(TWIN_SUFFIX, ''), role }
+  return { cohort: baseApp(target), role }
 }
 
 /** What each row of one DB can back, by row id: its recorded verdict, or that no kernel input exists by design. */
@@ -184,7 +189,7 @@ function* streamSqlite(path: string, root: string): Generator<KisReplayEvent> {
   const member: KisPairMember =
     scorecard.kind === 'read'
       ? memberOf(label, scorecard.markers)
-      : { cohort: label.replace(TWIN_SUFFIX, ''), role: PAIR_ROLES.unknown }
+      : { cohort: baseApp(label), role: PAIR_ROLES.unknown }
   try {
     using db = new DatabaseSync(path, { readOnly: true })
     // One read transaction: a live run's settlements never outrun the snapshots they join to.

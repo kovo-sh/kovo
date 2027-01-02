@@ -9,7 +9,6 @@ import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { requestPathSegments } from '../../kernel/support/object-address.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import {
   isAnonymousKisFact,
   isSameOperation,
@@ -17,17 +16,11 @@ import {
   pathAndQueryOf,
 } from '../policy-corroboration/wire-facts.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kernelJudgmentOf } from '../replay/kis-host-gap-capsule.ts'
+import { isAccessControlCapsule } from './lead-claim.ts'
 import { integrityReadingOf, refutedReadingOf, type ProbeSelection } from './reject-lattice.ts'
 import type { StageEReading } from './stage-e-reading.ts'
-
-export const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
-  factScopeOf(kisOracleIdentityOf(s)) === 'access_control'
 
 /** Whether a kernel oracle evaluated the round, replayable or not. */
 export function isKernelJudged(s: KernelInputSnapshotV1): boolean {
@@ -176,9 +169,9 @@ function codeRefutationOf(
 }
 
 /**
- * A rejection's refutation. A `target_safe` premise speaks for its own oracle only (a public owner anchor refutes a
- * tenancy claim, never an access-control one); an `actor_entitled` one only for its own persona's attempts, so it never
- * vetoes alone; a provenance taint or a Stage E refutation (the write never persisted) is
+ * A rejection's refutation. A `target_safe` premise speaks for its own claim only (`ClaimOnOperation`: a public owner
+ * anchor refutes a tenancy claim, never an access-control one); an `actor_entitled` one only for its own persona's
+ * attempts, so it never vetoes alone; a provenance taint or a Stage E refutation (the write never persisted) is
  * a wire / custody fact that speaks for every oracle. A claim that is no access-control question is tainted on its own
  * sink custody (a browser binding, a callback window), which says nothing about any claim. A defect of the attempt
  * itself (`attempt_defect`, `script_defect`) and a Stage E gap refute nothing (`leadHoldOf`).

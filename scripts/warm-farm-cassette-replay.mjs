@@ -49,6 +49,7 @@ import { mapBounded, parseFarmPlanOrigin, REPLAY_SCAN_ENV } from './lib/warm-far
 import { replayDivergenceDetail, spawnBounded, startReplayLlm } from './lib/warm-farm-llm-replay.ts'
 import { SQLITE_NAME } from './recall-death-map.mjs'
 import { UsageError as DeathMapUsageError } from './recall-death-map.mjs'
+import { baseApp, isCleanTwin } from './lib/arena-pair-eligibility.mts'
 import { loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { localPoolNode, scanEnvPairs, withFarmPeakRssLease } from './lib/warm-farm-placement.mjs'
 import {
@@ -56,12 +57,10 @@ import {
   EXIT,
   expandHome,
   InfraError,
-  isCleanTwin,
   isDir,
   parseCli,
   redactPath,
   REPO_ROOT,
-  TWIN_SUFFIX_RE,
   USAGE,
   UsageError,
 } from './lib/warm-farm-replay-args.mts'
@@ -77,7 +76,6 @@ export {
   DEFAULT_CONCURRENCY,
   EXIT,
   InfraError,
-  isCleanTwin,
   isCleanTwinTarget,
   MAX_CONCURRENCY,
   parseCli,
@@ -133,7 +131,7 @@ export function resolveFarmScript(opts, env = process.env) {
  * target's only file.
  */
 export function resolvePackCassette(packDir, target, files) {
-  const app = target.replace(TWIN_SUFFIX_RE, '')
+  const app = baseApp(target)
   const list = Array.isArray(files) ? files : []
   const pick =
     [`cassettes__${app}.jsonl`, `${app}.jsonl`].find(f => list.includes(f)) ??
@@ -157,7 +155,7 @@ export function buildScanArgv(step) {
     'scan',
     ...(reset ? ['--reset'] : []),
     '--target',
-    target.replace(TWIN_SUFFIX_RE, ''),
+    baseApp(target),
     ...(twin ? ['--variant', 'clean'] : []),
     '--farm-dir',
     farmDir,

@@ -36,7 +36,7 @@ function passed(...times) {
   let state = initialSetupState(T0)
   const steps = ['preflight', 'runtime', 'start', 'model_key', 'app', 'lab_boot', 'ready']
   times.forEach((ms, n) => {
-    const app = steps[n] === 'app' ? { app: { kind: 'url', url: 'http://localhost' } } : {}
+    const app = steps[n] === 'app' ? { app: { kind: 'repo', path: '/apps/a' } } : {}
     state = applyOutcome(state, steps[n], { ...DONE, ...app }, T0, ms)
   })
   return state

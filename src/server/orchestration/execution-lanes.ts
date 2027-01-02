@@ -20,7 +20,7 @@ import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
 import { currentRunSecrets } from './run-secrets.ts'
 import { isErr } from '../core/fx/result.ts'
-import { redact } from '../redact.ts'
+import { clipHidden, hiddenText, hideSecrets, type HiddenText } from '../core/redact/hidden-text.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
 
 const defaultEngineMaxRequests = 1800
@@ -189,14 +189,16 @@ export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): vo
 }
 
 /** Why a sign-in failed, without the run's credentials; withheld whole when they cannot be read to redact them. */
-function shownSignInError({ storage }: ExecutionContext, run: Run, error: unknown): string {
+function shownSignInError({ storage }: ExecutionContext, run: Run, error: unknown): HiddenText {
   const secrets = currentRunSecrets(storage, run)
-  if (isErr(secrets))
-    return (
-      "the error is withheld, because the run's persona credentials could not be read to redact it. " +
-      "Check the personas' saved credentials."
-    )
-  return redact(error instanceof Error ? error.message : String(error), secrets.value).slice(0, 320)
+  if (isErr(secrets)) {
+    const why = hiddenText`because the run's persona credentials could not be read to redact it`
+    return hiddenText`the error is withheld, ${why}. Check the personas' saved credentials.`
+  }
+  return clipHidden(
+    hideSecrets(error instanceof Error ? error.message : String(error), secrets.value),
+    320,
+  )
 }
 
 export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run): void {
@@ -260,7 +262,7 @@ export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run):
               run.id,
               run.coordinatorId,
               'kovo',
-              `Paused run because Email + Password persona authentication failed: ${msg}`,
+              hiddenText`Paused run because Email + Password persona authentication failed: ${msg}`,
             )
           })
         } catch {

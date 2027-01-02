@@ -26,6 +26,7 @@ import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -116,7 +117,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

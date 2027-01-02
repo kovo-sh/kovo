@@ -18,6 +18,7 @@ import type { ShimContainer, ShimTopology } from './sealed-egress-docker-shim.ts
 import { sqliteFiles } from './sqlite-archives.ts'
 import { composeTopology, dockerShim } from './sealed-egress-lab.ts'
 import { COLD_DOCKER_ONLY, hostAttachForks } from './fork-db-ports.ts'
+import { unwatchedForks } from './fork-sensor-watch.ts'
 
 export const RUN = 'run-no-db'
 export const ORIGIN = 'http://127.0.0.1:3000'
@@ -54,7 +55,7 @@ export function attached(
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-no-db-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec,

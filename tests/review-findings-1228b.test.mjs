@@ -423,18 +423,6 @@ test('after a restore of a kept lab that failed, setup and status restore it aga
   await statusAgrees(h, told)
 })
 
-test('an app that runs already has no lab to boot: a failed registration goes on with setup', async t => {
-  const h = harness(t)
-  h.setup.registerRunningApp = async () => ({ kind: 'failed', reason: 'The server is busy.' })
-  const told = await h.cli(
-    ['setup', '--json', '--skip-model-key', '--app-url', 'http://localhost:3000'],
-    { request: async () => ({ status: 200, headers: {}, text: '' }) },
-  )
-  assert.equal(told.data.message, 'The server is busy.', told.stdout)
-  assert.equal(told.data.next.command, SETUP)
-  await statusAgrees(h, told)
-})
-
 test('a lab boot that failed is still booted again', async t => {
   const h = harness(t)
   h.setup.labBoot = async () => {

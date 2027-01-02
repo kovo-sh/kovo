@@ -54,13 +54,9 @@ import {
 } from './lib/kovo-tmpdir.mjs'
 import { spawnBounded } from './lib/warm-farm-llm-replay.ts'
 import { sanitizeCode } from './recall-death-map.mjs'
-import {
-  isCleanTwin,
-  lastStderrLine,
-  redactPath,
-  resolveFarmScript,
-} from './warm-farm-cassette-replay.mjs'
+import { lastStderrLine, redactPath, resolveFarmScript } from './warm-farm-cassette-replay.mjs'
 import { FARM_SCRIPT_REL, SCAN_TIMEOUT_MS } from './warm-farm-cassette-replay.mjs'
+import { baseApp as baseAppOf, isCleanTwin } from './lib/arena-pair-eligibility.mts'
 import { homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { scanEnvPairs, withFarmPeakRssLease } from './lib/warm-farm-placement.mjs'
 import './lib/script-beacon.mts' // [stale-watch]
@@ -140,7 +136,6 @@ function leasePlacement(target) {
       return unknownTarget(target)
   }
 }
-const TWIN_SUFFIX_RE = /-(?:twin|clean)$/
 const TMP_RE = /^\/tmp(?:\/|$)/
 const PATH_FLAGS = ['cassette', 'runs-dir', 'farm-dir', 'foundry-dir', 'kovo-repo', 'out-dir']
 const expandHome = p => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p)
@@ -332,7 +327,7 @@ export function resolveFoundry(opts, env, exists = existsSync) {
 export function planProbe(opts, deps = {}) {
   const env = deps.env ?? process.env
   const target = opts.app
-  const baseApp = target.replace(TWIN_SUFFIX_RE, '')
+  const baseApp = baseAppOf(target)
   const kind = isCleanTwin(target) ? 'clean_twin' : 'vuln'
   const base = {
     schema: SCHEMA,

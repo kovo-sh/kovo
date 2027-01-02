@@ -15,7 +15,10 @@ import { FACT_LOG_UNBOUND } from '../verify/coding-prove/prove-host-ports.ts'
 import type { OobSensorOutcome } from '../verify/coding-prove/prove-host-sensor-digest.ts'
 import { STATEMENT_PROBE_UNJOURNALED_COUNTER } from '../verify/coding-prove/prove-statement-probe.ts'
 
-type Counters = Readonly<Record<string, number>>
+/** The `trigger` of the counters a closed session leaves (`run-closing-counters.ts`). */
+export const SESSION_CLOSE_TRIGGER = 'session_close'
+
+export type Counters = Readonly<Record<string, number>>
 
 /** What a round counts of each sensor (`countHostSensors`; the statement journal's own read counts itself). */
 interface SensorOutcome {
@@ -146,14 +149,15 @@ export function buildRunSensorHealth(counters: Counters | null): RunSensorHealth
   }
 }
 
-const COUNTER_EVENTS = [
+/** Every run event that holds the engine counters of its session so far. */
+export const COUNTER_EVENTS = [
   COUNTERS_CHECKPOINT_EVENT,
   'v9.option7.completed',
   'v9.option7.failed',
 ] as const
 
 /** The numeric counters of one event; `null`: it holds none (an engine that failed before it had any). */
-function countersIn(detail: Readonly<Record<string, unknown>>): Counters | null {
+export function countersIn(detail: Readonly<Record<string, unknown>>): Counters | null {
   const raw = detail.engineCounters
   if (typeof raw !== 'object' || raw === null) return null
   const numeric = Object.entries(raw).filter(
@@ -177,6 +181,8 @@ function runEngineCounters(
     current = null
   }
   for (const { kind, detail } of runEventsOfKinds(db, runId, COUNTER_EVENTS)) {
+    // Totals its session already reported, written again beside the close's own counts (`run-closing-counters.ts`).
+    if (detail.trigger === SESSION_CLOSE_TRIGGER) continue
     const isCheckpoint = kind === COUNTERS_CHECKPOINT_EVENT
     if (isCheckpoint && detail.seq === 1) endSession()
     current = countersIn(detail) ?? current

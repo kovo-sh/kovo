@@ -43,6 +43,7 @@ import { closeForwarderBounded } from './runtime/sandbox/container-supervisor-re
 import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, labServiceMemoryRequest,
 } from './runtime/lab/lab-runner-base.ts'
+import { LOCAL_CONTAINER_HOST } from './runtime/lab/lab-container-processes.ts'
 import { withLabContainerExitDiagnostics, withLabSidecarExitDiagnostics } from './runtime/lab/lab-container-exit-diagnostics.ts'
 import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
 import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
@@ -268,7 +269,9 @@ export class LabRunner extends LabRunnerBase {
     ...hostForkIo({ docker: this.docker, exec: this.forkExec, supervisor: this.supervisor }), s0: this.s0,
     snapshots: HOST_FORK_SNAPSHOTS({ sinkholeIpFor: id => this.wireSensors.sinkholeIpFor(this.labOf(id)), extServices: this.extServices }),
     relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
-    watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
+    containerHost: LOCAL_CONTAINER_HOST,
+    watchForkSensors: (runId, containers, signal) =>
+      this.extServices.watchFork(runId, containers, signal),
   }
   private readonly forks: BootedLabForks = bootedLabForks({
     ...this.forkDeps,

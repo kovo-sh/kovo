@@ -18,9 +18,10 @@
  * calls it once every brief is built.
  *
  * A capsule and an answered exchange never change once recorded, so what was read of them holds for every later reading of
- * the run. The review that reads the evidence at each sealed attempt keeps that in one `RunEvidenceHistory`: the decoded
- * capsules and exchanges with their bodies, one object per distinct fact (`shared-facts.ts`). Each reading takes in only
- * what the run recorded since. The close takes the history over (`StreamingTier2Coordinator.handOverHistory`), reads the
+ * the run. The review that reads the evidence at each sealed attempt keeps that in one `RunEvidenceHistory`: what the
+ * selection and the wire summaries say, and one object per distinct fact (`shared-facts.ts`) for as long as something reads it.
+ * Recorded bodies are in the run store alone between two readings, so what a long scan holds does not grow with them; one a
+ * later reading needs is read back. Each reading takes in only what the run recorded since. The close takes the history over (`StreamingTier2Coordinator.handOverHistory`), reads the
  * rest into it and drops it with its evidence. Any other reading starts from an empty one, which `release` drops too, so
  * no body outlives it.
  */
@@ -120,10 +121,13 @@ export interface RunEvidence {
 
 type CapsuleRow = Pick<
   ReturnType<RunEvidenceStore['listKernelInputSnapshots']>[number],
-  'id' | 'attemptIndex' | 'outcome' | 'snapshotJson'
->
+  'id' | 'attemptIndex' | 'outcome'
+> & {
+  /** `null`: it was read, and is in the run store. */
+  snapshotJson: string | null
+}
 
-/** What the readings of one run took in so far, bodies included: its owner drops it when it reads no more. */
+/** What the readings of one run took in so far, no recorded body among it: its owner drops it when it reads no more. */
 export interface RunEvidenceHistory {
   /** In attempt order, up to the last attempt listed. */
   readonly capsules: CapsuleRow[]
@@ -132,10 +136,10 @@ export interface RunEvidenceHistory {
   readonly tally: { read: number } & Record<'evaluated' | 'unreadable' | 'hostGaps', number>
   /** Every answered exchange of the last reading, by id. */
   wire: ReadonlyMap<string, RunWireSummary>
-  /** Every capsule decoded so far as it was sealed, by id. */
-  readonly decoded: Map<string, KernelInputSnapshotV1>
-  /** Every exchange read whole so far as it was recorded, by id. */
-  readonly exchanges: Map<string, KisFact>
+  /** The capsules a reader still holds as they were sealed, by id. */
+  readonly decoded: Map<string, WeakRef<KernelInputSnapshotV1>>
+  /** The exchanges a reader still holds as they were recorded, by id. */
+  readonly exchanges: Map<string, WeakRef<KisFact>>
   readonly facts: SharedFacts
 }
 
@@ -156,9 +160,18 @@ const WIRE_ROW_COUNTER = {
 } as const satisfies Record<WireRowEvent, string>
 
 /** `read` once, on first use; a throw is not kept. `drop` forgets the value. */
-function kept<T>(read: () => T): { readonly get: () => T; readonly drop: () => void } {
+function kept<T>(read: () => T): {
+  readonly get: () => T
+  /** The value, if it was read. */
+  readonly known: () => T | null
+  readonly drop: () => void
+} {
   let held: { readonly value: T } | null = null
-  return { get: () => (held ??= { value: read() }).value, drop: () => void (held = null) }
+  return {
+    get: () => (held ??= { value: read() }).value,
+    known: () => held?.value ?? null,
+    drop: () => void (held = null),
+  }
 }
 
 /** `kept` over a reading made in steps: `get` takes whatever steps are left at once. A reading cut short is not kept. */
@@ -217,10 +230,11 @@ export function readRunEvidence(
   history: () => RunEvidenceHistory = () => createRunEvidenceHistory([]),
 ): RunEvidence {
   const past = kept(history)
+  const listCapsules = (after?: number, through?: number) =>
+    storage.listKernelInputSnapshots(runId, after, through)
   const capsules = kept((): readonly CapsuleRow[] => {
     const held = past.get().capsules
-    for (const { id, attemptIndex, outcome, snapshotJson } of storage.listKernelInputSnapshots(
-      runId,
+    for (const { id, attemptIndex, outcome, snapshotJson } of listCapsules(
       held.at(-1)?.attemptIndex,
     ))
       held.push({ id, attemptIndex, outcome, snapshotJson })
@@ -257,18 +271,20 @@ export function readRunEvidence(
   const forkScoped = new Set<string>()
   let reader: KisExchangeReader | null = null
 
-  /** The capsule as it was sealed, decoded once per history; `null`: unreadable. */
+  /** The capsule as it was sealed, decoded once while a reader holds it; `null`: unreadable. */
   function decodedCapsuleOf(
-    { id, snapshotJson }: CapsuleRow,
+    { id, attemptIndex, snapshotJson }: CapsuleRow,
     readBody: KisExchangeReader['read'],
   ): KernelInputSnapshotV1 | null {
     const { decoded, facts } = past.get()
-    const known = decoded.get(id)
+    const known = decoded.get(id)?.deref()
     if (known !== undefined) return known
-    const read = readKernelInputSnapshot(snapshotJson, readBody)
+    const json = snapshotJson ?? listCapsules(attemptIndex - 1, attemptIndex)[0]?.snapshotJson
+    if (json === undefined) return null
+    const read = readKernelInputSnapshot(json, readBody)
     if (!read.ok) return null
     const snapshot = { ...read.snapshot, facts: facts.share(read.snapshot.facts) }
-    decoded.set(id, snapshot)
+    decoded.set(id, new WeakRef(snapshot))
     return snapshot
   }
 
@@ -316,11 +332,13 @@ export function readRunEvidence(
   const exchanges = kept(() => new Map<string, KisFact | null>())
   const snapshots = kept(() => new Map<string, KernelInputSnapshotV1 | null>())
 
-  /** The exchange as it was recorded, hydrated once per history; `null`: unreadable. */
+  /** The exchange as it was recorded, hydrated once while a reader holds it; `null`: unreadable. */
   const recordedExchange = (id: string): KisFact | null => {
     const { exchanges: read } = past.get()
-    const recorded = read.get(id) ?? hydrateWireFact(storage, runId, id)
-    if (recorded !== null) read.set(id, recorded)
+    const known = read.get(id)?.deref()
+    if (known !== undefined) return known
+    const recorded = hydrateWireFact(storage, runId, id)
+    if (recorded !== null) read.set(id, new WeakRef(recorded))
     return recorded
   }
 
@@ -428,6 +446,8 @@ export function readRunEvidence(
     release: () => {
       reader?.dispose()
       reader = null
+      const read = past.known()
+      for (const row of read?.capsules.slice(0, read.tally.read) ?? []) row.snapshotJson = null
       for (const part of [
         past,
         capsules,

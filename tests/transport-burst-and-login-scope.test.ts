@@ -86,7 +86,7 @@ describe('exclusive_burst drains in-flight passive reads', () => {
     inFlight.release() // idempotent: a double release never under-counts the lane
     await tick()
     assert.equal(burst.settled, true, 'granted once the read drained')
-    const token = burst.value as string
+    const token = valueOf(burst.value!)
     assert.equal(valueOf(barrier.snapshotLease(token)).holdsExclusive, true)
     assert.ok(valueOf(barrier.snapshotLease(token)).lockWaitMs > 0, 'lock wait is measured')
     assert.equal(lateHop.settled, false, 'the queued read stays parked through the burst window')

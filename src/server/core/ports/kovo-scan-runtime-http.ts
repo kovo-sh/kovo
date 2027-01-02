@@ -1,5 +1,7 @@
 /** KovoScanRuntime port shapes: HTTP wire request/response, prove I/O, and surface snapshot types (re-exported by `kovo-scan-runtime.ts`). */
 import type { PersonaSessionStamp } from './persona-session-stamp.ts'
+import type { AuthMutation } from '../../../replay-spec.ts'
+import type { HostDerivedJws } from './host-derived-jws.ts'
 import type { JarLineage } from './kernel-host-ports.ts'
 
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
@@ -57,6 +59,11 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
    * `csrf_bypass` probe that must not ride a host-injected token).
    */
   readonly csrf?: RuntimeCsrfMode
+  /**
+   * How the broker changes the sending persona's own JWT on the wire (`user.fetch(url, { authMutation })`): the script
+   * names the change and never holds the token. Absent => the persona's credential goes out as the vault has it.
+   */
+  readonly authMutation?: AuthMutation
   /**
    * Explore-mode only: the transport may follow same-scope redirects (each hop still broker-recorded). Proof rounds
    * never set it (a proof exchange pairs one request with its own response; `--prove` refuses it as misuse).
@@ -224,11 +231,14 @@ export type RuntimeMadeUpTwinSource =
  * jar of its own. Whatever it is served, anyone who sends any credential is served.
  * `capability_readback` records none either: the host re-sends a read that served `secret`, and the fact emits
  * `capabilityId` only when this answer serves it again.
+ * `cookies_alone` records none either: the request a page on another site makes the user's browser send. Of the sign-in it
+ * carries the cookies, and none of the headers the host adds (`BrokerHttpRequest.hostCookiesAlone`).
  * `forged_session` records the forged credential line: an anonymous hop on an empty jar presents the JWS the host signed,
  * and nothing else. Its fact attests the derivation only on the arm `attestation` marks.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
+  | { readonly kind: 'cookies_alone' }
   | {
       readonly kind: 'slot_swap'
       readonly swap: RuntimeHostCookieSlotSwap
@@ -408,6 +418,8 @@ export interface RuntimeHttpResponse {
   readonly jarLineage?: JarLineage
   /** The jar entries this persona read presented (host custody only); absent = not a snapshotted hop. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
+  /** The JWT the broker sent for `authMutation` (host custody only); absent = it changed none. */
+  readonly derivedJws?: HostDerivedJws
   /** The session this fork-dialed hop rode; absent = a live hop, or no broker read it. */
   readonly forkSession?: ForkHopSession
   /** DJ-RCP S3 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */

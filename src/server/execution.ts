@@ -59,6 +59,7 @@ import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
 import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import type { LabGateway } from '../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
+import type { HiddenText } from './core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
   RunActor,
@@ -100,6 +101,7 @@ import {
   scheduleWake,
   startExecution,
   stopExecution,
+  type ExecutionScheduler,
 } from './orchestration/execution-run-lifecycle.ts'
 import {
   approvedOriginsSet,
@@ -128,6 +130,7 @@ import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.t
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
 import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
+import { currentRunSecrets } from './orchestration/run-secrets.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecAdmittedJob
@@ -267,9 +270,8 @@ export class Execution {
   readonly reconPlanner: ExecReconPlanner
   private readonly workerRunner: ExecWorkerRunner
   readonly capabilityVaults = this.runState.mapView('capabilityVault')
-  safetyTimer?: NodeJS.Timeout
-  reclaimTimer?: NodeJS.Timeout
-  unsubWake?: () => void
+  /** The wake subscription and both timers, from the start of scheduling until `stop()`. */
+  scheduler: ExecutionScheduler | null = null
   wakeScheduled = false
   /** Set by stop(); prevents queued microtasks/timers from touching a closed store. */
   stopped = false
@@ -290,9 +292,9 @@ export class Execution {
     }, options.maxDurationMs, options.requestedMaxDurationMs)
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
     const concOverride = Number(options.workerConcurrencyOverride)
-    this.workerConcurrencyOverride = Number.isFinite(concOverride) && concOverride > 0
-      ? Math.max(1, Math.min(maxWorkerConcurrency, Math.floor(concOverride)))
-      : undefined
+    if (Number.isFinite(concOverride) && concOverride > 0) {
+      this.workerConcurrencyOverride = Math.max(1, Math.min(maxWorkerConcurrency, Math.floor(concOverride)))
+    }
     this.phaseRequestBudgets = resolvePhaseRequestBudgets({
       ...(options.floorRequestBudget !== undefined ? { floorRequestBudget: options.floorRequestBudget } : {}),
       ...(options.agentRequestBudget !== undefined ? { agentRequestBudget: options.agentRequestBudget } : {}),
@@ -328,13 +330,14 @@ export class Execution {
     }
     const buildGrant = (job: Active, run: Run, allowed: ReadonlySet<string>) => this.buildGrant(job, run, allowed)
     const reposMount = (projectId: string) => this.projectReposMount(projectId)
-    const completeWorker = (w: Assignment, r: Run, o: string, e: string[], c?: CheckCoverage[], s?: readonly NamedSecret[]) =>
-      this.completeWorker(w, r, o, e, c, s)
+    const completeWorker = (w: Assignment, r: Run, o: HiddenText, e: string[], c?: CheckCoverage[]) =>
+      this.completeWorker(w, r, o, e, c)
 
     this.board = new RunBoardPoster(this.storage)
     this.verifier = new ExecVerifier({
       ...core, approvedOriginsSet, permitted, buildGrant, projectReposMount: reposMount, completeWorker,
       check: job => check(this, job),
+      runSecrets: run => currentRunSecrets(this.storage, run),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
     })
@@ -570,7 +573,7 @@ export class Execution {
           approvedHosts: () => approvedOriginsSet(run).size,
           // A folder that cannot be read adds no work: the session says so and goes on without source.
           mountedRepos: () => unwrapOr(readReposMount(this, run.projectId), { mountedRepos: [] }).mountedRepos.length,
-          explicitOverride: this.workerConcurrencyOverride,
+          ...(this.workerConcurrencyOverride !== undefined ? { explicitOverride: this.workerConcurrencyOverride } : {}),
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
         this.personaCustody.bind(run.id) // before any persona exchange of the run (in-process seam parity)
@@ -638,12 +641,11 @@ export class Execution {
   private completeWorker(
     worker: Assignment,
     run: Run,
-    summary: string,
+    outcome: HiddenText,
     artifactIds: string[],
     checks?: CheckCoverage[],
-    secrets: readonly NamedSecret[] = [],
   ) {
-    return this.workerRunner.completeWorker(worker, run, summary, artifactIds, checks, secrets)
+    return this.workerRunner.completeWorker(worker, run, outcome, artifactIds, checks)
   }
 }
 /** Authoritative production `ExecutionOptions.turnTimeouts` (`KOVO_LLM_TURN_TIMEOUT_MS` bounded by run-safety budgets). */

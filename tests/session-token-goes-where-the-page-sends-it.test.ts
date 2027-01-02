@@ -29,6 +29,7 @@ import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const RUN = 'run-token-place'
 const EMAIL = 'ada@app-a.test'
@@ -185,7 +186,7 @@ async function appA(t: TestContext, { parts, page, before }: AppA) {
     /** A hold of `worker` on the app, and how it ends. */
     hold: async (worker: string, kind: QuiesceHoldKind = 'exclusive_prove') => {
       const scope = { runId: RUN, assignmentId: worker, origin }
-      const leaseToken = await broker.acquireQuiesceHold(scope, null, kind)
+      const leaseToken = valueOf(await broker.acquireQuiesceHold(scope, null, kind))
       return {
         request: { assignmentId: worker, leaseToken },
         end: () => void broker.releaseQuiesceLease(RUN, leaseToken),

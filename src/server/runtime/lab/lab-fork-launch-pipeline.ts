@@ -26,7 +26,6 @@ import { createLabDbExecutor } from './db-plant-read-session.ts'
 import { waitForForkHealthOrExit, type AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
 import { quotasOnEngine } from './lab-engine-cpus.ts'
 import { bindForkColdRestart } from './lab-fork-cold-restart.ts'
-import { bindColdDockerWitness } from './lab-fork-cold-witness.ts'
 import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
 import {
   forkVolumeIo,
@@ -241,8 +240,9 @@ async function runLaunchStages(
   const argv = target.runArgs({
     ...{ runId, containerName, isolation, forkUser: s0.app.user, rootfs: s0.app.rootfs },
     ownMounts: [...ownMounts, ...(sentinelDir?.own ?? [])],
-    addedMounts: sentinelDir?.added ?? [],
-    droppedMounts: [],
+    addedMounts: 'added' in sentinel ? sentinel.added : [],
+    // Without a dir of its own the fork replaces none of the live sentinel's binds: it goes without them.
+    droppedMounts: sentinelDir === null ? launch.admission.hostOwnedMounts : [],
     owner: supervisor.ownerExtraLabels(),
     engineCpus,
   })
@@ -263,31 +263,31 @@ async function runLaunchStages(
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...clonesIn(whole)]
-  const { entropy, oobPeers, coldRestart } = await timed('attest', async () => {
+  const { entropy, oobPeers, coldRestart, sensorWatch } = await timed('attest', async () => {
     const { entropy, containerId } = await readLaunchedForkBoot(pod, containerName, signal)
     const senders = { mode, peers, containerName, siblings: whole.siblings }
     const oobPeers = await attestForkOobPeers(pod, senders, signal)
     launch.sampleRss(own)
-    const releaseSensors = await deps.watchForkSensors(runId, containerName, signal)
+    const siblingNames = whole.siblings.map(({ container }) => container)
+    let watch = await deps.watchForkSensors(runId, [containerName, ...siblingNames], signal)
     const coldRestart = bindForkColdRestart(
       {
         ...{ docker, containerId, forkId, isolation, siblings: s0.siblings },
         ...{ proxyDir: binding.proxyDir, port, health },
       },
       lifetime,
-      signal => deps.watchForkSensors(runId, containerId, signal),
-      releaseSensors,
+      async signal => {
+        watch = await deps.watchForkSensors(runId, [containerId, ...siblingNames], signal)
+        return watch.release
+      },
+      watch.release,
     )
-    return { entropy, oobPeers, coldRestart }
+    return { entropy, oobPeers, coldRestart, sensorWatch: () => watch.kind }
   })
   const executor = createLabDbExecutor(runtimeConfigEnv(), lifetime.signal)
-  const witnessed = {
-    ...{ container: containerName, sentinel, image: helperImage },
-    ...{ readyTimeoutMs: healthTimeoutMs, lifetime },
-  }
   const universe: LaunchedForkUniverse = {
     ...{ forkId, backend: backendOf(s0), origin, containerName, oobPeers, entropy },
-    coldRestart,
+    ...{ coldRestart, sensorWatch },
     fsSentinel: forkFsSentinelOf(sentinel),
     heap: attestCleanS0Heap({ kind: 'independent_boot', boot: entropy }),
     sql: boundSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), () => ({
@@ -295,7 +295,6 @@ async function runLaunchStages(
       endpoint: { kind: 'host' },
     })),
     statementJournal: bindForkStatementJournals(journalsOf(whole), executor, lifetime),
-    witness: bindColdDockerWitness(deps, witnessed, ledger),
   }
   // Without its proxy a fork answers nobody, so its proxy counts as part of it.
   const vitality = (s: AbortSignal) => readForkVitality(docker, [...own, binding.proxyContainer], s)

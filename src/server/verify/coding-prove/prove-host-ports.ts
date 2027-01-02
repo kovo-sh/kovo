@@ -6,6 +6,7 @@
  */
 import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { randomBytes } from 'node:crypto'
+import type { Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
@@ -32,7 +33,6 @@ import type {
   StandingUnforkableReason,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
-import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
@@ -258,6 +258,18 @@ export interface ProveOobMint {
   readonly value: string
 }
 
+/** Why a round has no callback address of the kind asked for. */
+export type NoCallbackAddress =
+  /** The run's listener lacks the base this carrier needs. */
+  | {
+      readonly kind: 'no_base'
+      readonly carrier: ProveOobCarrier
+      readonly base: 'isolated internal metadata base' | 'isolated internal base' | 'TLS listener'
+    }
+  /** No listener backs the round at all. */
+  | { readonly kind: 'unbacked'; readonly reason: string }
+export type NoCarrierBase = Extract<NoCallbackAddress, { readonly kind: 'no_base' }>
+
 /** One host-observed broker callback on a minted token (never script-supplied). */
 export interface ProveOobCallback {
   readonly token: string
@@ -286,7 +298,10 @@ export type ProveOobCustodyPort =
        */
       readonly internalSentinel: () => InternalSentinelPort
       /** `reply`: what the live readback serves (`secret`, or a `kovo.mint('oobCanary', { reply })` declared body). */
-      readonly mintOobCallback: (carrier: ProveOobCarrier, reply: ReadbackReplyBody) => ProveOobMint
+      readonly mintOobCallback: (
+        carrier: ProveOobCarrier,
+        reply: ReadbackReplyBody,
+      ) => Result<ProveOobMint, NoCarrierBase>
       /** Await a callback on every token (bounded); the verdict is always read from a later `snapshot`. */
       readonly drainOobEvents: (
         tokens: readonly string[],
@@ -446,19 +461,17 @@ export interface ProveForkUniverse {
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
   /**
-   * Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. A VM clone keeps its
-   * sentinels in its guest (`guest_witness`), where no host dir leads.
+   * Host dir bound at the lab's sentinel write path inside THIS fork only, the run's pre-planted read file alone, or why
+   * it has neither. No host dir leads into the guest of a VM clone (`template_clone`).
    */
   readonly fsSentinel:
     | { readonly kind: 'private_write_dir'; readonly hostDir: string }
-    | {
-        readonly kind: 'guest_witness'
-        readonly witness: Extract<ForkWitnessPort, { readonly kind: 'bound' }>
-      }
+    | { readonly kind: 'read_only_mounted' }
+    | { readonly kind: 'template_clone' }
     | { readonly kind: 'not_armed' }
     | {
         readonly kind: 'not_carried'
-        readonly why: 'pre_planted_read_only' | 'live_pair_incomplete' | 'target_occupied'
+        readonly why: 'live_pair_incomplete' | 'target_occupied'
       }
   /**
    * The snapshot port over THIS fork's own databases (`bindForkDbSnapshotPort`), never the live lab's: a probe-fork
@@ -473,6 +486,8 @@ export interface ProveForkUniverse {
   readonly heap: AttestedCleanS0Heap
   /** Stops and starts THIS fork's app in place, its databases kept (`kovo.coldRestart()`). */
   readonly coldRestart: ForkColdRestartPort
+  /** Whether the run's eBPF sensors watch every container of THIS fork now: what a `refused` watch misses proves nothing. */
+  readonly sensorWatch: () => 'watched' | 'refused'
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

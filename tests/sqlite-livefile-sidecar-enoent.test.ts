@@ -58,6 +58,7 @@ import {
   noSiblings,
 } from './helpers/fork-db-ports.ts'
 import { putUp } from './helpers/lab-states.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -184,7 +185,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
   })
   const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -255,7 +256,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

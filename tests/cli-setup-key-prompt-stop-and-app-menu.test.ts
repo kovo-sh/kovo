@@ -65,19 +65,18 @@ function script(answers: string[]) {
 }
 const current = { pick: { name: 'repo' } }
 
-test('the app menu with a current repo numbers 1-4 and maps each answer', async () => {
+test('the app menu with a current repo numbers 1-3 and maps each answer', async () => {
   const expected = [
     { kind: 'current' },
     { kind: 'folder', path: 'given' },
     { kind: 'github', url: 'given' },
-    { kind: 'running_url', url: 'given' },
   ]
   for (const [index, choice] of expected.entries()) {
     const io = script([String(index + 1), 'given'])
     assert.deepEqual(await askApp(io, current), choice)
     assert.match(
       io.asked[0],
-      /Current repo: repo\.\n1\. This repo\n2\. Folder\n3\. GitHub repository\n4\. Running URL\n/,
+      /Current repo: repo\.\n1\. This repo\n2\. Folder\n3\. GitHub repository\n> $/,
     )
   }
 })
@@ -86,13 +85,12 @@ test('the app menu without a current repo starts at 1 and maps each answer', asy
   const expected = [
     { kind: 'folder', path: 'given' },
     { kind: 'github', url: 'given' },
-    { kind: 'running_url', url: 'given' },
   ]
   for (const [index, choice] of expected.entries()) {
     const io = script([String(index + 1), 'given'])
     assert.deepEqual(await askApp(io, undefined), choice)
-    assert.match(io.asked[0], /\n1\. Folder\n2\. GitHub repository\n3\. Running URL\n> $/)
-    assert.doesNotMatch(io.asked[0], /4\./)
+    assert.match(io.asked[0], /\n1\. Folder\n2\. GitHub repository\n> $/)
+    assert.doesNotMatch(io.asked[0], /3\./)
   }
 })
 
@@ -102,11 +100,11 @@ test('an answer that is not a listed number asks once more, then gives no choice
     kind: 'github',
     url: 'https://github.com/example/app-a',
   })
-  assert.match(retried.asked[1], /Type a number from 1 to 3\./)
+  assert.match(retried.asked[1], /Type a number from 1 to 2\./)
   for (const bad of [
     ['0', 'x'],
     ['', '1.5'],
-    ['-1', '5'],
+    ['-1', '4'],
   ]) {
     const io = script([...bad])
     assert.equal(await askApp(io, current), undefined)
@@ -123,7 +121,7 @@ test('setup in a terminal with two invalid app answers returns the existing need
   assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stderr,
-    /Which app should Kovo test\? Choose a folder, a GitHub repository or a running URL\./,
+    /Which app should Kovo test\? Choose a folder or a GitHub repository\./,
   )
   assert.equal(io.asked.length, 2)
 })

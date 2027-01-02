@@ -73,12 +73,7 @@ const jobs = {
   },
   async local() {
     const { httpRequest } = await import(${JSON.stringify(src('http.mjs'))})
-    const { probeRunningApp } = await import(${JSON.stringify(src('setup-app.mjs'))})
-    return [(await httpRequest(env.TEST_LOCAL)).text, await probeRunningApp(createContext(), env.TEST_LOCAL)]
-  },
-  async appUrl() {
-    const { probeRunningApp } = await import(${JSON.stringify(src('setup-app.mjs'))})
-    return Promise.all(env.TEST_APPS.split(' ').map(url => probeRunningApp(createContext(), url)))
+    return (await httpRequest(env.TEST_LOCAL)).text
   },
   async localFetch() {
     const { outsideFetch } = await import(${JSON.stringify(src('outside-request.mjs'))})
@@ -322,27 +317,10 @@ test('NO_PROXY with a * among other hosts turns the proxy off', async t => {
   assert.deepEqual([...new Set(asked)].sort(), ['ghcr.io', 'nodejs.org', 'openrouter.ai'])
 })
 
-test("the proxy's own answer is not taken for one of the app: an http app is asked directly", async t => {
-  const vars = {
-    ...{ HTTPS_PROXY: proxy(), HTTP_PROXY: proxy() },
-    TEST_APPS: `http://shop.example:8080 https://shop.example https://ghcr.io http://127.0.0.1:${port.local}`,
-  }
-  const { results, asked, seen: hosts } = await run(t, vars, 'appUrl')
-  const [plain, down, up, here] = results.appUrl
-  assert.equal(plain.kind, 'unreachable', JSON.stringify(plain))
-  assert.match(plain.reason, /ENOTFOUND shop\.example; Kovo asked it directly, because a proxy can/)
-  assert.equal(down.kind, 'unreachable', JSON.stringify(down))
-  assert.match(down.reason, /did not connect to shop\.example \(HTTP 502\)/)
-  assert.deepEqual(up, { kind: 'reachable', status: 200 })
-  assert.deepEqual(here, { kind: 'reachable', status: 200 })
-  assert.deepEqual(asked, ['shop.example'])
-  assert.deepEqual(hosts, ['ghcr.io:443', 'shop.example:443'])
-})
-
 test('this computer is asked directly, also after a request through the proxy', async t => {
   const vars = { HTTPS_PROXY: proxy(), HTTP_PROXY: proxy() }
   const { results, seen: hosts } = await run(t, vars, 'signin', 'local', 'localFetch')
-  assert.deepEqual(results.local, ['this computer', { kind: 'reachable', status: 200 }])
+  assert.equal(results.local, 'this computer')
   assert.equal(results.localFetch, 'this computer')
   assert.deepEqual(hosts, ['openrouter.ai:443'])
 })
@@ -350,7 +328,7 @@ test('this computer is asked directly, also after a request through the proxy', 
 test('this computer is asked directly when the user starts Node.js with NODE_USE_ENV_PROXY', async t => {
   const vars = { HTTP_PROXY: proxy(), NODE_USE_ENV_PROXY: '1' }
   const { results, seen: hosts } = await run(t, vars, 'local')
-  assert.deepEqual(results.local, ['this computer', { kind: 'reachable', status: 200 }])
+  assert.equal(results.local, 'this computer')
   assert.deepEqual(hosts, [])
 })
 
@@ -380,7 +358,7 @@ test('without a proxy nothing changes: requests go out directly, and offline is 
     'Could not reach ghcr.io, needed for Kovo container images (ENOTFOUND).',
   )
   assert.equal(signin.reason, 'Cannot reach OpenRouter (ENOTFOUND).')
-  assert.equal(local[0], 'this computer')
+  assert.equal(local, 'this computer')
 })
 
 test('a proxy that does not answer is named, in preflight and in a later step', async t => {

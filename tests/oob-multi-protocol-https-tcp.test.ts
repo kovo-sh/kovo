@@ -50,6 +50,7 @@ import {
   memberWritten,
   type OobBoundaryPinInput,
 } from './helpers/oob-boundary-causal-replay.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-oob-multi-protocol-tcp-public-fp'
@@ -473,13 +474,13 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     const port = bindBrokerOobCustody(loopback, 'oob-mp-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     assert.ok(
-      port
-        .mintOobCallback('https', SECRET_READBACK_REPLY)
-        .value.startsWith(`${loopback.httpsBaseUrl()}/r/`),
+      valueOf(port.mintOobCallback('https', SECRET_READBACK_REPLY)).value.startsWith(
+        `${loopback.httpsBaseUrl()}/r/`,
+      ),
     )
-    const ih = port.mintOobCallback('internal_https', SECRET_READBACK_REPLY)
+    const ih = valueOf(port.mintOobCallback('internal_https', SECRET_READBACK_REPLY))
     assert.ok(ih.value.startsWith(`${loopback.internalHttpsBaseUrl()}/s/`), ih.value)
-    const tcp = port.mintOobCallback('internal_tcp', SECRET_READBACK_REPLY)
+    const tcp = valueOf(port.mintOobCallback('internal_tcp', SECRET_READBACK_REPLY))
     const match = TCP_CARRIER_RE.exec(tcp.value)
     assert.ok(match, tcp.value)
     assert.equal(match[3], tcp.token)
@@ -494,7 +495,9 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     )
     assert.equal(split.httpsBaseUrl(), null)
     assert.equal(splitPort.kind, 'bound')
-    assert.throws(() => splitPort.mintOobCallback('https', SECRET_READBACK_REPLY), /TLS listener/)
+    assert.deepEqual(failureOf(splitPort.mintOobCallback('https', SECRET_READBACK_REPLY)), {
+      ...{ kind: 'no_base', carrier: 'https', base: 'TLS listener' },
+    })
   })
 
   it('https Tier A: an echoed TLS readback confirms; the blind TLS callback rejects (0 FP)', async () => {

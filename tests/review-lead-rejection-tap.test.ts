@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import {
   buildStoredLeadRecord,
   loadRunReviewedLeads,
@@ -84,7 +85,8 @@ test('stored lead export: no severity, superseded and dismissed leads are no lon
       store.setVerificationLeadDisposition('run-1', row.id, operatorDisposition)
     if (supersededByFindingId === null) continue
     const { id } = row
-    const at = [row.origin, row.operationKey, supersededByFindingId] as const
+    const by = storedFindingIdOf({ id: supersededByFindingId })
+    const at = [row.origin, row.operationKey, by] as const
     store.supersedeVerificationLeadByOperation('run-1', ...at, () => true)
     assert.ok(!store.listVerificationLeadsForRun('run-1').some(l => l.id === id))
   }

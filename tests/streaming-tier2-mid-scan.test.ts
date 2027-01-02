@@ -172,14 +172,23 @@ describe('1. a review runs while the scan does', () => {
     assert.equal(run.asked.length, 1, 'one review per operation')
     gate.resolve()
     await until('the review ends', () => run.answered() === 1)
-    assert.deepEqual(rows(run.s), [], 'nothing is recorded before the close')
+    // The conviction is paid for, so it is stored while the scan runs: a scan that dies before its close keeps it.
+    await until('the conviction is stored', () => rows(run.s).length > 0)
+    const stored = rows(run.s)
+    assert.deepEqual(
+      stored.map(r => [r.leadId, r.standing.kind]),
+      [[run.asked[0]?.brief.leadId, 'standing']],
+      'one standing row before the close',
+    )
+    assert.equal(eventsOf(run.s, TIER2_JUDGED_EVENT.leadJudged).length, 1)
+    assert.equal(run.session.closed, false, 'stored before the close')
     await run.close()
     assert.deepEqual(
       run.asked.map(a => a.duringScan),
       [true],
       'the close argues it no second time',
     )
-    assert.equal(rows(run.s).length, 1)
+    assert.deepEqual(rows(run.s), stored, 'the close keeps the one row, unchanged')
     assert.equal(eventsOf(run.s, TIER2_JUDGED_EVENT.leadJudged).length, 1)
     assert.equal(counted(run.session, 'policy.review.streamed.opened'), 1)
     assert.equal(counted(run.session, 'policy.review.streamed.claimed'), 1)

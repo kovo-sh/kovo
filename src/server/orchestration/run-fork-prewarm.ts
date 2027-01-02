@@ -119,7 +119,6 @@ interface LabOnlyForkFields {
   readonly containerName: 'The lab addresses the container itself; a round dials the origin.'
   readonly sql: 'A round reads the databases through dbSnapshots, which ends with the fork.'
   readonly backend: 'No round asks how the state was copied; the lab tests check it.'
-  readonly witness: 'No round arms it yet: a file write is proven through fsSentinel.'
 }
 
 /** `Lab`, or the names of its fields that are neither handed over nor {@link LabOnlyForkFields}: no fork fits those. */
@@ -147,6 +146,7 @@ function handOverFork<E extends CheckedOutForkEntropy>(
     oobPeers: fork.oobPeers,
     heap: fork.heap,
     coldRestart: signal => fork.coldRestart(signal),
+    sensorWatch: () => fork.sensorWatch(),
     lifetime: fork.lifetime,
     dispose: () => fork.dispose(),
   }

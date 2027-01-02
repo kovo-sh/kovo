@@ -210,6 +210,7 @@ for (const protocol of ['responses', 'messages'] as const) {
     const recorded: ProviderCall[] = []
     const usages: UsageEvent[] = []
     const turn = agentTurn({
+      runId: 'run-provider-stream',
       spend: unlimitedSpend(),
       directory,
       sessionId: 'local-test',
@@ -388,6 +389,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
   const failures: Array<{ id: string; hard: boolean }> = []
   const successes: string[] = []
   const turn = agentTurn({
+    runId: 'run-provider-stream',
     spend: unlimitedSpend(),
     directory,
     secrets: [],

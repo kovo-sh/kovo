@@ -95,18 +95,26 @@ export async function settleBrowserExecRoundWithRenderSweep(
   sweep: BrowserExecRenderSweep,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
 ): Promise<RoundExecutionResult> {
-  return settleSealedBrowserExec(
-    await sealBrowserExecRoundWithRenderSweep(state, input, host, sweep, writerPrivilegeOf),
-    host.evaluate,
+  const { held } = await sealBrowserExecRoundWithRenderSweep(
+    ...([state, input, host, sweep, writerPrivilegeOf] as const),
   )
+  held.release()
+  return held.value
 }
 
 export function browserExecTestHost(
   credentialOf: (persona: string) => string | null,
 ): BrowserExecTestHost {
   const kernel = createKernel()
+  const evaluate = (request: BrowserExecCausalRequest) => kernel.evaluateCausalProof(request)
   return {
     credentialOf,
+    evaluate,
+    // No KIS store behind this host: an evaluation has no effect to release.
+    hold: sealed => ({
+      value: settleSealedBrowserExec(sealed, evaluate),
+      release: () => undefined,
+    }),
     emitCounter: () => undefined,
     causal: {
       ledgerOf: (state, navigations) => {
@@ -145,7 +153,6 @@ export function browserExecTestHost(
           .map(({ row }, i) => ({ ...row, seq: i + 1, sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }))
       },
     },
-    evaluate: request => kernel.evaluateCausalProof(request),
   }
 }
 

@@ -405,21 +405,29 @@ async function bindCanaryListeners(
     )
 }
 
+/** What `startScheduler` opens and `performStop` closes: always all three together. */
+export interface ExecutionScheduler {
+  readonly unsubWake: () => void
+  readonly safetyTimer: NodeJS.Timeout
+  readonly reclaimTimer: NodeJS.Timeout
+}
+
 /** Wake subscription, safety / reclaim timers and the first wake (a stop that raced the bind starts nothing). */
 function startScheduler(ctx: ExecutionContext): void {
-  if (ctx.stopped || ctx.safetyTimer) return
-  ctx.unsubWake = ctx.storage.onWake(() => ctx.scheduleWake())
-  ctx.safetyTimer = setInterval(() => ctx.wake(), 2_000)
-  ctx.safetyTimer.unref()
+  if (ctx.stopped || ctx.scheduler) return
+  const unsubWake = ctx.storage.onWake(() => ctx.scheduleWake())
+  const safetyTimer = setInterval(() => ctx.wake(), 2_000)
+  safetyTimer.unref()
   const reclaim = () => {
     void ctx.runtime.reapStartupLabContainers({ labRunner: ctx.labRunner }).catch(() => undefined)
     void ctx.backend.reclaimInactive().catch(() => {
       /* retry on next cycle */
     })
   }
+  const reclaimTimer = setInterval(reclaim, 30_000)
+  reclaimTimer.unref()
+  ctx.scheduler = { unsubWake, safetyTimer, reclaimTimer }
   reclaim()
-  ctx.reclaimTimer = setInterval(reclaim, 30_000)
-  ctx.reclaimTimer.unref()
   ctx.scheduleWake()
 }
 
@@ -462,15 +470,12 @@ async function performStop(ctx: ExecutionContext) {
   ctx.unsubKillSwitch?.()
   ctx.unsubKillSwitch = null
   ctx.wakeScheduled = false
-  ctx.unsubWake?.()
-  ctx.unsubWake = undefined
-  if (ctx.safetyTimer) {
-    clearInterval(ctx.safetyTimer)
-    ctx.safetyTimer = undefined
-  }
-  if (ctx.reclaimTimer) {
-    clearInterval(ctx.reclaimTimer)
-    ctx.reclaimTimer = undefined
+  if (ctx.scheduler) {
+    const { unsubWake, safetyTimer, reclaimTimer } = ctx.scheduler
+    unsubWake()
+    clearInterval(safetyTimer)
+    clearInterval(reclaimTimer)
+    ctx.scheduler = null
   }
 
   // Abort & drain every active RunActor + RunContext deterministically before clearing residual state.

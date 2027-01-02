@@ -8,12 +8,13 @@
  *   - {@link openRunSensorJournal}: attach the DB taps' SQL commands and the eBPF collector over the run's target
  *     containers. An absent daemon, a non-Linux host or an unmapped container leaves the collector `unavailable`
  *     (reported, never thrown).
- *   - {@link LabRunSensors.watchFork} (Edge `E5`): a fork router joins a fork's app container to the live collector by
- *     `watch_add` (its events follow the daemon's ack) and leaves it by a `watch_remove` sent as the fork's teardown
- *     starts. A teardown may await the release: one the daemon leaves unanswered for `FORWARDER_CLOSE_GRACE_MS` is
+ *   - {@link LabRunSensors.watchFork} (Edge `E5`): a fork router joins a fork's app container and its siblings' clones to
+ *     the live collector, each by its own `watch_add` (its events follow the daemon's ack), and leaves them by a
+ *     `watch_remove` each, sent as the fork's teardown starts. A teardown may await the release: one the daemon leaves unanswered for `FORWARDER_CLOSE_GRACE_MS` is
  *     counted as refused and settles, so a wedged daemon never holds it (the run's collector close ends the watch).
  *     A run with no attached collector, an unmapped fork container or a disconnected daemon watches nothing and
- *     counts the refusal: the fork still serves its round, its proofs simply find no sensor record (fail closed).
+ *     counts the refusal: the fork still serves its round, says its watch was `refused`, and its proofs find no record of
+ *     what is not watched (fail closed).
  *   - {@link LabRunSensors.fence} (Seam Edge `E7`): the synchronous ringbuf-drain fence a mountless `blind_exec`
  *     round awaits before it closes its exec watch, so every exec the kernel committed before the fence is journaled
  *     (or a gap) when the host stamps the watch end. No attached collector answers `unavailable` with its reason.
@@ -57,11 +58,11 @@ export interface LabRunSensorContainers {
 
 /** What the run's fork cgroup watches did, over the run's life. */
 export interface LabForkSensorWatchTelemetry {
-  /** Fork app containers the daemon acked into the watched set. */
+  /** Fork containers the daemon acked into the watched set. */
   watched: number
-  /** Fork app containers the daemon acked out of the watched set. */
+  /** Fork containers the daemon acked out of the watched set. */
   unwatched: number
-  /** Fork app containers left unwatched (no collector, unmapped cgroup, disconnected daemon). */
+  /** Fork containers left unwatched (no collector, unmapped cgroup, disconnected daemon). */
   refused: number
   lastRefusal: string | null
 }
@@ -91,7 +92,16 @@ export interface LabExecObserverPort {
 /** Leaves a watched fork container (idempotent; settles within the teardown grace; a failed `watch_remove` is counted). */
 export type LabForkSensorRelease = () => Promise<void>
 
-const NOTHING_WATCHED: LabForkSensorRelease = () => Promise.resolve()
+/** A fork's watch: `refused` once any of its containers is left out. Either way `release` leaves those that joined. */
+export interface LabForkSensorWatch {
+  readonly kind: 'watched' | 'refused'
+  readonly release: LabForkSensorRelease
+}
+
+export const NOTHING_WATCHED: LabForkSensorWatch = {
+  kind: 'refused',
+  release: () => Promise.resolve(),
+}
 
 /** One run's attached sensors. */
 export class LabRunSensors {
@@ -128,8 +138,25 @@ export class LabRunSensors {
     return ebpf.kind === 'attached' ? ebpf.collector.fence(signal) : Promise.resolve(ebpf)
   }
 
-  /** Join `container` (a fork's app container) to the run's watched cgroups until the returned release runs. */
-  async watchFork(container: string, signal: AbortSignal): Promise<LabForkSensorRelease> {
+  /** Join a fork's containers (its app, then its siblings) to the run's watched cgroups until the release runs. */
+  async watchFork(
+    containers: readonly [string, ...string[]],
+    signal: AbortSignal,
+  ): Promise<LabForkSensorWatch> {
+    const settled = await Promise.allSettled(containers.map(c => this.#watchOne(c, signal)))
+    const watches = settled.flatMap(s => (s.status === 'fulfilled' ? [s.value] : []))
+    const release = async (): Promise<void> => {
+      await Promise.all(watches.map(watch => watch.release()))
+    }
+    const failed = settled.find(s => s.status === 'rejected')
+    if (failed !== undefined) {
+      await release()
+      throw failed.reason
+    }
+    return { kind: watches.every(w => w.kind === 'watched') ? 'watched' : 'refused', release }
+  }
+
+  async #watchOne(container: string, signal: AbortSignal): Promise<LabForkSensorWatch> {
     if (this.#ebpf.kind !== 'attached' || this.#closed !== null)
       return this.#refuse(`${container}: run collector ${this.status().kind}`)
     const { collector } = this.#ebpf
@@ -161,7 +188,7 @@ export class LabRunSensors {
     if (added.kind !== 'acked') return this.#refuse(`${container}: ${added.detail}`)
     this.#forks.watched += 1
     let released: Promise<void> | null = null
-    return () => (released ??= release())
+    return { kind: 'watched', release: () => (released ??= release()) }
   }
 
   /** Detach the DB taps and close the collector; every later call returns the same final report. */
@@ -173,7 +200,7 @@ export class LabRunSensors {
     })())
   }
 
-  #refuse(detail: string): LabForkSensorRelease {
+  #refuse(detail: string): LabForkSensorWatch {
     this.#forks.refused += 1
     this.#forks.lastRefusal = detail
     return NOTHING_WATCHED

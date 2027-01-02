@@ -2,8 +2,8 @@
  * A first review that ran before its pass (`streaming-tier2-coordinator.ts` starts one as soon as a proof round seals a
  * live effect), and what the pass makes of it once every fact of the run is recorded.
  *
- * Nothing of an early review is recorded while the scan runs. The pass plans its cases on the final evidence and claims the
- * early review of each; what the wire no longer argues is never claimed, so it settles nothing. A claimed answer
+ * Of an early review only a conviction is stored while the scan runs, and it is provisional (`judged-verdicts.ts`). The pass plans its cases on the final evidence and claims the
+ * early review of each; what the wire no longer argues is never claimed, so it settles nothing and its conviction is withdrawn. A claimed answer
  * (`resumeFirstReview`) counts only for the probe it argued: a case that now argues another witness is argued like one never
  * reviewed, and so is one whose write was only accepted in one of the two cases and shown to have had an effect in the other.
  * On the same probe:
@@ -28,6 +28,7 @@ import {
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
 import type { BriefedCase } from './attorney-runner.ts'
+import type { ReviewedCase } from './conviction-cache.ts'
 import { operationOf } from './prepared-pass.ts'
 import { inspectedSpansOf, isAcquittal, type AssessedReview } from './sibling-policy-reopen.ts'
 import { reviewTermsOf } from './verdict-facts-shared.ts'
@@ -117,7 +118,7 @@ export interface AnsweredFirstReview {
 
 export interface EarlyFirstReview {
   /** The case as its reviewer was shown it. */
-  readonly sealed: BriefedCase
+  readonly sealed: ReviewedCase
   /** `null`: it was cut or the host failed it. Never rejects. */
   readonly ended: Promise<AnsweredFirstReview | null>
 }
@@ -151,13 +152,14 @@ type ResumedFirstReview =
   | { readonly kind: 'stands'; readonly review: AssessedReview; readonly factsAdded: boolean }
   | { readonly kind: 'argue_again' }
 
-const termsOf = ({ question }: BriefedCase): string => JSON.stringify(reviewTermsOf(question))
+const termsOf = ({ question }: Pick<BriefedCase, 'question'>): string =>
+  JSON.stringify(reviewTermsOf(question))
 
 /** What an early answer on `sealed` is worth for `c`, the same lead on the run's final evidence. */
 export function resumeFirstReview(
   pass: ConversationPass,
   c: BriefedCase,
-  sealed: BriefedCase,
+  sealed: ReviewedCase,
   { review, outcome }: AnsweredFirstReview,
   onFault: FaultSink,
 ): ResumedFirstReview {

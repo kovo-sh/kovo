@@ -63,6 +63,7 @@ import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { putUp, type PlainStack } from './helpers/lab-states.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
@@ -211,7 +212,7 @@ async function booted(
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec,
@@ -340,7 +341,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const conn = opts.mysql ? LIVE_MYSQL : LIVE_SQLITE
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

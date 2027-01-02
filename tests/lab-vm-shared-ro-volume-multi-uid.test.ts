@@ -36,6 +36,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { listenDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const IMAGE = 'node:24-bookworm-slim'
 const exec = promisify(execFile)
@@ -162,7 +163,7 @@ async function settingOf(
   const router = hostAttachForks({
     ...{ docker, exec: run, env, healthTimeoutMs, s0: new S0Ledger() },
     relayImage: { kind: 'lab_proxy_default' },
-    ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+    ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     // The run forks cold, and hands over what a snapshot of it would be made of.

@@ -89,7 +89,11 @@ test('non-authz capsules are never vetoed by an anonymous 2xx on the exact probe
   const nonAuthz: readonly [string, string, Record<string, unknown>][] = [
     ['header_contract', 'header_contract', { headerContract: { kind: 'cors_credentialed_read' } }],
     ['redirect', 'header_contract', { headerContract: { kind: 'open_redirect' } }],
-    ['browser_exec', 'causal_authz', { causal: { family: 'browser_exec' } }],
+    [
+      'browser_exec',
+      'causal_authz',
+      { causal: { family: 'browser_exec', sinkCustody: { execution: { kind: 'reflected' } } } },
+    ],
     ['ssrf_canary', 'causal_authz', { causal: { family: 'oob_custody' } }],
     ['race', 'causal_authz', { causal: { family: 'mixed_op_race' } }],
     ['missing_authentication', 'causal_authz', { causal: { family: 'missing_authentication' } }],

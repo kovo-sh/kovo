@@ -7,15 +7,15 @@
  * post-probe session. `cookieOnlyCarrier` must require the witness mirror header to equal the replay's admitted one
  * (both absent, or the same header copying the same cookie).
  *
- * Drives the live `verifyReceipt` entrypoint through the real `HostFactLog` projection. Placeholder digests are
- * synthetic fills.
+ * Drives the live `assessMissingAuthenticationDifferential` entrypoint through the real `HostFactLog` projection.
+ * Placeholder digests are synthetic fills.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 
 type Ex = ScriptProofExchange & { readonly csrfWireBinding?: WireCsrfBinding }
 type Wire = NonNullable<Ex['wireCredentialProvenance']>
@@ -180,24 +180,7 @@ function verdict(a: Ex) {
     read('ex-after', `<ul><li>Grace owner-note</li><li>Ada ${CANARY}</li></ul>`),
     witness,
   ].map((x, i) => ({ ...x, seq: i + 1 }))
-  const built = buildAgentScriptReceipt({
-    origin: HOST,
-    title: 'Unauthenticated note create (CWE-306)',
-    exchanges,
-    factLog: factLogOf(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(exchanges, { factLog: factLogOf(exchanges) })
 }
 
 describe('ABN R6 Rule 8: the witness may carry a host mirror only when the replay carries the same one', () => {

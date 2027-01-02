@@ -19,8 +19,9 @@
  * witnesses, operations and briefs, so the scan's own streams are served. An attempt sealed meanwhile gets the next pass.
  *
  * What each early review is at any moment, and whether money is kept for it, is the one state of `early-reviews.ts`.
- * An early answer is held in memory and never recorded before the close: what the run refuted, polluted or confirmed later
- * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.
+ * An early conviction is stored as it is given (`judged-verdicts.ts`), so a run that dies keeps it. What the run refuted,
+ * polluted or confirmed later settles nothing: the close pass confirms, replaces or withdraws that row. An early acquittal is
+ * held in memory alone, as a sibling may still reopen it. A run that streamed nothing closes on the same path.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { publishDroppedCase } from '../engine/coding-swarm/dropped-cases.ts'
@@ -59,6 +60,7 @@ import {
   type NoReviewer,
   type Reviewer,
 } from './early-reviews.ts'
+import { createJudgedVerdicts } from './judged-verdicts.ts'
 import { judgingPricesOf, judgingRequestBytes, seriousnessOf } from './judging-money.ts'
 import type { ReviewerProviderHealth } from './pinned-repo-reviewer.ts'
 import { reviewChoicesByOperation } from './review-choices-by-operation.ts'
@@ -317,8 +319,16 @@ export function createStreamingTier2Coordinator(
   }
 
   const passes = createPasses(graph, money, passOver)
+  const verdicts = createJudgedVerdicts(session)
   const reviews = createEarlyReviews({
-    ...{ money: account, timeline, trace, stream: stream.signal, onEnded: passes.reviewEnded },
+    ...{
+      money: account,
+      verdicts,
+      timeline,
+      trace,
+      stream: stream.signal,
+      onEnded: passes.reviewEnded,
+    },
     onFault: error => fault('review', error),
   })
 
@@ -419,8 +429,12 @@ export function createStreamingTier2Coordinator(
       const { next, busy } = unreviewedOf(leads, settledChoices)
       /** What the case of each lead sends first; one that waits for its operation is taken to be as large as the case there. */
       const keepFor = (cases: readonly BriefedCase[]): void => {
-        const known = [...cases, ...reviews.all().map(r => r.review.sealed)]
-        const sizes = new Map(known.map(c => [operationIdOf(c.lead), sizeOf(c)]))
+        const sizes = new Map([
+          ...cases.map(c => [operationIdOf(c.lead), sizeOf(c)] as const),
+          ...reviews
+            .all()
+            .map(({ review: r }) => [operationIdOf(r.sealed.lead), r.requestBytes] as const),
+        ])
         const behind = busy.map(l => [l.id, sizes.get(operationIdOf(l)) ?? 0] as const)
         money.setWaiting(new Map([...behind, ...cases.map(c => [c.leadId, sizeOf(c)] as const)]))
       }
@@ -656,7 +670,15 @@ export function createStreamingTier2Coordinator(
             return attorney
           }
           try {
-            await startTier2JudgedPass(s, plan, intake, wall, handOver, reviews.firstReviews)
+            await startTier2JudgedPass(
+              s,
+              plan,
+              intake,
+              wall,
+              handOver,
+              reviews.firstReviews,
+              verdicts,
+            )
           } finally {
             unlinkWall()
           }
@@ -672,6 +694,8 @@ export function createStreamingTier2Coordinator(
         return dispose()
       }
       if (review === null) {
+        // The final evidence argues no lead any more; a settlement that failed says nothing of them.
+        if (reviewed.leadSet.kind === 'reconciled') verdicts.withdrawUnsettled()
         void end()
         return null
       }

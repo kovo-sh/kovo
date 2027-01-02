@@ -6,7 +6,7 @@
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { workerSubjectOf } from '../../../shared/worker-subject.ts'
-import { redact } from '../../redact.ts'
+import { hideSecrets } from '../../core/redact/hidden-text.ts'
 import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab-exclusive-lease.ts'
 import type { ReplaySpecRow, Run } from '../../store.ts'
 import { retestReplaySpec } from '../replay/replay-verifier.ts'
@@ -130,7 +130,7 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     this.storage.transaction(
       () => {
         const secretsList = currentSecrets()
-        const cleanObserved = redact(retestRes.replay.outcome.observed, secretsList)
+        const cleanObserved = hideSecrets(retestRes.replay.outcome.observed, secretsList)
         const ev = this.storage.addArtifact(
           current,
           job.assignment,
@@ -165,19 +165,17 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
         this.host.completeWorker(
           job.assignment,
           current,
-          `Verify Fix verdict: ${retestRes.verdict}`,
+          hideSecrets(`Verify Fix verdict: ${retestRes.verdict}`, secretsList),
           [ev.id],
-          undefined,
-          secretsList,
         )
         this.storage.message(
           current.id,
           current.coordinatorId,
           'kovo',
-          `Verify Fix retest for "${findingRow.finding.title}": ${retestRes.verdict}. ${cleanObserved}`,
-          undefined,
-          undefined,
-          secretsList,
+          hideSecrets(
+            `Verify Fix retest for "${findingRow.finding.title}": ${retestRes.verdict}. ${cleanObserved}`,
+            secretsList,
+          ),
         )
       },
       { behavior: 'immediate' },

@@ -67,6 +67,7 @@ import { NO_READBACKS, type PhaseReadbacks } from './prove-phase-runner.ts'
 import { type ScriptRunMark, scriptRunMarkOf, signInsAddedBy } from './prove-race-pass-sign-ins.ts'
 import { withRateLimitControlSlot, withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { type DeclaredProofClaim, withRunningProof } from './prove-cross-site-probe.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 import {
   AFTER_PROBE,
@@ -101,6 +102,8 @@ const BESIDE_RACE =
 
 /** The round ports the blocks run on. */
 export interface KovoProveDeps {
+  /** What the round declares about its claim, which decides how its probe is sent (`prove-cross-site-probe.ts`). */
+  readonly claim: DeclaredProofClaim
   /** The round's differential engine. */
   readonly diff: KovoDiffDeps
   /** The round's recorded exchanges (host order), read to resolve a recorded arm. */
@@ -374,13 +377,15 @@ async function runMarkedProbe(deps: KovoProveDeps, marked: MarkedProbe): Promise
       ? here
       : { ...here, signIns: new Set([...here.signIns].filter(id => !registered.signIns.has(id))) }
   const watched = await watchRaceProbe(() =>
-    runDiffArms(diff, phases, {
-      setup: marked.ranSetup,
-      control,
-      readbacks: readbacks.thunks,
-      probe: marked.fn,
-      browserReceipt: browserExecArmReceiptOf(twins.state),
-    }),
+    withRunningProof({ claim: deps.claim, witness }, () =>
+      runDiffArms(diff, phases, {
+        setup: marked.ranSetup,
+        control,
+        readbacks: readbacks.thunks,
+        probe: marked.fn,
+        browserReceipt: browserExecArmReceiptOf(twins.state),
+      }),
+    ),
   )
   if (watched.kind === 'race') {
     marked.onRace()

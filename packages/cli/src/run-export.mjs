@@ -200,7 +200,7 @@ async function folderOf(input) {
 
 /**
  * The local repo the run's project was booted from: `--repo` wins; otherwise the setup app or the current git repo,
- * when the lab Kovo booted there registered this run's project. URL apps and unmatched projects are skipped.
+ * when the lab Kovo booted there registered this run's project. Unmatched projects are skipped.
  * @param {RunPlace} input @param {string} projectId
  * @returns {Promise<{ kind: 'repo', repo: string } | { kind: 'skipped', reason: string }>}
  */
@@ -211,14 +211,12 @@ async function resolveRepo(input, projectId) {
   }
   const state = loadSetupState(input.home, input.nowMs)
   const candidates = []
-  if (state.app !== null && state.app.kind !== 'url') candidates.push(state.app.path)
+  if (state.app !== null) candidates.push(state.app.path)
   const gitRepo = await gitTopLevel({ cwd: input.cwd })
   if (gitRepo !== null) candidates.push(knownFolder(input.home, appFolders(state), gitRepo))
   const booted = candidates.find(repo => isLabOf(input, repo, projectId) && isDir(repo))
   if (booted !== undefined) return { kind: 'repo', repo: booted }
-  const why = state.app?.kind === 'url'
-    ? 'The app is a running URL, so there is no local repo to write results into.'
-    : 'No local repo Kovo booted is linked to this run\'s project.'
+  const why = 'No local repo Kovo booted is linked to this run\'s project.'
   return { kind: 'skipped', reason: `${why} Pass --repo <path> to \`kovo runs export\` to write them into a repo.` }
 }
 

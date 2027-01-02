@@ -99,7 +99,7 @@ function lifecycleHarness(t: TestContext): LifecycleHarness & { readonly store: 
     listenerCalls.push(options)
     return startListener(options)
   }
-  const schedulerStarted = () => execution.unsubWake != null
+  const schedulerStarted = () => execution.scheduler !== null
   return { store, lifecycle: execution, broker, listenerCalls, schedulerStarted }
 }
 

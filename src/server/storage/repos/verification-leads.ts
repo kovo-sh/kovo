@@ -16,6 +16,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import type { StoredFindingId } from '../../core/ids/finding-id.ts'
 import {
   canonicalizeLeadOperationKey,
   withoutObjectSelector,
@@ -447,7 +448,7 @@ export class VerificationLeadsRepository {
     runId: string,
     origin: string,
     operationKey: string,
-    findingId: string,
+    findingId: StoredFindingId,
     settles: (leadVulnClass: string) => boolean,
   ): number {
     if (!findingId.trim()) {

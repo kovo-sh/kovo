@@ -6,7 +6,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
-import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
+import { keyPlace, keyReceived, keyReceivedText, noteKeyWord, withReceivedKey } from './model-key-state.mjs'
 import {
   aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish,
 } from './model-providers.mjs'
@@ -25,13 +25,13 @@ import {
   modelKeyChoice,
   nextStep,
   recordDriver,
-  reset,
   saveSetupState,
   SETUP_STEPS,
   statusData,
   STEP_COMMANDS,
   stoppedData,
   withNewId,
+  withOtherApp,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { labsNowWarnings, lookOf, setupLabs } from './lab-now.mjs'
@@ -139,6 +139,8 @@ import { explicitApp, setupDeps } from './setup-deps.mjs'
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
+/** The options that say something about a key. Noted at the door of setup: the call can end long before it has its turn. */
+const KEY_WORDS = ['key-stdin', 'key-prompt', 'model-key', 'found-key', 'skip-model-key', 'model-provider', 'browser-signin', 'reset']
 /** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
 /** @param {object} overrides setup port overrides for hermetic flow tests */
@@ -233,6 +235,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       const isForStep = code === '' || codeEnd?.kind === 'key' || codeEnd?.kind === 'failed' || !hasKey(ctx, home)
       flags = { ...flags, 'signin-code': '', ...(isForStep ? { 'model-key': true } : {}) }
     }
+    if (KEY_WORDS.some(flag => flags[flag] !== undefined)) noteKeyWord(home)
     /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
     const keepWithoutTurn = async () => {
       if (!flags['key-stdin']) return null
@@ -407,7 +410,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     // What jobs have reported is about the setup before.
-    saveSetupState(home, withNewId(reset(home, ctx.now())))
+    saveSetupState(home, withNewId(initialSetupState(ctx.now())))
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
     if (left !== null) hasLeft(home)
@@ -527,19 +530,20 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     started.kind === 'running' ? atWork(step, started.poll) : emitStart(emit, state, step, started)
   // The job that starts Docker would find this out only later.
   await refuseThroughLink(local, home)
-  if (requestedApp !== undefined && state.app !== null) {
+  if (requestedApp !== undefined && (state.app !== null || state.hadAddress)) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {
+      // Not what the next plain call should try again. Read again: a clone can take long, as the menu of the app step.
+      const { namedApp: refused, ...unnamed } = loadSetupState(home, ctx.now())
+      if (refused !== undefined) saveSetupState(home, (state = unnamed))
       const still = `${change.reason} Nothing was changed.`
       return emit('needs_human', still, { ...dataOf(state), candidates: change.candidates }, change.fixes)
     }
     if (change.kind === 'changed') {
       state = change.state
       say(change.note)
-      if (change.app.kind !== 'url') {
-        addNews(say => withCrlfWarning(say, ctx, change.app.path, change.crlfScripts))
-        tell(await deps.appDriveNote(local, change.app.path))
-      }
+      addNews(say => withCrlfWarning(say, ctx, change.app.path, change.crlfScripts))
+      tell(await deps.appDriveNote(local, change.app.path))
     }
   }
   const runtime = deps.runtime(ctx, interactive)
@@ -770,10 +774,16 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
-  } else if (state.modelProvider !== undefined) {
-    const settled = await settleRegionWish(ctx, home, state, deps)
-    if (settled.state !== state) saveSetupState(home, (state = settled.state))
-    tellLabWarnings(settled.warnings)
+  } else {
+    // Setup goes on with the key it has saved: this yes takes back a no to that one. With an open step it still has to know whose key was
+    // refused, until there is another.
+    if (flags['found-key'] === 'yes' && state.steps.model_key.status === 'done' && state.declinedKeyPlace !== undefined)
+      saveSetupState(home, (state = { ...state, declinedKeyPlace: undefined }))
+    if (state.modelProvider !== undefined) {
+      const settled = await settleRegionWish(ctx, home, state, deps)
+      if (settled.state !== state) saveSetupState(home, (state = settled.state))
+      tellLabWarnings(settled.warnings)
+    }
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
@@ -792,8 +802,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     const answered =
       // It shows itself once it knows where the key comes from.
       step === 'model_key' ||
-      (step === 'app' && (state.app !== null || state.namedApp !== undefined)) ||
-      (step === 'lab_boot' && state.app?.kind === 'url')
+      (step === 'app' && (state.app !== null || state.namedApp !== undefined))
     show(step, !answered)
     const stepStarted = ctx.now()
     jobsMs = null
@@ -857,11 +866,14 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         const result = state.app
           ? { kind: 'selected', app: state.app, crlfScripts: [] }
           : await pickNamedApp(local, state, flags, deps, interactive)
-        if (result.kind === 'selected' && result.app.kind !== 'url')
+        if (result.kind === 'selected')
           addNews(say => withCrlfWarning(say, ctx, result.app.path, result.crlfScripts))
         // Once: a later call finds the app chosen.
-        if (state.app === null && result.kind === 'selected' && result.app.kind !== 'url')
+        if (state.app === null && result.kind === 'selected') {
           tell(await deps.appDriveNote(local, result.app.path))
+          // Read again: a menu can wait long, and `kovo lab boot` in another terminal notes its boot meanwhile.
+          saveSetupState(home, (state = withOtherApp(loadSetupState(home, ctx.now()), result.app, ctx.now())))
+        }
         outcome =
           result.kind === 'selected'
             ? { kind: 'done', app: result.app }
@@ -873,14 +885,6 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         break
       }
       case 'lab_boot': {
-        if (state.app.kind === 'url') {
-          const project = await deps.registerRunningApp(ctx, localConnection(local, home), state.app.url)
-          outcome =
-            project.kind === 'registered'
-              ? completed({ kind: 'skipped', url: state.app.url, projectId: project.projectId })
-              : failed(project.reason, [remediation('Retry registering the app', STEP_COMMAND_RESUME)])
-          break
-        }
         const repo = state.app.path
         const left = await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
         let task = await setupLabTask(local, home, state, repo, deps, left)
@@ -995,7 +999,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   const readyFor = readyReader(surface, state)
   const report = readyReport(ctx, { dashboardUrl }, readyFor)
   // A person whose agent drives setup gets the question about committing `.kovo/` from it, in the chat.
-  const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
+  const appRepo = state.app?.path ?? null
   const commit = readyFor === 'person_with_agent' ? '' : commitOfferText(ctx, home, await labCommitOffer(ctx, home, appRepo))
   // From the record: the lab can be from an earlier call, or from `kovo lab boot`.
   const booted = state.steps.lab_boot
@@ -1033,7 +1037,7 @@ function emitRecovering(emit, state, worker, way) {
 function emitRefusedApp(emit, state, { reason, hint }) {
   const next = { kind: 'needs_human', step: 'app', reason, action: hint, command: STEP_COMMANDS.app }
   return emit('needs_human', `${reason} ${hint}`, stoppedData(state, next), [
-    remediation('Or test another app: name it with --app-folder, --app-github or --app-url', null),
+    remediation('Or test another app: name it with --app-folder or --app-github', null),
   ])
 }
 
