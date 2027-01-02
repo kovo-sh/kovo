@@ -1367,45 +1367,6 @@ export function auditOracleTaxonomyClosure(
   return out
 }
 
-/** E1: verified terminal of a confirmed proof (always derived from a cited host-recorded exchange). */
-export interface VerifiedProofTerminal {
-  method: string
-  endpoint: string
-  terminalExchangeId: string
-}
-export type ProofPromotionBlocker = 'unclassified_attribution' | 'missing_verified_terminal'
-export type ProofPromotionDecision =
-  | { status: 'confirmed'; blockers: [] }
-  | { status: 'needs_review'; blockers: ProofPromotionBlocker[]; note: string }
-
-/** D2 + E1 confirmation gate: holds unclassified attributions or missing terminals at `needs_review`. */
-export function evaluateProofPromotion(input: {
-  receiptClass: string
-  verifiedTerminal?: VerifiedProofTerminal | null
-}): ProofPromotionDecision {
-  const blockers: ProofPromotionBlocker[] = []
-  const details: string[] = []
-  if (!lookupVulnTaxonomy(input.receiptClass)) {
-    blockers.push('unclassified_attribution')
-    details.push(
-      `unclassified_attribution: receipt class "${input.receiptClass.slice(0, 64)}" ` +
-        'has no canonical taxonomy entry, so an unclassified attribution cannot be promoted to runtime_confirmed',
-    )
-  }
-  if (input.verifiedTerminal === null) {
-    blockers.push('missing_verified_terminal')
-    details.push(
-      'missing_verified_terminal: no cited host-recorded terminal exchange with a method and endpoint backs the receipt',
-    )
-  }
-  if (!blockers.length) return { status: 'confirmed', blockers: [] }
-  return {
-    status: 'needs_review',
-    blockers,
-    note: `Confirmation gate: receipt verified but the finding is held at needs_review — ${details.join('; ')}.`,
-  }
-}
-
 export const DEFAULT_ORACLE_SPEC_REGISTRY: OracleSpecRegistry = (() => {
   const reg = createOracleSpecRegistry()
   for (const spec of BUILTIN_ORACLE_SPECS) registerOracle(spec, reg)
@@ -1546,27 +1507,4 @@ export function resolveCompositeTerminalContract(
   return cls.trim().toLowerCase() === 'webhook_forgery' && !hasOobEvents
     ? 'auth_or_logic'
     : resolveTerminalContractKind(cls)
-}
-
-/** Derived `IMPACT_CLASS_LABELS` for `oracle-invariants.ts`. */
-export function buildImpactClassLabels(): Record<
-  string,
-  { vulnClass: string; cwe: string; category: string }
-> {
-  return Object.fromEntries(
-    DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(({ evidenceAlignment: ea }) =>
-      ea
-        ? [[ea.key, { vulnClass: ea.vulnClass, cwe: ea.cwe, category: ea.category }] as const]
-        : [],
-    ),
-  )
-}
-
-/** Derived `IMPACT_CLASS_CWES` for `oracle-invariants.ts`. */
-export function buildImpactClassCwes(): Record<string, number[]> {
-  return Object.fromEntries(
-    DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(({ evidenceAlignment: ea }) =>
-      ea ? [[ea.key, [...ea.cweNumbers]] as const] : [],
-    ),
-  )
 }

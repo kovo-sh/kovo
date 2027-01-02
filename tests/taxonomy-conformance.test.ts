@@ -3,7 +3,7 @@
  *
  * Cross-checks all live vulnerability taxonomy tables read-only without introducing a single-source
  * refactor yet (`cq-10` remains decoupled):
- *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
+ *   - `evidenceAlignment.cweNumbers` of the registered oracle specs (`src/server/oracle-spec.ts`)
  *   - `cweFamilyFromTaxonomy` (`src/vuln-taxonomy.ts`)
  *   - `injectionFamilyFromTyped` (`src/server/oracle-invariants.ts`)
  *   - `categoryToOwaspCoverageCategory` (`src/server/coverage-category.ts`)
@@ -35,10 +35,10 @@ import {
   agentProofAttribution,
 } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
-  IMPACT_CLASS_CWES,
   injectionFamilyFromTyped,
   type InjectionFamily,
 } from '../src/server/oracle-invariants.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { REGISTERED_V8_ORACLE_FAMILIES } from '../src/server/terminal-oracle-registry.ts'
 import {
   CANONICAL_CLASS_TO_OWASP,
@@ -80,8 +80,12 @@ const IMPACT_CLASS_TO_RECEIPT_CLASS: Readonly<Record<string, string>> = {
 function collectCrossTableDisagreements(): string[] {
   const disagreements: string[] = []
 
-  // 1. Injection CWEs in IMPACT_CLASS_CWES vs `injectionFamilyFromTyped`
-  for (const cweNum of IMPACT_CLASS_CWES.injection ?? []) {
+  // 1. Injection CWEs in the oracle spec registry vs `injectionFamilyFromTyped`
+  const injectionCwes = DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(({ evidenceAlignment }) =>
+    evidenceAlignment?.key === 'injection' ? [...evidenceAlignment.cweNumbers] : [],
+  )
+  assert.ok(injectionCwes.length > 0, 'the registry must declare injection CWEs')
+  for (const cweNum of injectionCwes) {
     const cwe = `CWE-${cweNum}`
     const inferred = injectionFamilyFromTyped({ cwe })
     if (!inferred) {

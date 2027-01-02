@@ -33,13 +33,11 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { createEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import {
-  alignClaimClass,
   assessAuthorizationImpact,
   assessBusinessLogicImpact,
   assessCsrfImpact,
   assessMarkupImpact,
   assessMassAssignmentImpact,
-  evidenceClassLabel,
   parseRoleLabel,
 } from '../src/server/oracle-invariants.ts'
 import { redact } from '../src/server/redact.ts'
@@ -850,35 +848,6 @@ describe('v6-verifier-harden', () => {
       ]),
     })
     assert.equal(privateRead.satisfied, true, privateRead.reason)
-  })
-
-  // ---------------------------------------------------------------------------
-  // 12. Evidence-class alignment: a tenant_id overpost reported as BOLA is mass assignment
-  // ---------------------------------------------------------------------------
-
-  test('units: verified evidence class relabels a mislabelled claim (and only then)', () => {
-    // The K=6 finding: BOLA/CWE-639 label, mass-assignment evidence (protected tenant_id persisted).
-    assert.deepEqual(alignClaimClass({ cwe: 'CWE-639', category: 'broken-access-control' }, 'mass_assignment'), {
-      vulnClass: 'mass_assignment', cwe: 'CWE-915', category: 'mass-assignment',
-    })
-    // Already-correct labels are untouched.
-    assert.equal(alignClaimClass({ cwe: 'CWE-915' }, 'mass_assignment'), null)
-    // Authorization evidence never relabels a claim.
-    assert.equal(alignClaimClass({ cwe: 'CWE-639' }, 'authorization'), null)
-    assert.equal(alignClaimClass({ cwe: 'CWE-285' }, 'bfla'), null)
-    // Other specific classes.
-    assert.equal(alignClaimClass({ cwe: 'CWE-639' }, 'markup')?.cwe, 'CWE-79')
-    assert.equal(alignClaimClass({ cwe: 'CWE-639' }, 'disclosure')?.cwe, 'CWE-200')
-    assert.equal(alignClaimClass({ cwe: 'CWE-639' }, 'csrf')?.cwe, 'CWE-352')
-    // Cross-tenant evidence always lands on object-level authorization.
-    assert.deepEqual(alignClaimClass({ cwe: 'CWE-840' }, 'bola'), {
-      vulnClass: 'bola', cwe: 'CWE-639', category: 'broken-access-control',
-    })
-    assert.equal(alignClaimClass({ cwe: 'CWE-639' }, 'bola'), null)
-    assert.equal(alignClaimClass({ cwe: 'CWE-472' }, 'business_logic'), null, 'same family keeps the more precise CWE')
-    assert.deepEqual(evidenceClassLabel('mass_assignment'), {
-      vulnClass: 'mass_assignment', cwe: 'CWE-915', category: 'mass-assignment',
-    })
   })
 
   test('units: a negative-amount create is not a business-logic invariant without a declared event', () => {
