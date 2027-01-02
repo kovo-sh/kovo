@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import type { ReadbackSecretHandle } from '../src/server/boundary/transport/canary-broker-types.ts'
+import { readbackSecretHandleOf } from '../src/server/boundary/transport/canary-broker-types.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
@@ -254,7 +254,7 @@ describe('a declared reply around its own readback secret', () => {
 describe('the broker fills a handle with the secret of the token it serves', () => {
   it('attests the digest of exactly what it served, per token, and refuses a reply without its handle', async t => {
     const broker = await startedBroker(t)
-    const secretHandle = '__KOVO_MINT_00112233445566778__' as ReadbackSecretHandle
+    const secretHandle = readbackSecretHandleOf('__KOVO_MINT_00112233445566778__')
     const reply = {
       kind: 'declared_with_secret',
       secretHandle,

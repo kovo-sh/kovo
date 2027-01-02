@@ -319,6 +319,9 @@ declare const readbackSecretHandle: unique symbol
  * secret of the token it is serving, so a handle never names another token's secret and never leaves as plaintext.
  */
 export type ReadbackSecretHandle = string & { readonly [readbackSecretHandle]: true }
+/** Types a freshly minted `READBACK_SECRET_SHAPE` handle as the stand-in for its token's secret. */
+export const readbackSecretHandleOf = (handle: string): ReadbackSecretHandle =>
+  handle as ReadbackSecretHandle
 
 /** A declared reply's parts: exact bytes, content type and optional content disposition, fixed at mint. */
 interface DeclaredReplyParts {
