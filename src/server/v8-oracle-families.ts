@@ -28,20 +28,17 @@ export {
   UNIVERSAL_EVIDENCE_PRIMITIVES,
   isMaskedReadPayload,
   distinctSurfaceCount,
-  evaluateJsonPathNumber,
   evaluateQuantityInvariant,
 } from './kernel/oracles/family-2.ts'
 export type {
   V8OracleDecision,
   UniversalEvidencePrimitive,
   UniversalPrimitiveDecision,
-  StateDeltaConservationInput,
   WireDifferentialProperty,
   WireFramingCacheDifferentialInput,
 } from './kernel/oracles/family-2.ts'
 export {
   concreteTarget,
-  evaluateStateDeltaAndConservation,
   evaluateWireFramingAndCacheDifferential,
   normalizeTerminalVulnClass,
   matchesExactTenantIdentifier,
@@ -90,7 +87,6 @@ export type {
   BalanceMintingInput,
   UnderpaidFulfillmentInput,
   IneligibleDiscountInput,
-  QuantityConservationInput,
   LegacyEquationConservationInput,
 } from './kernel/oracles/family-5.ts'
 export {
