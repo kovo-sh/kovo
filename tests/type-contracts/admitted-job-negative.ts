@@ -1,13 +1,14 @@
 /**
  * Compile-time contract (type-only; never executed; checked by `tsconfig.json`): a broker grant is built only for a job
- * that `ActiveJobs.admit` registered. If a plain object is ever accepted again, the directive goes unused and `tsc`
+ * that `ActiveJobs.admit` registered, and the planner ends a worker only with a text whose secrets are hidden. If a plain object is ever accepted again, the directive goes unused and `tsc`
  * fails with TS2578.
  */
+import type { HiddenText } from '../../src/server/core/redact/hidden-text.ts'
 import type { ActiveJobs } from '../../src/server/orchestration/active-jobs.ts'
 import type { ExecActiveJob } from '../../src/server/orchestration/exec-exchange.ts'
 import type { PatchWorkflowHost } from '../../src/server/orchestration/execution-patch-workflow.ts'
 import type { ExecReconPlannerHost } from '../../src/server/orchestration/planner/exec-recon-planner-state.ts'
-import type { Run } from '../../src/server/store.ts'
+import type { Assignment, Run } from '../../src/server/store.ts'
 import type { ExecVerifyHost } from '../../src/server/verify/inline/exec-verify.ts'
 
 declare const run: Run
@@ -27,3 +28,10 @@ patch.buildGrant(plain, run, origins)
 planner.buildGrant(plain, run, origins)
 // @ts-expect-error an unregistered verification job gets no grant
 verifier.buildGrant(plain, run, origins)
+
+declare const worker: Assignment
+declare const hidden: HiddenText
+declare const text: string
+planner.completeWorker(worker, run, hidden, ['evidence'])
+// @ts-expect-error plain text may hold a secret
+planner.completeWorker(worker, run, text, ['evidence'])

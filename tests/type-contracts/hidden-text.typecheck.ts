@@ -9,7 +9,6 @@ import type {
   HiddenText,
   hideSecrets,
 } from '../../src/server/core/redact/hidden-text.ts'
-import type { ExecReconPlannerHost } from '../../src/server/orchestration/planner/exec-recon-planner-state.ts'
 import type { agentTurn, UnansweredTurn } from '../../src/server/runtime/agent/agent-session.ts'
 import type { DbSession } from '../../src/server/storage/store-session-types.ts'
 import type { Assignment, Run, Store } from '../../src/server/store.ts'
@@ -26,7 +25,6 @@ declare const wireBody: RedactedWireBody
 declare const hidden: HiddenText
 declare const role: 'operator' | 'kovo'
 declare const verifier: ExecVerifyHost
-declare const planner: ExecReconPlannerHost
 declare const worker: Assignment
 declare const run: Run
 
@@ -63,11 +61,8 @@ store.message('run', 'thread', role, plain)
 
 // --- So is the result of a worker ---
 verifier.completeWorker(worker, run, hidden, ['evidence'])
-planner.completeWorker(worker, run, hidden, ['evidence'])
 // @ts-expect-error plain text may hold a secret
 verifier.completeWorker(worker, run, plain, ['evidence'])
-// @ts-expect-error plain text may hold a secret
-planner.completeWorker(worker, run, plain, ['evidence'])
 
 // --- Ways to make one ---
 store.message('run', 'thread', 'coordinator', hide(plain, []), 'question')
