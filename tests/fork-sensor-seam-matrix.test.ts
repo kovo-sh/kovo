@@ -129,7 +129,9 @@ async function serveApp(t: TestContext, container: AppContainer, hops: string[] 
     req.on('end', () => {
       void (async () => {
         const { pathname } = new URL(req.url ?? '/', 'http://localhost')
-        const session = new RegExp(`${FIXTURE_SESSION_COOKIE}=([^;]+)`).exec(req.headers.cookie ?? '')
+        const session = new RegExp(`${FIXTURE_SESSION_COOKIE}=([^;]+)`).exec(
+          req.headers.cookie ?? '',
+        )
         const token = session?.[1] ?? ''
         const who = PERSONAS.find(p => p.token === token)?.handle
         const reply = (status: number, body: unknown) =>
@@ -153,7 +155,8 @@ async function serveApp(t: TestContext, container: AppContainer, hops: string[] 
             return reply(200, { ok: true })
           default:
         }
-        if (who === undefined || container.ended.has(token)) return reply(401, { error: 'signed out' })
+        if (who === undefined || container.ended.has(token))
+          return reply(401, { error: 'signed out' })
         if (pathname === '/logout') {
           container.ended.add(token)
           return void res.writeHead(204).end()
