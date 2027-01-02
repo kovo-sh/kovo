@@ -16,6 +16,8 @@
  *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
  *   account sign-in with a value the probe wrote (host-recorded): ... (whose account; never the value; omitted when none)
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
+ *   framed page load / cross-site callback (host-recorded): ... (the signed-out request of a cross-site round that was
+ *     answered a redirect, its address and what was served there; omitted when none)
  *   answer with no observed change (host-recorded): ... (a request that may or may not write; omitted when a change was seen)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
@@ -451,6 +453,67 @@ const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly stri
           'other recorded write may have landed between these requests.',
       ]
 
+type RedirectDoc = NonNullable<DefenseCaseDoc['crossSiteRedirect']>
+
+/** What the signed-out caller was served at the address, and how much of that page was recorded. */
+function landingText({ landing }: RedirectDoc, rows: readonly CaseExchangeRow[]): string {
+  if (landing === null) return 'no recorded exchange shows what that address answered this caller'
+  const { kind } = rows.find(r => `x${r.step}` === landing.exchangeId)?.response ?? { kind: 'none' }
+  const served = `that address answered this caller ${landing.status} in ${landing.exchangeId}`
+  switch (kind) {
+    case 'full':
+      return `${served}, with the response body recorded there`
+    case 'cut':
+      return `${served}; its response body was cut, and only the prefix recorded there is known`
+    case 'binary':
+    case 'none':
+      return `${served}; no text of its response body was recorded`
+    default:
+      return assertNever(kind, 'CaseBody')
+  }
+}
+
+/** Where a request without the session or the delivered value was sent: what that address is, only the source can tell. */
+function crossSiteRedirectLines(
+  turned: DefenseCaseDoc['crossSiteRedirect'],
+  rows: readonly CaseExchangeRow[],
+): readonly string[] {
+  if (turned === undefined) return []
+  const { redirected } = turned
+  const answer = ({ exchangeId, status }: typeof redirected): string => `${status} in ${exchangeId}`
+  const sentTo = `was answered ${answer(redirected)}, with Location ${JSON.stringify(turned.location)}`
+  const landing = `  ${landingText(turned, rows)}.`
+  switch (turned.kind) {
+    case 'framed_load':
+      return [
+        `framed page load (host-recorded): in a frame of another site's page, a browser that held a session was answered ` +
+          `${answer(turned.framed)} (probe);`,
+        `  the same load by a browser without credentials ${sentTo};`,
+        landing,
+      ]
+    case 'callback_redemption': {
+      const { redeem, derived } = turned
+      const how = turned.delivery === 'post_message' ? 'a browser message' : 'a browser navigation'
+      const disclosing =
+        derived === null
+          ? [`  the same request with that value was answered ${answer(redeem)} (probe);`]
+          : [
+              `  the same request with that value was answered ${answer(redeem)};`,
+              `  a read that carried the credential issued there was answered ${answer(derived.followUpRead)} (probe);`,
+              `  the same read before the callback was answered ${answer(derived.baselineRead)};`,
+            ]
+      return [
+        `cross-site callback (host-witnessed): ${turned.senderOrigin} delivered a value to another site's page by ${how};`,
+        `  an anonymous request without that value ${sentTo};`,
+        ...disclosing,
+        landing,
+      ]
+    }
+    default:
+      return assertNever(turned, 'CrossSiteRedirectFacts')
+  }
+}
+
 type OpenedAccess = Extract<DefenseCaseDoc['authorityGain'], { readonly grantee: unknown }>
 
 function granteeText(grantee: OpenedAccess['grantee']): string {
@@ -568,6 +631,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...mintedCredentialLines(doc.mintedCredential),
     ...gatedCredentialLines(doc.gatedCredential),
     ...mintedReachLines(doc.mintedReach),
+    ...crossSiteRedirectLines(doc.crossSiteRedirect, doc.exchanges),
     ...authorityGainLines(doc.authorityGain),
     ...acceptedWriteLines(doc.acceptedWrite),
     '',

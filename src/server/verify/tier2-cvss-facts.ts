@@ -120,6 +120,7 @@ function isCrossTenant(
     case 'minted_credential_reach':
       return isOfForeignTenant(snapshot, probe, reachedPersonaOf(effect.counterparty), null)
     case 'accepted_write':
+    case 'cross_site_redirect_open':
       // No recorded state shows whose record it reached.
       return false
     case 'stored_sink_execution':
@@ -182,6 +183,9 @@ function tier2CvssFactsOf(
   const base = { vulnClass, effectDataClass }
   if (effect.kind === 'stored_sink_execution')
     return { ...base, method: 'POST', ...storedWriterFactsOf(snapshot) }
+  // The attacker is another site's page, which holds no account of the application: no tier, and no tenant to cross.
+  if (effect.kind === 'cross_site_redirect_open')
+    return { ...base, method, actorTier: 'unattested', crossTenant: false }
   const probe = snapshot?.facts.find(f => f.exchangeId === effect.probeExchangeId)
   const isAttested = snapshot !== null && probe !== undefined
   return {

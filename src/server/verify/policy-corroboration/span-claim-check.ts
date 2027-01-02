@@ -120,6 +120,8 @@ export interface SpanClaimProbe extends SpanClaimRecorded {
   readonly gatedCredential: DefenseCaseDoc['gatedCredential']
   /** The read that the credential issued by the probe opened, as the case file states it; present only when there is one. */
   readonly mintedReach?: NonNullable<DefenseCaseDoc['mintedReach']>
+  /** The redirect of a cross-site round's signed-out arm, as the case file states it; present only when there is one. */
+  readonly crossSiteRedirect?: NonNullable<DefenseCaseDoc['crossSiteRedirect']>
   /** The access the probe gave, as the case file states it; the shown JSON names it only when there is one. */
   readonly authorityGain: DefenseCaseDoc['authorityGain']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
@@ -217,6 +219,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     mintedCredential: doc.mintedCredential,
     gatedCredential: doc.gatedCredential,
     ...(doc.mintedReach === undefined ? {} : { mintedReach: doc.mintedReach }),
+    ...(doc.crossSiteRedirect === undefined ? {} : { crossSiteRedirect: doc.crossSiteRedirect }),
     authorityGain: doc.authorityGain,
     hostMints: doc.hostMints,
   }
