@@ -11,6 +11,7 @@ import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { nextRedirectHop } from '../egress/redirect-transition.ts'
 import { isSchemefulSameSite } from '../../public-suffix.ts'
@@ -755,6 +756,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
           plane: s.redirect === 0 ? req.egress.plane : 'broker_redirect',
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
+        if (isErr(pinned)) return pinned.error
         // On the wire the app may act on it, whoever still waits for the answer.
         if (req.askedBy) s.deadline = s.wireDeadline.arm(boundSignal(ctx), s.timeoutMs)
         const hopRawPath = s.redirect === 0 ? rawWirePathOf(s.prepared.target) : undefined
@@ -763,7 +765,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
         ctx.hop.wire = {
           protocol: 'h1',
           url: s.url,
-          ...pinned,
+          ...pinned.value,
           deadline: s.deadline,
           auditOrigin: s.url.origin,
           options: {
@@ -781,6 +783,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
             ...(hopRawPath ? { rawPath: hopRawPath } : {}),
           },
         }
+        return null
       },
       'response-capture': ctx => {
         s.response = httpResponse(ctx)
@@ -789,16 +792,20 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       },
       'session-refresh': async ctx => {
         // The refusal of a hop that left a credential out says nothing about the persona's own session.
-        if (req.hostOmitCredentialAtoms !== undefined) return
+        if (req.hostOmitCredentialAtoms !== undefined) return null
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
-          ctx.result = await this.executePreparedHttp(again, req, grant, boundSignal(ctx), options)
+          const sent = await this.tryExecutePreparedHttp(
+            ...([again, req, grant, boundSignal(ctx), options] as const),
+          )
+          if (isErr(sent)) return sent.error.refusal
+          ctx.result = sent.value
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'the app takes other credentials there; exchange retried once',
           }
-          return
+          return null
         }
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 invalid_token challenge):
         // invoke the rate-limited persona re-auth callback once, then retry with fresh Vault credentials.
@@ -817,7 +824,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
               ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
               : {}),
           }
-          ctx.result = await this.executePreparedHttp(
+          const sent = await this.tryExecutePreparedHttp(
             refreshedPrepared,
             req,
             grant,
@@ -828,11 +835,14 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
               ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
             },
           )
+          if (isErr(sent)) return sent.error.refusal
+          ctx.result = sent.value
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'persona re-authenticated; exchange retried once',
           }
         }
+        return null
       },
       'cookie-jar-capture': () => {
         // Nor does a cookie it sets or clears: the frozen jar absorbs none, and no custody ledger records it.

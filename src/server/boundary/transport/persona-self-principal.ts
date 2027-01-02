@@ -118,6 +118,9 @@ function wireIdOf(leaf: unknown): WireIdSpelling | null {
   return spelled === null || spelled.spelling === '' ? null : (spelled.spelling as WireIdSpelling)
 }
 
+const readBackPathOf = (parent: string, id: string): string =>
+  `${parent.split('/').map(encodeURIComponent).join('/')}/${id}`
+
 /** The JSON text of a wire-spelled scalar: a number is its verbatim numeral, so `1` and `"1"` stay distinct. */
 function scalarText(leaf: unknown): string {
   const spelled = typeof leaf === 'string' ? readSpelledLeaf(leaf) : null
@@ -456,10 +459,17 @@ export class PersonaSelfPrincipalLedger {
       for (const parent of own.selfReadParents) {
         if (own.readBackTried.has(parent) || named.some(c => ancestorOrSelf(parent, c))) continue
         own.readBackTried.add(parent)
-        return `${parent.split('/').map(encodeURIComponent).join('/')}/${id}`
+        return readBackPathOf(parent, id)
       }
     }
     return null
+  }
+
+  /** The read-back of `path` never left Kovo: it counts as not tried, so {@link selfReadBackPath} names it again. */
+  readBackHeld(runKey: string, handle: string, path: string): void {
+    for (const [id, own] of this.selfIds.get(`${runKey}\0${handle}`) ?? [])
+      for (const parent of own.readBackTried)
+        if (readBackPathOf(parent, id) === path) own.readBackTried.delete(parent)
   }
 
   /**

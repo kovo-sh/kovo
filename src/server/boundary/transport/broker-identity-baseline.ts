@@ -12,7 +12,7 @@ import type { HostExchangeKind } from '../../core/ids/host-exchange-kind.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import { tryResult } from '../../core/fx/result.ts'
+import { isErr, type Result, tryResult } from '../../core/fx/result.ts'
 import { warnNotStored } from '../../core/fx/try-store.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -22,6 +22,7 @@ import { cookieHeaderPairs } from './broker-hop-cookies.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
+import type { HeldBack } from './broker-errors.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest } from './broker-types.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
@@ -66,7 +67,10 @@ export interface BaselineAnswer extends IdentityAnswer {
 export interface IdentityBaselineInput {
   readonly origin: CanonicalOrigin
   readonly personas: ReadonlyMap<string, ResolvedPersona>
-  readonly ask: (request: BrokerHttpRequest & JarIsolationScope) => Promise<BaselineAnswer>
+  /** `Err`: the broker held the request back, so the app was not asked. */
+  readonly ask: (
+    request: BrokerHttpRequest & JarIsolationScope,
+  ) => Promise<Result<BaselineAnswer, HeldBack>>
   /** The request whose hop starts the baseline: it lends its run, assignment and lease, never its credentials. */
   readonly from: BrokerHttpRequest
   readonly releaseVisitorJar: (session: string) => void
@@ -161,13 +165,16 @@ const errorClassOf = (err: unknown): string => (err instanceof Error ? err.name 
 const isHostStop = (err: unknown): boolean =>
   err instanceof KillSwitchTrippedError || err instanceof OriginQuiesceError
 
+/** What became of one page: `failed` says no more when asked again, `held_back` was never asked to the end. */
+type PageOutcome = 'read' | 'failed' | 'held_back'
+
 /** Ask one page as every caller; the answers count together or not at all. */
 async function readPage(
   x: IdentityBaselineInput,
   handles: readonly string[],
   pathAndQuery: string,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<PageOutcome> {
   const session = `visitor-${randomUUID().replaceAll('-', '').slice(0, 20)}`
   const personas = handles.map((handle): BaselineCaller => ({ kind: 'persona', handle }))
   const callers: BaselineCaller[] = [
@@ -181,12 +188,13 @@ async function readPage(
     for (let caller = callers.shift(); caller !== undefined; caller = callers.shift()) {
       signal.throwIfAborted()
       const answer = await x.ask(baselineRequest(x, pathAndQuery, caller))
-      const { status, body, exchange } = answer
+      if (isErr(answer)) return 'held_back'
+      const { status, body, exchange } = answer.value
       if (!isSettledStatus(status)) {
         record(x, IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
           ...{ origin: x.origin, pathAndQuery, caller: caller.kind, status },
         })
-        return false
+        return 'failed'
       }
       if (caller.kind === 'new_visitor' && exchange.setCookies.length > 0)
         callers.push({ kind: 'known_visitor', session })
@@ -206,12 +214,12 @@ async function readPage(
       ...{ origin: x.origin, pathAndQuery },
       errorClass: errorClassOf(err),
     })
-    return false
+    return 'failed'
   } finally {
     x.releaseVisitorJar(session)
   }
   for (const [reader, answer] of answers) x.note(pathAndQuery, reader, answer)
-  return true
+  return 'read'
 }
 
 /** One origin's question under way or answered. */
@@ -259,7 +267,7 @@ export class IdentityBaselines {
     return untilAborted(known.settled, caller)
   }
 
-  /** `false`: Kovo itself stopped before every page was settled. */
+  /** `false`: Kovo itself stopped, or held a request back, before every page was settled. */
   async #ask(
     { handles, paths }: NonNullable<ReturnType<typeof baselinePlanOf>>,
     asked: Pick<IdentityBaselineInput, 'origin' | 'event'>,
@@ -271,7 +279,11 @@ export class IdentityBaselines {
         const signal = AbortSignal.any([stop, deadline])
         const x = inputOf(signal)
         let read = 0
-        for (const path of paths) if (await readPage(x, handles, path, signal)) read += 1
+        for (const path of paths) {
+          const page = await readPage(x, handles, path, signal)
+          if (page === 'held_back') return false
+          if (page === 'read') read += 1
+        }
         for (const handle of read > 0 ? handles : []) {
           const persona = x.personas.get(handle)
           const page = paths[0]

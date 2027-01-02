@@ -11,6 +11,8 @@ import {
   type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabGateway, type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { err, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { type HeldBack, heldBackError, type SlotRefusal } from './broker-errors.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
@@ -51,8 +53,8 @@ import { denialRecoveryOf } from './origin-wire-budget.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
 import {
-  type BrokerAuditMeta, BrokerCircuitOpen, BrokerDenied, type BrokerExchangeResult, type BrokerHttpRequest,
-  type BrokerLoadEvent, type BrokerReauthHandler, BrokerThrottled, defaultMaxBodyBytes, hardMaxBodyBytes, maxRedirects,
+  type BrokerAuditMeta, BrokerDenied, type BrokerExchangeResult, type BrokerHttpRequest,
+  type BrokerLoadEvent, type BrokerReauthHandler, defaultMaxBodyBytes, hardMaxBodyBytes, maxRedirects,
   normalizeRunKey, type PublicAddress, type PublicObservation, type RawHttpResponse, type Resolver, type RouteScope,
 } from './broker-types.ts'
 import { defaultWsTransport, type WebsocketTransport } from './broker-ws.ts'
@@ -341,12 +343,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */
-  protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
+  protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<Result<ExchangeCtx, HeldBack>> {
     let dial: BrokerForkDial | null
     try {
       dial = requestForkDialOf(request)
-    } catch (err) {
-      return Promise.reject(err)
+    } catch (cause) {
+      return Promise.reject(cause)
     }
     return super.runPipeline(request, dial ? forkDialExchangeHooks(hooks, dial) : hooks, hopLimit)
   }
@@ -371,14 +373,14 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     runKey?: string,
     slotOptions?: {
       storage?: SecondOrderStore | undefined
-      /** Max admission wait: a Retry-After longer than this fails fast with `BrokerThrottled` instead of sleeping. */
+      /** Max admission wait: a Retry-After longer than this is refused as `throttled` instead of sleeping. */
       admissionBudgetMs?: number
       /** Rate-limit probe hop (`BrokerHttpRequest.rawRateLimitProbe`): admitted without waiting out a Retry-After. */
       rawRateLimitProbe?: boolean
       /** Whose pacing and breaker state admits the hop (`ForkAdmissionLanes`): a fork's own lane, else the origin. */
       lane?: string
     },
-  ): Promise<() => void> {
+  ): Promise<Result<() => void, SlotRefusal>> {
     const lane = slotOptions?.lane ?? origin
     const inFlightCap = resolveBrokerPerOriginConcurrencyCap(process.env)
     const readConfiguredRps = () =>
@@ -386,14 +388,14 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const groupRunKey = normalizeRunKey(runKey)
     const state = this.health(lane, readConfiguredRps())
-    this.assertOriginAdmissible(origin, state)
+    const open = this.circuitRefusal(origin, state, routeTemplate, lane)
     if (!state.openReason) state.openUntil = undefined
-    if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
+    if (open !== null) return err(open)
 
     for (;;) {
       signal.throwIfAborted()
-      this.assertOriginAdmissible(origin, state)
-      if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
+      const opened = this.circuitRefusal(origin, state, routeTemplate, lane)
+      if (opened !== null) return err(opened)
       const now = this.now()
       const configuredRps = readConfiguredRps()
       const rps = Math.max(1, Math.min(configuredRps, state.adaptiveRps ?? configuredRps))
@@ -401,7 +403,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
 
       const retryAfterWait =
         slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(lane, state, routeTemplate, now)
-      if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) throw new BrokerThrottled(origin, retryAfterWait, 'Retry-After exceeds the admission budget')
+      if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) return err({ kind: 'throttled', origin, retryAfterMs: retryAfterWait, detail: 'Retry-After exceeds the admission budget' })
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
       const admissible = retryAfterWait <= 0 && concurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
@@ -412,20 +414,20 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
           this.options.originBudgetBreaker, emitBudget, this.runtime,
         )
         if (!wire.ok) {
-          const recovery = denialRecoveryOf(wire.reason)
-          throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent', 'origin', undefined, recovery)
+          const covers = { scope: 'origin', recovery: denialRecoveryOf(wire.reason) } as const
+          return err({ kind: 'circuit_open', origin, reason: `pre-dial ${wire.reason}`, covers })
         }
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
         state.inFlight += 1
         let released = false
-        return () => {
+        return ok(() => {
           if (released) return
           released = true
           state.inFlight = Math.max(0, state.inFlight - 1)
           wire.settle()
           settleHalfOpenProbe()
-        }
+        })
       }
 
       let waitMs = 40
@@ -554,7 +556,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return vaultSecretValues(secrets, grant.personas, value => this.appShippedValues.has(runKey, scope, value))
   }
 
-  protected async executePreparedHttp(
+  /** One HTTP exchange. One whose hop got no slot is an `Err`: a caller that reads the app's answer must tell it apart. */
+  protected async tryExecutePreparedHttp(
     prepared: ReturnType<RequestBroker['prepareHttpRequest']> | null,
     req: BrokerHttpRequest,
     grant: Grant,
@@ -579,10 +582,17 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       /** The request goes out as an account nobody has (`broker-refused-session.ts`): no ledger compares it with a real one. */
       madeUpTwin?: boolean
     },
-  ): Promise<BrokerExchangeResult> {
+  ): Promise<Result<BrokerExchangeResult, HeldBack>> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.
     const hooks = this.h1ExchangeHooks(prepared, req, grant, options)
-    return requireExchangeResult(await this.runPipeline({ protocol: 'h1', http: req, grant, signal }, hooks, maxRedirects))
+    return mapResult(await this.runPipeline({ protocol: 'h1', http: req, grant, signal }, hooks, maxRedirects), requireExchangeResult)
+  }
+
+  /** {@link tryExecutePreparedHttp} for the public methods, and for a host read whose every failure means the same. */
+  protected async executePreparedHttp(
+    ...args: Parameters<RequestBroker['tryExecutePreparedHttp']>
+  ): Promise<BrokerExchangeResult> {
+    return unwrapOrThrow(await this.tryExecutePreparedHttp(...args), heldBackError)
   }
 
   async executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult> {

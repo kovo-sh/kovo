@@ -2,6 +2,8 @@
  * Request-broker exchange hop-custody layer: the mutable per-exchange hop state plus the hop steps
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
+import { isErr, mapResult, type Result } from '../../core/fx/result.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { PersonaHopStanding } from './persona-session-window.ts'
@@ -222,6 +224,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   protected abstract executePreparedHttp(
     ...args: Parameters<RequestBroker['executePreparedHttp']>
   ): ReturnType<RequestBroker['executePreparedHttp']>
+  protected abstract tryExecutePreparedHttp(
+    ...args: Parameters<RequestBroker['tryExecutePreparedHttp']>
+  ): ReturnType<RequestBroker['tryExecutePreparedHttp']>
   protected abstract observeEphemeralResponseTokens(
     ...args: Parameters<RequestBroker['observeEphemeralResponseTokens']>
   ): ReturnType<RequestBroker['observeEphemeralResponseTokens']>
@@ -447,7 +452,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
    * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
    * session before its own-principal veto judges `write`: it rides the full broker pipeline, so a read-back
    * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
-   * and the veto stands (fail closed).
+   * and the veto stands (fail closed); one that was held back never asked, so the next write asks again.
    */
   private async selfPrincipalReadBack(
     req: BrokerHttpRequest,
@@ -476,7 +481,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
     }
     try {
-      await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
+      const options = { bypassConcurrency: true }
+      const read = await this.tryExecutePreparedHttp(null, readBack, grant, signal, options)
+      if (isErr(read)) this.authCustody.selfPrincipals.readBackHeld(runKey, handle, pathAndQuery)
     } catch (err) {
       this.brokerCustodyHost(req, grant, handle, signal, signal).event(
         'broker.persona_self_read_back_failed',
@@ -489,14 +496,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   /**
    * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what is asked before each write
    * leaves (`askBeforeWire`). `req` is the call that it is, and `changes` are the plain writes that would change the same. Nothing is
-   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`).
+   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`): an `Err`
+   * when the origin takes no more requests for now.
    */
   async admitPageWrite(
     req: BrokerHttpRequest,
     changes: readonly PlainWrite[],
     grant: Grant,
     signal: AbortSignal,
-  ): Promise<{ readonly takesSlot: () => Promise<void> }> {
+  ): Promise<{ readonly takesSlot: () => Promise<Result<void, SlotRefusal>> }> {
     const { url, initialOrigin: origin, ...prepared } = this.prepareHttpRequest(req, grant)
     const port = Number(url.port || (url.protocol === 'https:' ? '443' : '80'))
     const leaving = {
@@ -524,7 +532,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     { maxRps, localLab, timeoutMs }: Pick<ExchangeHopState, 'maxRps' | 'localLab' | 'timeoutMs'>,
     route: RouteScope,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<Result<void, SlotRefusal>> {
     const { origin } = call.url
     const admission = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     // Such a write goes to no fork's address, as `enterPageWrite` says too.
@@ -533,10 +541,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...{ storage: grant.storage, admissionBudgetMs: timeoutMs, lane },
     }
     const rps = () => resolveGrantMaxRps(grant, maxRps)
-    const release = await this.admitWithinBudget(origin, lane, signal, admission, () =>
+    const taken = await this.admitWithinBudget(origin, lane, signal, admission, () =>
       this.acquireSlot(origin, rps, admission, false, route, runKey, slot),
     )
-    release()
+    return mapResult(taken, release => release())
   }
 
   /**

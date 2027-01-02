@@ -17,6 +17,8 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent } from '../src/server/boundary/transport/broker-types.ts'
+import { heldBackError } from '../src/server/boundary/transport/broker-errors.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { resolveThrottleCooldownMs } from '../src/server/target-load-policy.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
@@ -41,9 +43,11 @@ class PacingBroker extends RequestBroker {
     this.recordTransportFailure(ORIGIN, audit, { lane: ORIGIN, runId: null })
   }
   async slot(admissionBudgetMs: number): Promise<() => void> {
-    return this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(2_000), false, undefined, undefined, {
+    const signal = AbortSignal.timeout(2_000)
+    const slot = await this.acquireSlot(ORIGIN, 10, signal, false, undefined, undefined, {
       admissionBudgetMs,
     })
+    return unwrapOrThrow(slot, refusal => heldBackError({ refusal, wire: 'unsent' }))
   }
 }
 
