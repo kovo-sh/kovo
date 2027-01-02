@@ -255,7 +255,7 @@ export const variant: ProtocolVariant = {
       },
     }
     const evidence = sourced?.kind === 'resolved' ? sourced.evidence : undefined
-    const premiseGap = sourced?.kind === 'unresolved' ? sourced.gap : undefined
+    const premiseGap = sourced?.kind === 'unresolved' ? sourced : undefined
     const cited = [evidence, before, benign, twinRead, probe, after]
     const gaps = {
       ...(premiseGap ? { premiseGap } : {}),
