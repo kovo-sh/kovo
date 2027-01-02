@@ -142,13 +142,6 @@ function updateProjectLabConfig({ store }: ActionContext, data: Parameters<Store
   return store().updateProjectLabConfig(data)
 }
 
-function updateProjectSandboxAllowlist(
-  { store }: ActionContext,
-  data: Parameters<Store['updateProjectSandboxWriteAllowlist']>[0],
-) {
-  return store().updateProjectSandboxWriteAllowlist(data)
-}
-
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const projectsRpc = Object.freeze({
   workspaceData,
@@ -168,5 +161,4 @@ export const projectsRpc = Object.freeze({
   readProjectSpec,
   removeProjectSpec,
   updateProjectLabConfig,
-  updateProjectSandboxAllowlist,
 })

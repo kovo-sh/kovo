@@ -1,5 +1,5 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
+import type { ApprovalPolicy } from '../../../domain.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
@@ -29,7 +29,7 @@ import { sharedReconStateChangeRefusal } from './approval-judge-stages.ts'
 
 // Facade over the state-change authorization sub-modules
 // (`approval-judge-{types,request-shape,state-change,stages}.ts`).
-export type { ApprovalPolicy, ApprovedEndpointPattern }
+export type { ApprovalPolicy }
 export type {
   ApprovalRequestFacts,
   ApprovalRiskLevel,
