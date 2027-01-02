@@ -266,19 +266,12 @@ describe('early start', { concurrency: true }, () => {
     assert.ok(review > lineOf(/DAG_DONE id=up exit=0/), r.log)
   })
 
-  /** The real rule, scheduler and diff reader: did `down` start before `up` landed? */
-  const startsAhead = async (o: {
-    upFile: string
-    down: Rec
-    job?: Rec
-    unreadableDiff?: boolean
-  }) => {
+  /** `agents/up` with one changed file and a passed check; once per file, as no start below changes the repository. */
+  const checkedUp = (upFile: string) => {
     const f = fixture()
-    const sha = (() => {
-      const wt = join(f.root, 'wt/up')
-      f.git(f.repo, 'worktree', 'add', '-q', '-b', 'agents/up', wt, f.base)
-      return f.put(wt, { [o.upFile]: 'changed\n' }, 'up')
-    })()
+    const wt = join(f.root, 'wt/up')
+    f.git(f.repo, 'worktree', 'add', '-q', '-b', 'agents/up', wt, f.base)
+    const sha = f.put(wt, { [upFile]: 'changed\n' }, 'up')
     recordPreEnqueueVerdict(resolveMergeTrainQueueDir(f.env), {
       branch: 'agents/up',
       sha,
@@ -291,6 +284,18 @@ describe('early start', { concurrency: true }, () => {
         selection: 'fixture',
       },
     })
+    return { f, sha }
+  }
+  const ups = new Map<string, ReturnType<typeof checkedUp>>()
+  /** The real rule, scheduler and diff reader: did `down` start before `up` landed? */
+  const startsAhead = async (o: {
+    upFile: string
+    down: Rec
+    job?: Rec
+    unreadableDiff?: boolean
+  }) => {
+    const { f, sha } = ups.get(o.upFile) ?? checkedUp(o.upFile)
+    ups.set(o.upFile, { f, sha })
     const starts = createEarlyStarts({
       repoRoot: f.repo,
       git: gitPort(f),
@@ -500,8 +505,12 @@ describe('excluded edges keep the landed-only rule', () => {
     assert.match(r.summary, /kept: waits for landing \(hold\)/)
   })
 
-  it('--dry-run with kernel switches: the change of the first job decides', async () => {
+  it('--dry-run with kernel switches: the change of the first job decides', async t => {
     const f = fixture()
+    // A literal file in a lease makes the dispatcher read every test of the repository it stands in.
+    const cwd = process.cwd()
+    t.after(() => process.chdir(cwd))
+    process.chdir(f.repo)
     const lease = ['docs/**']
     const jobs = [
       { ...UP, lease },
