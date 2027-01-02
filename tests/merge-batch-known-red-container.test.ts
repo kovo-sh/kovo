@@ -30,7 +30,9 @@ import type {
   LandingCheckRequest,
   LandingCheckResult,
 } from '../scripts/lib/merge-batch-landing.mts'
-import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { runSuiteOnTwoNodes } from '../scripts/lib/merge-docker-suite.mts'
+import { conclusive, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import type { RowToolOutcome } from '../scripts/lib/merge-train-manifest-conflict.mts'
 import type { GateRequest } from '../scripts/lib/merge-train-speculative.mts'
 import { BOTH, git as gitIn, inTurn, lib, sandbox } from './helpers/docker-suite-rig.ts'
 import { fakeTool } from './helpers/fake-tool.ts'
@@ -358,6 +360,29 @@ test('one run per base and suite serves all who ask; it ends with the last of th
   const last = ask(at, null)
   end(answered(TWO))
   assert.deepEqual([await last, await ask(at, null), runs], [answered(TWO), answered(TWO), 3])
+})
+
+test('the cases of each run come from its own last line, on a Mac too; any other end names none', () => {
+  const ran = (node: string, output: string, code = 1): RowToolOutcome => ({
+    ...{ kind: 'failed', node, detail: 'x', output, exit: { kind: 'exited', code } },
+  })
+  const line = (json: string) => `suite failed cases: ${json}`
+  const onMac = `mac-1 | ${line('["from the suite"]')}\nmac-1 | ${line('["a > \\u005fb"]')}\nmac-1 | more`
+  for (const [first, second, runs] of [
+    [ran('mac-1', onMac), ran('b', line('["c"]')), [['a > _b'], ['c']]],
+    [ran('a', line('["c"]')), ran('b', line('null')), [['c'], null]],
+    [ran('a', line('{"c":1}')), ran('b', line('[c')), [null, null]],
+    [ran('a', line('["c"]'), SUITE_TIMED_OUT_EXIT), ran('b', line('["c"]')), [null, ['c']]],
+    [ran('a', line('["c"]')), ran('b', '', SUITE_TIMED_OUT_EXIT), [['c'], null]],
+  ] as const) {
+    const got = runSuiteOnTwoNodes(
+      's',
+      'pool',
+      avoid => (avoid === null ? first : second),
+      () => {},
+    )
+    assert.deepEqual(got.kind === 'failed' && got.runs, runs)
+  }
 })
 
 /** What a run of the suite prints at its end. */

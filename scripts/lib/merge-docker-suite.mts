@@ -130,8 +130,8 @@ const CASES_MARK = 'suite failed cases: '
  * A second reporter of the suite's run. It prints one line at the end: the failed cases, each with the names of its parents.
  * A parent that failed only for its children is none. null: something failed that is no case (the file itself, a process that
  * did not end by its own exit 1, an error after a test had ended). The names are plain ASCII without `_`, so that the marks
- * put on a Mac's words (tests-only-trust.mts) change none of them. Encoded, it holds
- * no `$`, backtick or double quote: it stands in RUN_SUITE within double quotes.
+ * put on a Mac's words (tests-only-trust.mts) change none of them. Encoded, it
+ * holds no `$`, backtick or double quote: it stands in RUN_SUITE within double quotes.
  */
 const CASES_REPORTER = `data:text/javascript,${encodeURIComponent(`
 import { resolve } from "node:path"
@@ -259,7 +259,8 @@ export const RUN_SUITE = [
   `options="\${NODE_OPTIONS-} ${CASES_OPTIONS}=$cases"`,
   'session_bus_off',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
-  `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" NODE_OPTIONS="$options" ${OPTIONS_WERE}="\${NODE_OPTIONS-}" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
+  `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" NODE_OPTIONS="$options" ${OPTIONS_WERE}="\${NODE_OPTIONS-}" ` +
+    `timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
   '  node --test "$suite" >"$log" 2>&1 8>&- &',
   'pid=$!; began=$SECONDS; session_bus_on',
   // Ends by itself once the suite has, after a last read of the file.
@@ -328,10 +329,14 @@ const causeOf = (note: string): string => {
 
 /** The cases a failed run named; on a Mac each line of its output starts with the Mac's name. */
 function casesOf(output: string): RunCases {
-  const said = [...output.matchAll(CASES_RE)].at(-1)?.[1]
-  return said === undefined ? null : (JSON.parse(said) as RunCases)
+  try {
+    const said: unknown = JSON.parse([...output.matchAll(CASES_RE)].at(-1)?.[1] ?? 'null')
+    return Array.isArray(said) && said.every(c => typeof c === 'string') ? said : null
+  } catch {
+    return null // a line of the suite or of a Mac that only looks like ours: no named cases
+  }
 }
-const CASES_RE = new RegExp(`^(?:\\S+ \\| )?${CASES_MARK}(null|\\[".*"\\])$`, 'gm')
+const CASES_RE = new RegExp(`^(?:\\S+ \\| )?${CASES_MARK}(.*)$`, 'gm')
 
 function suiteRun(out: RowToolOutcome): SuiteRun {
   if (
