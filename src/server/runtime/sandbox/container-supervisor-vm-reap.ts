@@ -68,8 +68,8 @@ export type VmCustody = {
 export type VmReap = VmCustody & { readonly dirsRemoved: number }
 
 /**
- * The name of `vm` that `cmdline` carries, if any: QEMU carries its token, a `guestfwd` relay (its own process group)
- * only the socket directory.
+ * The name of `vm` that `cmdline` carries, if any: a clone's QEMU carries its token, a capture's and a `guestfwd` relay
+ * (its own process group) only the socket directory.
  */
 export const vmNameIn = (
   cmdline: string,
