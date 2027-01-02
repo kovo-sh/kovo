@@ -21,6 +21,7 @@ import {
   type UnfinishedChecks,
 } from '../../shared/unfinished-checks.ts'
 import type { AccessPolicySnapshot } from '../../access-policy.ts'
+import type { ProviderAccountId } from '../core/ids/provider-account-id.ts'
 import type { UsageCostSource } from '../core/ports/llm-judge.ts'
 import type {
   ApprovalPolicy,
@@ -78,7 +79,7 @@ export type ProviderKeyHealthState = 'ok' | 'rejected' | 'no_credit'
 export const modelProviders = sqliteTable(
   'model_providers',
   {
-    id: text('id').primaryKey().notNull(),
+    id: text('id').$type<ProviderAccountId>().primaryKey().notNull(),
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => workspaces.id),
@@ -108,6 +109,7 @@ export const modelProfiles = sqliteTable(
       .notNull()
       .references(() => workspaces.id),
     providerId: text('provider_id')
+      .$type<ProviderAccountId>()
       .notNull()
       .references(() => modelProviders.id),
     name: text('name').notNull(),

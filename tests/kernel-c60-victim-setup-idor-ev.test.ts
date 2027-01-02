@@ -151,7 +151,7 @@ function chain(o: {
   readonly ctrlSeq?: number | null
   readonly setupBody?: Pick<EntryOpts, 'requestJson' | 'requestBody' | 'requestHeaders'>
   /** 404: an exact-path not-found control only witnesses a denial once it surely follows the setup. */
-  readonly ctrlStatus?: 401 | 404
+  readonly ctrlStatus?: 403 | 404
 }): HostTranscriptEntry[] {
   return [
     entry('ex_setup', {
@@ -170,12 +170,12 @@ function chain(o: {
       arm: 'control',
       method: 'GET',
       pathAndQuery: `/api/notes/${MINTED}`,
-      status: o.ctrlStatus ?? 401,
+      status: o.ctrlStatus ?? 403,
       timestampMs: o.ctrlTs,
       ...(o.ctrlSeq !== undefined ? { seq: o.ctrlSeq } : {}),
-      actor: null,
-      tenant: null,
-      json: { error: o.ctrlStatus === 404 ? 'not_found' : 'unauthorized' },
+      actor: 'user_b',
+      tenant: 'tenant_b',
+      json: { error: o.ctrlStatus === 404 ? 'not_found' : 'forbidden' },
     }),
     entry('ex_probe', {
       arm: 'probe',
@@ -639,11 +639,11 @@ test('R3-05 BH83-HOST-WINDOW: host-span straddles fail closed across VSI confirm
         arm: 'control',
         method: 'GET',
         pathAndQuery: `/api/notes/${MINTED}`,
-        status: 401,
+        status: 403,
         ...span(210, 230),
-        actor: null,
-        tenant: null,
-        json: { error: 'unauthorized' },
+        actor: 'user_b',
+        tenant: 'tenant_b',
+        json: { error: 'forbidden' },
       }),
       entry('ex_probe', {
         arm: 'probe',
@@ -750,12 +750,12 @@ test('R3-05 BH83-HOST-WINDOW review: an untimed millisecond tie sealed terminal-
         arm: 'control',
         method: 'GET',
         pathAndQuery: `/api/notes/${MINTED}`,
-        status: 401,
+        status: 403,
         timestampMs: 1500,
         seq: 3,
-        actor: null,
-        tenant: null,
-        json: { error: 'unauthorized' },
+        actor: 'user_b',
+        tenant: 'tenant_b',
+        json: { error: 'forbidden' },
       }),
     ])
   const forward = tieChain(1, 2)
@@ -823,8 +823,8 @@ test('R3-05 BH83-HOST-WINDOW review: exact-path 404 control rejects post-delete/
         pathAndQuery: `/api/notes/${MINTED}`,
         status: 404,
         ...span(...ctrlSpan),
-        actor: null,
-        tenant: null,
+        actor: 'user_b',
+        tenant: 'tenant_b',
         json: { error: 'not_found' },
       }),
       entry('ex_probe', {
@@ -863,7 +863,7 @@ test('R3-05 BH83-HOST-WINDOW review: exact-path 404 control rejects post-delete/
     'DELETE-straddling exact-path 404 control rejects',
   )
 
-  // Read IDOR: victim self-delete before (or straddling) a late anon exact-path 404 control invalidates the 404.
+  // Read IDOR: victim self-delete before (or straddling) a late exact-path 404 control invalidates the 404.
   const readWithDel = (delSpan?: readonly [number, number]) =>
     verify([
       entry('ex_setup', {
@@ -907,8 +907,8 @@ test('R3-05 BH83-HOST-WINDOW review: exact-path 404 control rejects post-delete/
         pathAndQuery: `/api/notes/${MINTED}`,
         status: 404,
         ...span(150, 180),
-        actor: null,
-        tenant: null,
+        actor: 'user_b',
+        tenant: 'tenant_b',
         json: { error: 'not_found' },
       }),
     ])
@@ -916,12 +916,12 @@ test('R3-05 BH83-HOST-WINDOW review: exact-path 404 control rejects post-delete/
   assert.equal(
     readWithDel([100, 120]).confirmed,
     false,
-    'victim DELETE before anon GET 404 control rejects',
+    "victim DELETE before the prober's GET 404 control rejects",
   )
   assert.equal(
     readWithDel([130, 160]).confirmed,
     false,
-    'victim DELETE straddling anon GET 404 control rejects',
+    "victim DELETE straddling the prober's GET 404 control rejects",
   )
 
   // Spanned same-ms tie whose sealed seq contradicts hostPrecedes span order fails closed.
@@ -958,14 +958,14 @@ test('R3-05 BH83-HOST-WINDOW review: exact-path 404 control rejects post-delete/
         arm: 'control',
         method: 'GET',
         pathAndQuery: `/api/notes/${MINTED}`,
-        status: 401,
+        status: 403,
         timestampMs: 1500,
         startedAt: 1500,
         endedAt: 1520,
         seq: 3,
-        actor: null,
-        tenant: null,
-        json: { error: 'unauthorized' },
+        actor: 'user_b',
+        tenant: 'tenant_b',
+        json: { error: 'forbidden' },
       }),
     ])
   assert.equal(skewedTie(1, 2).confirmed, true, 'spanned same-ms tie with agreeing seq confirms')
@@ -1001,8 +1001,8 @@ test('R3-05 review: hasTypedProtocolErrorCode and VSI nextDenial fail closed on 
         pathAndQuery: '/graphql',
         status: ctrl.status,
         ...span(...ctrl.span),
-        actor: null,
-        tenant: null,
+        actor: 'user_b',
+        tenant: 'tenant_b',
         requestJson: getReq,
         requestBody: JSON.stringify(getReq),
         body: ctrl.body,

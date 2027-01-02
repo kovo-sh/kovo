@@ -14,16 +14,13 @@ import { resolveAppRoot } from '../runtime/app-paths.ts'
 import { effectiveProofReceiptMode } from '../verify/inline/exec-verify.ts'
 import { loadRunPersonas } from '../boundary/auth/persona-auth-refresh.ts'
 import { StepAttempt } from '../observability/run-timeline-tracer.ts'
-import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
-import {
-  getOrCreatePrincipalCustodyStore,
-  mergeRunSecretsWithCustody,
-} from '../boundary/custody/principal.ts'
 import { registerRunPersonas } from '../boundary/custody/run-persona-registration.ts'
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
 import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+import { currentRunSecrets } from './run-secrets.ts'
+import { isErr } from '../core/fx/result.ts'
+import { redact } from '../redact.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
 
 const defaultEngineMaxRequests = 1800
@@ -193,20 +190,13 @@ export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): vo
 
 /** Why a sign-in failed, without the run's credentials; withheld whole when they cannot be read to redact them. */
 function shownSignInError({ storage }: ExecutionContext, run: Run, error: unknown): string {
-  let secrets: NamedSecret[]
-  try {
-    const personas = resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds)
-    const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: storage.directory })
-    custody.registerPersonas(personas)
-    secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
-  } catch {
-    // Neither error is shown: each may quote a credential that nothing here can recognize.
+  const secrets = currentRunSecrets(storage, run)
+  if (isErr(secrets))
     return (
       "the error is withheld, because the run's persona credentials could not be read to redact it. " +
       "Check the personas' saved credentials."
     )
-  }
-  return redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 320)
+  return redact(error instanceof Error ? error.message : String(error), secrets.value).slice(0, 320)
 }
 
 export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run): void {

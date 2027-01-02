@@ -43,6 +43,7 @@ import {
 import {
   confirmedSettlement,
   machineCode,
+  type ConfirmedRoundReceipt,
   type SettlementConfirmation,
   type SettlementRejection,
   type TerminalSettlementResult,
@@ -232,7 +233,8 @@ export function relayCustodyOutcome(
   } & KernelWitnessRelay &
     NonAuthzObligationRelay,
   pathTemplate: string | undefined,
-  receipt: Readonly<Record<string, unknown>>,
+  /** `null`: the round holds no probe arm, so the kernel never confirms it. */
+  receipt: ConfirmedRoundReceipt | null,
   rejectionHint: string = out.reason,
 ): SettlementRejection | SettlementConfirmation {
   if (!out.confirmed) {
@@ -242,6 +244,7 @@ export function relayCustodyOutcome(
       ? rejection
       : { ...rejection, obligationUnsat: out.obligationUnsat }
   }
+  if (receipt === null) throw new TypeError(`${out.oracle}: confirmed without a probe arm`)
   return confirmedSettlement(out.witness, pathTemplate, out.reasonCode, {
     oracle: out.oracle,
     ...receipt,
@@ -321,18 +324,24 @@ function settled(
     readonly pathTemplate: string | undefined
     /** The single-hop receipt target (`null`: a v8 family round, which binds its probe by role field). */
     readonly target: TerminalEvidenceExchange | null
+    /** The request a confirmation names (`undefined`: no recorded hop can be the probe, so nothing confirms). */
+    readonly decidingExchangeId: string | undefined
     /** The exchange ids the kernel call cited (a bounded receipt may leave non-anchor exchanges uncited). */
     readonly cited: { readonly exchangeIds: readonly string[]; readonly uncited: number }
   },
 ): TerminalSettlementResult {
-  const { oracle, ev, exchanges, pathTemplate, target, cited } = ctx
+  const { oracle, ev, exchanges, pathTemplate, target, decidingExchangeId, cited } = ctx
   const uncited = cited.uncited > 0 ? { uncitedExchanges: cited.uncited } : {}
-  if (res.confirmed)
+  if (res.confirmed) {
+    if (decidingExchangeId === undefined)
+      throw new TypeError(`${oracle}: confirmed without a probe-arm exchange`)
     return confirmedSettlement(res, pathTemplate, res.reason, {
       oracle,
+      decidingExchangeId,
       exchangeIds: [...cited.exchangeIds],
       ...uncited,
     })
+  }
   const failedStage = failedKernelStage ?? 'terminal_oracle'
   const specific = [res.evidence?.['rejectedBy']].filter(c => c !== failedStage)
   const reasonCode = machineCode(
@@ -486,7 +495,13 @@ export function settleTerminalOracle(
     }
     const citedSet = new Set(cited.exchangeIds)
     const onlyCited = (ids: readonly string[]) => ids.filter(id => citedSet.has(id))
-    const ctx = { ...{ oracle: input.oracle, ev, exchanges, pathTemplate, target: null }, cited }
+    // The `probe` slot, else the last hop the kernel may read as the terminal one.
+    const decidingExchangeId =
+      ev.roleBindings[PROBE_ROLE_TAG] ?? onlyCited(v8TerminalHopIds(ev)).at(-1)
+    const ctx = {
+      ...{ oracle: input.oracle, ev, exchanges, pathTemplate, target: null },
+      ...{ decidingExchangeId, cited },
+    }
     const kernelMode = registeredV8KernelMode(v8Family, input.mode)
     const res = deps.kernel.evaluateTerminalOracle(
       factLog,
@@ -570,6 +585,9 @@ export function settleTerminalOracle(
     },
     policy,
   )
-  const ctx = { oracle: input.oracle, ev, exchanges, pathTemplate, target, cited }
+  const ctx = {
+    ...{ oracle: input.oracle, ev, exchanges, pathTemplate, target },
+    ...{ decidingExchangeId: target.exchangeId, cited },
+  }
   return settled(res, failedKernelStage, ctx)
 }

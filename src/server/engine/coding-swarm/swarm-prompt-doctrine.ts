@@ -230,7 +230,7 @@ function attributedPersonaCount(personas: readonly SwarmFloorPersona[]): number 
 
 /**
  * The host primitive that adds the principal an unwitnessed pairing lacks (rendered only beside an unwitnessed line,
- * so the static head SHA pins stay put): the sign-in form itself is in the bash tool's host-builtin list.
+ * so the committed static heads stay put): the sign-in form itself is in the bash tool's host-builtin list.
  */
 const UNWITNESSED_PRINCIPAL_NOTE =
   'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +

@@ -29,6 +29,7 @@ const NO_STATUS_AS_EXIT_1 = ['status ?? 1', 'status || 1']
 for (const rel of [
   'scripts/lib/kovo-dispatch-kernel-overlap.mts',
   'scripts/lib/pre-enqueue-check.mts',
+  'scripts/lib/fork-diff.mts',
   'scripts/lib/merge-batch-default-gate.mts',
   'scripts/lib/merge-batch-git-verdict.mts',
   'scripts/lib/empty-implement-branch.mts',
@@ -45,7 +46,7 @@ for (const rel of [
 test('job-done and pre-enqueue git runners report the shell status of a faulted run', () => {
   for (const rel of [
     'scripts/lib/kovo-dispatch-kernel-overlap.mts',
-    'scripts/lib/pre-enqueue-check.mts',
+    'scripts/lib/fork-diff.mts', // the runner of pre-enqueue-check.mts
   ])
     assert.ok(
       src(rel).includes('exitStatus(spawnSyncExit(r))'),

@@ -52,7 +52,7 @@ function refusal(t: TestContext, files: readonly string[]): string {
     deferredBuild: 0,
     selection: 'none',
   }
-  recordPreEnqueueVerdict(queueDir, { ...head, result })
+  recordPreEnqueueVerdict(queueDir, { ...head, result, askedAt: new Date().toISOString() })
   const standing = preEnqueueStanding(queueDir, head.branch, head.sha)
   assert.ok(standing.kind === 'refused')
   return standing.line

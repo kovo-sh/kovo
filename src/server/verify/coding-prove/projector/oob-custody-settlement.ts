@@ -11,7 +11,6 @@ import { withCausalUnsat } from '../causal/producer-kit.ts'
 import { OOB_MINT_USAGE } from '../oob/carrier-mint.ts'
 import { type OobCustodyAttestation, oobRoundDrainReject } from '../oob/custody-session.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { withSettledProbe } from '../prove-receipt-probe.ts'
 import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'
 import { inferPathTemplate, type RoundExecutionResult } from '../prove-round-state.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
@@ -47,11 +46,8 @@ function oobConfirmation(
 ): RoundExecutionResult {
   const { witness, judgedExchangeIds, probeExchangeId } = confirmation
   const exchangeIds = round.exchanges.map(e => e.exchangeId).filter(id => judgedExchangeIds.has(id))
-  const receipt = { oracle, exchangeIds, oobEventIds: [...oobEventIds] }
-  return withSettledProbe(
-    confirmedSettlement(witness, pathTemplate, 'confirmed', receipt),
-    probeExchangeId,
-  )
+  const receipt = { oracle, probeExchangeId, exchangeIds, oobEventIds: [...oobEventIds] }
+  return confirmedSettlement(witness, pathTemplate, 'confirmed', receipt)
 }
 
 /** Settle one sealed OOB round on the causal kernel's verdict, relayed as is. */

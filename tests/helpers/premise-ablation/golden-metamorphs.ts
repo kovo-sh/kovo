@@ -301,7 +301,11 @@ export function v11GoldenAblations(f: GoldenFixture, family: string): Ablation[]
       masks.length >= 2,
       `${f.id}: confirmed K2a TP carries the bracketing canonical mask replays`,
     )
-    return [...out, run('a:denial_mask_premise', without(masks))]
+    return [
+      ...out,
+      run('a:denial_mask_premise', without(masks)),
+      run('a:anon_control_premise', without(['anon_probe'])),
+    ]
   }
   assert.ok(b.binding, `${f.id}: confirmed K4 TP names its binding flow`)
   const consent: GoldenExchange = {

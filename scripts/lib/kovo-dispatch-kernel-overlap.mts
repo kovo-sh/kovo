@@ -541,7 +541,8 @@ export async function runKernelReviewOverlap(
         const { sha, main: testedMain, firstError } = retried
         const result = { ...failure, firstError, testedMain }
         const queueDir = resolveMergeTrainQueueDir(deps.env)
-        recordPreEnqueueVerdict(queueDir, { branch: job.branch, sha, result })
+        const askedAt = new Date(started).toISOString()
+        recordPreEnqueueVerdict(queueDir, { branch: job.branch, sha, result, askedAt })
       }
       for (const line of held) say(line)
       const end = cancelled ? 'cancelled' : 'had ended'

@@ -13,6 +13,7 @@ import { err, ok, type Result } from '../../core/fx/result.ts'
 import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { ProviderFailureError } from '../llm/provider-core-errors.ts'
 import type { CallRecorder, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
+import { resolveSecretSource } from '../llm/provider-stream.ts'
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
 import { coordinatorInstructions } from "./agent-prompts.ts"
@@ -49,7 +50,8 @@ export interface AgentTurnJob {
   /** Defaults to the profile thinking level. */
   thinkingLevel?: ThinkingLevel
   roleAffinity: RoleAffinity
-  secrets?: SecretSource
+  /** What to hide besides the provider keys; a function is asked again at each call to the model. */
+  secrets: SecretSource
   record?: CallRecorder
   /** The money meter of the run this turn belongs to. */
   spend: LlmSpendMeter
@@ -141,7 +143,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<string, Unans
   // H-8: read the live secret set on every model-boundary scrub (never snapshot at session start).
   const staticKeySecrets: readonly NamedSecret[] = profiles.map(p => ({ value: p.key, placeholder: '[redacted]' }))
   const liveSecrets = (): readonly NamedSecret[] => {
-    const dynamic = typeof job.secrets === 'function' ? job.secrets() : (job.secrets ?? [])
+    const dynamic = resolveSecretSource(job.secrets)
     return dynamic.length ? [...dynamic, ...staticKeySecrets] : staticKeySecrets
   }
   const scrubForDisplay = (value: string) => redact(value, liveSecrets())

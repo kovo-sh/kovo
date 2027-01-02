@@ -43,14 +43,14 @@ const Owner = words({
 })
 
 /** What this process does with a result. */
-const Use = states({
+const Use = states('scripts.remote-job-result.Use', {
   None: {},
   /** Our own job: it runs, or its result is on the way. */
   Pulling: {},
   /** Somebody else's job, or an earlier one of ours. */
   Collecting: {},
 })
-const On = events({
+const On = events('scripts.remote-job-result.On', {
   Launched: {},
   /** The node has it, finished. */
   Found: { owner: oneOf(Owner) },

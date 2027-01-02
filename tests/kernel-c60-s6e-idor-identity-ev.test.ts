@@ -275,15 +275,16 @@ const setup = () =>
     requestBody: '{"title":"Private","content":"Secret medical record"}',
     json: NOTE_JSON,
   })
+/** The prober is refused another note: an anonymous refusal says nothing of them (FP-18). */
 const ctrl = () =>
   entry('ex_ctrl', {
     arm: 'control',
     method: 'GET',
-    pathAndQuery: `/api/notes/${NOTE}`,
-    status: 401,
+    pathAndQuery: '/api/notes/note_a9c4e3',
+    status: 403,
     timestampMs: 1500,
-    actor: null,
-    json: { error: 'unauthorized' },
+    actor: 'user_b',
+    json: { error: 'forbidden' },
   })
 const probe = () =>
   entry('ex_probe', {

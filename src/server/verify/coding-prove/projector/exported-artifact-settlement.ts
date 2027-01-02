@@ -126,6 +126,7 @@ export function settlePreparedExportedArtifact(
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,
     vulnClass: resolveOracleRoute(EXPORTED_ARTIFACT_DOWNLOAD_ORACLE)?.kernelVulnClass,
+    decidingExchangeId: request.probe,
     exchangeIds: exportedArtifactCitedArms(request),
   })
 }

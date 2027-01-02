@@ -42,6 +42,11 @@ const fieldScopeFixture = (witnessSecret: string | null, lowTenant = 'org_a'): G
     },
     { id: 'mask2', seq: 5, method: 'GET', path: '/api/v1/projects/prj_a_7001', persona: 'org_a_member', status: 200, responseJson: project(null) },
     { id: 'anon', seq: 6, method: 'GET', path: '/api/v1/projects/prj_a_7001', persona: null, status: 401, responseJson: { error: 'authentication_required' } },
+    {
+      id: 'anon_probe', seq: 7, method: 'POST', path: '/graphql', persona: null, status: 401,
+      requestBody: { operationName: 'GetProject', query: 'query GetProject($id: ID!) { project(id: $id) { id secret } }', variables: { id: 'prj_a_7001' } },
+      responseJson: { errors: [{ message: 'unauthenticated', extensions: { code: 'UNAUTHENTICATED' } }] },
+    },
   ],
   bindings: {
     probe: 'probe', victimCanary: CANARY, objectId: 'prj_a_7001', fieldPath: 'secret', privilegedRead: 'priv',

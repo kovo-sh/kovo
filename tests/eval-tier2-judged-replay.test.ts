@@ -32,7 +32,11 @@ import {
   type RecallMissCase,
 } from './fixtures/c111-open-by-design/recall-miss-fixtures.ts'
 import { exportTwinSnapshot } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { G4_FIXTURE_ROOT, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import {
+  G4_FIXTURE_ROOT,
+  loadG4Cases,
+  stageAppRepos,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { loadTier2Corpus } from '../scripts/lib/tier2-corpus-contract.mts'
@@ -182,6 +186,23 @@ const POLYGLOT_APPS = [
   'claims-dotnet',
   'live-collab',
 ] as const
+
+test('staging the fixture repos never waits for a disk flush', async t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'g4-stage-flush-'))
+  const trace = join(scratch, 'trace')
+  const before = process.env.GIT_TRACE2_EVENT
+  t.after(() => {
+    if (before === undefined) delete process.env.GIT_TRACE2_EVENT
+    else process.env.GIT_TRACE2_EVENT = before
+    rmSync(scratch, { recursive: true, force: true })
+  })
+  process.env.GIT_TRACE2_EVENT = trace // git counts its own flushes
+  const apps = [...new Set(loadG4Cases().map(c => c.app))]
+  assert.equal((await stageAppRepos(apps, scratch)).size, apps.length)
+  const events = readFileSync(trace, 'utf8')
+  assert.match(events, /"fast-import"/)
+  assert.doesNotMatch(events, /"category":"fsync"/)
+})
 
 test('corpus: every polyglot app covers all 7 trap families, and one violation', () => {
   const cases = loadG4Cases()

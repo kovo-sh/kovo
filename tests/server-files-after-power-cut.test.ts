@@ -20,6 +20,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
+import { providerAccountIdText } from '../src/server/core/ids/provider-account-id.ts'
 import { createFileDurable, writeFileDurable } from '../src/server/core/fs/durable-file.ts'
 import { createPersona, updatePersona, type Finding } from '../src/domain.ts'
 import { loadOrCreateReceiptSigningKeyPair } from '../src/server/app/export/receipt-export-signing.ts'
@@ -922,9 +923,15 @@ test('a call that changes something is answered once all it did is on the disk',
   assert.deepEqual(await send('POST', 'account'), [200, 'done'])
   assert.deepEqual([count('personas', persona.id), disk.holds(accountFile)], [0, false])
 
-  assert.deepEqual([count('model_providers', provider.id), disk.holds(keyFile)], [1, true])
+  assert.deepEqual(
+    [count('model_providers', providerAccountIdText(provider.id)), disk.holds(keyFile)],
+    [1, true],
+  )
   assert.deepEqual(await send('POST', 'key'), [200, 'done'])
-  assert.deepEqual([count('model_providers', provider.id), disk.holds(keyFile)], [0, false])
+  assert.deepEqual(
+    [count('model_providers', providerAccountIdText(provider.id)), disk.holds(keyFile)],
+    [0, false],
+  )
 
   const reads = () => disk.row("SELECT count(*) AS n FROM events WHERE kind = 'read.only'")?.n
   assert.deepEqual(await send('GET', 'page'), [200, 'done'])

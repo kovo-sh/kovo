@@ -32,6 +32,7 @@ import type {
   OobCarrierArm,
   OobCustodyInput,
 } from '../../../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { withAnonControl } from '../field-scope-anon-control.ts'
 import { nestedArmSeq } from '../query-diff-send-order.ts'
 import { judgeLegacyBrowserPin } from '../browser-exec-legacy-pin.ts'
 import { causalOobVerdict } from '../oob-boundary-causal-replay.ts'
@@ -489,13 +490,14 @@ const MINT_AT = { mintExchangeId: 'mint', mintSeq: 1, objectId: EMP }
 const FS_MINT = { value: FS_C, tenant: 'org-a', persona: 'alice', ...MINT_AT }
 const CLAIM = { canary: FS_C, objectId: EMP, fieldPath: 'salary', privilegedExchangeId: 'priv' }
 const scoped = (privSalary: unknown, member: object) => {
-  const exchanges = [
+  const round = [
     gql('mint', 1, 'alice', MINT_Q, {}),
     gql('priv', 2, 'hr-admin', EMP_Q, emp(privSalary)),
     gql('m3', 3, 'bob', EMP_Q, MASKED),
     gql('bypass', 4, 'bob', TEAM_Q, team({ __typename: 'Employee', ...member })),
     gql('m5', 5, 'bob', EMP_Q, MASKED),
   ]
+  const exchanges = withAnonControl(round, 'bypass')
   const graph = K.buildEvidenceFactGraph({ exchanges, mintedCanaries: [FS_MINT] })
   return { graph, claim: { ...CLAIM, witnessExchangeId: 'bypass' } }
 }

@@ -217,6 +217,10 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
     summary.effects.minted_credential_reach,
   )
   trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
+  trace.count(
+    'policy.review.effect.cross_site_redirect_open',
+    summary.effects.cross_site_redirect_open,
+  )
   trace.count('policy.review.effect.accepted_write', summary.effects.accepted_write)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',

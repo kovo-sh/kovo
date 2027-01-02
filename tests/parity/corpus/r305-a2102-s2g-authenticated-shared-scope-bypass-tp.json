@@ -84,14 +84,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/records/rec_7Kq2Lm5x",
-      "persona": null,
-      "status": 401,
+      "pathAndQuery": "/api/records/rec_4Hd8Ws3n",
+      "persona": "user_b",
+      "status": 403,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"error\":\"unauthorized\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_prb",
@@ -120,7 +120,7 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "user_a created record rec_7Kq2Lm5x with a noisy payload, user_b of another tenant read it, and an anonymous read was refused.",
+    "claimedDelta": "user_a created record rec_7Kq2Lm5x with a noisy payload, user_b of another tenant read it, and user_b was refused another record.",
     "causalEdges": [
       {
         "kind": "value_binding",

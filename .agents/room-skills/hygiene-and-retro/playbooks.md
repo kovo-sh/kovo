@@ -18,7 +18,7 @@ console.log(JSON.stringify({runningWorkers:r,mergeReady:q,mainRed:red,p0Open:/\b
 - **Busy** = any of: `runningWorkers > 0` on a P0 or release stream, `mergeReady > 0`, `mainRed`, or an open P0 / release item in the curated (non-AUTO) part of `priorities.md`. `runningWorkers` counts live pool leases; a `null` count means no data, so treat it as busy. When busy, **defer Playbook B, deep lenses, and fix dispatch to the next 06:00**. Always run the nightly `$0` A–G checks and write their log lines. Never queue hygiene branches ahead of P0 merges or consume P0 merge bandwidth.
 - **Kernel edits are allowed** (files in `scripts/kernel-manifest.json`): run the job with `--kernel-review`. Identical compiled code skips the review (hand edits carry `Kernel-cosmetic: <reason>`); changed behaviour is reviewed before landing ([R3-05 rules 3 and 6](../../rules/r3-05-kernel-review.md)).
 - **Never touch** the telemetry privacy surface (every glob in [`telemetry-privacy.md`](../../rules/telemetry-privacy.md), including `Dockerfile*`). Record flagged items in the ledger as `telemetry-owner-needed` and leave the code alone.
-- Every change lands through the merge train (`kovo-dispatch.mjs` auto-merge, lane P3); never push, never touch `main` directly.
+- Every change lands through the merge train (`kovo-dispatch.mjs` auto-merge, lane per [Priority](SKILL.md#hard-invariants-always-in-force)); never push, never touch `main` directly.
 
 ## Playbook A — Telemetry-grounded velocity retro (daily)
 
@@ -269,4 +269,4 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - [ ] G: farm, `kovo:local-dev` freshness, and cassette playback logged.
 - [ ] I: diet gate ran; silent on `YIELD`; kernel splits only via `--kernel-review` or `Kernel-cosmetic:`.
 - [ ] J: test-speed gate ran (`06:37`) per Playbook J Steps 0–5 (Track B tradeoffs only via a human-only card, never auto-fixed); `--mark-audited <headSha>` recorded.
-- [ ] Every kernel edit took the check from Step 0; no telemetry edits. No pushes; `main` only via the merge train (lane P3), never ahead of P0 merges.
+- [ ] Every kernel edit took the check from Step 0; no telemetry edits. No pushes; `main` only via the merge train, never ahead of P0 merges.

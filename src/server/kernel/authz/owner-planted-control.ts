@@ -243,11 +243,6 @@ const credentialsOf = (e: Entry): string | null => {
   const plane = headerPlaneOf(e)
   return plane === null ? null : JSON.stringify(credentialHeaderEntries(plane))
 }
-/**
- * Whether `e`'s recorded headers carry no credential: a refused junk token says nothing about an anonymous caller, and
- * unrecorded headers may have carried one.
- */
-export const presentsNoCredential = (e: Entry): boolean => credentialsOf(e) === '[]'
 
 /**
  * Whether the owner's session outlived `rb`, a not-found: an expired session hides every object too. A chain with no lost
