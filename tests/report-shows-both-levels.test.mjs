@@ -216,15 +216,7 @@ function kovoOf(t, { store, run, context }, change = {}) {
   const file = name => readFileSync(join(repo, '.kovo', 'runs', run.id, name), 'utf8')
   /** `kovo scan --json` and the files it wrote. */
   const scan = async (...flags) => {
-    const { code, said } = await cli(
-      'scan',
-      '--origin',
-      APP,
-      '--budget',
-      'quick',
-      '--json',
-      ...flags,
-    )
+    const { code, said } = await cli('scan', '--origin', APP, '--yes', '--json', ...flags)
     const { data } = JSON.parse(said)
     const files = ['report.md', 'findings.json', 'findings.sarif'].map(file)
     for (const text of [said, ...files])

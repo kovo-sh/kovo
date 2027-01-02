@@ -1057,7 +1057,7 @@ function scanServer(
   })
 }
 
-const SCAN_ARGS = ['--origin', 'http://target-web:3000/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3']
+const SCAN_ARGS = ['--origin', 'http://target-web:3000/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3', '--yes']
 
 /** A Kovo home with the lab that has `http://target-web:3000`. */
 function labHome(dir: string) {

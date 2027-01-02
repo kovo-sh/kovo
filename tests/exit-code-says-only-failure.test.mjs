@@ -271,18 +271,7 @@ test('a scan stops a build as before: findings 2, a run that waits for a person 
     return [envelope.status, code]
   }
   const scan = (url, origin, json) =>
-    cli([
-      'scan',
-      '--url',
-      url,
-      '--token',
-      'a'.repeat(64),
-      '--origin',
-      origin,
-      '--budget',
-      'quick',
-      ...json,
-    ])
+    cli(['scan', '--url', url, '--token', 'a'.repeat(64), '--origin', origin, '--yes', ...json])
   const [found, paused] = [await scanServer(t, 'complete'), await scanServer(t, 'budget_paused')]
   mkdirSync(join(home, 'labs'), { recursive: true })
   writeFileSync(
