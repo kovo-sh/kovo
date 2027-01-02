@@ -51,7 +51,13 @@ async function relayBroker(t: TestContext): Promise<CanaryBroker> {
 }
 
 /** One round against a webhook that answers nothing it fetched; `fetches: false` is its clean twin. */
-async function prove(t: TestContext, broker: CanaryBroker, fetches: boolean, script: string) {
+async function prove(
+  t: TestContext,
+  broker: CanaryBroker,
+  fetches: boolean,
+  script: string,
+  onFetched: () => void = () => {},
+) {
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
@@ -61,6 +67,7 @@ async function prove(t: TestContext, broker: CanaryBroker, fetches: boolean, scr
       await new Promise(resolve => setTimeout(resolve, 5))
       const routed = url.replace(PUBLIC_BASE, broker.listenerInfo().localBaseUrl ?? PUBLIC_BASE)
       await (await fetch(routed, { signal: AbortSignal.timeout(2_000) })).text()
+      onFetched()
     }
     res.writeHead(202, { 'content-type': 'application/json' }).end('{"queued":true}')
   })
@@ -143,17 +150,13 @@ describe('blind OOB carriers advertised on a relay run', () => {
       "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' })))\n" +
       "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' })))"
     const broker = await relayBroker(t)
-    // The host clock jumps the kernel's grace as the broker reads the round: the drain's real wait, without its 15s.
+    // The clock jumps the kernel's grace once the target fetched: the control is then watched for it without a 15s wait.
     const now = Date.now.bind(Date)
-    const check = broker.checkCanary.bind(broker)
     let skewMs = 0
     t.mock.method(Date, 'now', () => now() + skewMs)
-    t.mock.method(broker, 'checkCanary', (...args: Parameters<typeof check>) => {
-      const read = check(...args)
-      if (read.hits.length > 0 && skewMs === 0) skewMs = OOB_CUSTODY_GRACE_DEFAULT_MS
-      return read
+    const { out } = await prove(t, broker, true, script, () => {
+      skewMs += OOB_CUSTODY_GRACE_DEFAULT_MS
     })
-    const { out } = await prove(t, broker, true, script)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, ADDRESS_CLASS)
     const hint = out.hint ?? ''

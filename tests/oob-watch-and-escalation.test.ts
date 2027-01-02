@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import { ok } from '../src/server/core/fx/result.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -43,11 +44,11 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
   type InternalSentinelPort,
-  type ProveOobCustodyPort,
   type ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const GRACE_MS = OOB_CUSTODY_GRACE_DEFAULT_MS
 const COHOSTED = 'cohosted_private_internal'
@@ -85,6 +86,20 @@ function settled(a: {
   return { input, lineage: { kind: 'first_order' } } as const
 }
 
+async function startedBroker(
+  t: TestContext,
+  listener: Parameters<CanaryBroker['startListener']>[0],
+  now: () => number = Date.now,
+): Promise<CanaryBroker> {
+  const broker = new CanaryBroker({ now })
+  t.after(async () => {
+    await broker.stop()
+    broker.closeOob()
+  })
+  await broker.startListener(listener)
+  return broker
+}
+
 describe('pendingControlWatchMs: the grace an internal or redirect receipt needs', () => {
   for (const kind of ['internal_hit', 'redirect_served'])
     it(`${kind}: waits for first HTTP callback + grace - watched, then nothing`, () => {
@@ -106,28 +121,27 @@ describe('pendingControlWatchMs: the grace an internal or redirect receipt needs
     assert.equal(pendingControlWatchMs(short), 300)
   })
 
-  it('the drain reports a grace its registered window cannot cover and does not wait for it', async () => {
-    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(1)
-    const mint: ProveOobMint = { token: 'tok', carrier: 'internal', value: 'http://10.0.0.1/s/tok' }
-    const port = {
-      ...{ kind: 'bound', targetScope: OOB_DIRECT_TARGET },
-      // The callback arrives 50ms into the window (an escalation rung), so its grace ends past the window.
-      drainOobEvents: () => new Promise(resolve => setTimeout(resolve, 50, [])),
-    } as unknown as Extract<ProveOobCustodyPort, { kind: 'bound' }>
+  it('the drain reports a grace its registered window cannot cover and does not wait for it', async t => {
+    // The await spends 50ms of the window before the settlement asks for its grace (an escalation rung's position).
+    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(50)
+    const broker = await startedBroker(t, { host: '127.0.0.1', port: 0 })
+    const port = bindBrokerOobCustody(broker, 't1-oob-cap', undefined, OOB_DIRECT_TARGET)
+    if (port.kind !== 'bound') assert.fail('the broker port is bound')
+    const mint = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     const drain = openOobDrainWindow(new AbortController().signal)
     const startedAt = Date.now()
     let settles = 0
     const out = await drainOobRound({
-      ...{ port, drain, armMints: [mint], probeOrigin: 'https://app-a.example' },
+      ...{ port, drain, armMints: [mint], probeOrigin: 'http://127.0.0.1:1' },
       capture: () => ({ kind: 'captured', watch: { callbacks: [] } }),
       settle: {
         run: () => (settles++, settled({ receiptKinds: ['internal_hit'], watchedMs: 20 })),
         pendingMs: pendingControlWatchMs,
       },
     })
-    assert.equal(out.kind, 'drained')
     assert.equal(settles, 1)
     assert.ok(Date.now() - startedAt < PROVE_OOB_DRAIN_MS / 2)
+    assert.equal(out.kind, 'drained')
     if (out.kind === 'drained') assert.equal(out.controlWatchShortfallMs, GRACE_MS - 10)
   })
 })
@@ -169,15 +183,11 @@ function recordedSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
 }
 
 async function proveBlindInternal(t: TestContext, runId: string, fetches: boolean) {
-  const broker = new CanaryBroker({ now: roundNow })
-  t.after(async () => {
-    await broker.stop()
-    broker.closeOob()
-  })
-  await broker.startListener({
+  const listener = {
     ...{ host: '127.0.0.1', port: 0, publicBaseUrl: 'http://198.18.0.7:8080' },
     imds: { host: '127.0.0.1', port: 0 },
-  })
+  }
+  const broker = await startedBroker(t, listener, roundNow)
   assert.deepEqual(broker.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
   const target = createServer((req, res) => {
     void (async () => {
